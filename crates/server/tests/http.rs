@@ -409,6 +409,7 @@ async fn password_login_and_recovery_codes() {
     let html = String::from_utf8(set.into_body().collect().await.unwrap().to_bytes().to_vec())
         .unwrap();
     assert_eq!(html.matches("<code>").count(), 10);
+    assert!(!html.contains("<pre>"), "les codes ne doivent apparaître qu'une fois");
     assert!(html.contains("arcula-codes-recuperation"));
 
     let good = app
@@ -454,6 +455,25 @@ async fn password_login_and_recovery_codes() {
     assert!(!reopened
         .consume_recovery_code("alice", &codes[0])
         .unwrap());
+}
+
+#[tokio::test]
+async fn unlock_redirects_when_the_memory_is_not_encrypted() {
+    let store = arcula_core::Store::in_memory().unwrap();
+    store.create_account("alice", None).unwrap();
+    let token = store.create_session("alice", 3600).unwrap();
+    let app = arcula_server::router_with(store, true);
+    let response = app
+        .oneshot(
+            Request::get("/unlock")
+                .header("cookie", format!("arcula_session={token}; arcula_csrf=good"))
+                .body(Body::empty())
+                .unwrap(),
+        )
+        .await
+        .unwrap();
+    assert_eq!(response.status(), StatusCode::SEE_OTHER);
+    assert_eq!(response.headers().get("location").unwrap(), "/app");
 }
 
 #[tokio::test]
