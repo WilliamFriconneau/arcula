@@ -1,6 +1,7 @@
 pub mod admin;
 pub mod cli;
 pub mod import;
+pub mod keyring;
 pub mod janitor;
 pub mod mcp;
 pub mod paths;
@@ -36,6 +37,8 @@ pub struct App {
     pub accounts_dir: PathBuf,
     pub import: Arc<Mutex<ImportProgress>>,
     pub login_failures: Arc<Mutex<HashMap<String, (u32, i64)>>>,
+    /// SQLCipher keys held in memory only, per account.
+    pub unlock_keys: Arc<Mutex<HashMap<String, String>>>,
     /// TPM used by the storage page; replaced by a fake in tests.
     pub tpm: Arc<dyn Tpm + Send + Sync>,
     pub tpm_paths: TpmPaths,
@@ -55,6 +58,7 @@ impl App {
             accounts_dir: PathBuf::new(),
             import: Arc::new(Mutex::new(ImportProgress::default())),
             login_failures: Arc::new(Mutex::new(HashMap::new())),
+            unlock_keys: Arc::new(Mutex::new(HashMap::new())),
             tpm: Arc::new(SystemTpm),
             tpm_paths: TpmPaths::from_env(&data),
         }
@@ -118,6 +122,8 @@ pub fn router_full(
         .route("/account/keys/expiry", post(site::key_expiry))
         .route("/account/keys/rotate", post(site::rotate_key))
         .route("/setup", get(site::setup_page).post(site::setup_save))
+        .route("/setup/recovery-ack", post(site::recovery_ack))
+        .route("/unlock", get(site::unlock_page).post(site::unlock_submit))
         .route("/import", get(site::import_page))
         .route("/import/server", post(site::import_server))
         .route("/import/status", get(site::import_status))
@@ -141,6 +147,7 @@ pub fn router_full(
             db_path,
             import: Arc::new(Mutex::new(ImportProgress::default())),
             login_failures: Arc::new(Mutex::new(HashMap::new())),
+            unlock_keys: Arc::new(Mutex::new(HashMap::new())),
             tpm,
             tpm_paths,
         })
@@ -156,6 +163,10 @@ impl App {
         let dir = self.accounts_dir.join(account);
         std::fs::create_dir_all(&dir).ok()?;
         let path = dir.join("arcula.db");
+        if crate::keyring::Keyring::path(&dir).exists() {
+            let key = self.unlock_keys.lock().ok()?.get(account).cloned()?;
+            return MemoryStore::open_with_key(&path, &key).ok();
+        }
         let fresh = !path.exists();
         let mut store = MemoryStore::open(&path).ok()?;
         if fresh {

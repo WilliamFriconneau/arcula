@@ -218,11 +218,22 @@ impl Store {
         }
     }
 
-    /// Encrypt the current database in place with a passphrase.
-    pub fn rekey(&self, passphrase: &str) -> Result<()> {
-        let escaped = passphrase.replace('\'', "''");
-        self.conn
-            .execute_batch(&format!("PRAGMA rekey = '{escaped}';"))?;
+    /// Write an encrypted copy of this plaintext database (SQLCipher export).
+    pub fn export_encrypted(&self, target: impl AsRef<Path>, key: &str) -> Result<()> {
+        let target = target.as_ref();
+        if target.exists() {
+            return Err(Error::Invalid(format!(
+                "target already exists: {}",
+                target.display()
+            )));
+        }
+        let path = target.display().to_string().replace('\'', "''");
+        let key = key.replace('\'', "''");
+        self.conn.execute_batch(&format!(
+            "ATTACH DATABASE '{path}' AS encrypted KEY '{key}';
+             SELECT sqlcipher_export('encrypted');
+             DETACH DATABASE encrypted;"
+        ))?;
         Ok(())
     }
 
@@ -905,5 +916,40 @@ mod tests {
         drop(conn);
         let store = Store::open(&path).unwrap();
         assert!(store.verify_chain().is_err());
+    }
+}
+
+#[cfg(test)]
+mod cipher_tests {
+    use super::*;
+    use crate::event::NotePayload;
+
+    #[test]
+    fn rekey_then_open_with_key() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("arcula.db");
+        {
+            let mut store = Store::open(&path).unwrap();
+            store
+                .append(
+                    "alice",
+                    "inbox",
+                    EventKind::NoteCreated,
+                    "test",
+                    serde_json::to_value(NotePayload {
+                        title: "secret".into(),
+                        ..Default::default()
+                    })
+                    .unwrap(),
+                )
+                .unwrap();
+            store.export_encrypted(dir.path().join("cipher.db"), "0123abcd").unwrap();
+        }
+        let cipher = dir.path().join("cipher.db");
+        let header = std::fs::read(&cipher).unwrap();
+        assert_ne!(&header[..15], b"SQLite format 3");
+        let store = Store::open_with_key(&cipher, "0123abcd").unwrap();
+        assert_eq!(store.events().unwrap().len(), 1);
+        assert!(Store::open_with_key(&cipher, "wrong").is_err());
     }
 }

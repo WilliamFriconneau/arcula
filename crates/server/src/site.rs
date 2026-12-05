@@ -750,6 +750,11 @@ pub async fn app_home(State(app): State<App>, headers: HeaderMap) -> Response {
     if ensure_storage(&app).is_none() {
         return Redirect::to("/setup").into_response();
     }
+    if app.memory(&account).is_none()
+        && crate::keyring::Keyring::path(&app.accounts_dir.join(&account)).exists()
+    {
+        return Redirect::to("/unlock").into_response();
+    }
 
     let (spaces, recent, stats) = {
         let store = match app.memory(&account) {
@@ -1248,13 +1253,18 @@ pub async fn setup_page(State(app): State<App>, headers: HeaderMap) -> Response 
     </ul>
   </label>
 
-  <div class="bento-card disabled">
+  <label class="bento-card">
+    <input type="radio" name="storage" value="sqlcipher">
     <strong>SQLCipher</strong>
     <p>La même base, chiffrée par une phrase de passe.</p>
     <ul class="pros"><li>Chiffrée sur la machine.</li><li>Tout fonctionne.</li></ul>
-    <ul class="cons"><li>Verrouillée après chaque redémarrage : les assistants n'ont plus de mémoire tant que vous ne l'avez pas déverrouillée.</li><li>Phrase de passe perdue = données perdues.</li></ul>
-    <p class="soon">Dans la prochaine version</p>
-  </div>
+    <ul class="cons"><li>Verrouillée après chaque redémarrage : les assistants n'ont plus de mémoire tant que vous ne l'avez pas déverrouillée.</li><li>Phrase de passe perdue = données perdues sans la clé de récupération.</li></ul>
+    <label for="passphrase">Phrase de passe (10 caractères minimum)</label>
+    <input type="password" id="passphrase" name="passphrase" autocomplete="new-password">
+    <label for="cipher-confirm">Confirmer</label>
+    <input type="password" id="cipher-confirm" name="confirm" autocomplete="new-password">
+    <p><label><input type="checkbox" name="accept" value="yes"> Je comprends que la mémoire sera verrouillée après chaque redémarrage.</label></p>
+  </label>
 
   <div class="bento-card disabled">
     <strong>Dossier sur ce serveur</strong>
@@ -1284,6 +1294,12 @@ pub struct SetupForm {
     pub csrf: String,
     #[serde(default)]
     pub storage: String,
+    #[serde(default)]
+    pub passphrase: String,
+    #[serde(default)]
+    pub confirm: String,
+    #[serde(default)]
+    pub accept: Option<String>,
 }
 
 pub async fn setup_save(
@@ -1292,19 +1308,177 @@ pub async fn setup_save(
     Form(form): Form<SetupForm>,
 ) -> Response {
     if !csrf_ok(&headers, &form.csrf) {
-        return (StatusCode::FORBIDDEN, page("Sécurité", "<h1>Requête refusée</h1><p>Rechargez la page et réessayez.</p>")).into_response();
+        return (StatusCode::FORBIDDEN, page("Sécurité", "<h1>Requête refusée</h1>"))
+            .into_response();
     }
-
-    if current_account(&app, &headers).is_none() {
+    let Some(account) = current_account(&app, &headers) else {
         return Redirect::to("/").into_response();
+    };
+    match form.storage.as_str() {
+        "sqlite" => {
+            if let Ok(store) = app.store.lock() {
+                let _ = store.set_setting("storage", "sqlite");
+            }
+            Redirect::to("/import").into_response()
+        }
+        "sqlcipher" => {
+            if form.accept.as_deref() != Some("yes") {
+                return bad_request(
+                    "Il faut confirmer que la mémoire sera verrouillée après chaque redémarrage.",
+                );
+            }
+            if form.passphrase.len() < 10 || form.passphrase != form.confirm {
+                return bad_request("Phrase de passe trop courte ou différente de la confirmation.");
+            }
+            let recovery = crate::keyring::new_recovery_key();
+            let Some((keyring, db_key)) = crate::keyring::Keyring::create(&form.passphrase, &recovery) else {
+                return unavailable();
+            };
+            let Some(store) = app.memory(&account) else {
+                return unavailable();
+            };
+            let dir = app.accounts_dir.join(&account);
+            let plain = dir.join("arcula.db");
+            let cipher = dir.join("arcula.db.cipher");
+            let backup = dir.join("arcula.db.plain-backup");
+            let _ = std::fs::remove_file(&cipher);
+            if store.export_encrypted(&cipher, &db_key).is_err() {
+                return unavailable();
+            }
+            drop(store);
+            if std::fs::rename(&plain, &backup).is_err()
+                || std::fs::rename(&cipher, &plain).is_err()
+            {
+                return unavailable();
+            }
+            if keyring.save(&dir).is_err() {
+                let _ = std::fs::rename(&backup, &plain);
+                return unavailable();
+            }
+            if let Ok(mut keys) = app.unlock_keys.lock() {
+                keys.insert(account.clone(), db_key.clone());
+            }
+            if let Ok(store) = app.store.lock() {
+                let _ = store.set_setting("storage", "sqlcipher");
+            }
+            let body_text = format!(
+                "Arcula — clé de récupération\nCompte : {account}\n\n{recovery}\n\nSans cette clé, si la machine ou sa puce change, vos données sont perdues. Personne, pas même nous, ne peut les récupérer."
+            );
+            let body = format!(
+                r#"<h1>Votre clé de récupération</h1>
+<p class="warn"><strong>Sans cette clé, si la machine ou sa puce change, vos données sont perdues. Personne, pas même nous, ne peut les récupérer.</strong></p>
+<pre>{recovery}</pre>
+<p>Le fichier a été téléchargé automatiquement.</p>
+<p><a id="download-again" href="/setup">Télécharger à nouveau</a></p>
+<form method="post" action="/setup/recovery-ack">
+  <p><label><input type="checkbox" name="ack" value="yes" required> Je l'ai rangée en lieu sûr (gestionnaire de mots de passe ou papier).</label></p>
+  <button type="submit">Continuer</button>
+</form>
+<script>
+(function () {{
+  var text = {body_js};
+  function save() {{
+    var blob = new Blob([text], {{ type: "text/plain" }});
+    var a = document.createElement("a");
+    a.href = URL.createObjectURL(blob);
+    a.download = "arcula-cle-recuperation.txt";
+    document.body.appendChild(a); a.click();
+    setTimeout(function () {{ URL.revokeObjectURL(a.href); a.remove(); }}, 1000);
+  }}
+  window.addEventListener("load", save);
+  document.getElementById("download-again").addEventListener("click", function (event) {{ event.preventDefault(); save(); }});
+}})();
+</script>"#,
+                recovery = escape(&recovery),
+                body_js = serde_json::to_string(&body_text).unwrap_or_else(|_| "\"\"".into())
+            );
+            page("Clé de récupération", &body).into_response()
+        }
+        _ => bad_request("Ce stockage arrive dans la prochaine version."),
     }
-    if form.storage != "sqlite" {
-        return bad_request("Ce stockage arrive dans la prochaine version.");
+}
+
+#[derive(Deserialize)]
+pub struct AckOnly {
+    #[serde(default)]
+    pub csrf: String,
+    #[serde(default)]
+    pub ack: Option<String>,
+}
+
+pub async fn recovery_ack(
+    State(app): State<App>,
+    headers: HeaderMap,
+    Form(form): Form<AckOnly>,
+) -> Response {
+    if !csrf_ok(&headers, &form.csrf) {
+        return (StatusCode::FORBIDDEN, page("Sécurité", "<h1>Requête refusée</h1>"))
+            .into_response();
     }
-    if let Ok(store) = app.store.lock() {
-        let _ = store.set_setting("storage", "sqlite");
+    let Some(account) = current_account(&app, &headers) else {
+        return Redirect::to("/").into_response();
+    };
+    if form.ack.as_deref() == Some("yes") {
+        if let Ok(store) = app.store.lock() {
+            let _ = store.set_setting(&format!("recovery_key_acked:{account}"), "yes");
+        }
     }
     Redirect::to("/import").into_response()
+}
+
+pub async fn unlock_page(State(app): State<App>, headers: HeaderMap) -> Response {
+    let Some(account) = current_account(&app, &headers) else {
+        return Redirect::to("/").into_response();
+    };
+    let body = format!(
+        r#"<h1>Mémoire verrouillée</h1>
+<p>Cette mémoire est chiffrée. Entrez la phrase de passe ou la clé de récupération pour la déverrouiller.</p>
+<form method="post" action="/unlock">
+  <div class="card">
+    <label for="secret">Phrase de passe ou clé de récupération</label>
+    <input type="password" id="secret" name="secret" required autocomplete="current-password">
+    <button type="submit">Déverrouiller</button>
+  </div>
+</form>
+<p class="muted">Compte : {account}</p>"#,
+        account = escape(&account)
+    );
+    page("Mémoire verrouillée", &body).into_response()
+}
+
+#[derive(Deserialize)]
+pub struct UnlockForm {
+    #[serde(default)]
+    pub csrf: String,
+    pub secret: String,
+}
+
+pub async fn unlock_submit(
+    State(app): State<App>,
+    headers: HeaderMap,
+    Form(form): Form<UnlockForm>,
+) -> Response {
+    if !csrf_ok(&headers, &form.csrf) {
+        return (StatusCode::FORBIDDEN, page("Sécurité", "<h1>Requête refusée</h1>"))
+            .into_response();
+    }
+    let Some(account) = current_account(&app, &headers) else {
+        return Redirect::to("/").into_response();
+    };
+    let dir = app.accounts_dir.join(&account);
+    let Some(keyring) = crate::keyring::Keyring::load(&dir) else {
+        return bad_request("Cette mémoire n'est pas chiffrée.");
+    };
+    let Some(key) = keyring.unwrap_with(form.secret.trim()) else {
+        return bad_request("Phrase de passe ou clé de récupération incorrecte.");
+    };
+    if arcula_core::Store::open_with_key(dir.join("arcula.db"), &key).is_err() {
+        return bad_request("Impossible d'ouvrir la mémoire avec cette clé.");
+    }
+    if let Ok(mut keys) = app.unlock_keys.lock() {
+        keys.insert(account.clone(), key);
+    }
+    Redirect::to("/app").into_response()
 }
 
 pub async fn import_page(State(app): State<App>, headers: HeaderMap) -> Response {
