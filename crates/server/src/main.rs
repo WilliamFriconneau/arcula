@@ -48,6 +48,11 @@ enum Command {
     },
     /// Check the journal hash chain.
     Verify,
+    /// Manage the temporary first-account installation window.
+    Onboarding {
+        #[command(subcommand)]
+        cmd: OnboardingCmd,
+    },
     /// Print the service definition for this OS (systemd, launchd, sc.exe).
     Service {
         #[command(subcommand)]
@@ -62,6 +67,15 @@ enum AccountCmd {
         id: String,
         #[arg(long)]
         email: Option<String>,
+    },
+}
+
+#[derive(Subcommand)]
+enum OnboardingCmd {
+    /// Allow the first account for a few minutes, even through a public route.
+    Open {
+        #[arg(long, default_value_t = 15)]
+        minutes: i64,
     },
 }
 
@@ -142,6 +156,18 @@ async fn run(cli: Cli) -> Result<(), Box<dyn std::error::Error>> {
             let store = Store::open(&path)?;
             arcula_server::stdio::run(store, &account)?;
         }
+        Command::Onboarding { cmd } => match cmd {
+            OnboardingCmd::Open { minutes } => {
+                let store = Store::open(&path)?;
+                let expires_at = store.open_onboarding_window(minutes)?;
+                let deadline = chrono::DateTime::from_timestamp(expires_at, 0)
+                    .map(|at| at.with_timezone(&chrono::Local))
+                    .map(|at| at.format("%H:%M").to_string())
+                    .unwrap_or_else(|| expires_at.to_string());
+                tracing::info!(expires_at, "onboarding window opened");
+                println!("fenêtre ouverte jusqu'à {deadline}");
+            }
+        },
         Command::Service { cmd } => match cmd {
             ServiceCmd::Print { bind } => {
                 let bin = std::env::current_exe()?;

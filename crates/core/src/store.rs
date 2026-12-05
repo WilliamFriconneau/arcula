@@ -25,6 +25,13 @@ CREATE TABLE IF NOT EXISTS api_keys (
     created_at INTEGER NOT NULL,
     revoked_at INTEGER
 );
+CREATE TABLE IF NOT EXISTS onboarding_windows (
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    opened_at INTEGER NOT NULL,
+    expires_at INTEGER NOT NULL,
+    closed_at INTEGER,
+    closed_reason TEXT
+);
 CREATE TABLE IF NOT EXISTS sessions (
     token TEXT PRIMARY KEY,
     account TEXT NOT NULL REFERENCES accounts(id),
@@ -105,6 +112,42 @@ impl Store {
             )
             .optional()
             .map_err(Error::from)
+    }
+
+    /// Open a first-account window. Returns the deadline (unix seconds).
+    pub fn open_onboarding_window(&self, minutes: i64) -> Result<i64> {
+        let now = now();
+        let expires_at = now + minutes * 60;
+        self.conn.execute(
+            "UPDATE onboarding_windows SET closed_at = ?1, closed_reason = 'replaced'
+             WHERE closed_at IS NULL",
+            params![now],
+        )?;
+        self.conn.execute(
+            "INSERT INTO onboarding_windows (opened_at, expires_at) VALUES (?1, ?2)",
+            params![now, expires_at],
+        )?;
+        Ok(expires_at)
+    }
+
+    pub fn onboarding_window_open(&self) -> Result<bool> {
+        let count: i64 = self.conn.query_row(
+            "SELECT COUNT(*) FROM onboarding_windows
+             WHERE closed_at IS NULL AND expires_at > ?1",
+            params![now()],
+            |row| row.get(0),
+        )?;
+        Ok(count > 0)
+    }
+
+    /// Close every open window; returns true when one was still open.
+    pub fn close_onboarding_window(&self, reason: &str) -> Result<bool> {
+        let changed = self.conn.execute(
+            "UPDATE onboarding_windows SET closed_at = ?1, closed_reason = ?2
+             WHERE closed_at IS NULL",
+            params![now(), reason],
+        )?;
+        Ok(changed > 0)
     }
 
     pub fn create_session(&self, account: &str, ttl_seconds: i64) -> Result<String> {

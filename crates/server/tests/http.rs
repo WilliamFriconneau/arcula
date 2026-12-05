@@ -261,3 +261,49 @@ async fn onboarding_is_refused_when_forwarded_for_is_public() {
         .unwrap();
     assert_eq!(response.status(), StatusCode::FORBIDDEN);
 }
+
+fn onboarding_body() -> Body {
+    Body::from("account=alice&accept=yes")
+}
+
+#[tokio::test]
+async fn onboarding_window_allows_a_public_first_account_then_closes() {
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("arcula.db");
+    let store = arcula_core::Store::open(&path).unwrap();
+    store.open_onboarding_window(15).unwrap();
+    let app = arcula_server::router_with(store, true);
+
+    let response = app
+        .oneshot(
+            Request::post("/onboarding")
+                .header("content-type", "application/x-www-form-urlencoded")
+                .body(onboarding_body())
+                .unwrap(),
+        )
+        .await
+        .unwrap();
+    assert_eq!(response.status(), StatusCode::OK);
+
+    let reopened = arcula_core::Store::open(&path).unwrap();
+    assert!(!reopened.onboarding_window_open().unwrap());
+    assert!(reopened.close_onboarding_window("probe").unwrap() == false);
+}
+
+#[tokio::test]
+async fn expired_onboarding_window_is_closed() {
+    let store = arcula_core::Store::in_memory().unwrap();
+    store.open_onboarding_window(-1).unwrap();
+    assert!(!store.onboarding_window_open().unwrap());
+    let app = arcula_server::router_with(store, true);
+    let response = app
+        .oneshot(
+            Request::post("/onboarding")
+                .header("content-type", "application/x-www-form-urlencoded")
+                .body(onboarding_body())
+                .unwrap(),
+        )
+        .await
+        .unwrap();
+    assert_eq!(response.status(), StatusCode::FORBIDDEN);
+}

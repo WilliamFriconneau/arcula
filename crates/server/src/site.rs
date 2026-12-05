@@ -76,6 +76,14 @@ fn current_account(app: &App, headers: &HeaderMap) -> Option<String> {
 /// network or the tailnet. Any proxy header, and any instance flagged public,
 /// makes the request public even when it comes from 127.0.0.1.
 fn onboarding_allowed(app: &App, peer: &Peer, headers: &HeaderMap) -> bool {
+    let window_open = app
+        .store
+        .lock()
+        .map(|store| store.onboarding_window_open().unwrap_or(false))
+        .unwrap_or(false);
+    if window_open {
+        return true;
+    }
     if app.public {
         return false;
     }
@@ -273,6 +281,7 @@ pub async fn onboarding(
             Ok(token) => token,
             Err(_) => return unavailable(),
         };
+        let _ = store.close_onboarding_window("first account created");
         (key, token)
     };
 
