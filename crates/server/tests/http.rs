@@ -553,3 +553,57 @@ async fn join_creates_an_account_with_a_password() {
     assert!(reopened.password_hash("alice").unwrap().is_some());
     assert!(!reopened.consume_invite(&token, "alice").unwrap());
 }
+
+#[tokio::test]
+async fn accounts_have_separate_memory_databases() {
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("arcula.db");
+    let store = arcula_core::Store::open(&path).unwrap();
+    store.create_account("alice", None).unwrap();
+    store.create_account("bob", None).unwrap();
+    let alice = store.create_key("alice", None).unwrap();
+    let bob = store.create_key("bob", None).unwrap();
+    let app = arcula_server::router_at(store, false, path.clone());
+
+    let (_, written) = call(
+        app.clone(),
+        &bob,
+        json!({
+            "jsonrpc": "2.0", "id": 1, "method": "tools/call",
+            "params": { "name": "memory_write", "arguments": { "space": "inbox", "title": "Bob", "body": "secret de bob" }}
+        }),
+    )
+    .await;
+    let text: Value =
+        serde_json::from_str(written["result"]["content"][0]["text"].as_str().unwrap()).unwrap();
+    let bob_note = text["note"]["id"].as_str().unwrap().to_string();
+
+    let (_, searched) = call(
+        app.clone(),
+        &alice,
+        json!({
+            "jsonrpc": "2.0", "id": 2, "method": "tools/call",
+            "params": { "name": "memory_search", "arguments": { "query": "secret" }}
+        }),
+    )
+    .await;
+    let hits: Value =
+        serde_json::from_str(searched["result"]["content"][0]["text"].as_str().unwrap()).unwrap();
+    assert_eq!(hits["count"], 0, "alice must not see the notes of bob");
+
+    let (_, read) = call(
+        app.clone(),
+        &alice,
+        json!({
+            "jsonrpc": "2.0", "id": 3, "method": "tools/call",
+            "params": { "name": "memory_read", "arguments": { "space": "inbox", "note_id": bob_note }}
+        }),
+    )
+    .await;
+    assert_eq!(read["result"]["isError"], true);
+
+    assert!(dir.path().join("accounts/alice/arcula.db").exists());
+    assert!(dir.path().join("accounts/bob/arcula.db").exists());
+    let alice_db = arcula_core::Store::open(dir.path().join("accounts/alice/arcula.db")).unwrap();
+    assert!(alice_db.events().unwrap().is_empty());
+}

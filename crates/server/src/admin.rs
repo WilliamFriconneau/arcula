@@ -29,11 +29,18 @@ pub fn storage_name(store: &Store) -> String {
 }
 
 pub fn status(app: &App, auth: &KeyAuth) -> Result<Value, String> {
-    let store = app.store.lock().map_err(|_| "store busy".to_string())?;
-    let storage = storage_name(&store);
-    let available = store.state().is_ok();
-    let last_backup_at = setting_i64(&store, "last_backup_at");
-    let machines_enrolled = setting_i64(&store, "machines_enrolled");
+    let available = app
+        .memory(&auth.account)
+        .map(|store| store.state().is_ok())
+        .unwrap_or(false);
+    let storage = if available { "sqlite" } else { "inconnu" };
+    let (last_backup_at, machines_enrolled) = {
+        let meta = app.store.lock().map_err(|_| "store busy".to_string())?;
+        (
+            setting_i64(&meta, "last_backup_at"),
+            setting_i64(&meta, "machines_enrolled"),
+        )
+    };
     Ok(json!({
         "account": auth.account,
         "version": version(),
@@ -95,23 +102,23 @@ pub fn keys_list(app: &App, auth: &KeyAuth) -> Result<Value, String> {
 }
 
 pub fn storage_list(app: &App, auth: &KeyAuth) -> Result<Value, String> {
-    let store = app.store.lock().map_err(|_| "store busy".to_string())?;
-    let kind = storage_name(&store);
+    let store = app
+        .memory(&auth.account)
+        .ok_or_else(|| "memory unavailable".to_string())?;
+    let kind = "sqlite";
     let text_bytes = store
         .state()
         .map(|state| crate::stats::compute(&state, &auth.account, None).text_bytes)
         .unwrap_or(0);
-    drop(store);
-    let db_bytes = std::fs::metadata(&app.db_path)
+    let db_path = app.accounts_dir.join(&auth.account).join("arcula.db");
+    let db_bytes = std::fs::metadata(&db_path).map(|meta| meta.len()).unwrap_or(0);
+    let wal_bytes = std::fs::metadata(db_path.with_extension("db-wal"))
         .map(|meta| meta.len())
         .unwrap_or(0);
-    let wal_bytes = std::fs::metadata(app.db_path.with_extension("db-wal"))
-        .map(|meta| meta.len())
-        .unwrap_or(0);
-    let free_bytes = fs2::available_space(if app.db_path.as_os_str().is_empty() {
+    let free_bytes = fs2::available_space(if db_path.as_os_str().is_empty() {
         "."
     } else {
-        app.db_path.to_str().unwrap_or(".")
+        db_path.to_str().unwrap_or(".")
     })
     .unwrap_or(0);
     Ok(json!({

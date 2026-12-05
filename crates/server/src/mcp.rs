@@ -219,9 +219,9 @@ fn stats(app: &App, auth: &KeyAuth, args: &Value) -> Result<Value, Failure> {
     if let Some(space) = space {
         require_space(auth, space)?;
     }
-    let store = app.store.lock().map_err(|_| {
-        Failure::new("store_unavailable", "magasin occupé")
-    })?;
+    let store = app
+        .memory(&auth.account)
+        .ok_or_else(|| Failure::new("store_unavailable", "magasin indisponible"))?;
     let state = store.state().map_err(Failure::internal)?;
     Ok(json!(crate::stats::compute(&state, &auth.account, space)))
 }
@@ -249,9 +249,8 @@ fn memory_write(app: &App, auth: &KeyAuth, args: &Value) -> Result<Value, Failur
         .map(str::to_string);
 
     let mut store = app
-        .store
-        .lock()
-        .map_err(|_| Failure::new("store_unavailable", "magasin occupé"))?;
+        .memory(&auth.account)
+        .ok_or_else(|| Failure::new("store_unavailable", "magasin occupé"))?;
     let state = store.state().map_err(Failure::internal)?;
     let note_id = requested_id
         .clone()
@@ -298,9 +297,8 @@ fn memory_read(app: &App, auth: &KeyAuth, args: &Value) -> Result<Value, Failure
     require_space(auth, space)?;
     let note_id = arg(args, "note_id")?;
     let store = app
-        .store
-        .lock()
-        .map_err(|_| Failure::new("store_unavailable", "magasin occupé"))?;
+        .memory(&auth.account)
+        .ok_or_else(|| Failure::new("store_unavailable", "magasin occupé"))?;
     let state = store.state().map_err(Failure::internal)?;
     match state.note(&auth.account, space, note_id) {
         Some(note) => Ok(json!(note)),
@@ -325,9 +323,8 @@ fn memory_search(app: &App, auth: &KeyAuth, args: &Value) -> Result<Value, Failu
         .clamp(1, 100) as usize;
 
     let store = app
-        .store
-        .lock()
-        .map_err(|_| Failure::new("store_unavailable", "magasin occupé"))?;
+        .memory(&auth.account)
+        .ok_or_else(|| Failure::new("store_unavailable", "magasin occupé"))?;
     let state = store.state().map_err(Failure::internal)?;
     let words: Vec<&str> = query.split_whitespace().collect();
 
@@ -369,9 +366,8 @@ fn memory_search(app: &App, auth: &KeyAuth, args: &Value) -> Result<Value, Failu
 
 fn spaces_list(app: &App, auth: &KeyAuth) -> Result<Value, Failure> {
     let store = app
-        .store
-        .lock()
-        .map_err(|_| Failure::new("store_unavailable", "magasin occupé"))?;
+        .memory(&auth.account)
+        .ok_or_else(|| Failure::new("store_unavailable", "magasin occupé"))?;
     let state = store.state().map_err(Failure::internal)?;
     let mut spaces = Vec::new();
     for key in state
@@ -393,9 +389,8 @@ fn todo(app: &App, auth: &KeyAuth, args: &Value) -> Result<Value, Failure> {
     let space = arg(args, "space")?;
     require_space(auth, space)?;
     let store = app
-        .store
-        .lock()
-        .map_err(|_| Failure::new("store_unavailable", "magasin occupé"))?;
+        .memory(&auth.account)
+        .ok_or_else(|| Failure::new("store_unavailable", "magasin occupé"))?;
     let state = store.state().map_err(Failure::internal)?;
     let notes: Vec<Value> = state
         .notes
@@ -422,9 +417,8 @@ fn memory_retract(app: &App, auth: &KeyAuth, args: &Value) -> Result<Value, Fail
     require_space(auth, space)?;
     let note_id = arg(args, "note_id")?;
     let mut store = app
-        .store
-        .lock()
-        .map_err(|_| Failure::new("store_unavailable", "magasin occupé"))?;
+        .memory(&auth.account)
+        .ok_or_else(|| Failure::new("store_unavailable", "magasin occupé"))?;
     let payload = serde_json::to_value(NotePayload {
         note_id: Some(note_id.to_string()),
         ..Default::default()

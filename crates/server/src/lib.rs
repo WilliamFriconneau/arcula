@@ -15,6 +15,7 @@ use std::path::PathBuf;
 use std::sync::{Arc, Mutex};
 
 use crate::import::ImportProgress;
+use arcula_core::{NewEvent, Store as MemoryStore};
 use crate::tpm::{SystemTpm, Tpm, TpmPaths};
 
 use arcula_core::Store;
@@ -31,6 +32,8 @@ pub struct App {
     pub public: bool,
     /// Where the database lives; used by the importer.
     pub db_path: PathBuf,
+    /// One memory database per account, under accounts/<id>/.
+    pub accounts_dir: PathBuf,
     pub import: Arc<Mutex<ImportProgress>>,
     pub login_failures: Arc<Mutex<HashMap<String, (u32, i64)>>>,
     /// TPM used by the storage page; replaced by a fake in tests.
@@ -49,6 +52,7 @@ impl App {
             store: Arc::new(Mutex::new(store)),
             public,
             db_path: PathBuf::new(),
+            accounts_dir: PathBuf::new(),
             import: Arc::new(Mutex::new(ImportProgress::default())),
             login_failures: Arc::new(Mutex::new(HashMap::new())),
             tpm: Arc::new(SystemTpm),
@@ -130,12 +134,58 @@ pub fn router_full(
         .with_state(App {
             store: Arc::new(Mutex::new(store)),
             public,
+            accounts_dir: db_path
+                .parent()
+                .map(|parent| parent.join("accounts"))
+                .unwrap_or_default(),
             db_path,
             import: Arc::new(Mutex::new(ImportProgress::default())),
             login_failures: Arc::new(Mutex::new(HashMap::new())),
             tpm,
             tpm_paths,
         })
+}
+
+impl App {
+    /// Open the memory database of one account, creating it and copying that
+    /// account's events from the legacy single database on first use.
+    pub fn memory(&self, account: &str) -> Option<MemoryStore> {
+        if self.accounts_dir.as_os_str().is_empty() {
+            return None;
+        }
+        let dir = self.accounts_dir.join(account);
+        std::fs::create_dir_all(&dir).ok()?;
+        let path = dir.join("arcula.db");
+        let fresh = !path.exists();
+        let mut store = MemoryStore::open(&path).ok()?;
+        if fresh {
+            let expected = {
+                let meta = self.store.lock().ok()?;
+                let events = meta.events().ok()?;
+                let batch: Vec<NewEvent> = events
+                    .into_iter()
+                    .filter(|event| event.account == account)
+                    .map(|event| NewEvent {
+                        account: event.account,
+                        space: event.space,
+                        kind: event.kind,
+                        at: event.at,
+                        actor: event.actor,
+                        payload: event.payload,
+                    })
+                    .collect();
+                let expected = batch.len();
+                if expected > 0 {
+                    store.append_batch(batch).ok()?;
+                }
+                expected
+            };
+            if store.events().ok()?.len() != expected {
+                return None;
+            }
+        }
+        Some(store)
+    }
 }
 
 async fn healthz() -> axum::Json<serde_json::Value> {

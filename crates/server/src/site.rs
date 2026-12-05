@@ -752,9 +752,9 @@ pub async fn app_home(State(app): State<App>, headers: HeaderMap) -> Response {
     }
 
     let (spaces, recent, stats) = {
-        let store = match app.store.lock() {
-            Ok(store) => store,
-            Err(_) => return unavailable(),
+        let store = match app.memory(&account) {
+            Some(store) => store,
+            None => return unavailable(),
         };
         let state = match store.state() {
             Ok(state) => state,
@@ -1392,7 +1392,7 @@ pub async fn import_server(State(app): State<App>, headers: HeaderMap) -> Respon
     let Some(export) = server_export_path().filter(|path| path.is_dir()) else {
         return bad_request("Aucun export n'est présent sur ce serveur.");
     };
-    if app.db_path.as_os_str().is_empty() {
+    if app.accounts_dir.as_os_str().is_empty() {
         return bad_request("Import indisponible sur cette instance.");
     }
     {
@@ -1409,7 +1409,11 @@ pub async fn import_server(State(app): State<App>, headers: HeaderMap) -> Respon
         };
     }
     let progress = app.import.clone();
-    let db = app.db_path.clone();
+    let dir = app.accounts_dir.join(&account);
+    if std::fs::create_dir_all(&dir).is_err() {
+        return unavailable();
+    }
+    let db = dir.join("arcula.db");
     std::thread::spawn(move || {
         crate::import::run(export, db, account, progress);
     });
@@ -1439,9 +1443,9 @@ pub async fn space_page(
     let Some(account) = current_account(&app, &headers) else {
         return Redirect::to("/").into_response();
     };
-    let store = match app.store.lock() {
-        Ok(store) => store,
-        Err(_) => return unavailable(),
+    let store = match app.memory(&account) {
+        Some(store) => store,
+        None => return unavailable(),
     };
     let state = match store.state() {
         Ok(state) => state,
@@ -1498,9 +1502,9 @@ pub async fn note_page(
     let Some(account) = current_account(&app, &headers) else {
         return Redirect::to("/").into_response();
     };
-    let store = match app.store.lock() {
-        Ok(store) => store,
-        Err(_) => return unavailable(),
+    let store = match app.memory(&account) {
+        Some(store) => store,
+        None => return unavailable(),
     };
     let state = match store.state() {
         Ok(state) => state,
@@ -1567,7 +1571,7 @@ pub async fn search_page(
     let needle = query.q.trim().to_lowercase();
     let mut hits: Vec<(String, String, String, i64)> = Vec::new();
     if !needle.is_empty() {
-        if let Ok(store) = app.store.lock() {
+        if let Some(store) = app.memory(&account) {
             if let Ok(state) = store.state() {
                 for note in state.notes.values() {
                     if note.account != account || note.status == arcula_core::NoteStatus::Retracted {
@@ -1616,9 +1620,9 @@ pub async fn bases_page(State(app): State<App>, headers: HeaderMap) -> Response 
     let Some(account) = current_account(&app, &headers) else {
         return Redirect::to("/").into_response();
     };
-    let store = match app.store.lock() {
-        Ok(store) => store,
-        Err(_) => return unavailable(),
+    let store = match app.memory(&account) {
+        Some(store) => store,
+        None => return unavailable(),
     };
     let state = match store.state() {
         Ok(state) => state,
@@ -1651,9 +1655,9 @@ pub async fn base_page(
     let Some(account) = current_account(&app, &headers) else {
         return Redirect::to("/").into_response();
     };
-    let store = match app.store.lock() {
-        Ok(store) => store,
-        Err(_) => return unavailable(),
+    let store = match app.memory(&account) {
+        Some(store) => store,
+        None => return unavailable(),
     };
     let state = match store.state() {
         Ok(state) => state,
@@ -1687,9 +1691,9 @@ pub async fn dashboards_page(State(app): State<App>, headers: HeaderMap) -> Resp
     let Some(account) = current_account(&app, &headers) else {
         return Redirect::to("/").into_response();
     };
-    let store = match app.store.lock() {
-        Ok(store) => store,
-        Err(_) => return unavailable(),
+    let store = match app.memory(&account) {
+        Some(store) => store,
+        None => return unavailable(),
     };
     let state = match store.state() {
         Ok(state) => state,
@@ -1726,9 +1730,9 @@ pub async fn dashboard_page(
     let Some(account) = current_account(&app, &headers) else {
         return Redirect::to("/").into_response();
     };
-    let store = match app.store.lock() {
-        Ok(store) => store,
-        Err(_) => return unavailable(),
+    let store = match app.memory(&account) {
+        Some(store) => store,
+        None => return unavailable(),
     };
     let state = match store.state() {
         Ok(state) => state,
