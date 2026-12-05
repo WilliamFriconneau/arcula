@@ -336,7 +336,7 @@ pub async fn index(State(app): State<App>, peer: Peer, headers: HeaderMap) -> Re
   <button type="button" id="passkey-login">Se connecter avec une clé d'accès</button>
   <p id="passkey-login-msg" class="muted"></p>
 </div>
-<p class="muted"><a href="/login/key">Se connecter avec une clé d'accès API</a> (première connexion d'un compte existant).</p>
+<p class="muted"><a href="/login/key">Se connecter avec une clé API</a> (première connexion d'un compte existant).</p>
 <script>
 (function () {
   function csrf() {
@@ -625,6 +625,23 @@ pub async fn login(State(app): State<App>, Form(form): Form<PasswordLoginForm>) 
 }
 
 /// Legacy path: a key opens a session once, then the account must set a password.
+pub async fn login_key_page(State(app): State<App>, headers: HeaderMap) -> Response {
+    if current_account(&app, &headers).is_some() {
+        return Redirect::to("/app").into_response();
+    }
+    let body = r#"<h1>Se connecter avec une clé API</h1>
+<p>Réservé à une première connexion sur un compte existant : utilisez la clé affichée à la création du compte. Vous choisirez ensuite un mot de passe.</p>
+<form method="post" action="/login/key">
+  <div class="card">
+    <label for="key">Clé API</label>
+    <input type="text" id="key" name="key" required autocomplete="off" spellcheck="false">
+    <button type="submit">Se connecter</button>
+  </div>
+</form>
+<p class="muted"><a href="/">Revenir à la connexion</a></p>"#;
+    page("Clé API", body).into_response()
+}
+
 pub async fn login_key(State(app): State<App>, Form(form): Form<LoginForm>) -> Response {
     let key = form.key.trim();
     let (account, token, has_password) = {

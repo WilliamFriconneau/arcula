@@ -457,6 +457,22 @@ async fn password_login_and_recovery_codes() {
 }
 
 #[tokio::test]
+async fn legacy_key_login_page_is_served() {
+    let store = arcula_core::Store::in_memory().unwrap();
+    store.create_account("alice", None).unwrap();
+    let app = arcula_server::router_with(store, false);
+    let response = app
+        .oneshot(Request::get("/login/key").body(Body::empty()).unwrap())
+        .await
+        .unwrap();
+    assert_eq!(response.status(), StatusCode::OK);
+    let body = response.into_body().collect().await.unwrap().to_bytes();
+    let text = String::from_utf8(body.to_vec()).unwrap();
+    assert!(text.contains("action=\"/login/key\""));
+    assert!(text.contains("name=\"key\""));
+}
+
+#[tokio::test]
 async fn legacy_key_login_forces_a_password() {
     let store = arcula_core::Store::in_memory().unwrap();
     store.create_account("alice", None).unwrap();
