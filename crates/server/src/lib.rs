@@ -1,6 +1,7 @@
 pub mod admin;
 pub mod cli;
 pub mod import;
+pub mod markdown;
 pub mod keyring;
 pub mod janitor;
 pub mod mcp;
@@ -91,17 +92,50 @@ pub fn router_with(store: Store, public: bool) -> Router {
 }
 
 pub fn router_at(store: Store, public: bool, db_path: PathBuf) -> Router {
+    router_with_app(app_at(store, public, db_path))
+}
+
+/// Build the application state alone, so the server can also run a background
+/// ticker on the same state (Markdown folder sync, janitor inactivity).
+pub fn app_at(store: Store, public: bool, db_path: PathBuf) -> App {
     let data = db_path
         .parent()
         .map(std::path::Path::to_path_buf)
         .unwrap_or_else(crate::paths::data_dir);
-    router_full(
+    app_full(
         store,
         public,
         db_path,
         Arc::new(SystemTpm),
         TpmPaths::from_env(&data),
     )
+}
+
+/// Application state with an injected TPM implementation, used by tests.
+pub fn app_full(
+    store: Store,
+    public: bool,
+    db_path: PathBuf,
+    tpm: Arc<dyn Tpm + Send + Sync>,
+    tpm_paths: TpmPaths,
+) -> App {
+    App {
+        store: Arc::new(Mutex::new(store)),
+        public,
+        accounts_dir: db_path
+            .parent()
+            .map(|parent| parent.join("accounts"))
+            .unwrap_or_default(),
+        db_path,
+        import: Arc::new(Mutex::new(ImportProgress::default())),
+        login_failures: Arc::new(Mutex::new(HashMap::new())),
+        unlock_keys: Arc::new(Mutex::new(HashMap::new())),
+        pending_recovery: Arc::new(Mutex::new(HashMap::new())),
+        passkey_reg: Arc::new(Mutex::new(HashMap::new())),
+        passkey_auth: Arc::new(Mutex::new(HashMap::new())),
+        tpm,
+        tpm_paths,
+    }
 }
 
 /// Router with an injected TPM implementation, used by tests.
@@ -112,6 +146,10 @@ pub fn router_full(
     tpm: Arc<dyn Tpm + Send + Sync>,
     tpm_paths: TpmPaths,
 ) -> Router {
+    router_with_app(app_full(store, public, db_path, tpm, tpm_paths))
+}
+
+pub fn router_with_app(app: App) -> Router {
     Router::new()
         .route("/healthz", get(healthz))
         .route("/mcp", post(mcp::handle).get(mcp::describe))
@@ -157,6 +195,7 @@ pub fn router_full(
         .route("/import/status", get(site::import_status))
         .route("/storage", get(site::storage_page))
         .route("/storage/tpm", post(site::storage_tpm))
+        .route("/storage/markdown", post(site::storage_markdown))
         .route("/settings", get(site::settings_page))
         .route("/settings/window", post(site::settings_window))
         .route("/app/space/{space}", get(site::space_page))
@@ -167,23 +206,7 @@ pub fn router_full(
         .route("/app/dashboards", get(site::dashboards_page))
         .route("/app/dashboard/{space}/{id}", get(site::dashboard_page))
         .layer(axum::middleware::from_fn(ensure_csrf_cookie))
-        .with_state(App {
-            store: Arc::new(Mutex::new(store)),
-            public,
-            accounts_dir: db_path
-                .parent()
-                .map(|parent| parent.join("accounts"))
-                .unwrap_or_default(),
-            db_path,
-            import: Arc::new(Mutex::new(ImportProgress::default())),
-            login_failures: Arc::new(Mutex::new(HashMap::new())),
-            unlock_keys: Arc::new(Mutex::new(HashMap::new())),
-            pending_recovery: Arc::new(Mutex::new(HashMap::new())),
-            passkey_reg: Arc::new(Mutex::new(HashMap::new())),
-            passkey_auth: Arc::new(Mutex::new(HashMap::new())),
-            tpm,
-            tpm_paths,
-        })
+        .with_state(app)
 }
 
 impl App {

@@ -431,10 +431,20 @@ async fn serve(
         .init();
     let listener = tokio::net::TcpListener::bind(&bind).await?;
     println!("Arcula listening on http://{bind}");
-    let app = arcula_server::router_at(store, public, path);
+    let app = arcula_server::app_at(store, public, path);
+    let ticker = app.clone();
+    tokio::spawn(async move {
+        let mut interval = tokio::time::interval(std::time::Duration::from_secs(60));
+        loop {
+            interval.tick().await;
+            arcula_server::markdown::tick(&ticker);
+            ticker.janitor_tick();
+        }
+    });
+    let router = arcula_server::router_with_app(app);
     axum::serve(
         listener,
-        app.into_make_service_with_connect_info::<std::net::SocketAddr>(),
+        router.into_make_service_with_connect_info::<std::net::SocketAddr>(),
     )
     .await?;
     Ok(())

@@ -3331,6 +3331,68 @@ pub async fn storage_page(State(app): State<App>, headers: HeaderMap) -> Respons
   </div>"#
             .to_string()
     };
+    let settings = |key: &str| {
+        app.store
+            .lock()
+            .ok()
+            .and_then(|store| store.setting(key).ok().flatten())
+    };
+    let markdown_active = settings("markdown_active").as_deref() == Some("1");
+    let markdown_dir = settings("markdown_dir").unwrap_or_default();
+    let markdown_report: Option<crate::markdown::Report> = settings("markdown_last_report")
+        .and_then(|text| serde_json::from_str(&text).ok());
+    let (markdown_card, markdown_panel) = if markdown_active {
+        (
+            format!(
+                r#"<div class="bento-card chosen"><strong>Dossier Markdown</strong><p>Actif : <code>{}</code></p><p class="muted">Chaque note est une copie .md ; le journal reste la source.</p></div>"#,
+                escape(&markdown_dir)
+            ),
+            format!(
+                r#"<div class="card">
+  <h2>Dossier Markdown actif</h2>
+  <p>Dossier : <code>{dir}</code></p>
+  {report}
+  <p class="warn"><strong>Stockages multiples :</strong> le journal est l'unique source. Chaque stockage reçoit une copie ; une modification faite à la main dans le dossier revient comme un événement, et la dernière écriture gagne. N'activez pas deux dossiers synchronisés à la fois sur la même mémoire.</p>
+  <form method="post" action="/storage/markdown" style="display:inline">
+    <input type="hidden" name="action" value="sync">
+    <button type="submit">Synchroniser maintenant</button>
+  </form>
+  <form method="post" action="/storage/markdown" style="display:inline">
+    <input type="hidden" name="action" value="disable">
+    <button type="submit">Désactiver</button>
+  </form>
+</div>"#,
+                dir = escape(&markdown_dir),
+                report = markdown_report
+                    .map(|report| {
+                        let error = report
+                            .error
+                            .as_deref()
+                            .map(|error| format!("<p class=\"warn\">{}</p>", escape(error)))
+                            .unwrap_or_default();
+                        format!(
+                            "<p class=\"muted\">Dernière synchronisation : {} éléments, {} fichiers, {} mises à jour, {} créations, {} nouveaux fichiers.</p>{}",
+                            report.files, report.written, report.updated, report.created, report.skipped, error
+                        )
+                    })
+                    .unwrap_or_else(|| "<p class=\"muted\">Pas encore synchronisé.</p>".to_string())
+            ),
+        )
+    } else {
+        (
+            r#"<div class="bento-card disabled"><strong>Dossier Markdown</strong><p class="muted">Inactif. Activez un dossier ci-dessous.</p></div>"#.to_string(),
+            r#"<div class="card">
+  <h2>Dossier Markdown</h2>
+  <p>Un dossier sur ce serveur (y compris un dossier OneDrive, Google Drive ou Syncthing synchronisé) reçoit une copie .md de chaque note. Le journal reste l'unique source ; une modification à la main revient comme un événement. Les fichiers ne sont jamais supprimés par Arcula.</p>
+  <form method="post" action="/storage/markdown">
+    <label for="markdown-path">Chemin du dossier sur le serveur</label>
+    <input type="text" id="markdown-path" name="path" placeholder="/home/alice/Arcula" required>
+    <p class="warn">Le dossier doit déjà exister. En cas de stockages multiples, n'activez qu'un seul dossier synchronisé par mémoire.</p>
+    <button type="submit">Activer ce dossier</button>
+  </form>
+</div>"#.to_string()
+        )
+    };
     let body = format!(
         r#"<h1>Stockage</h1>
 <div class="card">
@@ -3340,10 +3402,11 @@ pub async fn storage_page(State(app): State<App>, headers: HeaderMap) -> Respons
 <div class="bento">
   {sqlite}
   {cipher}
-  <div class="bento-card disabled"><strong>Dossier Markdown</strong><p class="soon">Prochaine version</p></div>
+  {markdown}
   <div class="bento-card disabled"><strong>Google Docs</strong><p class="soon">Bientôt</p></div>
 </div>
 {tpm}
+{markdown_panel}
 <p>Stockage retenu : <strong>{storage}</strong></p>
 <p><a href="/import">Importer un export</a></p>"#,
         db = human(db_size),
@@ -3352,6 +3415,8 @@ pub async fn storage_page(State(app): State<App>, headers: HeaderMap) -> Respons
         free = human(free),
         sqlite = sqlite_card,
         cipher = cipher_card,
+        markdown = markdown_card,
+        markdown_panel = markdown_panel,
         tpm = tpm_card(encrypted, &tpm_state),
     );
     page("Stockage", &body).into_response()
@@ -3488,6 +3553,76 @@ pub async fn storage_tpm(
         "disable" => {
             if let Err(error) = tpm::disable(&app.tpm_paths) {
                 return bad_request(&format!("Désactivation impossible : {error}"));
+            }
+            Redirect::to("/storage").into_response()
+        }
+        _ => bad_request("Action inconnue."),
+    }
+}
+
+#[derive(Deserialize)]
+pub struct MarkdownForm {
+    #[serde(default)]
+    pub csrf: String,
+    #[serde(default)]
+    pub action: String,
+    #[serde(default)]
+    pub path: String,
+}
+
+pub async fn storage_markdown(
+    State(app): State<App>,
+    headers: HeaderMap,
+    Form(form): Form<MarkdownForm>,
+) -> Response {
+    if !csrf_ok(&headers, &form.csrf) {
+        return (StatusCode::FORBIDDEN, page("Sécurité", "<h1>Session expirée</h1><p>Votre session est ancienne. <a href=\"/\">Reconnectez-vous</a>, puis réessayez.</p>")).into_response();
+    }
+    let Some(account) = current_account(&app, &headers) else {
+        return Redirect::to("/").into_response();
+    };
+    if !is_owner(&app, &account) {
+        return StatusCode::FORBIDDEN.into_response();
+    }
+    match form.action.as_str() {
+        "enable" | "sync" => {
+            let root = if form.action == "enable" {
+                form.path.trim().to_string()
+            } else {
+                app.store
+                    .lock()
+                    .ok()
+                    .and_then(|store| store.setting("markdown_dir").ok().flatten())
+                    .unwrap_or_default()
+            };
+            if root.is_empty() {
+                return bad_request("Indiquez le chemin du dossier.");
+            }
+            let path = std::path::PathBuf::from(&root);
+            if !path.is_dir() {
+                return bad_request("Ce dossier n'existe pas sur le serveur.");
+            }
+            if form.action == "enable" {
+                if let Ok(store) = app.store.lock() {
+                    let _ = store.set_setting("markdown_dir", &root);
+                    let _ = store.set_setting("markdown_active", "1");
+                }
+            }
+            let report = crate::markdown::sync(&app, &account, &path);
+            if let Ok(store) = app.store.lock() {
+                let _ = store.set_setting("markdown_last_sync", &report.at.to_string());
+                if let Ok(text) = serde_json::to_string(&report) {
+                    let _ = store.set_setting("markdown_last_report", &text);
+                }
+            }
+            if let Some(error) = report.error {
+                return bad_request(&error);
+            }
+            Redirect::to("/storage").into_response()
+        }
+        "disable" => {
+            if let Ok(store) = app.store.lock() {
+                let _ = store.set_setting("markdown_active", "0");
             }
             Redirect::to("/storage").into_response()
         }
