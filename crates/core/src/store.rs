@@ -31,6 +31,16 @@ CREATE TABLE IF NOT EXISTS api_keys (
     last_used_at INTEGER,
     spaces TEXT
 );
+CREATE TABLE IF NOT EXISTS proposals (
+    id TEXT PRIMARY KEY,
+    account TEXT NOT NULL,
+    kind TEXT NOT NULL,
+    space TEXT NOT NULL,
+    note_id TEXT NOT NULL,
+    payload TEXT NOT NULL,
+    status TEXT NOT NULL DEFAULT 'propose',
+    created_at INTEGER NOT NULL
+);
 CREATE TABLE IF NOT EXISTS providers (
     id TEXT PRIMARY KEY,
     name TEXT NOT NULL,
@@ -509,6 +519,80 @@ impl Store {
             .conn
             .execute("DELETE FROM providers WHERE id = ?1", params![id])?
             > 0)
+    }
+
+
+    pub fn add_proposal(
+        &self,
+        account: &str,
+        kind: &str,
+        space: &str,
+        note_id: &str,
+        payload: &serde_json::Value,
+    ) -> Result<String> {
+        let id = uuid::Uuid::new_v4().simple().to_string()[..16].to_string();
+        self.conn.execute(
+            "INSERT INTO proposals (id, account, kind, space, note_id, payload, created_at)
+             VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7)",
+            params![id, account, kind, space, note_id, payload.to_string(), now()],
+        )?;
+        Ok(id)
+    }
+
+    pub fn list_proposals(&self, account: &str) -> Result<Vec<(String, String, String, String, serde_json::Value, String)>> {
+        let mut statement = self.conn.prepare(
+            "SELECT id, kind, space, note_id, payload, status FROM proposals
+             WHERE account = ?1 ORDER BY created_at ASC",
+        )?;
+        let rows = statement.query_map(params![account], |row| {
+            let payload: String = row.get(4)?;
+            Ok((
+                row.get(0)?,
+                row.get(1)?,
+                row.get(2)?,
+                row.get(3)?,
+                serde_json::from_str(&payload).unwrap_or(serde_json::Value::Null),
+                row.get(5)?,
+            ))
+        })?;
+        rows.collect::<rusqlite::Result<Vec<_>>>().map_err(Error::from)
+    }
+
+    pub fn proposal(
+        &self,
+        account: &str,
+        id: &str,
+    ) -> Result<Option<(String, String, String, serde_json::Value, String)>> {
+        self.conn
+            .query_row(
+                "SELECT kind, space, note_id, payload, status FROM proposals WHERE account = ?1 AND id = ?2",
+                params![account, id],
+                |row| {
+                    let payload: String = row.get(3)?;
+                    Ok((
+                        row.get(0)?,
+                        row.get(1)?,
+                        row.get(2)?,
+                        serde_json::from_str(&payload).unwrap_or(serde_json::Value::Null),
+                        row.get(4)?,
+                    ))
+                },
+            )
+            .optional()
+            .map_err(Error::from)
+    }
+
+    pub fn set_proposal_status(&self, account: &str, id: &str, status: &str) -> Result<bool> {
+        Ok(self.conn.execute(
+            "UPDATE proposals SET status = ?3 WHERE account = ?1 AND id = ?2 AND status = 'propose'",
+            params![account, id, status],
+        )? > 0)
+    }
+
+    pub fn clear_proposals(&self, account: &str) -> Result<()> {
+        self.conn
+            .execute("DELETE FROM proposals WHERE account = ?1", params![account])?;
+        Ok(())
     }
 
     pub fn account_count(&self) -> Result<i64> {

@@ -121,6 +121,165 @@ pub fn reverify(app: &App, auth: &KeyAuth) -> Result<Value, String> {
     }))
 }
 
+/// Build proposals from the current memory, without changing any note.
+pub fn propose(app: &App, auth: &KeyAuth) -> Result<Value, String> {
+    let store = app
+        .memory(&auth.account)
+        .ok_or_else(|| "memory unavailable".to_string())?;
+    let state = store.state().map_err(|error| error.to_string())?;
+    drop(store);
+    let report = review(&state, &auth.account);
+    let meta = app.store.lock().map_err(|_| "store busy".to_string())?;
+    meta.clear_proposals(&auth.account)
+        .map_err(|error| error.to_string())?;
+
+    let mut links = 0usize;
+    let mut tags = 0usize;
+    for candidate in &report.candidates {
+        let _ = meta.add_proposal(
+            &auth.account,
+            "retract",
+            candidate["space"].as_str().unwrap_or("inbox"),
+            candidate["note_id"].as_str().unwrap_or(""),
+            candidate,
+        );
+    }
+
+    // Same tag on two notes: propose a link between them, once per pair.
+    let mut by_tag: std::collections::BTreeMap<String, Vec<(String, String, String)>> =
+        std::collections::BTreeMap::new();
+    for note in state.notes.values() {
+        if note.account != auth.account || note.status != arcula_core::NoteStatus::Active {
+            continue;
+        }
+        for tag in &note.tags {
+            by_tag.entry(tag.clone()).or_default().push((
+                note.space.clone(),
+                note.id.clone(),
+                note.title.clone(),
+            ));
+        }
+    }
+    for (tag, notes) in by_tag {
+        if notes.len() < 2 {
+            continue;
+        }
+        let (space, source, source_title) = &notes[0];
+        for (other_space, other, other_title) in notes.iter().skip(1).take(20) {
+            if other_space != space {
+                continue;
+            }
+            let payload = json!({
+                "tag": tag,
+                "target": other,
+                "target_title": other_title,
+                "source_title": source_title,
+            });
+            if meta
+                .add_proposal(&auth.account, "link", space, source, &payload)
+                .is_ok()
+            {
+                links += 1;
+            }
+        }
+    }
+
+    // A note with no tag: propose the tag of its space.
+    for note in state.notes.values() {
+        if note.account != auth.account
+            || note.status != arcula_core::NoteStatus::Active
+            || !note.tags.is_empty()
+        {
+            continue;
+        }
+        let payload = json!({ "tag": note.space.clone() });
+        if meta
+            .add_proposal(&auth.account, "tag", &note.space, &note.id, &payload)
+            .is_ok()
+        {
+            tags += 1;
+        }
+    }
+
+    let pending = meta
+        .list_proposals(&auth.account)
+        .map(|items| {
+            items
+                .into_iter()
+                .filter(|(_, _, _, _, _, status)| status == "propose")
+                .count()
+        })
+        .unwrap_or(0);
+    Ok(json!({
+        "links": links,
+        "tags": tags,
+        "retractions": report.candidates.len(),
+        "pending": pending,
+    }))
+}
+
+/// Accept or refuse one proposal. Accepting writes an event; refusing writes nothing.
+pub fn decide(app: &App, auth: &KeyAuth, id: &str, accept: bool) -> Result<Value, String> {
+    let meta = app.store.lock().map_err(|_| "store busy".to_string())?;
+    let Some((kind, space, note_id, payload, status)) = meta
+        .proposal(&auth.account, id)
+        .map_err(|error| error.to_string())?
+    else {
+        return Ok(json!({ "error": "proposition introuvable" }));
+    };
+    if status != "propose" {
+        return Ok(json!({ "error": "proposition déjà traitée" }));
+    }
+    if !accept {
+        let _ = meta.set_proposal_status(&auth.account, id, "refuse");
+        return Ok(json!({ "status": "refuse" }));
+    }
+    let mut store = app
+        .memory(&auth.account)
+        .ok_or_else(|| "memory unavailable".to_string())?;
+    let state = store.state().map_err(|error| error.to_string())?;
+    let Some(note) = state.note(&auth.account, &space, &note_id) else {
+        return Ok(json!({ "error": "note introuvable" }));
+    };
+    let mut tags = note.tags.clone();
+    let mut links = note.links.clone();
+    let mut kind_event = EventKind::NoteUpdated;
+    match kind.as_str() {
+        "link" => {
+            if let Some(target) = payload.get("target").and_then(|value| value.as_str()) {
+                if !links.iter().any(|link| link == target) {
+                    links.push(target.to_string());
+                }
+            }
+        }
+        "tag" => {
+            if let Some(tag) = payload.get("tag").and_then(|value| value.as_str()) {
+                if !tags.iter().any(|existing| existing == tag) {
+                    tags.push(tag.to_string());
+                }
+            }
+        }
+        "retract" => kind_event = EventKind::NoteRetracted,
+        _ => {}
+    }
+    let body = serde_json::to_value(NotePayload {
+        note_id: Some(note_id.clone()),
+        title: note.title.clone(),
+        body: note.body.clone(),
+        tags,
+        links,
+        source: note.source.clone(),
+        pinned: note.pinned,
+        replaces: note.replaces.clone(),
+    })
+    .map_err(|error| error.to_string())?;
+    store
+        .append(&auth.account, &space, kind_event, "janitor", body)
+        .map_err(|error| error.to_string())?;
+    let _ = meta.set_proposal_status(&auth.account, id, "accepte");
+    Ok(json!({ "status": "accepte" }))
+}
+
 pub fn run(app: &App, auth: &KeyAuth, apply: bool) -> Result<Value, String> {
     let mut store = app
         .memory(&auth.account)

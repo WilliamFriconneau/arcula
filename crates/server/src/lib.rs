@@ -118,6 +118,7 @@ pub fn router_full(
         .route("/providers/delete", post(site::providers_delete))
         .route("/janitor", get(site::janitor_page))
         .route("/janitor/run", post(site::janitor_run_web))
+        .route("/janitor/decide", post(site::janitor_decide))
         .route("/users/invite", post(site::users_invite))
         .route("/join", get(site::join_page).post(site::join_submit))
         .route("/logout", post(site::logout))

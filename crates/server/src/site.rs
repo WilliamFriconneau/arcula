@@ -2398,39 +2398,109 @@ pub async fn janitor_page(State(app): State<App>, headers: HeaderMap) -> Respons
         return Redirect::to("/").into_response();
     };
     if !is_owner(&app, &account) {
-        return (StatusCode::FORBIDDEN, page("Janitor", "<h1>Réservé au propriétaire</h1>")).into_response();
+        return (StatusCode::FORBIDDEN, page("Janitor", "<h1>Réservé au propriétaire</h1>"))
+            .into_response();
     }
-    let status = {
+    let summary = {
         let auth = arcula_core::KeyAuth::local(&account);
-        crate::janitor::status(&app, &auth).unwrap_or_else(|_| json!({ "error": "indisponible" }))
+        crate::janitor::propose(&app, &auth)
+            .unwrap_or_else(|_| json!({ "error": "indisponible" }))
     };
+    let proposals = app
+        .store
+        .lock()
+        .ok()
+        .and_then(|store| store.list_proposals(&account).ok())
+        .unwrap_or_default();
+    let mut pending = String::new();
+    for (id, kind, space, note_id, payload, status) in &proposals {
+        if status != "propose" {
+            continue;
+        }
+        let label = match kind.as_str() {
+            "link" => format!(
+                "Relier à « {} » (tag {})",
+                payload.get("target_title").and_then(|v| v.as_str()).unwrap_or(""),
+                payload.get("tag").and_then(|v| v.as_str()).unwrap_or("")
+            ),
+            "tag" => format!(
+                "Ajouter le tag « {} »",
+                payload.get("tag").and_then(|v| v.as_str()).unwrap_or("")
+            ),
+            "retract" => "Retirer cette note (doublon ou vide)".to_string(),
+            _ => kind.clone(),
+        };
+        pending.push_str(&format!(
+            r#"<li><strong>{space}</strong> · {label}
+<form method="post" action="/janitor/decide" style="display:inline"><input type="hidden" name="id" value="{id}"><input type="hidden" name="decision" value="accept"><button type="submit">Accepter</button></form>
+<form method="post" action="/janitor/decide" style="display:inline"><input type="hidden" name="id" value="{id}"><input type="hidden" name="decision" value="refuse"><button type="submit">Refuser</button></form>
+</li>"#,
+            space = escape(space),
+            label = escape(&label),
+            id = escape(id)
+        ));
+    }
     let body = format!(
         r#"<h1>Janitor</h1>
 <p>Quand la mémoire est inactive, un modèle choisi relit les notes pour les relier, les taguer et repérer les doublons. Tout est proposé, rien n'est appliqué sans validation.</p>
 <div class="card">
-  <h2>État</h2>
-  <pre>{status}</pre>
+  <h2>Dernier passage</h2>
+  <pre>{summary}</pre>
   <form method="post" action="/janitor/run"><button type="submit">Lancer maintenant</button></form>
 </div>
+<div class="card">
+  <h2>À valider</h2>
+  <ul>{pending}</ul>
+</div>
 <p><a href="/providers">Fournisseurs</a> · <a href="/settings">Paramètres</a></p>"#,
-        status = escape(&serde_json::to_string_pretty(&status).unwrap_or_default())
+        summary = escape(&serde_json::to_string_pretty(&summary).unwrap_or_default()),
+        pending = if pending.is_empty() {
+            "<li class=\"muted\">Rien à valider.</li>".to_string()
+        } else {
+            pending
+        }
     );
     page("Janitor", &body).into_response()
 }
 
 #[derive(Deserialize)]
-pub struct CsrfOnlyForm {
+pub struct DecideForm {
     #[serde(default)]
     pub csrf: String,
+    #[serde(default)]
+    pub id: String,
+    #[serde(default)]
+    pub decision: String,
+}
+
+pub async fn janitor_decide(
+    State(app): State<App>,
+    headers: HeaderMap,
+    Form(form): Form<DecideForm>,
+) -> Response {
+    if !csrf_ok(&headers, &form.csrf) {
+        return (StatusCode::FORBIDDEN, page("Sécurité", "<h1>Requête refusée</h1>"))
+            .into_response();
+    }
+    let Some(account) = current_account(&app, &headers) else {
+        return Redirect::to("/").into_response();
+    };
+    if !is_owner(&app, &account) {
+        return StatusCode::FORBIDDEN.into_response();
+    }
+    let auth = arcula_core::KeyAuth::local(&account);
+    let _ = crate::janitor::decide(&app, &auth, &form.id, form.decision == "accept");
+    Redirect::to("/janitor").into_response()
 }
 
 pub async fn janitor_run_web(
     State(app): State<App>,
     headers: HeaderMap,
-    Form(form): Form<CsrfOnlyForm>,
+    Form(form): Form<CsrfOnly>,
 ) -> Response {
     if !csrf_ok(&headers, &form.csrf) {
-        return (StatusCode::FORBIDDEN, page("Sécurité", "<h1>Requête refusée</h1>")).into_response();
+        return (StatusCode::FORBIDDEN, page("Sécurité", "<h1>Requête refusée</h1>"))
+            .into_response();
     }
     let Some(account) = current_account(&app, &headers) else {
         return Redirect::to("/").into_response();

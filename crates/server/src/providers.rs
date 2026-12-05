@@ -60,14 +60,42 @@ pub fn decrypt(base: &Path, cipher_hex: &str) -> Option<String> {
 /// Probe an OpenAI-compatible endpoint; returns Ok(()) or a short error.
 pub fn test(base_url: &str, secret: &str) -> Result<(), String> {
     let url = format!("{}/models", base_url.trim_end_matches('/'));
-    let response = ureq::get(&url)
-        .header("Authorization", &format!("Bearer {secret}"))
-        .call();
-    match response {
-        Ok(_) => Ok(()),
-        Err(error) => Err(match error {
-            ureq::Error::StatusCode(code) => format!("HTTP {code}"),
-            other => other.to_string(),
-        }),
+    call_with_backoff(
+        || {
+            let response = ureq::get(&url)
+                .header("Authorization", &format!("Bearer {secret}"))
+                .call();
+            match response {
+                Ok(_) => Ok(()),
+                Err(error) => Err(match error {
+                    ureq::Error::StatusCode(code) => format!("HTTP {code}"),
+                    other => other.to_string(),
+                }),
+            }
+        },
+        |seconds| std::thread::sleep(std::time::Duration::from_secs(seconds)),
+    )
+}
+
+
+/// One call at a time; on 429 back off 2, 4, 8, 16 seconds (max 5 attempts).
+pub fn call_with_backoff<F, S>(mut call: F, mut sleep: S) -> Result<(), String>
+where
+    F: FnMut() -> Result<(), String>,
+    S: FnMut(u64),
+{
+    let delays = [2u64, 4, 8, 16];
+    let mut attempts = 0;
+    loop {
+        match call() {
+            Ok(()) => return Ok(()),
+            Err(error) => {
+                attempts += 1;
+                if !error.contains("429") || attempts > delays.len() {
+                    return Err(error);
+                }
+                sleep(delays[attempts - 1]);
+            }
+        }
     }
 }

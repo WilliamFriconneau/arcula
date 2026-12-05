@@ -28,3 +28,59 @@ fn providers_are_listed_without_their_secret() {
     assert_eq!(cipher, "cipher");
     assert!(store.delete_provider(&id).unwrap());
 }
+#[test]
+fn proposals_are_listed_and_decided_once() {
+    let store = arcula_core::Store::in_memory().unwrap();
+    store.create_account("owner", None).unwrap();
+    let id = store
+        .add_proposal(
+            "owner",
+            "tag",
+            "inbox",
+            "note1",
+            &serde_json::json!({ "tag": "inbox" }),
+        )
+        .unwrap();
+    let items = store.list_proposals("owner").unwrap();
+    assert_eq!(items.len(), 1);
+    assert_eq!(items[0].5, "propose");
+    assert!(store.set_proposal_status("owner", &id, "accepte").unwrap());
+    assert!(!store.set_proposal_status("owner", &id, "refuse").unwrap());
+    assert_eq!(store.list_proposals("owner").unwrap()[0].5, "accepte");
+    store.clear_proposals("owner").unwrap();
+    assert!(store.list_proposals("owner").unwrap().is_empty());
+}
+
+#[test]
+fn a_429_is_retried_with_growing_delays() {
+    let mut attempts = 0;
+    let mut delays = Vec::new();
+    let result = arcula_server::providers::call_with_backoff(
+        || {
+            attempts += 1;
+            if attempts < 3 {
+                Err("HTTP 429".to_string())
+            } else {
+                Ok(())
+            }
+        },
+        |seconds| delays.push(seconds),
+    );
+    assert!(result.is_ok());
+    assert_eq!(attempts, 3);
+    assert_eq!(delays, vec![2, 4]);
+}
+
+#[test]
+fn a_non_429_error_is_not_retried() {
+    let mut attempts = 0;
+    let result = arcula_server::providers::call_with_backoff(
+        || {
+            attempts += 1;
+            Err("HTTP 401".to_string())
+        },
+        |_| {},
+    );
+    assert!(result.is_err());
+    assert_eq!(attempts, 1);
+}
