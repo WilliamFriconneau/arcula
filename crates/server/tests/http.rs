@@ -319,7 +319,7 @@ async fn keys_are_listed_downloadable_rotated_and_revoked() {
         .unwrap();
     let token = store.create_session("alice", 3600).unwrap();
     let app = arcula_server::router_with(store, false);
-    let cookie = format!("arcula_session={token}");
+    let cookie = format!("arcula_session={token}; arcula_csrf=csrf1");
 
     let rotate = app
         .clone()
@@ -327,7 +327,7 @@ async fn keys_are_listed_downloadable_rotated_and_revoked() {
             Request::post("/account/keys/rotate")
                 .header("content-type", "application/x-www-form-urlencoded")
                 .header("cookie", &cookie)
-                .body(Body::from(format!("key_id={old_id}")))
+                .body(Body::from(format!("key_id={old_id}&csrf=csrf1")))
                 .unwrap(),
         )
         .await
@@ -350,7 +350,7 @@ async fn keys_are_listed_downloadable_rotated_and_revoked() {
             Request::post("/account/keys/revoke")
                 .header("content-type", "application/x-www-form-urlencoded")
                 .header("cookie", &cookie)
-                .body(Body::from(format!("key_id={old_id}")))
+                .body(Body::from(format!("key_id={old_id}&csrf=csrf1")))
                 .unwrap(),
         )
         .await
@@ -373,7 +373,7 @@ async fn keys_are_listed_downloadable_rotated_and_revoked() {
             Request::post("/account/keys/revoke")
                 .header("content-type", "application/x-www-form-urlencoded")
                 .header("cookie", &cookie)
-                .body(Body::from(format!("key_id={last_id}")))
+                .body(Body::from(format!("key_id={last_id}&csrf=csrf1")))
                 .unwrap(),
         )
         .await
@@ -389,7 +389,7 @@ async fn password_login_and_recovery_codes() {
     store.create_account("alice", None).unwrap();
     let token = store.create_session("alice", 3600).unwrap();
     let app = arcula_server::router_with(store, true);
-    let cookie = format!("arcula_session={token}");
+    let cookie = format!("arcula_session={token}; arcula_csrf=csrf2");
 
     let set = app
         .clone()
@@ -397,7 +397,7 @@ async fn password_login_and_recovery_codes() {
             Request::post("/set-password")
                 .header("content-type", "application/x-www-form-urlencoded")
                 .header("cookie", &cookie)
-                .body(Body::from("password=correct-horse&confirm=correct-horse"))
+                .body(Body::from("password=correct-horse&confirm=correct-horse&csrf=csrf2"))
                 .unwrap(),
         )
         .await
@@ -470,4 +470,23 @@ async fn legacy_key_login_forces_a_password() {
         .unwrap();
     assert_eq!(response.status(), StatusCode::SEE_OTHER);
     assert_eq!(response.headers().get("location").unwrap(), "/set-password");
+}
+
+#[tokio::test]
+async fn protected_forms_require_csrf() {
+    let store = arcula_core::Store::in_memory().unwrap();
+    store.create_account("alice", None).unwrap();
+    let token = store.create_session("alice", 3600).unwrap();
+    let app = arcula_server::router_with(store, true);
+    let response = app
+        .oneshot(
+            Request::post("/set-password")
+                .header("content-type", "application/x-www-form-urlencoded")
+                .header("cookie", format!("arcula_session={token}; arcula_csrf=good"))
+                .body(Body::from("password=correct-horse&confirm=correct-horse&csrf=wrong"))
+                .unwrap(),
+        )
+        .await
+        .unwrap();
+    assert_eq!(response.status(), StatusCode::FORBIDDEN);
 }

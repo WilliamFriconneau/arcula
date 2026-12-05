@@ -160,7 +160,7 @@ async fn storage_page_switches_tpm_both_ways() {
         Arc::new(FakeTpm::present()),
         paths.clone(),
     );
-    let cookie = format!("arcula_session={session}");
+    let cookie = format!("arcula_session={session}; arcula_csrf=csrf3");
 
     let get = |app: axum::Router, cookie: String| async move {
         let response = app
@@ -187,7 +187,7 @@ async fn storage_page_switches_tpm_both_ways() {
                 .header("cookie", cookie.clone())
                 .header("content-type", "application/x-www-form-urlencoded")
                 .body(Body::from(
-                    "action=enable&passphrase=correct+horse+battery+staple",
+                    "action=enable&passphrase=correct+horse+battery+staple&csrf=csrf3",
                 ))
                 .unwrap(),
         )
@@ -206,7 +206,7 @@ async fn storage_page_switches_tpm_both_ways() {
             Request::post("/storage/tpm")
                 .header("cookie", cookie.clone())
                 .header("content-type", "application/x-www-form-urlencoded")
-                .body(Body::from("action=disable"))
+                .body(Body::from("action=disable&csrf=csrf3"))
                 .unwrap(),
         )
         .await
@@ -242,7 +242,7 @@ async fn storage_page_greys_the_option_without_a_tpm() {
     let response = app
         .oneshot(
             Request::get("/storage")
-                .header("cookie", format!("arcula_session={session}"))
+                .header("cookie", format!("arcula_session={session}; arcula_csrf=csrf3"))
                 .body(Body::empty())
                 .unwrap(),
         )

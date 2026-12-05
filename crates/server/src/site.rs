@@ -37,6 +37,7 @@ impl<S: Send + Sync> FromRequestParts<S> for Peer {
 }
 
 const SESSION_COOKIE: &str = "arcula_session";
+const CSRF_COOKIE: &str = "arcula_csrf";
 const SESSION_TTL: i64 = 60 * 60 * 24 * 30;
 
 #[derive(Deserialize)]
@@ -249,7 +250,16 @@ fn page(title: &str, body: &str) -> Html<String> {
   <a href="/storage">Stockage</a>
   <a href="/settings">Paramètres</a>
   <a href="/aide">Aide</a>
-</nav><main>{body}</main></body>
+</nav><main>{body}</main><script>
+document.querySelectorAll("form").forEach(function (form) {{
+  if (form.querySelector("input[name=csrf]")) {{ return; }}
+  var match = document.cookie.match(/(?:^|; )arcula_csrf=([^;]+)/);
+  if (!match) {{ return; }}
+  var input = document.createElement("input");
+  input.type = "hidden"; input.name = "csrf"; input.value = decodeURIComponent(match[1]);
+  form.appendChild(input);
+}});
+</script></body>
 </html>"#
     ))
 }
@@ -397,12 +407,8 @@ En-tête : Authorization: Bearer {key}</pre>
         key = escape(&key)
     );
 
-    let mut response = page("Bienvenue", &body).into_response();
-    let cookie = format!("{SESSION_COOKIE}={token}; HttpOnly; SameSite=Lax; Path=/; Max-Age={SESSION_TTL}");
-    if let Ok(value) = header::HeaderValue::from_str(&cookie) {
-        response.headers_mut().insert(header::SET_COOKIE, value);
-    }
-    response
+    let response = page("Bienvenue", &body).into_response();
+    attach_session(&app, response, &token)
 }
 
 fn hash_password(password: &str) -> Option<String> {
@@ -427,6 +433,33 @@ fn verify_password(password: &str, hash: &str) -> bool {
 pub struct PasswordLoginForm {
     pub account: String,
     pub password: String,
+}
+
+fn csrf_ok(headers: &HeaderMap, field: &str) -> bool {
+    let cookies = headers
+        .get(header::COOKIE)
+        .and_then(|value| value.to_str().ok())
+        .unwrap_or("");
+    let cookie = cookies
+        .split(';')
+        .filter_map(|part| part.trim().strip_prefix("arcula_csrf="))
+        .next()
+        .unwrap_or("");
+    !cookie.is_empty() && !field.is_empty() && cookie == field
+}
+
+fn attach_session(app: &App, mut response: Response, token: &str) -> Response {
+    let csrf = uuid::Uuid::new_v4().simple().to_string();
+    let secure = if app.public { "; Secure" } else { "" };
+    for cookie in [
+        format!("{SESSION_COOKIE}={token}; HttpOnly; SameSite=Strict; Path=/; Max-Age={SESSION_TTL}{secure}"),
+        format!("{CSRF_COOKIE}={csrf}; SameSite=Strict; Path=/; Max-Age={SESSION_TTL}{secure}"),
+    ] {
+        if let Ok(value) = header::HeaderValue::from_str(&cookie) {
+            response.headers_mut().append(header::SET_COOKIE, value);
+        }
+    }
+    response
 }
 
 fn session_cookie(app: &App, token: &str) -> String {
@@ -483,11 +516,8 @@ pub async fn login(State(app): State<App>, Form(form): Form<PasswordLoginForm>) 
         }
     };
     clear_failures(&app, &account);
-    let mut response = Redirect::to("/app").into_response();
-    if let Ok(value) = header::HeaderValue::from_str(&session_cookie(&app, &token)) {
-        response.headers_mut().insert(header::SET_COOKIE, value);
-    }
-    response
+    let response = Redirect::to("/app").into_response();
+    attach_session(&app, response, &token)
 }
 
 /// Legacy path: a key opens a session once, then the account must set a password.
@@ -510,10 +540,8 @@ pub async fn login_key(State(app): State<App>, Form(form): Form<LoginForm>) -> R
         (account, token, has_password)
     };
     let next = if has_password { "/app" } else { "/set-password" };
-    let mut response = Redirect::to(next).into_response();
-    if let Ok(value) = header::HeaderValue::from_str(&session_cookie(&app, &token)) {
-        response.headers_mut().insert(header::SET_COOKIE, value);
-    }
+    let response = Redirect::to(next).into_response();
+    let mut response = attach_session(&app, response, &token);
     let _ = account;
     response
 }
@@ -538,6 +566,8 @@ pub async fn password_page(State(app): State<App>, headers: HeaderMap) -> Respon
 
 #[derive(Deserialize)]
 pub struct SetPasswordForm {
+    #[serde(default)]
+    pub csrf: String,
     pub password: String,
     pub confirm: String,
 }
@@ -560,6 +590,10 @@ pub async fn set_password(
     headers: HeaderMap,
     Form(form): Form<SetPasswordForm>,
 ) -> Response {
+    if !csrf_ok(&headers, &form.csrf) {
+        return (StatusCode::FORBIDDEN, page("Sécurité", "<h1>Requête refusée</h1><p>Rechargez la page et réessayez.</p>")).into_response();
+    }
+
     let Some(account) = current_account(&app, &headers) else {
         return Redirect::to("/").into_response();
     };
@@ -631,10 +665,16 @@ pub async fn set_password(
 #[derive(Deserialize)]
 pub struct AckForm {
     #[serde(default)]
+    pub csrf: String,
+    #[serde(default)]
     pub ack: Option<String>,
 }
 
 pub async fn password_ack(State(app): State<App>, headers: HeaderMap, Form(form): Form<AckForm>) -> Response {
+    if !csrf_ok(&headers, &form.csrf) {
+        return (StatusCode::FORBIDDEN, page("Sécurité", "<h1>Requête refusée</h1><p>Rechargez la page et réessayez.</p>")).into_response();
+    }
+
     let Some(account) = current_account(&app, &headers) else {
         return Redirect::to("/").into_response();
     };
@@ -836,6 +876,8 @@ pub async fn account_page(State(app): State<App>, headers: HeaderMap) -> Respons
 
 #[derive(Deserialize)]
 pub struct NewKeyForm {
+    #[serde(default)]
+    pub csrf: String,
     pub name: String,
     #[serde(default)]
     pub scope: String,
@@ -848,6 +890,10 @@ pub async fn create_key(
     headers: HeaderMap,
     Form(form): Form<NewKeyForm>,
 ) -> Response {
+    if !csrf_ok(&headers, &form.csrf) {
+        return (StatusCode::FORBIDDEN, page("Sécurité", "<h1>Requête refusée</h1><p>Rechargez la page et réessayez.</p>")).into_response();
+    }
+
     let Some(account) = current_account(&app, &headers) else {
         return Redirect::to("/").into_response();
     };
@@ -896,6 +942,8 @@ pub async fn create_key(
 
 #[derive(Deserialize)]
 pub struct KeyActionForm {
+    #[serde(default)]
+    pub csrf: String,
     pub key_id: String,
     #[serde(default)]
     pub date: String,
@@ -906,6 +954,10 @@ pub async fn revoke_key(
     headers: HeaderMap,
     Form(form): Form<KeyActionForm>,
 ) -> Response {
+    if !csrf_ok(&headers, &form.csrf) {
+        return (StatusCode::FORBIDDEN, page("Sécurité", "<h1>Requête refusée</h1><p>Rechargez la page et réessayez.</p>")).into_response();
+    }
+
     let Some(account) = current_account(&app, &headers) else {
         return Redirect::to("/").into_response();
     };
@@ -947,6 +999,10 @@ pub async fn key_expiry(
     headers: HeaderMap,
     Form(form): Form<KeyActionForm>,
 ) -> Response {
+    if !csrf_ok(&headers, &form.csrf) {
+        return (StatusCode::FORBIDDEN, page("Sécurité", "<h1>Requête refusée</h1><p>Rechargez la page et réessayez.</p>")).into_response();
+    }
+
     let Some(account) = current_account(&app, &headers) else {
         return Redirect::to("/").into_response();
     };
@@ -975,6 +1031,10 @@ pub async fn rotate_key(
     headers: HeaderMap,
     Form(form): Form<KeyActionForm>,
 ) -> Response {
+    if !csrf_ok(&headers, &form.csrf) {
+        return (StatusCode::FORBIDDEN, page("Sécurité", "<h1>Requête refusée</h1><p>Rechargez la page et réessayez.</p>")).into_response();
+    }
+
     let Some(account) = current_account(&app, &headers) else {
         return Redirect::to("/").into_response();
     };
@@ -1088,6 +1148,8 @@ pub async fn setup_page(State(app): State<App>, headers: HeaderMap) -> Response 
 #[derive(Deserialize)]
 pub struct SetupForm {
     #[serde(default)]
+    pub csrf: String,
+    #[serde(default)]
     pub storage: String,
 }
 
@@ -1096,6 +1158,10 @@ pub async fn setup_save(
     headers: HeaderMap,
     Form(form): Form<SetupForm>,
 ) -> Response {
+    if !csrf_ok(&headers, &form.csrf) {
+        return (StatusCode::FORBIDDEN, page("Sécurité", "<h1>Requête refusée</h1><p>Rechargez la page et réessayez.</p>")).into_response();
+    }
+
     if current_account(&app, &headers).is_none() {
         return Redirect::to("/").into_response();
     }
@@ -1769,6 +1835,8 @@ fn tpm_card(encrypted: bool, status: &tpm::Status) -> String {
 
 #[derive(Deserialize)]
 pub struct TpmForm {
+    #[serde(default)]
+    pub csrf: String,
     pub action: String,
     #[serde(default)]
     pub passphrase: String,
@@ -1781,6 +1849,10 @@ pub async fn storage_tpm(
     headers: HeaderMap,
     Form(form): Form<TpmForm>,
 ) -> Response {
+    if !csrf_ok(&headers, &form.csrf) {
+        return (StatusCode::FORBIDDEN, page("Sécurité", "<h1>Requête refusée</h1><p>Rechargez la page et réessayez.</p>")).into_response();
+    }
+
     let Some(account) = current_account(&app, &headers) else {
         return Redirect::to("/").into_response();
     };
