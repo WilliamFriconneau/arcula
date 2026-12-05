@@ -1,0 +1,50 @@
+#!/bin/sh
+# Arcula — installation locale sous Linux (Arch, Debian, Ubuntu).
+# Lance le serveur sur 127.0.0.1, sans ouvrir de port vers l'extérieur.
+set -eu
+
+BIN="${ARCULA_BIN:-arcula}"
+PREFIX="${PREFIX:-/usr/local}"
+DATA="${ARCULA_DATA_DIR:-/var/lib/arcula}"
+USER_NAME="${ARCULA_USER:-arcula}"
+BIND="${ARCULA_BIND:-127.0.0.1:8791}"
+
+say() { printf '%s\n' "$*"; }
+
+if [ "$(id -u)" -ne 0 ]; then
+  say "Cette installation a besoin des droits root (sudo)."
+  exit 1
+fi
+
+if [ ! -x "$BIN" ] && ! command -v "$BIN" >/dev/null 2>&1; then
+  say "Binaire introuvable. Compile-le d'abord : cargo build --release"
+  say "Puis : sudo ARCULA_BIN=./target/release/arcula sh scripts/install-linux.sh"
+  exit 1
+fi
+
+if ! id -u "$USER_NAME" >/dev/null 2>&1; then
+  useradd --system --home-dir "$DATA" --shell /usr/sbin/nologin "$USER_NAME"
+fi
+
+install -d -o "$USER_NAME" -g "$USER_NAME" -m 700 "$DATA"
+
+SRC="$(command -v "$BIN" || printf '%s' "$BIN")"
+install -m 755 "$SRC" "$PREFIX/bin/arcula"
+
+runuser -u "$USER_NAME" -- "$PREFIX/bin/arcula" init >/dev/null
+runuser -u "$USER_NAME" -- env ARCULA_DATA_DIR="$DATA" "$PREFIX/bin/arcula" service print --bind "$BIND" \
+  > /etc/systemd/system/arcula.service
+
+systemctl daemon-reload
+systemctl enable --now arcula.service
+
+say ""
+say "Arcula est installé."
+say "  adresse locale : http://$BIND"
+say "  données        : $DATA"
+say ""
+say "Crée le premier compte :"
+say "  sudo -u $USER_NAME arcula account create <nom>"
+say "  sudo -u $USER_NAME arcula key create <nom> --label <assistant>"
+say ""
+say "Le port n'est ouvert que sur la machine. Voir docs/tailscale.md pour y accéder à distance."

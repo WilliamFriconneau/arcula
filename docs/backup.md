@@ -1,0 +1,25 @@
+# Sauvegarder
+
+La mémoire vit dans un seul fichier SQLite, `arcula.db`, et ses fichiers
+`-wal` / `-shm`. Une sauvegarde correcte inclut les trois.
+
+## À froid (simple)
+
+```sh
+sudo systemctl stop arcula
+sudo tar czf arcula-backup-$(date +%F).tgz /var/lib/arcula
+sudo systemctl start arcula
+```
+
+## À chaud
+
+Utilise la sauvegarde SQLite :
+
+```sh
+sqlite3 /var/lib/arcula/arcula.db ".backup '/chemin/arcula-backup.db'"
+```
+
+Une sauvegarde non chiffrée contient toute la mémoire en clair : conserve-la
+chiffrée, avec une clé distincte de celle de la base.
+
+La sauvegarde automatique vers un NAS (WebDAV) sera intégrée à l'application.

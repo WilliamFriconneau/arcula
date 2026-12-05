@@ -1,0 +1,196 @@
+use std::collections::BTreeMap;
+
+use serde::{Deserialize, Serialize};
+
+use crate::error::{Error, Result};
+use crate::event::{Event, EventKind, NotePayload};
+
+#[derive(Clone, Copy, Debug, Serialize, Deserialize, PartialEq, Eq)]
+#[serde(rename_all = "snake_case")]
+pub enum NoteStatus {
+    Active,
+    Replaced,
+    Retracted,
+    Confirmed,
+}
+
+#[derive(Clone, Debug, Serialize, Deserialize, PartialEq)]
+pub struct NoteVersion {
+    pub version: u32,
+    pub title: String,
+    pub body: String,
+    pub tags: Vec<String>,
+    pub links: Vec<String>,
+    pub source: Option<String>,
+    pub status: NoteStatus,
+    pub at: i64,
+}
+
+#[derive(Clone, Debug, Serialize, Deserialize, PartialEq)]
+pub struct Note {
+    pub id: String,
+    pub account: String,
+    pub space: String,
+    pub title: String,
+    pub body: String,
+    pub tags: Vec<String>,
+    pub links: Vec<String>,
+    pub source: Option<String>,
+    pub status: NoteStatus,
+    pub version: u32,
+    pub created_at: i64,
+    pub updated_at: i64,
+    pub history: Vec<NoteVersion>,
+}
+
+impl Note {
+    pub fn snapshot(&self) -> NoteVersion {
+        NoteVersion {
+            version: self.version,
+            title: self.title.clone(),
+            body: self.body.clone(),
+            tags: self.tags.clone(),
+            links: self.links.clone(),
+            source: self.source.clone(),
+            status: self.status,
+            at: self.updated_at,
+        }
+    }
+
+    fn apply_payload(&mut self, payload: &NotePayload, at: i64) {
+        self.history.push(self.snapshot());
+        self.title = payload.title.clone();
+        self.body = payload.body.clone();
+        self.tags = payload.tags.clone();
+        self.links = payload.links.clone();
+        if payload.source.is_some() {
+            self.source = payload.source.clone();
+        }
+        self.version += 1;
+        self.updated_at = at;
+        self.status = NoteStatus::Active;
+    }
+}
+
+#[derive(Clone, Debug, Serialize, Deserialize, PartialEq)]
+pub struct Space {
+    pub account: String,
+    pub space: String,
+    pub created_at: i64,
+}
+
+/// Materialised view of the journal. Rebuilt by replay; never edited directly.
+#[derive(Clone, Debug, Default)]
+pub struct State {
+    pub spaces: BTreeMap<(String, String), Space>,
+    pub notes: BTreeMap<(String, String, String), Note>,
+}
+
+impl State {
+    pub fn replay(events: &[Event]) -> Result<Self> {
+        let mut state = State::default();
+        for event in events {
+            state.apply(event)?;
+        }
+        Ok(state)
+    }
+
+    pub fn apply(&mut self, event: &Event) -> Result<()> {
+        match event.kind {
+            EventKind::SpaceCreated => {
+                self.spaces
+                    .entry((event.account.clone(), event.space.clone()))
+                    .or_insert(Space {
+                        account: event.account.clone(),
+                        space: event.space.clone(),
+                        created_at: event.at,
+                    });
+            }
+            EventKind::NoteCreated | EventKind::NoteUpdated => {
+                let payload: NotePayload = serde_json::from_value(event.payload.clone())
+                    .map_err(|error| Error::Invalid(format!("note payload: {error}")))?;
+                let id = payload
+                    .note_id
+                    .clone()
+                    .unwrap_or_else(|| uuid::Uuid::new_v4().to_string());
+                let key = (event.account.clone(), event.space.clone(), id.clone());
+                if let Some(note) = self.notes.get_mut(&key) {
+                    note.apply_payload(&payload, event.at);
+                } else {
+                    self.notes.insert(
+                        key,
+                        Note {
+                            id,
+                            account: event.account.clone(),
+                            space: event.space.clone(),
+                            title: payload.title,
+                            body: payload.body,
+                            tags: payload.tags,
+                            links: payload.links,
+                            source: payload.source,
+                            status: NoteStatus::Active,
+                            version: 1,
+                            created_at: event.at,
+                            updated_at: event.at,
+                            history: Vec::new(),
+                        },
+                    );
+                }
+                self.spaces
+                    .entry((event.account.clone(), event.space.clone()))
+                    .or_insert(Space {
+                        account: event.account.clone(),
+                        space: event.space.clone(),
+                        created_at: event.at,
+                    });
+            }
+            EventKind::NoteRetracted => {
+                let payload: NotePayload = serde_json::from_value(event.payload.clone())
+                    .map_err(|error| Error::Invalid(format!("note payload: {error}")))?;
+                if let Some(note_id) = payload.note_id {
+                    let key = (event.account.clone(), event.space.clone(), note_id);
+                    let note = self
+                        .notes
+                        .get_mut(&key)
+                        .ok_or_else(|| Error::NotFound("note to retract".into()))?;
+                    note.history.push(note.snapshot());
+                    note.status = NoteStatus::Retracted;
+                    note.version += 1;
+                    note.updated_at = event.at;
+                }
+            }
+            EventKind::NoteConfirmed => {
+                let payload: NotePayload = serde_json::from_value(event.payload.clone())
+                    .map_err(|error| Error::Invalid(format!("note payload: {error}")))?;
+                if let Some(note_id) = payload.note_id {
+                    let key = (event.account.clone(), event.space.clone(), note_id);
+                    let note = self
+                        .notes
+                        .get_mut(&key)
+                        .ok_or_else(|| Error::NotFound("note to confirm".into()))?;
+                    note.history.push(note.snapshot());
+                    note.status = NoteStatus::Confirmed;
+                    note.version += 1;
+                    note.updated_at = event.at;
+                }
+            }
+        }
+        Ok(())
+    }
+
+    pub fn notes_in(&self, account: &str, space: &str) -> Vec<&Note> {
+        self.notes
+            .values()
+            .filter(|note| note.account == account && note.space == space)
+            .collect()
+    }
+
+    pub fn note(&self, account: &str, space: &str, note_id: &str) -> Option<&Note> {
+        self.notes
+            .get(&(account.to_string(), space.to_string(), note_id.to_string()))
+    }
+
+    pub fn note_count(&self, account: &str, space: &str) -> usize {
+        self.notes_in(account, space).len()
+    }
+}
