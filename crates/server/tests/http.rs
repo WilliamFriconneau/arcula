@@ -516,3 +516,40 @@ async fn login_accepts_a_valid_totp_code() {
         .unwrap();
     assert_eq!(response.status(), StatusCode::SEE_OTHER);
 }
+
+#[tokio::test]
+async fn invites_are_single_use_and_expire() {
+    let store = arcula_core::Store::in_memory().unwrap();
+    store.create_account("owner", None).unwrap();
+    let token = store.create_invite("owner", 3600).unwrap();
+    assert!(store.consume_invite(&token, "alice").unwrap());
+    assert!(!store.consume_invite(&token, "bob").unwrap());
+    let expired = store.create_invite("owner", -1).unwrap();
+    assert!(!store.consume_invite(&expired, "carol").unwrap());
+    assert_eq!(store.list_invites().unwrap().len(), 2);
+}
+
+#[tokio::test]
+async fn join_creates_an_account_with_a_password() {
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("arcula.db");
+    let store = arcula_core::Store::open(&path).unwrap();
+    store.create_account("owner", None).unwrap();
+    let token = store.create_invite("owner", 3600).unwrap();
+    let app = arcula_server::router_with(store, false);
+    let response = app
+        .oneshot(
+            Request::post("/join")
+                .header("content-type", "application/x-www-form-urlencoded")
+                .body(Body::from(format!(
+                    "token={token}&account=alice&password=correct-horse&confirm=correct-horse"
+                )))
+                .unwrap(),
+        )
+        .await
+        .unwrap();
+    assert_eq!(response.status(), StatusCode::SEE_OTHER);
+    let reopened = arcula_core::Store::open(&path).unwrap();
+    assert!(reopened.password_hash("alice").unwrap().is_some());
+    assert!(!reopened.consume_invite(&token, "alice").unwrap());
+}

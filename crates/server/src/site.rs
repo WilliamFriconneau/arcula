@@ -1829,6 +1829,179 @@ pub async fn help_page(State(app): State<App>) -> Response {
     page("Aide", &body).into_response()
 }
 
+
+fn is_owner(app: &App, account: &str) -> bool {
+    app.store
+        .lock()
+        .ok()
+        .and_then(|store| store.owner().ok().flatten())
+        .map(|owner| owner == account)
+        .unwrap_or(false)
+}
+
+pub async fn users_page(State(app): State<App>, headers: HeaderMap) -> Response {
+    let Some(account) = current_account(&app, &headers) else {
+        return Redirect::to("/").into_response();
+    };
+    if !is_owner(&app, &account) {
+        return (StatusCode::FORBIDDEN, page("Utilisateurs", "<h1>Réservé au propriétaire</h1>")).into_response();
+    }
+    let (accounts, invites) = {
+        let store = match app.store.lock() {
+            Ok(store) => store,
+            Err(_) => return unavailable(),
+        };
+        let mut accounts = Vec::new();
+        if let Ok(rows) = store.state() {
+            let mut names: Vec<String> = rows.spaces.keys().map(|(owner, _)| owner.clone()).collect();
+            names.sort();
+            names.dedup();
+            accounts = names;
+        }
+        (accounts, store.list_invites().unwrap_or_default())
+    };
+    let _ = accounts;
+    let mut list = String::new();
+    for (token, expires_at, used_at, used_by) in &invites {
+        let state = if used_at.is_some() { "utilisée" } else { "active" };
+        list.push_str(&format!(
+            "<tr><td><code>/join?token={}</code></td><td>{}</td><td>{}</td><td>{}</td></tr>",
+            escape(token),
+            chrono::DateTime::from_timestamp(*expires_at, 0)
+                .map(|at| at.with_timezone(&chrono::Local).format("%d/%m %H:%M").to_string())
+                .unwrap_or_default(),
+            state,
+            escape(used_by.as_deref().unwrap_or("—"))
+        ));
+    }
+    let body = format!(
+        r#"<h1>Utilisateurs</h1>
+<p class="muted">Chaque personne a son compte. Les invitations sont à usage unique et expirent.</p>
+<div class="card">
+  <h2>Inviter</h2>
+  <form method="post" action="/users/invite">
+    <button type="submit">Créer un lien d'invitation (7 jours)</button>
+  </form>
+</div>
+<div class="card">
+  <h2>Invitations</h2>
+  <table border="1" cellpadding="6">
+    <tr><th>Lien</th><th>Expire</th><th>État</th><th>Utilisée par</th></tr>
+    {list}
+  </table>
+</div>
+<p><a href="/account">Mon compte</a></p>"#,
+        list = list
+    );
+    page("Utilisateurs", &body).into_response()
+}
+
+#[derive(Deserialize)]
+pub struct CsrfOnly {
+    #[serde(default)]
+    pub csrf: String,
+}
+
+pub async fn users_invite(
+    State(app): State<App>,
+    headers: HeaderMap,
+    Form(form): Form<CsrfOnly>,
+) -> Response {
+    if !csrf_ok(&headers, &form.csrf) {
+        return (StatusCode::FORBIDDEN, page("Sécurité", "<h1>Requête refusée</h1>")).into_response();
+    }
+    let Some(account) = current_account(&app, &headers) else {
+        return Redirect::to("/").into_response();
+    };
+    if !is_owner(&app, &account) {
+        return StatusCode::FORBIDDEN.into_response();
+    }
+    let token = {
+        let store = match app.store.lock() {
+            Ok(store) => store,
+            Err(_) => return unavailable(),
+        };
+        match store.create_invite(&account, 7 * 86400) {
+            Ok(token) => token,
+            Err(_) => return unavailable(),
+        }
+    };
+    let body = format!(
+        "<h1>Invitation créée</h1><p>Lien à transmettre :</p><pre>{}/join?token={}</pre><p><a href=\"/users\">Utilisateurs</a></p>",
+        escape(&base_url(&headers)),
+        escape(&token)
+    );
+    page("Invitation", &body).into_response()
+}
+
+#[derive(Deserialize)]
+pub struct JoinForm {
+    pub token: String,
+    pub account: String,
+    pub password: String,
+    pub confirm: String,
+}
+
+pub async fn join_page(
+    State(app): State<App>,
+    axum::extract::Query(params): axum::extract::Query<std::collections::HashMap<String, String>>,
+) -> Response {
+    let token = params.get("token").cloned().unwrap_or_default();
+    if token.is_empty() {
+        return bad_request("Lien d'invitation incomplet.");
+    }
+    let body = format!(
+        r#"<h1>Rejoindre cette mémoire</h1>
+<p>Choisissez votre identifiant et votre mot de passe. Vos notes resteront séparées de celles des autres comptes.</p>
+<form method="post" action="/join">
+  <input type="hidden" name="token" value="{token}">
+  <div class="card">
+    <label for="account">Identifiant</label>
+    <input type="text" id="account" name="account" required pattern="[a-z0-9][a-z0-9._-]{{1,40}}">
+    <label for="password">Mot de passe (10 caractères minimum)</label>
+    <input type="password" id="password" name="password" required minlength="10">
+    <label for="confirm">Confirmer</label>
+    <input type="password" id="confirm" name="confirm" required minlength="10">
+    <button type="submit">Créer mon compte</button>
+  </div>
+</form>"#,
+        token = escape(&token)
+    );
+    page("Invitation", &body).into_response()
+}
+
+pub async fn join_submit(
+    State(app): State<App>,
+    Form(form): Form<JoinForm>,
+) -> Response {
+    let account = form.account.trim().to_lowercase();
+    if !valid_account(&account) {
+        return bad_request("Identifiant invalide.");
+    }
+    if form.password.len() < 10 || form.password != form.confirm {
+        return bad_request("Mot de passe trop court ou différent de la confirmation.");
+    }
+    let Some(hash) = hash_password(&form.password) else {
+        return unavailable();
+    };
+    {
+        let store = match app.store.lock() {
+            Ok(store) => store,
+            Err(_) => return unavailable(),
+        };
+        if !store.consume_invite(&form.token, &account).unwrap_or(false) {
+            return bad_request("Invitation inconnue, déjà utilisée ou expirée.");
+        }
+        if store.create_account(&account, None).is_err() {
+            return bad_request("Cet identifiant est déjà pris.");
+        }
+        if store.set_password(&account, &hash).is_err() {
+            return unavailable();
+        }
+    }
+    Redirect::to("/").into_response()
+}
+
 pub async fn storage_page(State(app): State<App>, headers: HeaderMap) -> Response {
     let Some(account) = current_account(&app, &headers) else {
         return Redirect::to("/").into_response();

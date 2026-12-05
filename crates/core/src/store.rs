@@ -31,6 +31,14 @@ CREATE TABLE IF NOT EXISTS api_keys (
     last_used_at INTEGER,
     spaces TEXT
 );
+CREATE TABLE IF NOT EXISTS invites (
+    token TEXT PRIMARY KEY,
+    created_by TEXT NOT NULL,
+    created_at INTEGER NOT NULL,
+    expires_at INTEGER NOT NULL,
+    used_at INTEGER,
+    used_by TEXT
+);
 CREATE TABLE IF NOT EXISTS recovery_codes (
     account TEXT NOT NULL REFERENCES accounts(id),
     code_hash TEXT NOT NULL,
@@ -382,6 +390,44 @@ impl Store {
             .optional()
             .map(|value| value.unwrap_or((None, false)))
             .map_err(Error::from)
+    }
+
+
+    pub fn create_invite(&self, created_by: &str, ttl_seconds: i64) -> Result<String> {
+        let token = uuid::Uuid::new_v4().simple().to_string();
+        let now = now();
+        self.conn.execute(
+            "INSERT INTO invites (token, created_by, created_at, expires_at) VALUES (?1, ?2, ?3, ?4)",
+            params![token, created_by, now, now + ttl_seconds],
+        )?;
+        Ok(token)
+    }
+
+    pub fn list_invites(&self) -> Result<Vec<(String, i64, Option<i64>, Option<String>)>> {
+        let mut statement = self.conn.prepare(
+            "SELECT token, expires_at, used_at, used_by FROM invites ORDER BY created_at DESC",
+        )?;
+        let rows = statement.query_map([], |row| {
+            Ok((row.get(0)?, row.get(1)?, row.get(2)?, row.get(3)?))
+        })?;
+        rows.collect::<rusqlite::Result<Vec<_>>>().map_err(Error::from)
+    }
+
+    pub fn revoke_invite(&self, token: &str) -> Result<bool> {
+        let changed = self
+            .conn
+            .execute("DELETE FROM invites WHERE token = ?1 AND used_at IS NULL", params![token])?;
+        Ok(changed > 0)
+    }
+
+    /// Consume an invite; returns false when unknown, expired or already used.
+    pub fn consume_invite(&self, token: &str, account: &str) -> Result<bool> {
+        let changed = self.conn.execute(
+            "UPDATE invites SET used_at = ?3, used_by = ?4
+             WHERE token = ?1 AND used_at IS NULL AND expires_at > ?2",
+            params![token, now(), now(), account],
+        )?;
+        Ok(changed > 0)
     }
 
     pub fn account_count(&self) -> Result<i64> {
