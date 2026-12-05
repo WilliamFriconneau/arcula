@@ -238,12 +238,14 @@ fn page(title: &str, body: &str) -> Html<String> {
   .bento-card {{ display: block; border: 1px solid #e5e3df; border-radius: 12px; padding: 1rem; background: #fff; }}
   .bento-card.disabled {{ opacity: .55; }}
   .bento-card.chosen {{ outline: 2px solid #1d1d1f; }}
-  .bento-wide {{ grid-column: span 2; }}
+  .bento-wide {{ grid-column: 1 / -1; }}
   .badge {{ font-size: .75rem; background: #1d1d1f; color: #fff; border-radius: 999px; padding: .1rem .5rem; }}
   .soon {{ font-size: .8rem; color: #6b6b70; font-style: italic; }}
   .pros li::marker {{ content: "✓ "; color: #15803d; }}
   .cons li::marker {{ content: "✗ "; color: #b91c1c; }}
-  table {{ border-collapse: collapse; font-size: .92em; }}
+  table {{ border-collapse: collapse; font-size: .92em; display: block; max-width: 100%; overflow-x: auto; }}
+  img, input, select, textarea, button {{ max-width: 100%; }}
+  code {{ overflow-wrap: anywhere; }}
   pre.note {{ white-space: pre-wrap; }}
 </style>
 </head>
