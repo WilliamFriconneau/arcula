@@ -2402,9 +2402,12 @@ pub async fn janitor_page(State(app): State<App>, headers: HeaderMap) -> Respons
             .into_response();
     }
     let summary = {
-        let auth = arcula_core::KeyAuth::local(&account);
-        crate::janitor::propose(&app, &auth)
-            .unwrap_or_else(|_| json!({ "error": "indisponible" }))
+        let store = app.store.lock().ok();
+        let last_run = store
+            .as_ref()
+            .and_then(|store| store.setting("janitor_last_run").ok().flatten())
+            .and_then(|value| value.parse::<i64>().ok());
+        json!({ "dernier_passage": last_run })
     };
     let proposals = app
         .store
@@ -2509,7 +2512,11 @@ pub async fn janitor_run_web(
         return StatusCode::FORBIDDEN.into_response();
     }
     let auth = arcula_core::KeyAuth::local(&account);
-    let _ = crate::janitor::run(&app, &auth, false);
+    let report = crate::janitor::propose(&app, &auth).unwrap_or_else(|_| json!({}));
+    if let Ok(store) = app.store.lock() {
+        let _ = store.set_setting("janitor_last_run", &arcula_core::now().to_string());
+    }
+    let _ = report;
     Redirect::to("/janitor").into_response()
 }
 
