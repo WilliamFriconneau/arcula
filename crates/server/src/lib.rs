@@ -15,17 +15,33 @@ use axum::{
 #[derive(Clone)]
 pub struct App {
     pub store: Arc<Mutex<Store>>,
+    /// True when this instance is reachable through a public route.
+    /// The owner can then be created only from a local or private network.
+    pub public: bool,
 }
 
 impl App {
     pub fn new(store: Store) -> Self {
+        App::with_public(store, public_from_env())
+    }
+
+    pub fn with_public(store: Store, public: bool) -> Self {
         App {
             store: Arc::new(Mutex::new(store)),
+            public,
         }
     }
 }
 
+pub fn public_from_env() -> bool {
+    std::env::var("ARCULA_PUBLIC").is_ok_and(|value| value == "1")
+}
+
 pub fn router(store: Store) -> Router {
+    router_with(store, public_from_env())
+}
+
+pub fn router_with(store: Store, public: bool) -> Router {
     Router::new()
         .route("/healthz", get(healthz))
         .route("/mcp", post(mcp::handle).get(mcp::describe))
@@ -34,7 +50,7 @@ pub fn router(store: Store) -> Router {
         .route("/login", post(site::login))
         .route("/logout", post(site::logout))
         .route("/app", get(site::app_home))
-        .with_state(App::new(store))
+        .with_state(App::with_public(store, public))
 }
 
 async fn healthz() -> axum::Json<serde_json::Value> {

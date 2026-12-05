@@ -1,8 +1,15 @@
+use std::net::SocketAddr;
+
 use axum::body::Body;
+use axum::extract::connect_info::ConnectInfo;
 use axum::http::{Request, StatusCode};
 use http_body_util::BodyExt;
 use serde_json::{json, Value};
 use tower::ServiceExt;
+
+fn local(app: axum::Router) -> axum::Router {
+    app.layer(axum::Extension(ConnectInfo(SocketAddr::from(([127, 0, 0, 1], 4242)))))
+}
 
 async fn call(app: axum::Router, key: &str, body: Value) -> (StatusCode, Value) {
     let response = app
@@ -117,7 +124,7 @@ async fn rejects_missing_key() {
 #[tokio::test]
 async fn onboarding_creates_owner_and_session() {
     let store = arcula_core::Store::in_memory().unwrap();
-    let app = arcula_server::router(store);
+    let app = local(arcula_server::router(store));
 
     let response = app
         .clone()
@@ -167,7 +174,7 @@ async fn onboarding_creates_owner_and_session() {
 async fn second_onboarding_is_refused() {
     let store = arcula_core::Store::in_memory().unwrap();
     store.create_account("alice", None).unwrap();
-    let app = arcula_server::router(store);
+    let app = local(arcula_server::router(store));
     let response = app
         .oneshot(
             Request::post("/onboarding")
@@ -178,4 +185,42 @@ async fn second_onboarding_is_refused() {
         .await
         .unwrap();
     assert_eq!(response.status(), StatusCode::BAD_REQUEST);
+}
+
+#[tokio::test]
+async fn onboarding_is_refused_on_a_public_route() {
+    let store = arcula_core::Store::in_memory().unwrap();
+    let app = local(arcula_server::router_with(store, true));
+
+    let response = app
+        .oneshot(
+            Request::post("/onboarding")
+                .header("content-type", "application/x-www-form-urlencoded")
+                .body(Body::from("account=alice&accept=yes"))
+                .unwrap(),
+        )
+        .await
+        .unwrap();
+    assert_eq!(response.status(), StatusCode::FORBIDDEN);
+    let bytes = response.into_body().collect().await.unwrap().to_bytes();
+    let html = String::from_utf8(bytes.to_vec()).unwrap();
+    assert!(html.contains("Terminez l'installation depuis votre réseau local"));
+}
+
+#[tokio::test]
+async fn onboarding_is_refused_behind_a_proxy_even_from_loopback() {
+    let store = arcula_core::Store::in_memory().unwrap();
+    let app = local(arcula_server::router(store));
+
+    let response = app
+        .oneshot(
+            Request::post("/onboarding")
+                .header("content-type", "application/x-www-form-urlencoded")
+                .header("x-forwarded-for", "203.0.113.7")
+                .body(Body::from("account=alice&accept=yes"))
+                .unwrap(),
+        )
+        .await
+        .unwrap();
+    assert_eq!(response.status(), StatusCode::FORBIDDEN);
 }

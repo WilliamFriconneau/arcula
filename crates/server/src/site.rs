@@ -1,5 +1,7 @@
+use std::net::{IpAddr, SocketAddr};
+
 use axum::{
-    extract::{Form, State},
+    extract::{connect_info::ConnectInfo, FromRequestParts, Form, State},
     http::{header, HeaderMap, StatusCode},
     response::{Html, IntoResponse, Redirect, Response},
     Json,
@@ -7,6 +9,26 @@ use axum::{
 use serde::Deserialize;
 
 use crate::App;
+
+/// Peer address when the server was started with connect info; None in tests or
+/// behind a transport that does not provide it.
+pub struct Peer(pub Option<SocketAddr>);
+
+impl<S: Send + Sync> FromRequestParts<S> for Peer {
+    type Rejection = std::convert::Infallible;
+
+    async fn from_request_parts(
+        parts: &mut axum::http::request::Parts,
+        _state: &S,
+    ) -> Result<Self, Self::Rejection> {
+        Ok(Peer(
+            parts
+                .extensions
+                .get::<ConnectInfo<SocketAddr>>()
+                .map(|info| info.0),
+        ))
+    }
+}
 
 const SESSION_COOKIE: &str = "arcula_session";
 const SESSION_TTL: i64 = 60 * 60 * 24 * 30;
@@ -50,6 +72,43 @@ fn current_account(app: &App, headers: &HeaderMap) -> Option<String> {
     store.account_for_session(&token).ok().flatten()
 }
 
+/// The owner account may be created only from the machine itself, the local
+/// network or the tailnet. Any proxy header, and any instance flagged public,
+/// makes the request public even when it comes from 127.0.0.1.
+fn onboarding_allowed(app: &App, peer: &Peer, headers: &HeaderMap) -> bool {
+    if app.public {
+        return false;
+    }
+    for proxy_header in ["x-forwarded-for", "cf-connecting-ip", "x-real-ip"] {
+        if headers.contains_key(proxy_header) {
+            return false;
+        }
+    }
+    match peer.0 {
+        Some(address) => is_private(address.ip()),
+        None => false,
+    }
+}
+
+fn is_private(address: IpAddr) -> bool {
+    match address {
+        IpAddr::V4(ip) => {
+            ip.is_loopback()
+                || ip.is_private()
+                || ip.is_link_local()
+                || (ip.octets()[0] == 100 && (64..=127).contains(&ip.octets()[1]))
+        }
+        IpAddr::V6(ip) => {
+            if let Some(mapped) = ip.to_ipv4_mapped() {
+                return is_private(IpAddr::V4(mapped));
+            }
+            ip.is_loopback()
+                || (ip.segments()[0] & 0xfe00) == 0xfc00
+                || (ip.segments()[0] & 0xffc0) == 0xfe80
+        }
+    }
+}
+
 fn page(title: &str, body: &str) -> Html<String> {
     Html(format!(
         r#"<!doctype html>
@@ -82,7 +141,7 @@ fn page(title: &str, body: &str) -> Html<String> {
     ))
 }
 
-pub async fn index(State(app): State<App>, headers: HeaderMap) -> Response {
+pub async fn index(State(app): State<App>, peer: Peer, headers: HeaderMap) -> Response {
     if current_account(&app, &headers).is_some() {
         return Redirect::to("/app").into_response();
     }
@@ -94,6 +153,15 @@ pub async fn index(State(app): State<App>, headers: HeaderMap) -> Response {
         store.account_count().unwrap_or(0)
     };
     if count == 0 {
+        if !onboarding_allowed(&app, &peer, &headers) {
+            return page(
+                "Installation",
+                r#"<h1>Arcula</h1>
+<p>Cette instance est joignable depuis l'extérieur.</p>
+<p class="warn"><strong>Terminez l'installation depuis votre réseau local.</strong> Le premier compte ne peut être créé que depuis la machine elle-même, votre réseau local ou votre tailnet.</p>"#,
+            )
+            .into_response();
+        }
         return page(
             "Installation",
             r#"<h1>Arcula</h1>
@@ -136,7 +204,23 @@ pub async fn index(State(app): State<App>, headers: HeaderMap) -> Response {
     .into_response()
 }
 
-pub async fn onboarding(State(app): State<App>, Form(form): Form<OnboardingForm>) -> Response {
+pub async fn onboarding(
+    State(app): State<App>,
+    peer: Peer,
+    headers: HeaderMap,
+    Form(form): Form<OnboardingForm>,
+) -> Response {
+    if !onboarding_allowed(&app, &peer, &headers) {
+        return (
+            StatusCode::FORBIDDEN,
+            page(
+                "Installation",
+                r#"<h1>Installation protégée</h1>
+<p class="warn"><strong>Terminez l'installation depuis votre réseau local.</strong> Le premier compte ne peut être créé que depuis la machine elle-même, votre réseau local ou votre tailnet.</p>"#,
+            ),
+        )
+            .into_response();
+    }
     let account = form.account.trim().to_lowercase();
     if !valid_account(&account) {
         return bad_request("Nom de compte invalide : lettres minuscules, chiffres, point, tiret, 2 à 41 caractères.");

@@ -36,6 +36,9 @@ enum Command {
         /// Address to listen on.
         #[arg(long, env = "ARCULA_BIND", default_value = "127.0.0.1:8791")]
         bind: String,
+        /// Mark this instance as reachable through a public route.
+        #[arg(long, env = "ARCULA_PUBLIC")]
+        public: bool,
     },
     /// Speak MCP over stdin/stdout for a local assistant.
     Mcp {
@@ -119,7 +122,7 @@ async fn run(cli: Cli) -> Result<(), Box<dyn std::error::Error>> {
                 }
             }
         }
-        Command::Serve { bind } => {
+        Command::Serve { bind, public } => {
             tracing_subscriber::fmt()
                 .with_env_filter(
                     EnvFilter::try_from_default_env().unwrap_or_else(|_| EnvFilter::new("info")),
@@ -128,7 +131,12 @@ async fn run(cli: Cli) -> Result<(), Box<dyn std::error::Error>> {
             let store = Store::open(&path)?;
             let listener = tokio::net::TcpListener::bind(&bind).await?;
             println!("Arcula listening on http://{bind}");
-            axum::serve(listener, arcula_server::router(store)).await?;
+            let app = arcula_server::router_with(store, public);
+            axum::serve(
+                listener,
+                app.into_make_service_with_connect_info::<std::net::SocketAddr>(),
+            )
+            .await?;
         }
         Command::Mcp { account } => {
             let store = Store::open(&path)?;
