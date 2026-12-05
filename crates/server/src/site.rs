@@ -416,7 +416,7 @@ En-tête : Authorization: Bearer {key}</pre>
     attach_session(&app, response, &token)
 }
 
-fn totp_code(secret_b32: &str, at: i64) -> Option<String> {
+pub fn totp_code(secret_b32: &str, at: i64) -> Option<String> {
     let key = base32::decode(Alphabet::Rfc4648 { padding: false }, secret_b32)?;
     let step = (at / 30) as u64;
     let mut mac = <Hmac<Sha1> as Mac>::new_from_slice(&key).ok()?;
@@ -441,7 +441,7 @@ fn new_totp_secret() -> String {
     base32::encode(Alphabet::Rfc4648 { padding: false }, &bytes)
 }
 
-fn hash_password(password: &str) -> Option<String> {
+pub fn hash_password(password: &str) -> Option<String> {
     let salt = SaltString::encode_b64(&uuid::Uuid::new_v4().into_bytes()).ok()?;
     Argon2::default()
         .hash_password(password.as_bytes(), &salt)

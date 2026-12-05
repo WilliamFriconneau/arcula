@@ -490,3 +490,29 @@ async fn protected_forms_require_csrf() {
         .unwrap();
     assert_eq!(response.status(), StatusCode::FORBIDDEN);
 }
+
+#[tokio::test]
+async fn login_accepts_a_valid_totp_code() {
+    let store = arcula_core::Store::in_memory().unwrap();
+    store.create_account("alice", None).unwrap();
+    let hash = arcula_server::site::hash_password("correct-horse")
+        .expect("hash");
+    store.set_password("alice", &hash).unwrap();
+    let secret = "GEZDGNBVGY3TQOJQGEZDGNBVGY3TQOJQ";
+    store.set_totp_secret("alice", secret).unwrap();
+    store.confirm_totp("alice").unwrap();
+    let app = arcula_server::router_with(store, false);
+    let code = arcula_server::site::totp_code(secret, arcula_core::now()).unwrap();
+    let response = app
+        .oneshot(
+            Request::post("/login")
+                .header("content-type", "application/x-www-form-urlencoded")
+                .body(Body::from(format!(
+                    "account=alice&password=correct-horse&code={code}"
+                )))
+                .unwrap(),
+        )
+        .await
+        .unwrap();
+    assert_eq!(response.status(), StatusCode::SEE_OTHER);
+}
