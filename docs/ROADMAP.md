@@ -49,6 +49,39 @@ Chaque stockage limité affiche un avertissement dans l'onboarding et les
 réglages : « Ce stockage ne garde pas les tableaux de bord : vous les verrez
 seulement sur le site. »
 
+## Parcours prioritaire (05/12)
+
+1. Mise en place : cartes de stockage en bento. SQLite recommandé et sélectionné
+   par défaut ; SQLCipher avec « Je comprends » sur le verrouillage ; Dossier
+   (serveur ou synchronisé : Drive, OneDrive, iCloud, Dropbox, Syncthing) actif ;
+   Google Docs (Gemini, NotebookLM) grisé « bientôt ». Avantages et
+   inconvénients courts sur chaque carte, avertissement dès deux stockages.
+2. Import : export Arcula (49 espaces, 21 920 notes, 2 alias) depuis le site,
+   progression, décompte par espace comparé ; zip ou dossier en flux ; fichiers
+   serveur déjà présents proposés sans téléversement.
+3. Lecture : espaces, notes, todos épinglées, instructions, recherche, bases
+   (colonnes et lignes CSV), historique, tableaux de bord du format de l'export.
+4. Connexion au site : identifiant et mot de passe (Argon2id), codes de
+   récupération, passkey WebAuthn et TOTP, sessions révocables, CSRF. La clé
+   `ark_` ne sert plus qu'aux assistants. SSO Google/GitHub en option par instance.
+5. Projection Markdown en écriture (sens aller), puis reprise des modifications
+   manuelles (sens inverse). Lecture en flux des dossiers cloud, conflits
+   signalés, fichiers à la demande.
+
+## J1 : options SQLCipher
+
+- Déverrouillage automatique au démarrage par TPM 2.0 sur Linux :
+  `systemd-creds encrypt --with-key=tpm2`, unité avec
+  `LoadCredentialEncrypted=`. Clé toujours enveloppée deux fois (TPM et phrase
+  de passe ou code de récupération) : un TPM effacé ou une carte mère changée
+  se déverrouille à la main, sans perte.
+- PCR Secure Boot en option avancée seulement, avec l'avertissement qu'une mise
+  à jour du noyau ou du firmware peut exiger un déverrouillage manuel.
+- Ce que cela protège : vol du disque seul, copie des fichiers. Ce que cela ne
+  protège pas : machine allumée, droits root. Même niveau que LUKS2 avec TPM.
+- Sans TPM détecté, l'option est grisée avec la raison.
+- L'installeur ne touche ni au boot, ni au chargeur, ni aux PCR.
+
 ## Contrats à conserver
 
 `health_ingest` (vitals_day, sleep_night, body, workout) et les notes de
