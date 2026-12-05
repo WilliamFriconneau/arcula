@@ -3,6 +3,7 @@ pub mod import;
 pub mod mcp;
 pub mod paths;
 pub mod service;
+pub mod stats;
 pub mod site;
 pub mod stdio;
 

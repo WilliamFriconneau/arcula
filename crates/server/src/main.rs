@@ -77,6 +77,13 @@ enum Command {
     },
     /// Show the pinned todo of a space.
     Todo { space: String },
+    /// Counts by type and sizes.
+    Stats {
+        #[arg(long)]
+        space: Option<String>,
+        #[arg(long)]
+        json: bool,
+    },
     /// Import an Arcula export (folder) into an account.
     Import {
         path: PathBuf,
@@ -255,6 +262,35 @@ async fn run(cli: Cli) -> Result<(), Box<dyn std::error::Error>> {
                 serde_json::json!({ "space": space, "title": title, "body": text }),
             )?;
             arcula_server::cli::print_json(&result);
+        }
+        Command::Stats { space, json } => {
+            let (url, key) = arcula_server::cli::require()?;
+            let result = arcula_server::cli::call(
+                &url,
+                &key,
+                "stats",
+                serde_json::json!({ "space": space }),
+            )?;
+            if json {
+                arcula_server::cli::print_json(&result);
+            } else {
+                let text = arcula_server::cli::text_of(&result);
+                let value: serde_json::Value = serde_json::from_str(&text).unwrap_or_default();
+                println!(
+                    "{} : {} notes, {} todo, {} instructions, {} états, {} rêvées, {} santé, {} bases ({} lignes), {} tableaux, {} octets",
+                    value.get("scope").and_then(|v| v.as_str()).unwrap_or("mémoire"),
+                    value.get("notes").and_then(|v| v.as_u64()).unwrap_or(0),
+                    value.get("todo").and_then(|v| v.as_u64()).unwrap_or(0),
+                    value.get("instructions").and_then(|v| v.as_u64()).unwrap_or(0),
+                    value.get("etat").and_then(|v| v.as_u64()).unwrap_or(0),
+                    value.get("reve").and_then(|v| v.as_u64()).unwrap_or(0),
+                    value.get("sante").and_then(|v| v.as_u64()).unwrap_or(0),
+                    value.get("bases").and_then(|v| v.as_u64()).unwrap_or(0),
+                    value.get("base_rows").and_then(|v| v.as_u64()).unwrap_or(0),
+                    value.get("dashboards").and_then(|v| v.as_u64()).unwrap_or(0),
+                    value.get("text_bytes").and_then(|v| v.as_u64()).unwrap_or(0),
+                );
+            }
         }
         Command::Todo { space } => {
             let (url, key) = arcula_server::cli::require()?;

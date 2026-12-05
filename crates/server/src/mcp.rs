@@ -141,6 +141,11 @@ fn tools() -> Value {
             }),
         ),
         tool(
+            "stats",
+            "Counts by type and sizes for this account, optionally for one space.",
+            json!({ "type": "object", "properties": { "space": { "type": "string" } } }),
+        ),
+        tool(
             "whoami",
             "Return the account this key belongs to, and the server version.",
             json!({ "type": "object", "properties": {} }),
@@ -180,6 +185,20 @@ fn call_tool(app: &App, account: &str, params: &Value) -> Result<Value, (i64, St
         "memory_write" => memory_write(app, account, &args),
         "memory_read" => memory_read(app, account, &args),
         "memory_search" => memory_search(app, account, &args),
+        "stats" => {
+            let space = args.get("space").and_then(Value::as_str);
+            let store = match app.store.lock() {
+                Ok(store) => store,
+                Err(_) => return Ok(text(json!({ "error": "store busy" }), true)),
+            };
+            match store.state() {
+                Ok(state) => Ok(text(
+                    json!(crate::stats::compute(&state, account, space)),
+                    false,
+                )),
+                Err(error) => Ok(text(json!({ "error": error.to_string() }), true)),
+            }
+        }
         "whoami" => Ok(text(
             json!({ "account": account, "version": env!("CARGO_PKG_VERSION") }),
             false,

@@ -445,7 +445,7 @@ pub async fn app_home(State(app): State<App>, headers: HeaderMap) -> Response {
         return Redirect::to("/setup").into_response();
     }
 
-    let (spaces, recent) = {
+    let (spaces, recent, stats) = {
         let store = match app.store.lock() {
             Ok(store) => store,
             Err(_) => return unavailable(),
@@ -472,12 +472,24 @@ pub async fn app_home(State(app): State<App>, headers: HeaderMap) -> Response {
             .take(20)
             .map(|note| (note.space.clone(), note.title.clone(), note.id.clone()))
             .collect();
-        (spaces, recent)
+        let stats = crate::stats::compute(&state, &account, None);
+        (spaces, recent, stats)
     };
 
     let mut body = format!("<h1>{}</h1>", escape(&account));
     body.push_str(r#"<p class="muted">Cette page est une première version : lecture seule. Le site complet arrive au jalon suivant.</p>"#);
 
+    body.push_str(&format!(
+        r#"<div class="chips">
+<span class="chip">{} notes</span><span class="chip">{} todo</span>
+<span class="chip">{} instructions</span><span class="chip">{} états</span>
+<span class="chip">{} rêvées</span><span class="chip">{} santé</span>
+<span class="chip">{} bases · {} lignes</span><span class="chip">{} tableaux</span>
+<span class="chip">{} octets de texte</span>
+</div>"#,
+        stats.notes, stats.todo, stats.instructions, stats.etat, stats.reve,
+        stats.sante, stats.bases, stats.base_rows, stats.dashboards, stats.text_bytes
+    ));
     body.push_str("<h2>Espaces</h2>");
     if spaces.is_empty() {
         body.push_str("<p class=\"muted\">Aucun espace pour l'instant. Écrivez une première note depuis votre assistant.</p>");
@@ -990,10 +1002,17 @@ pub async fn import_status(State(app): State<App>) -> Json<serde_json::Value> {
     Json(serde_json::to_value(state).unwrap_or_else(|_| json!({})))
 }
 
+#[derive(Deserialize)]
+pub struct TypeQuery {
+    #[serde(default)]
+    pub r#type: String,
+}
+
 pub async fn space_page(
     State(app): State<App>,
     headers: HeaderMap,
     axum::extract::Path(space): axum::extract::Path<String>,
+    axum::extract::Query(query): axum::extract::Query<TypeQuery>,
 ) -> Response {
     let Some(account) = current_account(&app, &headers) else {
         return Redirect::to("/").into_response();
@@ -1006,14 +1025,34 @@ pub async fn space_page(
         Ok(state) => state,
         Err(_) => return unavailable(),
     };
-    let mut notes: Vec<_> = state.notes_in(&account, &space);
+    let stats = crate::stats::compute(&state, &account, Some(&space));
+    let wanted = query.r#type.trim();
+    let mut notes: Vec<_> = state
+        .notes_in(&account, &space)
+        .into_iter()
+        .filter(|note| wanted.is_empty() || crate::stats::kind_of(note) == wanted)
+        .collect();
     notes.sort_by(|a, b| {
         b.pinned
             .cmp(&a.pinned)
             .then_with(|| b.updated_at.cmp(&a.updated_at))
     });
     let mut body = format!("<h1>{}</h1>", escape(&space));
-    body.push_str(&format!("<p class=\"muted\">{} notes</p>", notes.len()));
+    body.push_str(&format!(
+        r#"<p class="muted">{} éléments · {} octets de texte · {} actives, {} remplacées, {} retirées</p>
+<div class="chips">
+<a class="chip" href="/app/space/{space}">Tout</a>
+<a class="chip" href="/app/space/{space}?type=todo">Todo {}</a>
+<a class="chip" href="/app/space/{space}?type=instructions">Instructions {}</a>
+<a class="chip" href="/app/space/{space}?type=etat">États {}</a>
+<a class="chip" href="/app/space/{space}?type=reve">Rêvées {}</a>
+<a class="chip" href="/app/space/{space}?type=sante">Santé {}</a>
+<a class="chip" href="/app/space/{space}?type=note">Notes {}</a>
+</div>"#,
+        stats.total, stats.text_bytes, stats.active, stats.replaced, stats.retracted,
+        stats.todo, stats.instructions, stats.etat, stats.reve, stats.sante, stats.notes,
+        space = escape(&space)
+    ));
     body.push_str("<ul class=\"notes\">");
     for note in notes.iter().take(500) {
         body.push_str(&format!(
@@ -1346,8 +1385,22 @@ pub async fn storage_page(State(app): State<App>, headers: HeaderMap) -> Respons
         return Redirect::to("/setup").into_response();
     };
     let _ = account;
+    let db_size = std::fs::metadata(&app.db_path).map(|m| m.len()).unwrap_or(0);
+    let wal_size = std::fs::metadata(app.db_path.with_extension("db-wal")).map(|m| m.len()).unwrap_or(0);
+    let free = fs2::available_space(if app.db_path.as_os_str().is_empty() { "." } else { app.db_path.to_str().unwrap_or(".") }).unwrap_or(0);
+    let text_bytes = app
+        .store
+        .lock()
+        .ok()
+        .and_then(|store| store.state().ok())
+        .map(|state| crate::stats::compute(&state, &account, None).text_bytes)
+        .unwrap_or(0);
     let body = format!(
         r#"<h1>Stockage</h1>
+<div class="card">
+  <h2>SQLite</h2>
+  <p>Base : {db} · journal WAL : {wal} · texte indexé : {text} · espace libre sur le volume : {free}</p>
+</div>
 <div class="bento">
   <div class="bento-card chosen">
     <strong>SQLite</strong>
@@ -1359,7 +1412,11 @@ pub async fn storage_page(State(app): State<App>, headers: HeaderMap) -> Respons
   <div class="bento-card disabled"><strong>Google Docs</strong><p class="soon">Bientôt</p></div>
 </div>
 <p>Stockage retenu : <strong>{storage}</strong></p>
-<p><a href="/import">Importer un export</a></p>"#
+<p><a href="/import">Importer un export</a></p>"#,
+        db = human(db_size),
+        wal = human(wal_size),
+        text = human(text_bytes as u64),
+        free = human(free),
     );
     page("Stockage", &body).into_response()
 }
@@ -1387,6 +1444,17 @@ pub async fn settings_page(State(app): State<App>, headers: HeaderMap) -> Respon
 </ul>
 <p class="muted">Cette page est en cours de construction.</p>"#;
     page("Paramètres", body).into_response()
+}
+
+fn human(bytes: u64) -> String {
+    const UNITS: [&str; 4] = ["o", "Ko", "Mo", "Go"];
+    let mut value = bytes as f64;
+    let mut unit = 0;
+    while value >= 1024.0 && unit < UNITS.len() - 1 {
+        value /= 1024.0;
+        unit += 1;
+    }
+    format!("{value:.1} {}", UNITS[unit])
 }
 
 fn valid_account(account: &str) -> bool {
