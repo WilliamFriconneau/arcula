@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: AGPL-3.0-only
 use std::path::PathBuf;
 
 /// Data directory of the app for the current OS. No OS-specific path in the core.

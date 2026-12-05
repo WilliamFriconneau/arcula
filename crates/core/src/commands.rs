@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: AGPL-3.0-only
 //! One registry of the commands exposed both by the CLI and by the MCP tools.
 //!
 //! The registry is the single source of truth: the MCP tool list is generated

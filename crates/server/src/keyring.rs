@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: AGPL-3.0-only
 use std::path::{Path, PathBuf};
 
 use argon2::Argon2;

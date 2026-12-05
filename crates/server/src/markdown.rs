@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: AGPL-3.0-only
 //! Markdown folder storage: the journal stays the only truth, the files are
 //! copies. A file written by hand is read back and appended as a normal memory
 //! event, so a note edited in Obsidian, a synced OneDrive folder or a text

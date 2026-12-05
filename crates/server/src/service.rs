@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: AGPL-3.0-only
 use std::path::Path;
 
 /// The service layer is the only place that knows about an OS init system.

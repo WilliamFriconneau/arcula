@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: AGPL-3.0-only
 //! Stable error codes and the guides shown by the `aide` tool and `/aide`.
 //!
 //! Every MCP error carries a stable code, a self-contained French message and

@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: AGPL-3.0-only
 //! Tests for the TPM option. Every test uses [`FakeTpm`]: no test reads or
 //! writes the real chip, and none touches the boot loader or LUKS.
 

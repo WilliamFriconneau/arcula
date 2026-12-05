@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: AGPL-3.0-only
 //! Passkey endpoints: the challenge must be prepared server side, tied to a
 //! session and a CSRF token, and a ceremony cannot be replayed.
 

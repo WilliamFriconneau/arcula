@@ -1,0 +1,11 @@
+# Gitleaks configuration for Arcula.
+# The default rules stay active; the only allowlisted value is the public
+# RFC 6238 test vector used in TOTP unit tests, not a real secret.
+title = "Arcula"
+
+[extend]
+useDefault = true
+
+[[allowlists]]
+description = "RFC 6238 TOTP test vector (public)"
+regexes = ['''GEZDGNBVGY3TQOJQGEZDGNBVGY3TQOJQ''']

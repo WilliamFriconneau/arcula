@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: AGPL-3.0-only
 //! Administration tools: status, help, keys, storage and import state.
 //!
 //! Nothing here ever returns a key, a hash or a filesystem path: names, scopes,

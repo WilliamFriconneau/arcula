@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: AGPL-3.0-only
 //! Small, conservative janitor: it reports first, then retracts only exact
 //! duplicates when asked to apply. Nothing is ever deleted from the journal.
 

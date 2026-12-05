@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: AGPL-3.0-only
 use arcula_core::{EventKind, NotePayload, NoteStatus, Store};
 use serde_json::json;
 

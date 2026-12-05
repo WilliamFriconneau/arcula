@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: AGPL-3.0-only
 //! Markdown folder: notes are copied out, a hand edit comes back as an event,
 //! a new file becomes a note, and deleting a file does not delete memory.
 

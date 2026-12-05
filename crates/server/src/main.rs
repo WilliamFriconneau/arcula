@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: AGPL-3.0-only
 use std::path::{Path, PathBuf};
 
 use arcula_core::{StorageKind, Store};

@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: AGPL-3.0-only
 //! Automatic unlock of the encrypted database with a TPM 2.0 chip.
 //!
 //! The SQLCipher passphrase is the real database key. This module never changes

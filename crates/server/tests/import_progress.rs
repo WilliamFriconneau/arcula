@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: AGPL-3.0-only
 //! The import must report a visible, monotonically increasing progress: the
 //! site polls this state and draws a bar and counters while the import runs.
 

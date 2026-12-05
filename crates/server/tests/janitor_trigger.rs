@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: AGPL-3.0-only
 #[test]
 fn inactivity_trigger_decides_correctly() {
     use arcula_server::janitor::should_run;
