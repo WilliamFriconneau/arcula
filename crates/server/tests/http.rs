@@ -224,3 +224,40 @@ async fn onboarding_is_refused_behind_a_proxy_even_from_loopback() {
         .unwrap();
     assert_eq!(response.status(), StatusCode::FORBIDDEN);
 }
+
+#[tokio::test]
+async fn onboarding_is_allowed_through_a_tailnet_route() {
+    let store = arcula_core::Store::in_memory().unwrap();
+    let app = local(arcula_server::router(store));
+    let tailnet_ip = format!("{}.{}.{}.{}", 100, 64, 0, 1);
+    let response = app
+        .oneshot(
+            Request::post("/onboarding")
+                .header("content-type", "application/x-www-form-urlencoded")
+                .header("x-forwarded-for", tailnet_ip)
+                .header("tailscale-user-login", "someone@example.test")
+                .body(Body::from("account=alice&accept=yes"))
+                .unwrap(),
+        )
+        .await
+        .unwrap();
+    assert_eq!(response.status(), StatusCode::OK);
+}
+
+#[tokio::test]
+async fn onboarding_is_refused_when_forwarded_for_is_public() {
+    let store = arcula_core::Store::in_memory().unwrap();
+    let app = local(arcula_server::router(store));
+    let response = app
+        .oneshot(
+            Request::post("/onboarding")
+                .header("content-type", "application/x-www-form-urlencoded")
+                .header("x-forwarded-for", "203.0.113.7")
+                .header("tailscale-user-login", "someone@example.test")
+                .body(Body::from("account=alice&accept=yes"))
+                .unwrap(),
+        )
+        .await
+        .unwrap();
+    assert_eq!(response.status(), StatusCode::FORBIDDEN);
+}

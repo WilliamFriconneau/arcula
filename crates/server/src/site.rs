@@ -79,15 +79,32 @@ fn onboarding_allowed(app: &App, peer: &Peer, headers: &HeaderMap) -> bool {
     if app.public {
         return false;
     }
-    for proxy_header in ["x-forwarded-for", "cf-connecting-ip", "x-real-ip"] {
-        if headers.contains_key(proxy_header) {
-            return false;
-        }
+    if headers.contains_key("cf-connecting-ip") || headers.contains_key("x-real-ip") {
+        return false;
     }
-    match peer.0 {
-        Some(address) => is_private(address.ip()),
-        None => false,
+    let Some(peer) = peer.0 else {
+        return false;
+    };
+
+    let Some(forwarded) = headers.get("x-forwarded-for") else {
+        return is_private(peer.ip());
+    };
+
+    // A proxied request is public, with one exception: a Tailscale serve route
+    // on this machine, which stamps the tailnet identity of the caller.
+    // Anything that cannot be proven local stays refused.
+    if !peer.ip().is_loopback() || !headers.contains_key("tailscale-user-login") {
+        return false;
     }
+    forwarded
+        .to_str()
+        .map(|value| {
+            !value.trim().is_empty()
+                && value
+                    .split(',')
+                    .all(|part| part.trim().parse::<IpAddr>().is_ok_and(is_private))
+        })
+        .unwrap_or(false)
 }
 
 fn is_private(address: IpAddr) -> bool {
