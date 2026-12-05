@@ -208,6 +208,28 @@ fn key_block(account: &str, key: &str, address: &str, kind: &str) -> String {
 }
 
 fn page(title: &str, body: &str) -> Html<String> {
+    shell(title, body, true)
+}
+
+/// Pages shown before a session exists: the application navigation would
+/// only bounce back to the sign-in form, so it stays hidden.
+fn page_public(title: &str, body: &str) -> Html<String> {
+    shell(title, body, false)
+}
+
+fn shell(title: &str, body: &str, nav: bool) -> Html<String> {
+    let tabs = if nav {
+        r#"<nav class="tabs">
+  <a href="/app">Mémoire</a>
+  <a href="/app/dashboards">Tableaux de bord</a>
+  <a href="/account">Connexions</a>
+  <a href="/storage">Stockage</a>
+  <a href="/settings">Paramètres</a>
+  <a href="/aide">Aide</a>
+</nav>"#
+    } else {
+        ""
+    };
     Html(format!(
         r#"<!doctype html>
 <html lang="fr">
@@ -248,14 +270,7 @@ fn page(title: &str, body: &str) -> Html<String> {
   pre.note {{ white-space: pre-wrap; }}
 </style>
 </head>
-<body><nav class="tabs">
-  <a href="/app">Mémoire</a>
-  <a href="/app/dashboards">Tableaux de bord</a>
-  <a href="/account">Connexions</a>
-  <a href="/storage">Stockage</a>
-  <a href="/settings">Paramètres</a>
-  <a href="/aide">Aide</a>
-</nav><main>{body}</main><script>
+<body>{tabs}<main>{body}</main><script>
 document.querySelectorAll("form").forEach(function (form) {{
   if (form.querySelector("input[name=csrf]")) {{ return; }}
   var match = document.cookie.match(/(?:^|; )arcula_csrf=([^;]+)/);
@@ -265,8 +280,20 @@ document.querySelectorAll("form").forEach(function (form) {{
   form.appendChild(input);
 }});
 </script></body>
-</html>"#
+</html>"#,
+        tabs = tabs
     ))
+}
+
+pub async fn not_found() -> Response {
+    (
+        StatusCode::NOT_FOUND,
+        page(
+            "Page introuvable",
+            "<h1>Page introuvable</h1><p>Cette adresse n'existe pas.</p><p><a href=\"/\">Revenir à l'accueil</a></p>",
+        ),
+    )
+        .into_response()
 }
 
 pub async fn index(State(app): State<App>, peer: Peer, headers: HeaderMap) -> Response {
@@ -282,7 +309,7 @@ pub async fn index(State(app): State<App>, peer: Peer, headers: HeaderMap) -> Re
     };
     if count == 0 {
         if !onboarding_allowed(&app, &peer, &headers) {
-            return page(
+            return page_public(
                 "Installation",
                 r#"<h1>Arcula</h1>
 <p>Cette instance est joignable depuis l'extérieur.</p>
@@ -290,7 +317,7 @@ pub async fn index(State(app): State<App>, peer: Peer, headers: HeaderMap) -> Re
             )
             .into_response();
         }
-        return page(
+        return page_public(
             "Installation",
             r#"<h1>Arcula</h1>
 <p class="muted">Mémoire personnelle, sur cet ordinateur.</p>
@@ -316,7 +343,7 @@ pub async fn index(State(app): State<App>, peer: Peer, headers: HeaderMap) -> Re
         )
         .into_response();
     }
-    page(
+    page_public(
         "Connexion",
         r#"<h1>Arcula</h1>
 <p class="muted">Cette instance est déjà configurée.</p>
@@ -2159,7 +2186,14 @@ pub async fn note_page(
         Err(_) => return unavailable(),
     };
     let Some(note) = state.note(&account, &space, &id) else {
-        return (StatusCode::NOT_FOUND, "Note introuvable").into_response();
+        return (
+            StatusCode::NOT_FOUND,
+            page(
+                "Note introuvable",
+                "<h1>Note introuvable</h1><p>Cette note n'existe pas ou a été retirée.</p><p><a href=\"/app\">Retour à la mémoire</a></p>",
+            ),
+        )
+            .into_response();
     };
     let mut body = format!(
         r#"<h1>{title}</h1>
@@ -2908,7 +2942,7 @@ pub async fn join_page(
 </form>"#,
         token = escape(&token)
     );
-    page("Invitation", &body).into_response()
+    page_public("Invitation", &body).into_response()
 }
 
 pub async fn join_submit(

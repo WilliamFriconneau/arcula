@@ -477,6 +477,35 @@ async fn unlock_redirects_when_the_memory_is_not_encrypted() {
 }
 
 #[tokio::test]
+async fn sign_in_page_hides_the_app_navigation() {
+    let store = arcula_core::Store::in_memory().unwrap();
+    store.create_account("alice", None).unwrap();
+    let app = arcula_server::router_with(store, false);
+    let response = app
+        .oneshot(Request::get("/").body(Body::empty()).unwrap())
+        .await
+        .unwrap();
+    let body = response.into_body().collect().await.unwrap().to_bytes();
+    let text = String::from_utf8(body.to_vec()).unwrap();
+    assert!(!text.contains("nav class=\"tabs\""));
+}
+
+#[tokio::test]
+async fn unknown_path_is_a_styled_404() {
+    let store = arcula_core::Store::in_memory().unwrap();
+    let app = arcula_server::router_with(store, false);
+    let response = app
+        .oneshot(Request::get("/nimportequoi").body(Body::empty()).unwrap())
+        .await
+        .unwrap();
+    assert_eq!(response.status(), StatusCode::NOT_FOUND);
+    let body = response.into_body().collect().await.unwrap().to_bytes();
+    let text = String::from_utf8(body.to_vec()).unwrap();
+    assert!(text.contains("Page introuvable"));
+    assert!(text.contains("href=\"/\""));
+}
+
+#[tokio::test]
 async fn legacy_key_login_forces_a_password() {
     let store = arcula_core::Store::in_memory().unwrap();
     store.create_account("alice", None).unwrap();
