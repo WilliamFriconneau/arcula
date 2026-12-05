@@ -1,14 +1,175 @@
-use std::path::Path;
+use std::path::{Path, PathBuf};
 
-use arcula_core::Store;
-use clap::Parser;
+use arcula_core::{StorageKind, Store};
+use arcula_server::tpm::{self, SystemTpm, TpmPaths};
+use clap::{Parser, Subcommand};
 use tracing_subscriber::EnvFilter;
 
 mod paths;
 
-use arcula_server::cli::{
-    AccountCmd, Cli, Command, KeyCmd, OnboardingCmd, ServiceCmd,
-};
+#[derive(Parser)]
+#[command(name = "arcula", version, about = "Arcula — personal memory server")]
+struct Cli {
+    /// Database file. Defaults to the data directory of this OS.
+    #[arg(long, global = true, env = "ARCULA_DB")]
+    db: Option<PathBuf>,
+
+    #[command(subcommand)]
+    command: Command,
+}
+
+#[derive(Subcommand)]
+enum Command {
+    /// Create the database and its schema.
+    Init,
+    /// Manage accounts.
+    Account {
+        #[command(subcommand)]
+        cmd: AccountCmd,
+    },
+    /// Manage API keys.
+    Key {
+        #[command(subcommand)]
+        cmd: KeyCmd,
+    },
+    /// Run the HTTP server: site and /mcp.
+    Serve {
+        /// Address to listen on.
+        #[arg(long, env = "ARCULA_BIND", default_value = "127.0.0.1:8791")]
+        bind: String,
+        /// Mark this instance as reachable through a public route.
+        #[arg(long, env = "ARCULA_PUBLIC")]
+        public: bool,
+    },
+    /// Speak MCP over stdin/stdout for a local assistant.
+    Mcp {
+        /// Account used by this stdio session.
+        #[arg(long, env = "ARCULA_ACCOUNT")]
+        account: String,
+    },
+    /// Check the journal hash chain.
+    Verify,
+    /// Connect this machine to an Arcula instance.
+    Login {
+        url: String,
+        /// API key; asked on the terminal when omitted.
+        #[arg(long)]
+        key: Option<String>,
+    },
+    /// Show the account bound to this machine.
+    Whoami,
+    /// List the memory spaces.
+    Spaces,
+    /// Search the memory.
+    Recall { query: String },
+    /// Read a note by id.
+    Read {
+        id: String,
+        #[arg(long)]
+        space: Option<String>,
+    },
+    /// Write a note.
+    Remember {
+        #[arg(long)]
+        space: String,
+        text: String,
+        #[arg(long)]
+        title: Option<String>,
+    },
+    /// Show the pinned todo of a space.
+    Todo { space: String },
+    /// Counts by type and sizes.
+    Stats {
+        #[arg(long)]
+        space: Option<String>,
+        #[arg(long)]
+        json: bool,
+    },
+    /// Import an Arcula export (folder) into an account.
+    Import {
+        path: PathBuf,
+        #[arg(long)]
+        account: String,
+    },
+    /// Manage the temporary first-account installation window.
+    Onboarding {
+        #[command(subcommand)]
+        cmd: OnboardingCmd,
+    },
+    /// Print the service definition for this OS (systemd, launchd, sc.exe).
+    Service {
+        #[command(subcommand)]
+        cmd: ServiceCmd,
+    },
+    /// Automatic unlock at boot with the TPM 2.0 chip (Linux).
+    Tpm {
+        #[command(subcommand)]
+        cmd: TpmCmd,
+    },
+    /// Rescue: open the encrypted database with its passphrase and serve it.
+    Unlock {
+        /// Address to listen on.
+        #[arg(long, env = "ARCULA_BIND", default_value = "127.0.0.1:8791")]
+        bind: String,
+        /// Mark this instance as reachable through a public route.
+        #[arg(long, env = "ARCULA_PUBLIC")]
+        public: bool,
+    },
+}
+
+#[derive(Subcommand)]
+enum TpmCmd {
+    /// Show TPM availability and enrollment state.
+    Status {
+        /// Print machine-readable JSON.
+        #[arg(long)]
+        json: bool,
+    },
+    /// Seal the database passphrase with the TPM (prompted on the terminal).
+    Enroll,
+    /// Revoke the enrollment; the passphrase still opens the database.
+    Disable,
+    /// Revoke then seal again, after a motherboard change.
+    Reenroll,
+}
+
+#[derive(Subcommand)]
+enum AccountCmd {
+    /// Create an account.
+    Create {
+        id: String,
+        #[arg(long)]
+        email: Option<String>,
+    },
+}
+
+#[derive(Subcommand)]
+enum OnboardingCmd {
+    /// Allow the first account for a few minutes, even through a public route.
+    Open {
+        #[arg(long, default_value_t = 15)]
+        minutes: i64,
+    },
+}
+
+#[derive(Subcommand)]
+enum ServiceCmd {
+    /// Print the unit file for this OS on stdout.
+    Print {
+        #[arg(long, default_value = "127.0.0.1:8791")]
+        bind: String,
+    },
+}
+
+#[derive(Subcommand)]
+enum KeyCmd {
+    /// Create a key and print it once.
+    Create {
+        account: String,
+        #[arg(long)]
+        label: Option<String>,
+    },
+}
 
 fn main() -> Result<(), Box<dyn std::error::Error>> {
     let cli = Cli::parse();
@@ -49,20 +210,8 @@ async fn run(cli: Cli) -> Result<(), Box<dyn std::error::Error>> {
             }
         }
         Command::Serve { bind, public } => {
-            tracing_subscriber::fmt()
-                .with_env_filter(
-                    EnvFilter::try_from_default_env().unwrap_or_else(|_| EnvFilter::new("info")),
-                )
-                .init();
-            let store = Store::open(&path)?;
-            let listener = tokio::net::TcpListener::bind(&bind).await?;
-            println!("Arcula listening on http://{bind}");
-            let app = arcula_server::router_at(store, public, path.clone());
-            axum::serve(
-                listener,
-                app.into_make_service_with_connect_info::<std::net::SocketAddr>(),
-            )
-            .await?;
+            let store = open_database(&path)?;
+            serve(store, bind, public, path.clone()).await?;
         }
         Command::Mcp { account } => {
             let store = Store::open(&path)?;
@@ -71,10 +220,108 @@ async fn run(cli: Cli) -> Result<(), Box<dyn std::error::Error>> {
         Command::Login { url, key } => {
             arcula_server::cli::login(&url, key)?;
         }
-        Command::Import {
-            path: export,
-            account,
-        } => {
+        Command::Whoami => {
+            let (url, key) = arcula_server::cli::require()?;
+            let result = arcula_server::cli::call(&url, &key, "whoami", serde_json::json!({}))?;
+            println!("{}", arcula_server::cli::text_of(&result));
+        }
+        Command::Spaces => {
+            let (url, key) = arcula_server::cli::require()?;
+            let result =
+                arcula_server::cli::call(&url, &key, "spaces_list", serde_json::json!({}))?;
+            arcula_server::cli::print_json(&result);
+        }
+        Command::Recall { query } => {
+            let (url, key) = arcula_server::cli::require()?;
+            let result = arcula_server::cli::call(
+                &url,
+                &key,
+                "memory_search",
+                serde_json::json!({ "query": query }),
+            )?;
+            arcula_server::cli::print_json(&result);
+        }
+        Command::Read { id, space } => {
+            let (url, key) = arcula_server::cli::require()?;
+            let space = match space {
+                Some(space) => space,
+                None => {
+                    let found = arcula_server::cli::call(
+                        &url,
+                        &key,
+                        "memory_search",
+                        serde_json::json!({ "query": id }),
+                    )?;
+                    let text = arcula_server::cli::text_of(&found);
+                    let value: serde_json::Value = serde_json::from_str(&text).unwrap_or_default();
+                    value
+                        .pointer("/hits/0/space")
+                        .and_then(|value| value.as_str())
+                        .unwrap_or("inbox")
+                        .to_string()
+                }
+            };
+            let result = arcula_server::cli::call(
+                &url,
+                &key,
+                "memory_read",
+                serde_json::json!({ "space": space, "note_id": id }),
+            )?;
+            arcula_server::cli::print_json(&result);
+        }
+        Command::Remember { space, text, title } => {
+            let (url, key) = arcula_server::cli::require()?;
+            let title = title.unwrap_or_else(|| {
+                text.lines().next().unwrap_or("Note").chars().take(80).collect()
+            });
+            let result = arcula_server::cli::call(
+                &url,
+                &key,
+                "memory_write",
+                serde_json::json!({ "space": space, "title": title, "body": text }),
+            )?;
+            arcula_server::cli::print_json(&result);
+        }
+        Command::Stats { space, json } => {
+            let (url, key) = arcula_server::cli::require()?;
+            let result = arcula_server::cli::call(
+                &url,
+                &key,
+                "stats",
+                serde_json::json!({ "space": space }),
+            )?;
+            if json {
+                arcula_server::cli::print_json(&result);
+            } else {
+                let text = arcula_server::cli::text_of(&result);
+                let value: serde_json::Value = serde_json::from_str(&text).unwrap_or_default();
+                println!(
+                    "{} : {} notes, {} todo, {} instructions, {} états, {} rêvées, {} santé, {} bases ({} lignes), {} tableaux, {} octets",
+                    value.get("scope").and_then(|v| v.as_str()).unwrap_or("mémoire"),
+                    value.get("notes").and_then(|v| v.as_u64()).unwrap_or(0),
+                    value.get("todo").and_then(|v| v.as_u64()).unwrap_or(0),
+                    value.get("instructions").and_then(|v| v.as_u64()).unwrap_or(0),
+                    value.get("etat").and_then(|v| v.as_u64()).unwrap_or(0),
+                    value.get("reve").and_then(|v| v.as_u64()).unwrap_or(0),
+                    value.get("sante").and_then(|v| v.as_u64()).unwrap_or(0),
+                    value.get("bases").and_then(|v| v.as_u64()).unwrap_or(0),
+                    value.get("base_rows").and_then(|v| v.as_u64()).unwrap_or(0),
+                    value.get("dashboards").and_then(|v| v.as_u64()).unwrap_or(0),
+                    value.get("text_bytes").and_then(|v| v.as_u64()).unwrap_or(0),
+                );
+            }
+        }
+        Command::Todo { space } => {
+            let (url, key) = arcula_server::cli::require()?;
+            let result = arcula_server::cli::call(
+                &url,
+                &key,
+                "memory_search",
+                serde_json::json!({ "query": "todo", "space": space }),
+            )?;
+            arcula_server::cli::print_json(&result);
+        }
+        Command::Import { path: export, account } => {
             let progress = std::sync::Arc::new(std::sync::Mutex::new(
                 arcula_server::import::ImportProgress::default(),
             ));
@@ -110,14 +357,160 @@ async fn run(cli: Cli) -> Result<(), Box<dyn std::error::Error>> {
                 print!("{}", arcula_server::service::render(&bin, &data, &bind));
             }
         },
+        Command::Tpm { cmd } => {
+            let data = path
+                .parent()
+                .map(Path::to_path_buf)
+                .unwrap_or_else(arcula_server::paths::data_dir);
+            let tpm_paths = TpmPaths::from_env(&data);
+            let tpm = SystemTpm;
+            match cmd {
+                TpmCmd::Status { json } => {
+                    let status = tpm::status(&tpm, &tpm_paths);
+                    if json {
+                        println!("{}", serde_json::to_string_pretty(&status)?);
+                    } else {
+                        print_tpm_status(&status);
+                    }
+                }
+                TpmCmd::Enroll => {
+                    require_encrypted(&path)?;
+                    let passphrase = arcula_server::cli::read_new_passphrase()?;
+                    verify_passphrase(&path, &passphrase)?;
+                    tpm::enroll(&tpm, &tpm_paths, &passphrase)?;
+                    println!("Déverrouillage automatique activé : la base se déverrouille seule au démarrage.");
+                }
+                TpmCmd::Disable => {
+                    tpm::disable(&tpm_paths)?;
+                    println!("Déverrouillage automatique désactivé : la base reste chiffrée et se déverrouille avec la phrase de passe.");
+                }
+                TpmCmd::Reenroll => {
+                    require_encrypted(&path)?;
+                    let passphrase = arcula_server::cli::read_new_passphrase()?;
+                    verify_passphrase(&path, &passphrase)?;
+                    tpm::reenroll(&tpm, &tpm_paths, &passphrase)?;
+                    println!("Nouvel enrôlement TPM enregistré.");
+                }
+            }
+        }
+        Command::Unlock { bind, public } => {
+            if !path.exists() {
+                return Err(format!("Base introuvable : {}", path.display()).into());
+            }
+            match Store::detect_storage(&path)? {
+                StorageKind::SqlCipher => {}
+                StorageKind::Sqlite => {
+                    return Err("Cette base n'est pas chiffrée : rien à déverrouiller.".into())
+                }
+            }
+            let passphrase = arcula_server::cli::read_passphrase("Phrase de passe : ")?;
+            let store = Store::open_with_key(&path, &passphrase)
+                .map_err(|_| "Phrase de passe incorrecte ou base illisible.")?;
+            println!("Base déverrouillée.");
+            serve(store, bind, public, path.clone()).await?;
+        }
         Command::Verify => {
             let store = Store::open(&path)?;
             let checked = store.verify_chain()?;
             println!("{checked} events, chain ok");
         }
-        Command::Api(api) => {
-            arcula_server::cli::run_api(api).map_err(std::io::Error::other)?;
-        }
     }
     Ok(())
+}
+
+async fn serve(
+    store: Store,
+    bind: String,
+    public: bool,
+    path: PathBuf,
+) -> Result<(), Box<dyn std::error::Error>> {
+    tracing_subscriber::fmt()
+        .with_env_filter(
+            EnvFilter::try_from_default_env().unwrap_or_else(|_| EnvFilter::new("info")),
+        )
+        .init();
+    let listener = tokio::net::TcpListener::bind(&bind).await?;
+    println!("Arcula listening on http://{bind}");
+    let app = arcula_server::router_at(store, public, path);
+    axum::serve(
+        listener,
+        app.into_make_service_with_connect_info::<std::net::SocketAddr>(),
+    )
+    .await?;
+    Ok(())
+}
+
+/// Open the database at boot. Plain SQLite opens directly. SQLCipher first
+/// looks for the passphrase unsealed by systemd (`LoadCredentialEncrypted=`),
+/// then tries the TPM itself; otherwise it reports the rescue command.
+fn open_database(path: &Path) -> Result<Store, Box<dyn std::error::Error>> {
+    if !path.exists() {
+        return Ok(Store::open(path)?);
+    }
+    match Store::detect_storage(path)? {
+        StorageKind::Sqlite => Ok(Store::open(path)?),
+        StorageKind::SqlCipher => {
+            if let Some(directory) = std::env::var_os("CREDENTIALS_DIRECTORY") {
+                let file = PathBuf::from(directory).join(tpm::CREDENTIAL_NAME);
+                if let Ok(passphrase) = std::fs::read_to_string(&file) {
+                    return Ok(Store::open_with_key(path, passphrase.trim_end_matches('\n'))?);
+                }
+            }
+            let data = path
+                .parent()
+                .map(Path::to_path_buf)
+                .unwrap_or_else(arcula_server::paths::data_dir);
+            let tpm_paths = TpmPaths::from_env(&data);
+            match tpm::unseal_passphrase(&SystemTpm, &tpm_paths) {
+                Ok(passphrase) => Ok(Store::open_with_key(path, &passphrase)?),
+                Err(_) => Err(
+                    "Base chiffrée verrouillée. Lancez `arcula unlock` pour saisir la phrase de passe."
+                        .into(),
+                ),
+            }
+        }
+    }
+}
+
+fn require_encrypted(path: &Path) -> Result<(), String> {
+    match Store::detect_storage(path) {
+        Ok(StorageKind::SqlCipher) => Ok(()),
+        _ => Err(
+            "La base n'est pas chiffrée : activez d'abord le stockage chiffré SQLCipher."
+                .to_string(),
+        ),
+    }
+}
+
+fn verify_passphrase(path: &Path, passphrase: &str) -> Result<(), String> {
+    Store::open_with_key(path, passphrase)
+        .map(|_| ())
+        .map_err(|_| "Phrase de passe incorrecte ou base illisible.".to_string())
+}
+
+fn print_tpm_status(status: &tpm::Status) {
+    if status.available {
+        println!("TPM 2.0 : disponible");
+    } else {
+        println!("TPM 2.0 : indisponible");
+        if let Some(reason) = &status.reason {
+            println!("Raison : {reason}");
+        }
+    }
+    if status.enrolled {
+        println!("Enrôlement : actif — se déverrouille seule au démarrage");
+    } else {
+        println!("Enrôlement : inactif — verrouillée après chaque redémarrage");
+    }
+    println!("Credential : {}", status.credential_path);
+    if let Some(at) = status.enrolled_at {
+        let when = chrono::DateTime::from_timestamp(at, 0)
+            .map(|at| at.with_timezone(&chrono::Local))
+            .map(|at| at.format("%Y-%m-%d %H:%M").to_string())
+            .unwrap_or_else(|| at.to_string());
+        println!("Enrôlé le : {when}");
+    }
+    if let Some(error) = &status.last_error {
+        println!("Dernière erreur de descellement : {error}");
+    }
 }
