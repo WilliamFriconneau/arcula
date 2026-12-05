@@ -2,6 +2,8 @@ use std::collections::BTreeMap;
 
 use serde::{Deserialize, Serialize};
 
+use serde_json::Value;
+
 use crate::error::{Error, Result};
 use crate::event::{Event, EventKind, NotePayload};
 
@@ -40,6 +42,8 @@ pub struct Note {
     pub version: u32,
     pub created_at: i64,
     pub updated_at: i64,
+    pub pinned: bool,
+    pub replaces: Option<String>,
     pub history: Vec<NoteVersion>,
 }
 
@@ -66,6 +70,8 @@ impl Note {
         if payload.source.is_some() {
             self.source = payload.source.clone();
         }
+        self.pinned = payload.pinned;
+        self.replaces = payload.replaces.clone();
         self.version += 1;
         self.updated_at = at;
         self.status = NoteStatus::Active;
@@ -77,6 +83,41 @@ pub struct Space {
     pub account: String,
     pub space: String,
     pub created_at: i64,
+    pub label: Option<String>,
+    pub parent: Option<String>,
+}
+
+#[derive(Clone, Debug, Serialize, Deserialize, PartialEq)]
+pub struct BaseColumn {
+    pub name: String,
+    #[serde(default)]
+    pub kind: String,
+    #[serde(default)]
+    pub required: bool,
+}
+
+#[derive(Clone, Debug, Serialize, Deserialize, PartialEq)]
+pub struct Base {
+    pub id: String,
+    #[serde(default)]
+    pub account: String,
+    #[serde(default)]
+    pub space: String,
+    pub name: String,
+    pub columns: Vec<BaseColumn>,
+    pub rows: Vec<Vec<String>>,
+    pub created_at: i64,
+}
+
+#[derive(Clone, Debug, Serialize, Deserialize, PartialEq)]
+pub struct Dashboard {
+    pub id: String,
+    #[serde(default)]
+    pub account: String,
+    #[serde(default)]
+    pub space: String,
+    pub title: String,
+    pub definition: Value,
 }
 
 /// Materialised view of the journal. Rebuilt by replay; never edited directly.
@@ -84,6 +125,9 @@ pub struct Space {
 pub struct State {
     pub spaces: BTreeMap<(String, String), Space>,
     pub notes: BTreeMap<(String, String, String), Note>,
+    pub bases: BTreeMap<(String, String, String), Base>,
+    pub dashboards: BTreeMap<(String, String, String), Dashboard>,
+    pub aliases: BTreeMap<String, String>,
 }
 
 impl State {
@@ -104,6 +148,8 @@ impl State {
                         account: event.account.clone(),
                         space: event.space.clone(),
                         created_at: event.at,
+                        label: None,
+                        parent: None,
                     });
             }
             EventKind::NoteCreated | EventKind::NoteUpdated => {
@@ -132,6 +178,8 @@ impl State {
                             version: 1,
                             created_at: event.at,
                             updated_at: event.at,
+                            pinned: payload.pinned,
+                            replaces: payload.replaces.clone(),
                             history: Vec::new(),
                         },
                     );
@@ -142,6 +190,8 @@ impl State {
                         account: event.account.clone(),
                         space: event.space.clone(),
                         created_at: event.at,
+                        label: None,
+                        parent: None,
                     });
             }
             EventKind::NoteRetracted => {
@@ -160,6 +210,66 @@ impl State {
                 }
             }
             EventKind::KeyRotated => {}
+            EventKind::SpaceLabeled => {
+                let label = event
+                    .payload
+                    .get("label")
+                    .and_then(Value::as_str)
+                    .map(str::to_string);
+                let parent = event
+                    .payload
+                    .get("parent")
+                    .and_then(Value::as_str)
+                    .map(str::to_string);
+                let space = self
+                    .spaces
+                    .entry((event.account.clone(), event.space.clone()))
+                    .or_insert(Space {
+                        account: event.account.clone(),
+                        space: event.space.clone(),
+                        created_at: event.at,
+                        label: None,
+                        parent: None,
+                    });
+                space.label = label;
+                space.parent = parent;
+            }
+            EventKind::BaseImported => {
+                let base: Base = serde_json::from_value(event.payload.clone())
+                    .map_err(|error| Error::Invalid(format!("base payload: {error}")))?;
+                self.bases.insert(
+                    (event.account.clone(), event.space.clone(), base.id.clone()),
+                    Base {
+                        account: event.account.clone(),
+                        space: event.space.clone(),
+                        ..base
+                    },
+                );
+            }
+            EventKind::DashboardImported => {
+                let dashboard: Dashboard = serde_json::from_value(event.payload.clone())
+                    .map_err(|error| Error::Invalid(format!("dashboard payload: {error}")))?;
+                self.dashboards.insert(
+                    (
+                        event.account.clone(),
+                        event.space.clone(),
+                        dashboard.id.clone(),
+                    ),
+                    Dashboard {
+                        account: event.account.clone(),
+                        space: event.space.clone(),
+                        ..dashboard
+                    },
+                );
+            }
+            EventKind::AliasDefined => {
+                if let (Some(name), Some(id)) = (
+                    event.payload.get("name").and_then(Value::as_str),
+                    event.payload.get("id").and_then(Value::as_str),
+                ) {
+                    self.aliases.insert(name.to_string(), id.to_string());
+                }
+            }
             EventKind::NoteConfirmed => {
                 let payload: NotePayload = serde_json::from_value(event.payload.clone())
                     .map_err(|error| Error::Invalid(format!("note payload: {error}")))?;

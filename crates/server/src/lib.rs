@@ -1,10 +1,14 @@
+pub mod import;
 pub mod mcp;
 pub mod paths;
 pub mod service;
 pub mod site;
 pub mod stdio;
 
+use std::path::PathBuf;
 use std::sync::{Arc, Mutex};
+
+use crate::import::ImportProgress;
 
 use arcula_core::Store;
 use axum::{
@@ -18,6 +22,9 @@ pub struct App {
     /// True when this instance is reachable through a public route.
     /// The owner can then be created only from a local or private network.
     pub public: bool,
+    /// Where the database lives; used by the importer.
+    pub db_path: PathBuf,
+    pub import: Arc<Mutex<ImportProgress>>,
 }
 
 impl App {
@@ -29,6 +36,8 @@ impl App {
         App {
             store: Arc::new(Mutex::new(store)),
             public,
+            db_path: PathBuf::new(),
+            import: Arc::new(Mutex::new(ImportProgress::default())),
         }
     }
 }
@@ -42,6 +51,10 @@ pub fn router(store: Store) -> Router {
 }
 
 pub fn router_with(store: Store, public: bool) -> Router {
+    router_at(store, public, PathBuf::new())
+}
+
+pub fn router_at(store: Store, public: bool, db_path: PathBuf) -> Router {
     Router::new()
         .route("/healthz", get(healthz))
         .route("/mcp", post(mcp::handle).get(mcp::describe))
@@ -52,7 +65,25 @@ pub fn router_with(store: Store, public: bool) -> Router {
         .route("/app", get(site::app_home))
         .route("/account", get(site::account_page))
         .route("/account/renew", post(site::renew_key))
-        .with_state(App::with_public(store, public))
+        .route("/setup", get(site::setup_page).post(site::setup_save))
+        .route("/import", get(site::import_page))
+        .route("/import/server", post(site::import_server))
+        .route("/import/status", get(site::import_status))
+        .route("/storage", get(site::storage_page))
+        .route("/settings", get(site::settings_page))
+        .route("/app/space/{space}", get(site::space_page))
+        .route("/app/note/{space}/{id}", get(site::note_page))
+        .route("/app/search", get(site::search_page))
+        .route("/app/bases", get(site::bases_page))
+        .route("/app/base/{space}/{id}", get(site::base_page))
+        .route("/app/dashboards", get(site::dashboards_page))
+        .route("/app/dashboard/{space}/{id}", get(site::dashboard_page))
+        .with_state(App {
+            store: Arc::new(Mutex::new(store)),
+            public,
+            db_path,
+            import: Arc::new(Mutex::new(ImportProgress::default())),
+        })
 }
 
 async fn healthz() -> axum::Json<serde_json::Value> {

@@ -236,6 +236,11 @@ fn memory_write(app: &App, account: &str, args: &Value) -> Result<Value, (i64, S
             .get("source")
             .and_then(Value::as_str)
             .map(str::to_string),
+        pinned: args.get("pinned").and_then(Value::as_bool).unwrap_or(false),
+        replaces: args
+            .get("replaces")
+            .and_then(Value::as_str)
+            .map(str::to_string),
     };
     let payload = serde_json::to_value(payload).map_err(|e| (-32603, e.to_string()))?;
     let event = store

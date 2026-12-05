@@ -48,6 +48,12 @@ enum Command {
     },
     /// Check the journal hash chain.
     Verify,
+    /// Import an Arcula export (folder) into an account.
+    Import {
+        path: PathBuf,
+        #[arg(long)]
+        account: String,
+    },
     /// Manage the temporary first-account installation window.
     Onboarding {
         #[command(subcommand)]
@@ -145,7 +151,7 @@ async fn run(cli: Cli) -> Result<(), Box<dyn std::error::Error>> {
             let store = Store::open(&path)?;
             let listener = tokio::net::TcpListener::bind(&bind).await?;
             println!("Arcula listening on http://{bind}");
-            let app = arcula_server::router_with(store, public);
+            let app = arcula_server::router_at(store, public, path.clone());
             axum::serve(
                 listener,
                 app.into_make_service_with_connect_info::<std::net::SocketAddr>(),
@@ -155,6 +161,20 @@ async fn run(cli: Cli) -> Result<(), Box<dyn std::error::Error>> {
         Command::Mcp { account } => {
             let store = Store::open(&path)?;
             arcula_server::stdio::run(store, &account)?;
+        }
+        Command::Import { path: export, account } => {
+            let progress = std::sync::Arc::new(std::sync::Mutex::new(
+                arcula_server::import::ImportProgress::default(),
+            ));
+            arcula_server::import::run(export, path.clone(), account, progress.clone());
+            let state = progress.lock().unwrap();
+            match &state.error {
+                Some(error) => eprintln!("import failed: {error}"),
+                None => println!(
+                    "imported {} notes, {} bases, {} dashboards in {} spaces",
+                    state.notes, state.bases, state.dashboards, state.spaces_done
+                ),
+            }
         }
         Command::Onboarding { cmd } => match cmd {
             OnboardingCmd::Open { minutes } => {

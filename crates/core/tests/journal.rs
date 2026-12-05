@@ -9,6 +9,8 @@ fn payload(note_id: Option<&str>, title: &str, body: &str) -> serde_json::Value 
         tags: vec!["test".into()],
         links: vec![],
         source: Some("test".into()),
+        pinned: false,
+        replaces: None,
     })
     .unwrap()
 }

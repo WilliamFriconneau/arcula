@@ -11,6 +11,10 @@ pub enum EventKind {
     NoteRetracted,
     NoteConfirmed,
     KeyRotated,
+    SpaceLabeled,
+    BaseImported,
+    DashboardImported,
+    AliasDefined,
 }
 
 impl EventKind {
@@ -22,6 +26,10 @@ impl EventKind {
             EventKind::NoteRetracted => "note_retracted",
             EventKind::NoteConfirmed => "note_confirmed",
             EventKind::KeyRotated => "key_rotated",
+            EventKind::SpaceLabeled => "space_labeled",
+            EventKind::BaseImported => "base_imported",
+            EventKind::DashboardImported => "dashboard_imported",
+            EventKind::AliasDefined => "alias_defined",
         }
     }
 
@@ -33,6 +41,10 @@ impl EventKind {
             "note_retracted" => EventKind::NoteRetracted,
             "note_confirmed" => EventKind::NoteConfirmed,
             "key_rotated" => EventKind::KeyRotated,
+            "space_labeled" => EventKind::SpaceLabeled,
+            "base_imported" => EventKind::BaseImported,
+            "dashboard_imported" => EventKind::DashboardImported,
+            "alias_defined" => EventKind::AliasDefined,
             _ => return None,
         })
     }
@@ -53,6 +65,10 @@ pub struct NotePayload {
     pub links: Vec<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub source: Option<String>,
+    #[serde(default)]
+    pub pinned: bool,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub replaces: Option<String>,
 }
 
 /// One immutable entry of the journal. The journal is the only truth.

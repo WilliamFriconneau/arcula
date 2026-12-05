@@ -7,6 +7,7 @@ use axum::{
     Json,
 };
 use serde::Deserialize;
+use serde_json::json;
 
 use arcula_core::EventKind;
 
@@ -223,9 +224,28 @@ fn page(title: &str, body: &str) -> Html<String> {
   .warn {{ border-left: 4px solid #b45309; padding: .2rem 0 .2rem .9rem; }}
   ul {{ padding-left: 1.2rem; }}
   a {{ color: #0b5cad; }}
+  nav.tabs {{ display: flex; gap: 1rem; flex-wrap: wrap; padding: .8rem 1.25rem; border-bottom: 1px solid #e5e3df; background: #fff; }}
+  nav.tabs a {{ text-decoration: none; font-weight: 600; }}
+  .bento {{ display: grid; grid-template-columns: repeat(auto-fit, minmax(16rem, 1fr)); gap: 1rem; }}
+  .bento-card {{ display: block; border: 1px solid #e5e3df; border-radius: 12px; padding: 1rem; background: #fff; }}
+  .bento-card.disabled {{ opacity: .55; }}
+  .bento-card.chosen {{ outline: 2px solid #1d1d1f; }}
+  .bento-wide {{ grid-column: span 2; }}
+  .badge {{ font-size: .75rem; background: #1d1d1f; color: #fff; border-radius: 999px; padding: .1rem .5rem; }}
+  .soon {{ font-size: .8rem; color: #6b6b70; font-style: italic; }}
+  .pros li::marker {{ content: "✓ "; color: #15803d; }}
+  .cons li::marker {{ content: "✗ "; color: #b91c1c; }}
+  table {{ border-collapse: collapse; font-size: .92em; }}
+  pre.note {{ white-space: pre-wrap; }}
 </style>
 </head>
-<body><main>{body}</main></body>
+<body><nav class="tabs">
+  <a href="/app">Mémoire</a>
+  <a href="/app/dashboards">Tableaux de bord</a>
+  <a href="/account">Connexions</a>
+  <a href="/storage">Stockage</a>
+  <a href="/settings">Paramètres</a>
+</nav><main>{body}</main></body>
 </html>"#
     ))
 }
@@ -564,6 +584,620 @@ pub async fn renew_key(
 <p><a href="/account">Mon compte</a> · <a href="/app">Ma mémoire</a></p>"#
     );
     page("Nouvelle clé", &body).into_response()
+}
+
+
+fn ensure_storage(app: &App) -> Option<String> {
+    app.store
+        .lock()
+        .ok()
+        .and_then(|store| store.setting("storage").ok().flatten())
+}
+
+pub async fn setup_page(State(app): State<App>, headers: HeaderMap) -> Response {
+    let Some(account) = current_account(&app, &headers) else {
+        return Redirect::to("/").into_response();
+    };
+    let _ = account;
+    let chosen = ensure_storage(&app).unwrap_or_default();
+    let body = format!(
+        r#"<h1>Mise en place</h1>
+<p class="muted">Choisissez où vit votre mémoire. Vous pourrez en ajouter d'autres plus tard.</p>
+
+<form method="post" action="/setup">
+<div class="bento">
+  <label class="bento-card bento-wide {sqlite_class}">
+    <input type="radio" name="storage" value="sqlite" {sqlite_checked}>
+    <strong>SQLite <span class="badge">Recommandé</span></strong>
+    <p>Une base de données dans le dossier de l'application.</p>
+    <ul class="pros">
+      <li>Tout fonctionne : tableaux de bord, bases, historique.</li>
+      <li>Disponible dès le redémarrage, sans manipulation.</li>
+      <li>Rapide.</li>
+    </ul>
+    <ul class="cons">
+      <li>Fichier en clair sur la machine. Protégez le disque : FileVault, BitLocker ou LUKS2.</li>
+    </ul>
+  </label>
+
+  <div class="bento-card disabled">
+    <strong>SQLCipher</strong>
+    <p>La même base, chiffrée par une phrase de passe.</p>
+    <ul class="pros"><li>Chiffrée sur la machine.</li><li>Tout fonctionne.</li></ul>
+    <ul class="cons"><li>Verrouillée après chaque redémarrage : les assistants n'ont plus de mémoire tant que vous ne l'avez pas déverrouillée.</li><li>Phrase de passe perdue = données perdues.</li></ul>
+    <p class="soon">Dans la prochaine version</p>
+  </div>
+
+  <div class="bento-card disabled">
+    <strong>Dossier sur ce serveur</strong>
+    <p>Des fichiers Markdown, lisibles dans Obsidian ou un dossier synchronisé (Drive, OneDrive, iCloud, Syncthing).</p>
+    <ul class="pros"><li>Lisible et modifiable partout.</li><li>Synchronisable avec votre cloud.</li></ul>
+    <ul class="cons"><li>En clair ; le service cloud voit vos notes.</li><li>Sans tableaux de bord ni bases.</li><li>Historique seulement avec git.</li></ul>
+    <p class="soon">Dans la prochaine version</p>
+  </div>
+
+  <div class="bento-card disabled">
+    <strong>Google Docs (Gemini, NotebookLM)</strong>
+    <p>Un Doc et des Sheets tenus à jour dans votre Drive.</p>
+    <p class="soon">Bientôt</p>
+  </div>
+</div>
+<p><button type="submit">Continuer</button></p>
+</form>"#,
+        sqlite_class = if chosen.is_empty() { "chosen" } else { "" },
+        sqlite_checked = if chosen.is_empty() { "checked" } else { "" },
+    );
+    page("Mise en place", &body).into_response()
+}
+
+#[derive(Deserialize)]
+pub struct SetupForm {
+    #[serde(default)]
+    pub storage: String,
+}
+
+pub async fn setup_save(
+    State(app): State<App>,
+    headers: HeaderMap,
+    Form(form): Form<SetupForm>,
+) -> Response {
+    if current_account(&app, &headers).is_none() {
+        return Redirect::to("/").into_response();
+    }
+    if form.storage != "sqlite" {
+        return bad_request("Ce stockage arrive dans la prochaine version.");
+    }
+    if let Ok(store) = app.store.lock() {
+        let _ = store.set_setting("storage", "sqlite");
+    }
+    Redirect::to("/import").into_response()
+}
+
+pub async fn import_page(State(app): State<App>, headers: HeaderMap) -> Response {
+    let Some(account) = current_account(&app, &headers) else {
+        return Redirect::to("/").into_response();
+    };
+    if ensure_storage(&app).is_none() {
+        return Redirect::to("/setup").into_response();
+    }
+    let server_path = server_export_path();
+    let source = match &server_path {
+        Some(path) if path.is_dir() => format!(
+            r#"<div class="card">
+  <h2>Export déjà présent sur ce serveur</h2>
+  <p class="muted">{}</p>
+  <form method="post" action="/import/server"><button type="submit">Importer cet export</button></form>
+</div>"#,
+            escape(&path.display().to_string())
+        ),
+        _ => "<p class=\"muted\">Aucun export détecté sur le serveur.</p>".to_string(),
+    };
+    let _ = account;
+    let body = format!(
+        r#"<h1>Importer</h1>
+<p>Vos espaces, notes, bases et tableaux de bord sont repris. Rien n'est supprimé de la source.</p>
+{source}
+<div class="card disabled">
+  <h2>Téléverser un zip</h2>
+  <p class="soon">Dans la prochaine version</p>
+</div>
+<div class="card" id="progress" hidden>
+  <h2>Import en cours</h2>
+  <p id="line">Démarrage…</p>
+  <progress id="bar" value="0" max="100" style="width:100%"></progress>
+  <ul id="spaces"></ul>
+</div>
+<p><a href="/app">Ma mémoire</a></p>
+<script>
+(function () {{
+  var box = document.getElementById("progress");
+  function poll() {{
+    fetch("/import/status", {{ credentials: "same-origin" }})
+      .then(function (r) {{ return r.json(); }})
+      .then(function (s) {{
+        if (!s.running && !s.finished) {{ return; }}
+        box.hidden = false;
+        var pct = s.spaces_total ? Math.round(100 * s.spaces_done / s.spaces_total) : 0;
+        document.getElementById("bar").value = pct;
+        document.getElementById("line").textContent =
+          (s.finished ? "Terminé" : "Espace " + s.current) + " — " +
+          s.notes + " notes, " + s.bases + " bases, " + s.dashboards + " tableaux de bord";
+        var list = document.getElementById("spaces");
+        list.innerHTML = "";
+        (s.per_space || []).forEach(function (item) {{
+          var li = document.createElement("li");
+          li.textContent = item[0] + " : " + item[1] + " notes";
+          list.appendChild(li);
+        }});
+        if (s.error) {{
+          document.getElementById("line").textContent = "Erreur : " + s.error;
+        }}
+        if (s.running) {{ setTimeout(poll, 1000); }}
+      }})
+      .catch(function () {{ setTimeout(poll, 2000); }});
+  }}
+  setTimeout(poll, 500);
+}})();
+</script>"#
+    );
+    page("Importer", &body).into_response()
+}
+
+/// An export folder proposed without upload, when the operator configured one.
+fn server_export_path() -> Option<std::path::PathBuf> {
+    let path = std::path::PathBuf::from(std::env::var("ARCULA_EXPORT_DIR").ok()?);
+    path.is_dir().then_some(path)
+}
+
+pub async fn import_server(State(app): State<App>, headers: HeaderMap) -> Response {
+    let Some(account) = current_account(&app, &headers) else {
+        return Redirect::to("/").into_response();
+    };
+    if ensure_storage(&app).is_none() {
+        return Redirect::to("/setup").into_response();
+    }
+    let Some(export) = server_export_path().filter(|path| path.is_dir()) else {
+        return bad_request("Aucun export n'est présent sur ce serveur.");
+    };
+    if app.db_path.as_os_str().is_empty() {
+        return bad_request("Import indisponible sur cette instance.");
+    }
+    let already = app
+        .store
+        .lock()
+        .ok()
+        .and_then(|store| store.state().ok())
+        .map(|state| state.notes.values().any(|note| note.account == account))
+        .unwrap_or(false);
+    if already {
+        return bad_request("Cette mémoire contient déjà des notes : l'import est réservé à une mémoire vide.");
+    }
+    {
+        let mut state = match app.import.lock() {
+            Ok(state) => state,
+            Err(_) => return unavailable(),
+        };
+        if state.running {
+            return Redirect::to("/import").into_response();
+        }
+        *state = crate::import::ImportProgress {
+            running: true,
+            ..Default::default()
+        };
+    }
+    let progress = app.import.clone();
+    let db = app.db_path.clone();
+    std::thread::spawn(move || {
+        crate::import::run(export, db, account, progress);
+    });
+    Redirect::to("/import").into_response()
+}
+
+pub async fn import_status(State(app): State<App>) -> Json<serde_json::Value> {
+    let state = match app.import.lock() {
+        Ok(state) => state.clone(),
+        Err(_) => return Json(json!({ "error": "locked" })),
+    };
+    Json(serde_json::to_value(state).unwrap_or_else(|_| json!({})))
+}
+
+pub async fn space_page(
+    State(app): State<App>,
+    headers: HeaderMap,
+    axum::extract::Path(space): axum::extract::Path<String>,
+) -> Response {
+    let Some(account) = current_account(&app, &headers) else {
+        return Redirect::to("/").into_response();
+    };
+    let store = match app.store.lock() {
+        Ok(store) => store,
+        Err(_) => return unavailable(),
+    };
+    let state = match store.state() {
+        Ok(state) => state,
+        Err(_) => return unavailable(),
+    };
+    let mut notes: Vec<_> = state.notes_in(&account, &space);
+    notes.sort_by(|a, b| {
+        b.pinned
+            .cmp(&a.pinned)
+            .then_with(|| b.updated_at.cmp(&a.updated_at))
+    });
+    let mut body = format!("<h1>{}</h1>", escape(&space));
+    body.push_str(&format!("<p class=\"muted\">{} notes</p>", notes.len()));
+    body.push_str("<ul class=\"notes\">");
+    for note in notes.iter().take(500) {
+        body.push_str(&format!(
+            r#"<li><a href="/app/note/{space}/{id}">{title}</a> <span class="muted">{tags}</span></li>"#,
+            space = escape(&space),
+            id = escape(&note.id),
+            title = escape(&note.title),
+            tags = escape(&note.tags.join(" · "))
+        ));
+    }
+    body.push_str("</ul>");
+    body.push_str("<p><a href=\"/app\">Tous les espaces</a></p>");
+    page(&space, &body).into_response()
+}
+
+pub async fn note_page(
+    State(app): State<App>,
+    headers: HeaderMap,
+    axum::extract::Path((space, id)): axum::extract::Path<(String, String)>,
+) -> Response {
+    let Some(account) = current_account(&app, &headers) else {
+        return Redirect::to("/").into_response();
+    };
+    let store = match app.store.lock() {
+        Ok(store) => store,
+        Err(_) => return unavailable(),
+    };
+    let state = match store.state() {
+        Ok(state) => state,
+        Err(_) => return unavailable(),
+    };
+    let Some(note) = state.note(&account, &space, &id) else {
+        return (StatusCode::NOT_FOUND, "Note introuvable").into_response();
+    };
+    let mut body = format!(
+        r#"<h1>{title}</h1>
+<p class="muted">{space} · {status} · version {version} · modifiée le {date}</p>
+<p>{tags}</p>
+<pre class="note">{body}</pre>"#,
+        title = escape(&note.title),
+        space = escape(&space),
+        status = match note.status {
+            arcula_core::NoteStatus::Active => "active",
+            arcula_core::NoteStatus::Replaced => "remplacée",
+            arcula_core::NoteStatus::Retracted => "retirée",
+            arcula_core::NoteStatus::Confirmed => "état confirmé",
+        },
+        version = note.version,
+        date = chrono::DateTime::from_timestamp(note.updated_at, 0)
+            .map(|at| at.with_timezone(&chrono::Local).format("%d/%m/%Y %H:%M").to_string())
+            .unwrap_or_default(),
+        tags = escape(&note.tags.join(" · ")),
+        body = escape(&note.body),
+    );
+    if !note.history.is_empty() {
+        body.push_str("<h2>Historique</h2><ul>");
+        for version in note.history.iter().rev().take(50) {
+            body.push_str(&format!(
+                "<li>version {} — {} — {}</li>",
+                version.version,
+                chrono::DateTime::from_timestamp(version.at, 0)
+                    .map(|at| at.with_timezone(&chrono::Local).format("%d/%m/%Y %H:%M").to_string())
+                    .unwrap_or_default(),
+                escape(&version.title)
+            ));
+        }
+        body.push_str("</ul>");
+    }
+    body.push_str(&format!(
+        "<p><a href=\"/app/space/{}\">Retour</a></p>",
+        escape(&space)
+    ));
+    page(&note.title, &body).into_response()
+}
+
+#[derive(Deserialize)]
+pub struct SearchQuery {
+    #[serde(default)]
+    pub q: String,
+}
+
+pub async fn search_page(
+    State(app): State<App>,
+    headers: HeaderMap,
+    axum::extract::Query(query): axum::extract::Query<SearchQuery>,
+) -> Response {
+    let Some(account) = current_account(&app, &headers) else {
+        return Redirect::to("/").into_response();
+    };
+    let needle = query.q.trim().to_lowercase();
+    let mut hits: Vec<(String, String, String, i64)> = Vec::new();
+    if !needle.is_empty() {
+        if let Ok(store) = app.store.lock() {
+            if let Ok(state) = store.state() {
+                for note in state.notes.values() {
+                    if note.account != account || note.status == arcula_core::NoteStatus::Retracted {
+                        continue;
+                    }
+                    let haystack = format!(
+                        "{} {} {}",
+                        note.title,
+                        note.body,
+                        note.tags.join(" ")
+                    )
+                    .to_lowercase();
+                    if haystack.contains(&needle) {
+                        hits.push((
+                            note.space.clone(),
+                            note.id.clone(),
+                            note.title.clone(),
+                            note.updated_at,
+                        ));
+                    }
+                }
+            }
+        }
+    }
+    hits.sort_by(|a, b| b.3.cmp(&a.3));
+    let mut body = format!(
+        r#"<h1>Recherche</h1>
+<form method="get" action="/app/search"><input type="text" name="q" value="{q}" placeholder="Chercher dans ma mémoire"> <button type="submit">Chercher</button></form>"#,
+        q = escape(&query.q)
+    );
+    body.push_str(&format!("<p class=\"muted\">{} résultat(s)</p><ul>", hits.len()));
+    for (space, id, title, _) in hits.iter().take(200) {
+        body.push_str(&format!(
+            "<li><a href=\"/app/note/{}/{}\">{}</a> <span class=\"muted\">{}</span></li>",
+            escape(space),
+            escape(id),
+            escape(title),
+            escape(space)
+        ));
+    }
+    body.push_str("</ul>");
+    page("Recherche", &body).into_response()
+}
+
+pub async fn bases_page(State(app): State<App>, headers: HeaderMap) -> Response {
+    let Some(account) = current_account(&app, &headers) else {
+        return Redirect::to("/").into_response();
+    };
+    let store = match app.store.lock() {
+        Ok(store) => store,
+        Err(_) => return unavailable(),
+    };
+    let state = match store.state() {
+        Ok(state) => state,
+        Err(_) => return unavailable(),
+    };
+    let mut body = String::from("<h1>Bases</h1><ul>");
+    let mut bases: Vec<_> = state.bases.values().filter(|b| b.account == account).collect();
+    bases.sort_by(|a, b| a.name.cmp(&b.name));
+    for base in &bases {
+        body.push_str(&format!(
+            "<li><a href=\"/app/base/{}/{}\">{}</a> <span class=\"muted\">{} lignes</span></li>",
+            escape(&base.space),
+            escape(&base.id),
+            escape(&base.name),
+            base.rows.len()
+        ));
+    }
+    if bases.is_empty() {
+        body.push_str("<li class=\"muted\">Aucune base.</li>");
+    }
+    body.push_str("</ul><p><a href=\"/app\">Retour</a></p>");
+    page("Bases", &body).into_response()
+}
+
+pub async fn base_page(
+    State(app): State<App>,
+    headers: HeaderMap,
+    axum::extract::Path((space, id)): axum::extract::Path<(String, String)>,
+) -> Response {
+    let Some(account) = current_account(&app, &headers) else {
+        return Redirect::to("/").into_response();
+    };
+    let store = match app.store.lock() {
+        Ok(store) => store,
+        Err(_) => return unavailable(),
+    };
+    let state = match store.state() {
+        Ok(state) => state,
+        Err(_) => return unavailable(),
+    };
+    let Some(base) = state.bases.get(&(account, space.clone(), id.clone())) else {
+        return (StatusCode::NOT_FOUND, "Base introuvable").into_response();
+    };
+    let mut body = format!("<h1>{}</h1><table border=\"1\" cellpadding=\"6\"><tr>", escape(&base.name));
+    for column in &base.columns {
+        body.push_str(&format!("<th>{}</th>", escape(&column.name)));
+    }
+    body.push_str("</tr>");
+    for row in base.rows.iter().take(500) {
+        body.push_str("<tr>");
+        for value in row {
+            body.push_str(&format!("<td>{}</td>", escape(value)));
+        }
+        body.push_str("</tr>");
+    }
+    body.push_str("</table>");
+    body.push_str(&format!(
+        "<p class=\"muted\">{} lignes affichées sur {}</p><p><a href=\"/app/bases\">Retour</a></p>",
+        base.rows.len().min(500),
+        base.rows.len()
+    ));
+    page(&base.name, &body).into_response()
+}
+
+pub async fn dashboards_page(State(app): State<App>, headers: HeaderMap) -> Response {
+    let Some(account) = current_account(&app, &headers) else {
+        return Redirect::to("/").into_response();
+    };
+    let store = match app.store.lock() {
+        Ok(store) => store,
+        Err(_) => return unavailable(),
+    };
+    let state = match store.state() {
+        Ok(state) => state,
+        Err(_) => return unavailable(),
+    };
+    let mut body = String::from("<h1>Tableaux de bord</h1><ul>");
+    let mut dashboards: Vec<_> = state
+        .dashboards
+        .values()
+        .filter(|d| d.account == account)
+        .collect();
+    dashboards.sort_by(|a, b| a.title.cmp(&b.title));
+    for dashboard in &dashboards {
+        body.push_str(&format!(
+            "<li><a href=\"/app/dashboard/{}/{}\">{}</a> <span class=\"muted\">{}</span></li>",
+            escape(&dashboard.space),
+            escape(&dashboard.id),
+            escape(&dashboard.title),
+            escape(&dashboard.space)
+        ));
+    }
+    if dashboards.is_empty() {
+        body.push_str("<li class=\"muted\">Aucun tableau de bord.</li>");
+    }
+    body.push_str("</ul><p><a href=\"/app\">Retour</a></p>");
+    page("Tableaux de bord", &body).into_response()
+}
+
+pub async fn dashboard_page(
+    State(app): State<App>,
+    headers: HeaderMap,
+    axum::extract::Path((space, id)): axum::extract::Path<(String, String)>,
+) -> Response {
+    let Some(account) = current_account(&app, &headers) else {
+        return Redirect::to("/").into_response();
+    };
+    let store = match app.store.lock() {
+        Ok(store) => store,
+        Err(_) => return unavailable(),
+    };
+    let state = match store.state() {
+        Ok(state) => state,
+        Err(_) => return unavailable(),
+    };
+    let Some(dashboard) = state.dashboards.get(&(account.clone(), space.clone(), id.clone())) else {
+        return (StatusCode::NOT_FOUND, "Tableau de bord introuvable").into_response();
+    };
+    let mut body = format!("<h1>{}</h1>", escape(&dashboard.title));
+    let cards = dashboard
+        .definition
+        .get("cards")
+        .and_then(serde_json::Value::as_array)
+        .cloned()
+        .unwrap_or_default();
+    for card in cards {
+        let title = card.get("title").and_then(|v| v.as_str()).unwrap_or("Carte");
+        body.push_str(&format!("<h2>{}</h2>", escape(title)));
+        if card.get("kind").and_then(|v| v.as_str()) == Some("table") {
+            if let Some(base_id) = card.get("base").and_then(|v| v.as_str()) {
+                if let Some(base) = state.bases.get(&(account.clone(), space.clone(), base_id.to_string())) {
+                    let columns: Vec<String> = card
+                        .get("columns")
+                        .and_then(|v| v.as_array())
+                        .map(|values| {
+                            values
+                                .iter()
+                                .filter_map(|v| v.as_str().map(str::to_string))
+                                .collect()
+                        })
+                        .unwrap_or_else(|| base.columns.iter().map(|c| c.name.clone()).collect());
+                    body.push_str("<table border=\"1\" cellpadding=\"6\"><tr>");
+                    for column in &columns {
+                        body.push_str(&format!("<th>{}</th>", escape(column)));
+                    }
+                    body.push_str("</tr>");
+                    let limit = card.get("limit").and_then(|v| v.as_u64()).unwrap_or(25) as usize;
+                    for row in base.rows.iter().take(limit) {
+                        body.push_str("<tr>");
+                        for column in &columns {
+                            let index = base
+                                .columns
+                                .iter()
+                                .position(|c| &c.name == column)
+                                .unwrap_or(0);
+                            body.push_str(&format!(
+                                "<td>{}</td>",
+                                escape(row.get(index).map(String::as_str).unwrap_or(""))
+                            ));
+                        }
+                        body.push_str("</tr>");
+                    }
+                    body.push_str("</table>");
+                } else {
+                    body.push_str("<p class=\"muted\">Base introuvable.</p>");
+                }
+            }
+        } else {
+            body.push_str(&format!(
+                "<pre>{}</pre>",
+                escape(&serde_json::to_string_pretty(&card).unwrap_or_default())
+            ));
+        }
+    }
+    body.push_str(&format!(
+        "<p><a href=\"/app/dashboards\">Retour</a></p>"
+    ));
+    page(&dashboard.title, &body).into_response()
+}
+
+pub async fn storage_page(State(app): State<App>, headers: HeaderMap) -> Response {
+    let Some(account) = current_account(&app, &headers) else {
+        return Redirect::to("/").into_response();
+    };
+    let Some(storage) = ensure_storage(&app) else {
+        return Redirect::to("/setup").into_response();
+    };
+    let _ = account;
+    let body = format!(
+        r#"<h1>Stockage</h1>
+<div class="bento">
+  <div class="bento-card chosen">
+    <strong>SQLite</strong>
+    <p>Actif. Base en clair dans le dossier de l'application.</p>
+    <p class="muted">État : à jour.</p>
+  </div>
+  <div class="bento-card disabled"><strong>SQLCipher</strong><p class="soon">Prochaine version</p></div>
+  <div class="bento-card disabled"><strong>Dossier Markdown</strong><p class="soon">Prochaine version</p></div>
+  <div class="bento-card disabled"><strong>Google Docs</strong><p class="soon">Bientôt</p></div>
+</div>
+<p>Stockage retenu : <strong>{storage}</strong></p>
+<p><a href="/import">Importer un export</a></p>"#
+    );
+    page("Stockage", &body).into_response()
+}
+
+pub async fn settings_page(State(app): State<App>, headers: HeaderMap) -> Response {
+    let Some(account) = current_account(&app, &headers) else {
+        return Redirect::to("/").into_response();
+    };
+    let is_owner = app
+        .store
+        .lock()
+        .ok()
+        .and_then(|store| store.owner().ok().flatten())
+        .map(|owner| owner == account)
+        .unwrap_or(false);
+    if !is_owner {
+        return (StatusCode::FORBIDDEN, page("Paramètres", "<h1>Paramètres</h1><p>Réservé au propriétaire de l'instance.</p>")).into_response();
+    }
+    let body = r#"<h1>Paramètres du serveur</h1>
+<ul>
+  <li>Démarrage automatique : géré par le service (systemd).</li>
+  <li>Adresse et accès : local, Tailscale, loculus.</li>
+  <li>Fenêtre d'installation : <code>arcula onboarding open --minutes 15</code>.</li>
+  <li>Sauvegardes, janitor, mises à jour, journaux, version : prochaine version.</li>
+</ul>
+<p class="muted">Cette page est en cours de construction.</p>"#;
+    page("Paramètres", body).into_response()
 }
 
 fn valid_account(account: &str) -> bool {

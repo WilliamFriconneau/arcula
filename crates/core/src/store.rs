@@ -25,6 +25,10 @@ CREATE TABLE IF NOT EXISTS api_keys (
     created_at INTEGER NOT NULL,
     revoked_at INTEGER
 );
+CREATE TABLE IF NOT EXISTS settings (
+    key TEXT PRIMARY KEY,
+    value TEXT NOT NULL
+);
 CREATE TABLE IF NOT EXISTS onboarding_windows (
     id INTEGER PRIMARY KEY AUTOINCREMENT,
     opened_at INTEGER NOT NULL,
@@ -71,6 +75,16 @@ pub enum StorageKind {
 
 pub struct Store {
     conn: Connection,
+}
+
+/// One event to insert in a bulk import.
+pub struct NewEvent {
+    pub account: String,
+    pub space: String,
+    pub kind: EventKind,
+    pub at: i64,
+    pub actor: String,
+    pub payload: Value,
 }
 
 impl Store {
@@ -150,6 +164,24 @@ impl Store {
         self.conn.execute(
             "INSERT INTO accounts (id, email, created_at) VALUES (?1, ?2, ?3)",
             params![id, email, now()],
+        )?;
+        Ok(())
+    }
+
+    pub fn setting(&self, key: &str) -> Result<Option<String>> {
+        self.conn
+            .query_row("SELECT value FROM settings WHERE key = ?1", params![key], |row| {
+                row.get(0)
+            })
+            .optional()
+            .map_err(Error::from)
+    }
+
+    pub fn set_setting(&self, key: &str, value: &str) -> Result<()> {
+        self.conn.execute(
+            "INSERT INTO settings (key, value) VALUES (?1, ?2)
+             ON CONFLICT(key) DO UPDATE SET value = excluded.value",
+            params![key, value],
         )?;
         Ok(())
     }
@@ -347,6 +379,50 @@ impl Store {
         event.seq = tx.last_insert_rowid();
         tx.commit()?;
         Ok(event)
+    }
+
+    /// Insert many events in one transaction, keeping the hash chain.
+    pub fn append_batch(&mut self, batch: Vec<NewEvent>) -> Result<usize> {
+        let tx = self.conn.transaction()?;
+        let mut previous: String = tx
+            .query_row(
+                "SELECT hash FROM events ORDER BY seq DESC LIMIT 1",
+                [],
+                |row| row.get(0),
+            )
+            .optional()?
+            .unwrap_or_default();
+        let mut inserted = 0;
+        for item in batch {
+            let event = Event::new(
+                &item.account,
+                &item.space,
+                item.kind,
+                &item.actor,
+                item.payload,
+                item.at,
+                &previous,
+            );
+            tx.execute(
+                "INSERT INTO events (id, account, space, kind, at, actor, payload, prev_hash, hash)
+                 VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9)",
+                params![
+                    event.id,
+                    event.account,
+                    event.space,
+                    event.kind.as_str(),
+                    event.at,
+                    event.actor,
+                    event.payload.to_string(),
+                    event.prev_hash,
+                    event.hash,
+                ],
+            )?;
+            previous = event.hash;
+            inserted += 1;
+        }
+        tx.commit()?;
+        Ok(inserted)
     }
 
     pub fn events(&self) -> Result<Vec<Event>> {
