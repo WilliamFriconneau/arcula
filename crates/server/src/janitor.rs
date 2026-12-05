@@ -321,3 +321,62 @@ pub fn run(app: &App, auth: &KeyAuth, apply: bool) -> Result<Value, String> {
         "candidates": report.candidates.len(),
     }))
 }
+
+
+/// Pure decision used by the inactivity trigger and by its tests.
+pub fn should_run(
+    enabled: bool,
+    minutes: i64,
+    last_activity: i64,
+    last_run: i64,
+    now: i64,
+) -> bool {
+    enabled
+        && minutes > 0
+        && now.saturating_sub(last_activity) >= minutes * 60
+        && last_run < last_activity
+}
+
+impl App {
+    /// One tick of the inactivity trigger: runs the janitor at most once per
+    /// inactivity period, for the owner account.
+    pub fn janitor_tick(&self) {
+        let (enabled, minutes, last_activity, last_run, account) = {
+            let Ok(meta) = self.store.lock() else {
+                return;
+            };
+            let enabled = meta.setting("janitor_enabled").ok().flatten().as_deref() == Some("1");
+            let minutes = meta
+                .setting("janitor_inactivity_minutes")
+                .ok()
+                .flatten()
+                .and_then(|value| value.parse::<i64>().ok())
+                .unwrap_or(30);
+            let last_activity = meta
+                .setting("janitor_last_activity")
+                .ok()
+                .flatten()
+                .and_then(|value| value.parse::<i64>().ok())
+                .unwrap_or(0);
+            let last_run = meta
+                .setting("janitor_last_run")
+                .ok()
+                .flatten()
+                .and_then(|value| value.parse::<i64>().ok())
+                .unwrap_or(0);
+            let account = meta.owner().ok().flatten();
+            (enabled, minutes, last_activity, last_run, account)
+        };
+        let Some(account) = account else {
+            return;
+        };
+        if !should_run(enabled, minutes, last_activity, last_run, now()) {
+            return;
+        }
+        let auth = KeyAuth::local(&account);
+        let _ = propose(self, &auth);
+        if let Ok(meta) = self.store.lock() {
+            let _ = meta.set_setting("janitor_last_run", &now().to_string());
+        }
+    }
+}

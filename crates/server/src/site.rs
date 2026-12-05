@@ -2443,6 +2443,19 @@ pub async fn janitor_page(State(app): State<App>, headers: HeaderMap) -> Respons
             id = escape(id)
         ));
     }
+    let enabled = app
+        .store
+        .lock()
+        .ok()
+        .and_then(|store| store.setting("janitor_enabled").ok().flatten())
+        .as_deref()
+        == Some("1");
+    let minutes = app
+        .store
+        .lock()
+        .ok()
+        .and_then(|store| store.setting("janitor_inactivity_minutes").ok().flatten())
+        .unwrap_or_else(|| "30".to_string());
     let body = format!(
         r#"<h1>Janitor</h1>
 <p>Quand la mémoire est inactive, un modèle choisi relit les notes pour les relier, les taguer et repérer les doublons. Tout est proposé, rien n'est appliqué sans validation.</p>
@@ -2452,11 +2465,22 @@ pub async fn janitor_page(State(app): State<App>, headers: HeaderMap) -> Respons
   <form method="post" action="/janitor/run"><button type="submit">Lancer maintenant</button></form>
 </div>
 <div class="card">
+  <h2>Réglages</h2>
+  <form method="post" action="/janitor/settings">
+    <p><label><input type="checkbox" name="enabled" value="yes" {checked}> Lancer automatiquement après une inactivité.</label></p>
+    <label for="minutes">Inactivité en minutes</label>
+    <input type="number" id="minutes" name="minutes" min="5" max="1440" value="{minutes}">
+    <button type="submit">Enregistrer</button>
+  </form>
+</div>
+<div class="card">
   <h2>À valider</h2>
   <ul>{pending}</ul>
 </div>
 <p><a href="/providers">Fournisseurs</a> · <a href="/settings">Paramètres</a></p>"#,
         summary = escape(&serde_json::to_string_pretty(&summary).unwrap_or_default()),
+        checked = if enabled { "checked" } else { "" },
+        minutes = escape(&minutes),
         pending = if pending.is_empty() {
             "<li class=\"muted\">Rien à valider.</li>".to_string()
         } else {
@@ -2474,6 +2498,42 @@ pub struct DecideForm {
     pub id: String,
     #[serde(default)]
     pub decision: String,
+}
+
+#[derive(Deserialize)]
+pub struct JanitorSettingsForm {
+    #[serde(default)]
+    pub csrf: String,
+    #[serde(default)]
+    pub enabled: Option<String>,
+    #[serde(default)]
+    pub minutes: Option<i64>,
+}
+
+pub async fn janitor_settings(
+    State(app): State<App>,
+    headers: HeaderMap,
+    Form(form): Form<JanitorSettingsForm>,
+) -> Response {
+    if !csrf_ok(&headers, &form.csrf) {
+        return (StatusCode::FORBIDDEN, page("Sécurité", "<h1>Requête refusée</h1>"))
+            .into_response();
+    }
+    let Some(account) = current_account(&app, &headers) else {
+        return Redirect::to("/").into_response();
+    };
+    if !is_owner(&app, &account) {
+        return StatusCode::FORBIDDEN.into_response();
+    }
+    if let Ok(store) = app.store.lock() {
+        let _ = store.set_setting(
+            "janitor_enabled",
+            if form.enabled.as_deref() == Some("yes") { "1" } else { "0" },
+        );
+        let minutes = form.minutes.unwrap_or(30).clamp(5, 1440);
+        let _ = store.set_setting("janitor_inactivity_minutes", &minutes.to_string());
+    }
+    Redirect::to("/janitor").into_response()
 }
 
 pub async fn janitor_decide(

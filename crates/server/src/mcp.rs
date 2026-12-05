@@ -157,6 +157,14 @@ fn call_tool(app: &App, auth: &KeyAuth, params: &Value) -> Value {
     let name = params.get("name").and_then(Value::as_str).unwrap_or("");
     let args = params.get("arguments").cloned().unwrap_or(json!({}));
 
+    if matches!(
+        name,
+        "memory_write" | "memory_retract" | "base_add" | "base_update"
+    ) {
+        if let Ok(meta) = app.store.lock() {
+            let _ = meta.set_setting("janitor_last_activity", &arcula_core::now().to_string());
+        }
+    }
     let Some(spec) = commands::find(name) else {
         return text(
             guides::payload("unknown_tool", Some(name)),
