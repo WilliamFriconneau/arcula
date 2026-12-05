@@ -141,6 +141,11 @@ fn tools() -> Value {
             }),
         ),
         tool(
+            "whoami",
+            "Return the account this key belongs to, and the server version.",
+            json!({ "type": "object", "properties": {} }),
+        ),
+        tool(
             "spaces_list",
             "List the memory spaces of this account.",
             json!({ "type": "object", "properties": {} }),
@@ -175,6 +180,10 @@ fn call_tool(app: &App, account: &str, params: &Value) -> Result<Value, (i64, St
         "memory_write" => memory_write(app, account, &args),
         "memory_read" => memory_read(app, account, &args),
         "memory_search" => memory_search(app, account, &args),
+        "whoami" => Ok(text(
+            json!({ "account": account, "version": env!("CARGO_PKG_VERSION") }),
+            false,
+        )),
         "spaces_list" => spaces_list(app, account),
         "memory_retract" => memory_retract(app, account, &args),
         other => Ok(text(json!({ "error": format!("unknown tool: {other}") }), true)),

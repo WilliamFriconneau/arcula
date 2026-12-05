@@ -1,3 +1,4 @@
+pub mod cli;
 pub mod import;
 pub mod mcp;
 pub mod paths;

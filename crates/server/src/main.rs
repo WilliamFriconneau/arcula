@@ -48,6 +48,35 @@ enum Command {
     },
     /// Check the journal hash chain.
     Verify,
+    /// Connect this machine to an Arcula instance.
+    Login {
+        url: String,
+        /// API key; asked on the terminal when omitted.
+        #[arg(long)]
+        key: Option<String>,
+    },
+    /// Show the account bound to this machine.
+    Whoami,
+    /// List the memory spaces.
+    Spaces,
+    /// Search the memory.
+    Recall { query: String },
+    /// Read a note by id.
+    Read {
+        id: String,
+        #[arg(long)]
+        space: Option<String>,
+    },
+    /// Write a note.
+    Remember {
+        #[arg(long)]
+        space: String,
+        text: String,
+        #[arg(long)]
+        title: Option<String>,
+    },
+    /// Show the pinned todo of a space.
+    Todo { space: String },
     /// Import an Arcula export (folder) into an account.
     Import {
         path: PathBuf,
@@ -161,6 +190,81 @@ async fn run(cli: Cli) -> Result<(), Box<dyn std::error::Error>> {
         Command::Mcp { account } => {
             let store = Store::open(&path)?;
             arcula_server::stdio::run(store, &account)?;
+        }
+        Command::Login { url, key } => {
+            arcula_server::cli::login(&url, key)?;
+        }
+        Command::Whoami => {
+            let (url, key) = arcula_server::cli::require()?;
+            let result = arcula_server::cli::call(&url, &key, "whoami", serde_json::json!({}))?;
+            println!("{}", arcula_server::cli::text_of(&result));
+        }
+        Command::Spaces => {
+            let (url, key) = arcula_server::cli::require()?;
+            let result =
+                arcula_server::cli::call(&url, &key, "spaces_list", serde_json::json!({}))?;
+            arcula_server::cli::print_json(&result);
+        }
+        Command::Recall { query } => {
+            let (url, key) = arcula_server::cli::require()?;
+            let result = arcula_server::cli::call(
+                &url,
+                &key,
+                "memory_search",
+                serde_json::json!({ "query": query }),
+            )?;
+            arcula_server::cli::print_json(&result);
+        }
+        Command::Read { id, space } => {
+            let (url, key) = arcula_server::cli::require()?;
+            let space = match space {
+                Some(space) => space,
+                None => {
+                    let found = arcula_server::cli::call(
+                        &url,
+                        &key,
+                        "memory_search",
+                        serde_json::json!({ "query": id }),
+                    )?;
+                    let text = arcula_server::cli::text_of(&found);
+                    let value: serde_json::Value = serde_json::from_str(&text).unwrap_or_default();
+                    value
+                        .pointer("/hits/0/space")
+                        .and_then(|value| value.as_str())
+                        .unwrap_or("inbox")
+                        .to_string()
+                }
+            };
+            let result = arcula_server::cli::call(
+                &url,
+                &key,
+                "memory_read",
+                serde_json::json!({ "space": space, "note_id": id }),
+            )?;
+            arcula_server::cli::print_json(&result);
+        }
+        Command::Remember { space, text, title } => {
+            let (url, key) = arcula_server::cli::require()?;
+            let title = title.unwrap_or_else(|| {
+                text.lines().next().unwrap_or("Note").chars().take(80).collect()
+            });
+            let result = arcula_server::cli::call(
+                &url,
+                &key,
+                "memory_write",
+                serde_json::json!({ "space": space, "title": title, "body": text }),
+            )?;
+            arcula_server::cli::print_json(&result);
+        }
+        Command::Todo { space } => {
+            let (url, key) = arcula_server::cli::require()?;
+            let result = arcula_server::cli::call(
+                &url,
+                &key,
+                "memory_search",
+                serde_json::json!({ "query": "todo", "space": space }),
+            )?;
+            arcula_server::cli::print_json(&result);
         }
         Command::Import { path: export, account } => {
             let progress = std::sync::Arc::new(std::sync::Mutex::new(
