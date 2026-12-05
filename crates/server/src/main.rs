@@ -433,6 +433,27 @@ async fn serve(
     let listener = tokio::net::TcpListener::bind(&bind).await?;
     println!("Arcula listening on http://{bind}");
     let app = arcula_server::app_at(store, public, path);
+    // At boot, a TPM-sealed passphrase also unlocks any account memory whose
+    // keyring accepts it. Without a TPM the site keeps asking for the
+    // passphrase, exactly as before.
+    if let Ok(passphrase) = arcula_server::tpm::unseal_passphrase(&SystemTpm, &app.tpm_paths) {
+        let accounts = app
+            .store
+            .lock()
+            .ok()
+            .and_then(|store| store.accounts().ok())
+            .unwrap_or_default();
+        for account in accounts {
+            let dir = app.accounts_dir.join(&account);
+            if let Some(keyring) = arcula_server::keyring::Keyring::load(&dir) {
+                if let Some(key) = keyring.unwrap_with(passphrase.trim()) {
+                    if let Ok(mut keys) = app.unlock_keys.lock() {
+                        keys.insert(account, key);
+                    }
+                }
+            }
+        }
+    }
     let ticker = app.clone();
     tokio::spawn(async move {
         let mut interval = tokio::time::interval(std::time::Duration::from_secs(60));

@@ -777,6 +777,7 @@ async fn sqlcipher_setup_asks_for_four_recovery_characters() {
     assert_eq!(wrong.status(), StatusCode::BAD_REQUEST);
 
     let accepted = app
+        .clone()
         .oneshot(
             Request::post("/setup/recovery-ack")
                 .header("content-type", "application/x-www-form-urlencoded")
@@ -797,4 +798,20 @@ async fn sqlcipher_setup_asks_for_four_recovery_characters() {
 
     let header = std::fs::read(dir.path().join("accounts/alice/arcula.db")).unwrap();
     assert_ne!(&header[..15], b"SQLite format 3");
+
+    // The storage page reads the account database, not the auth database.
+    let storage = app
+        .oneshot(
+            Request::get("/storage")
+                .header("cookie", &cookie)
+                .body(Body::empty())
+                .unwrap(),
+        )
+        .await
+        .unwrap();
+    assert_eq!(storage.status(), StatusCode::OK);
+    let bytes = storage.into_body().collect().await.unwrap().to_bytes();
+    let html = String::from_utf8(bytes.to_vec()).unwrap();
+    assert!(html.contains("Repasser en base en clair"));
+    assert!(html.contains("Clé de récupération"));
 }

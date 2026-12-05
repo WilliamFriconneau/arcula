@@ -3281,7 +3281,7 @@ pub async fn storage_page(State(app): State<App>, headers: HeaderMap) -> Respons
     let Some(storage) = ensure_storage(&app) else {
         return Redirect::to("/setup").into_response();
     };
-    let _ = account;
+    let account_db = app.accounts_dir.join(&account).join("arcula.db");
     let db_size = std::fs::metadata(&app.db_path).map(|m| m.len()).unwrap_or(0);
     let wal_size = std::fs::metadata(app.db_path.with_extension("db-wal")).map(|m| m.len()).unwrap_or(0);
     let free = fs2::available_space(if app.db_path.as_os_str().is_empty() { "." } else { app.db_path.to_str().unwrap_or(".") }).unwrap_or(0);
@@ -3292,8 +3292,14 @@ pub async fn storage_page(State(app): State<App>, headers: HeaderMap) -> Respons
         .and_then(|store| store.state().ok())
         .map(|state| crate::stats::compute(&state, &account, None).text_bytes)
         .unwrap_or(0);
-    let encrypted = !app.db_path.as_os_str().is_empty()
-        && matches!(Store::detect_storage(&app.db_path), Ok(StorageKind::SqlCipher));
+    // The encrypted memory is the account database; the auth database can
+    // stay plain. Fall back to the single database when no account dir exists.
+    let encrypted = if account_db.exists() {
+        matches!(Store::detect_storage(&account_db), Ok(StorageKind::SqlCipher))
+    } else {
+        !app.db_path.as_os_str().is_empty()
+            && matches!(Store::detect_storage(&app.db_path), Ok(StorageKind::SqlCipher))
+    };
     let tpm_state = tpm::status(app.tpm.as_ref(), &app.tpm_paths);
     let cipher_card = if encrypted {
         r#"<div class="bento-card chosen">
@@ -3527,11 +3533,16 @@ pub async fn storage_tpm(
         )
             .into_response();
     }
-    let encrypted = !app.db_path.as_os_str().is_empty()
-        && matches!(
-            Store::detect_storage(&app.db_path),
-            Ok(StorageKind::SqlCipher)
-        );
+    let account_db = app.accounts_dir.join(&account).join("arcula.db");
+    let encrypted = if account_db.exists() {
+        matches!(Store::detect_storage(&account_db), Ok(StorageKind::SqlCipher))
+    } else {
+        !app.db_path.as_os_str().is_empty()
+            && matches!(
+                Store::detect_storage(&app.db_path),
+                Ok(StorageKind::SqlCipher)
+            )
+    };
     match form.action.as_str() {
         "enable" => {
             if !encrypted {
@@ -3543,7 +3554,12 @@ pub async fn storage_tpm(
                     app.tpm.unavailable_reason()
                 ));
             }
-            if Store::open_with_key(&app.db_path, &form.passphrase).is_err() {
+            let target = if account_db.exists() {
+                &account_db
+            } else {
+                &app.db_path
+            };
+            if Store::open_with_key(target, &form.passphrase).is_err() {
                 return bad_request("Phrase de passe incorrecte ou base illisible.");
             }
             if let Err(error) = tpm::enroll(app.tpm.as_ref(), &app.tpm_paths, &form.passphrase) {
