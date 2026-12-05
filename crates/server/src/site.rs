@@ -441,6 +441,9 @@ pub async fn app_home(State(app): State<App>, headers: HeaderMap) -> Response {
     let Some(account) = current_account(&app, &headers) else {
         return Redirect::to("/").into_response();
     };
+    if ensure_storage(&app).is_none() {
+        return Redirect::to("/setup").into_response();
+    }
 
     let (spaces, recent) = {
         let store = match app.store.lock() {
