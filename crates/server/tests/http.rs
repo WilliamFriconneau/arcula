@@ -457,6 +457,27 @@ async fn password_login_and_recovery_codes() {
 }
 
 #[tokio::test]
+async fn pages_are_not_cached() {
+    let store = arcula_core::Store::in_memory().unwrap();
+    store.create_account("alice", None).unwrap();
+    let token = store.create_session("alice", 3600).unwrap();
+    let app = arcula_server::router_with(store, true);
+    let response = app
+        .oneshot(
+            Request::get("/app")
+                .header("cookie", format!("arcula_session={token}; arcula_csrf=good"))
+                .body(Body::empty())
+                .unwrap(),
+        )
+        .await
+        .unwrap();
+    assert_eq!(
+        response.headers().get("cache-control").unwrap(),
+        "no-store"
+    );
+}
+
+#[tokio::test]
 async fn pages_keep_their_layout_on_narrow_screens() {
     let store = arcula_core::Store::in_memory().unwrap();
     store.create_account("alice", None).unwrap();
