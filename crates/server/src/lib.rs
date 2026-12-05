@@ -10,6 +10,7 @@ pub mod site;
 pub mod stdio;
 pub mod tpm;
 
+use std::collections::HashMap;
 use std::path::PathBuf;
 use std::sync::{Arc, Mutex};
 
@@ -31,6 +32,7 @@ pub struct App {
     /// Where the database lives; used by the importer.
     pub db_path: PathBuf,
     pub import: Arc<Mutex<ImportProgress>>,
+    pub login_failures: Arc<Mutex<HashMap<String, (u32, i64)>>>,
     /// TPM used by the storage page; replaced by a fake in tests.
     pub tpm: Arc<dyn Tpm + Send + Sync>,
     pub tpm_paths: TpmPaths,
@@ -48,6 +50,7 @@ impl App {
             public,
             db_path: PathBuf::new(),
             import: Arc::new(Mutex::new(ImportProgress::default())),
+            login_failures: Arc::new(Mutex::new(HashMap::new())),
             tpm: Arc::new(SystemTpm),
             tpm_paths: TpmPaths::from_env(&data),
         }
@@ -94,6 +97,9 @@ pub fn router_full(
         .route("/", get(site::index))
         .route("/onboarding", post(site::onboarding))
         .route("/login", post(site::login))
+        .route("/login/key", post(site::login_key))
+        .route("/set-password", get(site::password_page).post(site::set_password))
+        .route("/set-password/ack", post(site::password_ack))
         .route("/logout", post(site::logout))
         .route("/app", get(site::app_home))
         .route("/aide", get(site::help_page))
@@ -121,6 +127,7 @@ pub fn router_full(
             public,
             db_path,
             import: Arc::new(Mutex::new(ImportProgress::default())),
+            login_failures: Arc::new(Mutex::new(HashMap::new())),
             tpm,
             tpm_paths,
         })

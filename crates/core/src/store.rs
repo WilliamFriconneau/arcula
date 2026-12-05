@@ -31,6 +31,13 @@ CREATE TABLE IF NOT EXISTS api_keys (
     last_used_at INTEGER,
     spaces TEXT
 );
+CREATE TABLE IF NOT EXISTS recovery_codes (
+    account TEXT NOT NULL REFERENCES accounts(id),
+    code_hash TEXT NOT NULL,
+    created_at INTEGER NOT NULL,
+    used_at INTEGER,
+    PRIMARY KEY (account, code_hash)
+);
 CREATE TABLE IF NOT EXISTS settings (
     key TEXT PRIMARY KEY,
     value TEXT NOT NULL
@@ -249,6 +256,12 @@ impl Store {
         ] {
             ensure_column(&conn, "api_keys", column, ddl)?;
         }
+        for (column, ddl) in [
+            ("password_hash", "ALTER TABLE accounts ADD COLUMN password_hash TEXT"),
+            ("password_set_at", "ALTER TABLE accounts ADD COLUMN password_set_at INTEGER"),
+        ] {
+            ensure_column(&conn, "accounts", column, ddl)?;
+        }
         conn.execute(
             "UPDATE api_keys SET key_id = lower(hex(randomblob(8))) WHERE key_id IS NULL",
             [],
@@ -288,6 +301,57 @@ impl Store {
             params![key, value],
         )?;
         Ok(())
+    }
+
+
+    pub fn password_hash(&self, account: &str) -> Result<Option<String>> {
+        self.conn
+            .query_row(
+                "SELECT password_hash FROM accounts WHERE id = ?1",
+                params![account],
+                |row| row.get::<_, Option<String>>(0),
+            )
+            .optional()
+            .map(|value| value.flatten())
+            .map_err(Error::from)
+    }
+
+    pub fn set_password(&self, account: &str, hash: &str) -> Result<()> {
+        self.conn.execute(
+            "UPDATE accounts SET password_hash = ?2, password_set_at = ?3 WHERE id = ?1",
+            params![account, hash, now()],
+        )?;
+        Ok(())
+    }
+
+    pub fn replace_recovery_codes(&self, account: &str, hashes: &[String]) -> Result<()> {
+        let tx = self.conn.unchecked_transaction()?;
+        tx.execute("DELETE FROM recovery_codes WHERE account = ?1", params![account])?;
+        for hash in hashes {
+            tx.execute(
+                "INSERT INTO recovery_codes (account, code_hash, created_at) VALUES (?1, ?2, ?3)",
+                params![account, hash, now()],
+            )?;
+        }
+        tx.commit()?;
+        Ok(())
+    }
+
+    pub fn recovery_code_hashes(&self, account: &str) -> Result<Vec<String>> {
+        let mut statement = self.conn.prepare(
+            "SELECT code_hash FROM recovery_codes WHERE account = ?1 AND used_at IS NULL",
+        )?;
+        let rows = statement.query_map(params![account], |row| row.get::<_, String>(0))?;
+        rows.collect::<rusqlite::Result<Vec<_>>>().map_err(Error::from)
+    }
+
+    pub fn consume_recovery_code(&self, account: &str, hash: &str) -> Result<bool> {
+        let changed = self.conn.execute(
+            "UPDATE recovery_codes SET used_at = ?3
+             WHERE account = ?1 AND code_hash = ?2 AND used_at IS NULL",
+            params![account, hash, now()],
+        )?;
+        Ok(changed > 0)
     }
 
     pub fn account_count(&self) -> Result<i64> {

@@ -381,3 +381,93 @@ async fn keys_are_listed_downloadable_rotated_and_revoked() {
     assert_eq!(refused.status(), StatusCode::BAD_REQUEST);
 }
 
+#[tokio::test]
+async fn password_login_and_recovery_codes() {
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("arcula.db");
+    let store = arcula_core::Store::open(&path).unwrap();
+    store.create_account("alice", None).unwrap();
+    let token = store.create_session("alice", 3600).unwrap();
+    let app = arcula_server::router_with(store, true);
+    let cookie = format!("arcula_session={token}");
+
+    let set = app
+        .clone()
+        .oneshot(
+            Request::post("/set-password")
+                .header("content-type", "application/x-www-form-urlencoded")
+                .header("cookie", &cookie)
+                .body(Body::from("password=correct-horse&confirm=correct-horse"))
+                .unwrap(),
+        )
+        .await
+        .unwrap();
+    assert_eq!(set.status(), StatusCode::OK);
+    let html = String::from_utf8(set.into_body().collect().await.unwrap().to_bytes().to_vec())
+        .unwrap();
+    assert_eq!(html.matches("<code>").count(), 10);
+    assert!(html.contains("arcula-codes-recuperation"));
+
+    let good = app
+        .clone()
+        .oneshot(
+            Request::post("/login")
+                .header("content-type", "application/x-www-form-urlencoded")
+                .body(Body::from("account=alice&password=correct-horse"))
+                .unwrap(),
+        )
+        .await
+        .unwrap();
+    assert_eq!(good.status(), StatusCode::SEE_OTHER);
+    let cookie_header = good
+        .headers()
+        .get("set-cookie")
+        .unwrap()
+        .to_str()
+        .unwrap()
+        .to_string();
+    assert!(cookie_header.contains("HttpOnly"));
+    assert!(cookie_header.contains("SameSite=Strict"));
+    assert!(cookie_header.contains("Secure"));
+
+    let bad = app
+        .clone()
+        .oneshot(
+            Request::post("/login")
+                .header("content-type", "application/x-www-form-urlencoded")
+                .body(Body::from("account=alice&password=wrong"))
+                .unwrap(),
+        )
+        .await
+        .unwrap();
+    assert_eq!(bad.status(), StatusCode::BAD_REQUEST);
+
+    let reopened = arcula_core::Store::open(&path).unwrap();
+    let codes = reopened.recovery_code_hashes("alice").unwrap();
+    assert_eq!(codes.len(), 10);
+    assert!(reopened
+        .consume_recovery_code("alice", &codes[0])
+        .unwrap());
+    assert!(!reopened
+        .consume_recovery_code("alice", &codes[0])
+        .unwrap());
+}
+
+#[tokio::test]
+async fn legacy_key_login_forces_a_password() {
+    let store = arcula_core::Store::in_memory().unwrap();
+    store.create_account("alice", None).unwrap();
+    let key = store.create_key("alice", None).unwrap();
+    let app = arcula_server::router_with(store, false);
+    let response = app
+        .oneshot(
+            Request::post("/login/key")
+                .header("content-type", "application/x-www-form-urlencoded")
+                .body(Body::from(format!("key={key}")))
+                .unwrap(),
+        )
+        .await
+        .unwrap();
+    assert_eq!(response.status(), StatusCode::SEE_OTHER);
+    assert_eq!(response.headers().get("location").unwrap(), "/set-password");
+}

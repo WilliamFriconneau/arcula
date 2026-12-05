@@ -6,6 +6,8 @@ use axum::{
     response::{Html, IntoResponse, Redirect, Response},
     Json,
 };
+use argon2::password_hash::{PasswordHash, PasswordHasher, SaltString};
+use argon2::{Argon2, PasswordVerifier};
 use serde::Deserialize;
 use serde_json::json;
 
@@ -305,12 +307,14 @@ pub async fn index(State(app): State<App>, peer: Peer, headers: HeaderMap) -> Re
 <p class="muted">Cette instance est déjà configurée.</p>
 <form method="post" action="/login">
   <div class="card">
-    <label for="key">Clé d'accès</label>
-    <input type="password" id="key" name="key" required placeholder="ark_...">
+    <label for="account">Identifiant</label>
+    <input type="text" id="account" name="account" required autocomplete="username">
+    <label for="password">Mot de passe</label>
+    <input type="password" id="password" name="password" required autocomplete="current-password">
     <button type="submit">Se connecter</button>
   </div>
 </form>
-<p class="muted">La clé a été affichée à la création du compte. Une clé perdue se remplace en ligne de commande.</p>"#,
+<p class="muted"><a href="/login/key">Se connecter avec une clé d'accès</a> (première connexion d'un compte existant).</p>"#,
     )
     .into_response()
 }
@@ -401,9 +405,95 @@ En-tête : Authorization: Bearer {key}</pre>
     response
 }
 
-pub async fn login(State(app): State<App>, Form(form): Form<LoginForm>) -> Response {
-    let key = form.key.trim();
+fn hash_password(password: &str) -> Option<String> {
+    let salt = SaltString::encode_b64(&uuid::Uuid::new_v4().into_bytes()).ok()?;
+    Argon2::default()
+        .hash_password(password.as_bytes(), &salt)
+        .ok()
+        .map(|hash| hash.to_string())
+}
+
+fn verify_password(password: &str, hash: &str) -> bool {
+    PasswordHash::new(hash)
+        .map(|parsed| {
+            Argon2::default()
+                .verify_password(password.as_bytes(), &parsed)
+                .is_ok()
+        })
+        .unwrap_or(false)
+}
+
+#[derive(Deserialize)]
+pub struct PasswordLoginForm {
+    pub account: String,
+    pub password: String,
+}
+
+fn session_cookie(app: &App, token: &str) -> String {
+    let secure = if app.public { "; Secure" } else { "" };
+    format!("{SESSION_COOKIE}={token}; HttpOnly; SameSite=Strict; Path=/; Max-Age={SESSION_TTL}{secure}")
+}
+
+fn too_many_attempts(app: &App, account: &str) -> bool {
+    let Ok(attempts) = app.login_failures.lock() else {
+        return false;
+    };
+    match attempts.get(account) {
+        Some((count, last)) if *count >= 5 && arcula_core::now() - *last < 60 => true,
+        _ => false,
+    }
+}
+
+fn record_failure(app: &App, account: &str) {
+    if let Ok(mut attempts) = app.login_failures.lock() {
+        let entry = attempts.entry(account.to_string()).or_insert((0, 0));
+        entry.0 += 1;
+        entry.1 = arcula_core::now();
+    }
+}
+
+fn clear_failures(app: &App, account: &str) {
+    if let Ok(mut attempts) = app.login_failures.lock() {
+        attempts.remove(account);
+    }
+}
+
+pub async fn login(State(app): State<App>, Form(form): Form<PasswordLoginForm>) -> Response {
+    let account = form.account.trim().to_lowercase();
+    if too_many_attempts(&app, &account) {
+        return bad_request("Trop de tentatives. Réessayez dans une minute.");
+    }
     let token = {
+        let store = match app.store.lock() {
+            Ok(store) => store,
+            Err(_) => return unavailable(),
+        };
+        let hash = store.password_hash(&account).ok().flatten();
+        let Some(hash) = hash else {
+            record_failure(&app, &account);
+            return bad_request("Identifiant ou mot de passe incorrect.");
+        };
+        if !verify_password(&form.password, &hash) {
+            record_failure(&app, &account);
+            return bad_request("Identifiant ou mot de passe incorrect.");
+        }
+        match store.create_session(&account, SESSION_TTL) {
+            Ok(token) => token,
+            Err(_) => return unavailable(),
+        }
+    };
+    clear_failures(&app, &account);
+    let mut response = Redirect::to("/app").into_response();
+    if let Ok(value) = header::HeaderValue::from_str(&session_cookie(&app, &token)) {
+        response.headers_mut().insert(header::SET_COOKIE, value);
+    }
+    response
+}
+
+/// Legacy path: a key opens a session once, then the account must set a password.
+pub async fn login_key(State(app): State<App>, Form(form): Form<LoginForm>) -> Response {
+    let key = form.key.trim();
+    let (account, token, has_password) = {
         let store = match app.store.lock() {
             Ok(store) => store,
             Err(_) => return unavailable(),
@@ -412,17 +502,148 @@ pub async fn login(State(app): State<App>, Form(form): Form<LoginForm>) -> Respo
             Ok(Some(auth)) => auth.account,
             _ => return bad_request("Clé inconnue ou révoquée."),
         };
-        match store.create_session(&account, SESSION_TTL) {
+        let has_password = store.password_hash(&account).ok().flatten().is_some();
+        let token = match store.create_session(&account, SESSION_TTL) {
             Ok(token) => token,
             Err(_) => return unavailable(),
-        }
+        };
+        (account, token, has_password)
     };
-    let mut response = Redirect::to("/app").into_response();
-    let cookie = format!("{SESSION_COOKIE}={token}; HttpOnly; SameSite=Lax; Path=/; Max-Age={SESSION_TTL}");
-    if let Ok(value) = header::HeaderValue::from_str(&cookie) {
+    let next = if has_password { "/app" } else { "/set-password" };
+    let mut response = Redirect::to(next).into_response();
+    if let Ok(value) = header::HeaderValue::from_str(&session_cookie(&app, &token)) {
         response.headers_mut().insert(header::SET_COOKIE, value);
     }
+    let _ = account;
     response
+}
+
+pub async fn password_page(State(app): State<App>, headers: HeaderMap) -> Response {
+    if current_account(&app, &headers).is_none() {
+        return Redirect::to("/").into_response();
+    }
+    let body = r#"<h1>Choisissez votre mot de passe</h1>
+<p>Il ouvre le site. La clé d'accès ne sert plus qu'aux assistants.</p>
+<form method="post" action="/set-password">
+  <div class="card">
+    <label for="password">Mot de passe (10 caractères minimum)</label>
+    <input type="password" id="password" name="password" required minlength="10" autocomplete="new-password">
+    <label for="confirm">Confirmer</label>
+    <input type="password" id="confirm" name="confirm" required minlength="10" autocomplete="new-password">
+    <button type="submit">Enregistrer</button>
+  </div>
+</form>"#;
+    page("Mot de passe", body).into_response()
+}
+
+#[derive(Deserialize)]
+pub struct SetPasswordForm {
+    pub password: String,
+    pub confirm: String,
+}
+
+fn recovery_code() -> String {
+    const ALPHABET: &[u8] = b"ABCDEFGHJKLMNPQRSTUVWXYZ23456789";
+    let bytes = uuid::Uuid::new_v4().into_bytes();
+    let mut out = String::new();
+    for (index, byte) in bytes.iter().take(8).enumerate() {
+        if index == 4 {
+            out.push('-');
+        }
+        out.push(ALPHABET[(*byte as usize) % ALPHABET.len()] as char);
+    }
+    out
+}
+
+pub async fn set_password(
+    State(app): State<App>,
+    headers: HeaderMap,
+    Form(form): Form<SetPasswordForm>,
+) -> Response {
+    let Some(account) = current_account(&app, &headers) else {
+        return Redirect::to("/").into_response();
+    };
+    if form.password.len() < 10 {
+        return bad_request("Le mot de passe doit faire au moins 10 caractères.");
+    }
+    if form.password != form.confirm {
+        return bad_request("Les deux mots de passe ne correspondent pas.");
+    }
+    let Some(hash) = hash_password(&form.password) else {
+        return unavailable();
+    };
+    let codes: Vec<String> = (0..10).map(|_| recovery_code()).collect();
+    let hashes: Vec<String> = codes
+        .iter()
+        .filter_map(|code| hash_password(code))
+        .collect();
+    {
+        let store = match app.store.lock() {
+            Ok(store) => store,
+            Err(_) => return unavailable(),
+        };
+        if store.set_password(&account, &hash).is_err()
+            || store.replace_recovery_codes(&account, &hashes).is_err()
+        {
+            return unavailable();
+        }
+    }
+    let body_text = format!(
+        "Arcula — codes de récupération\nCompte : {account}\n\n{}",
+        codes.join("\n")
+    );
+    let codes_html: String = codes
+        .iter()
+        .map(|code| format!("<li><code>{code}</code></li>"))
+        .collect();
+    let body = format!(
+        r#"<h1>Codes de récupération</h1>
+<p>Dix codes à usage unique. Le fichier a été téléchargé. Chacun remplace votre mot de passe une seule fois.</p>
+<pre>{codes_text}</pre>
+<ul>{codes_html}</ul>
+<p><a id="download-again" href="/set-password">Télécharger à nouveau</a></p>
+<form method="post" action="/set-password/ack">
+  <p><label><input type="checkbox" name="ack" value="yes" required> Je les ai rangés en lieu sûr.</label></p>
+  <button type="submit">Continuer</button>
+</form>
+<script>
+(function () {{
+  var text = {body_js};
+  function save() {{
+    var blob = new Blob([text], {{ type: "text/plain" }});
+    var a = document.createElement("a");
+    a.href = URL.createObjectURL(blob);
+    a.download = "arcula-codes-recuperation.txt";
+    document.body.appendChild(a); a.click();
+    setTimeout(function () {{ URL.revokeObjectURL(a.href); a.remove(); }}, 1000);
+  }}
+  window.addEventListener("load", save);
+  document.getElementById("download-again").addEventListener("click", function (event) {{ event.preventDefault(); save(); }});
+}})();
+</script>"#,
+        codes_text = codes.join("\n"),
+        codes_html = codes_html,
+        body_js = serde_json::to_string(&body_text).unwrap_or_else(|_| "\"\"".into())
+    );
+    page("Codes de récupération", &body).into_response()
+}
+
+#[derive(Deserialize)]
+pub struct AckForm {
+    #[serde(default)]
+    pub ack: Option<String>,
+}
+
+pub async fn password_ack(State(app): State<App>, headers: HeaderMap, Form(form): Form<AckForm>) -> Response {
+    let Some(account) = current_account(&app, &headers) else {
+        return Redirect::to("/").into_response();
+    };
+    if form.ack.as_deref() == Some("yes") {
+        if let Ok(store) = app.store.lock() {
+            let _ = store.set_setting(&format!("recovery_acked:{account}"), "yes");
+        }
+    }
+    Redirect::to("/app").into_response()
 }
 
 pub async fn logout(State(app): State<App>, headers: HeaderMap) -> Response {
