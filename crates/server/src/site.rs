@@ -518,9 +518,71 @@ pub async fn account_page(State(app): State<App>, headers: HeaderMap) -> Respons
         return Redirect::to("/").into_response();
     };
     let address = base_url(&headers);
+    let keys = app
+        .store
+        .lock()
+        .ok()
+        .and_then(|store| store.list_keys(&account).ok())
+        .unwrap_or_default();
+    let now = arcula_core::now();
+
+    let mut rows = String::new();
+    for key in &keys {
+        let state = if key.revoked_at.is_some() {
+            "révoquée".to_string()
+        } else if key.expires_at.is_some_and(|end| end <= now) {
+            "expirée".to_string()
+        } else {
+            "active".to_string()
+        };
+        let format = |value: Option<i64>| {
+            value
+                .and_then(|at| chrono::DateTime::from_timestamp(at, 0))
+                .map(|at| at.with_timezone(&chrono::Local).format("%d/%m/%Y").to_string())
+                .unwrap_or_else(|| "—".to_string())
+        };
+        rows.push_str(&format!(
+            r#"<tr>
+<td>{name}</td><td>{scope}</td><td>{created}</td><td>{used}</td><td>{expires}</td><td>{state}</td>
+<td>
+<form method="post" action="/account/keys/revoke" style="display:inline"><input type="hidden" name="key_id" value="{id}"><button type="submit">Révoquer</button></form>
+<form method="post" action="/account/keys/expiry" style="display:inline"><input type="hidden" name="key_id" value="{id}"><input type="date" name="date"><button type="submit">Date de fin</button></form>
+<form method="post" action="/account/keys/rotate" style="display:inline"><input type="hidden" name="key_id" value="{id}"><button type="submit">Renouveler</button></form>
+</td></tr>"#,
+            name = escape(if key.name.is_empty() { "clé" } else { &key.name }),
+            scope = escape(&key.scope),
+            created = format(Some(key.created_at)),
+            used = format(key.last_used_at),
+            expires = format(key.expires_at),
+            state = state,
+            id = escape(&key.key_id),
+        ));
+    }
+
     let body = format!(
-        r#"<h1>Mon compte</h1>
-<p class="muted">{account}</p>
+        r#"<h1>Connexions</h1>
+<p class="muted">Assistants, clés d'accès et sessions de {account}.</p>
+
+<div class="card">
+  <h2>Clés d'accès</h2>
+  <table cellpadding="6" border="1">
+    <tr><th>Nom</th><th>Portée</th><th>Créée</th><th>Dernière utilisation</th><th>Fin</th><th>État</th><th>Actions</th></tr>
+    {rows}
+  </table>
+</div>
+
+<div class="card">
+  <h2>Nouvelle clé</h2>
+  <form method="post" action="/account/keys">
+    <label for="name">Nom (par exemple « OpenBot », « Claude Desktop Mac »)</label>
+    <input type="text" id="name" name="name" required>
+    <label for="scope">Portée</label>
+    <select id="scope" name="scope"><option value="memory">Mémoire seulement</option><option value="admin">Administration</option></select>
+    <label for="expiry">Date de fin</label>
+    <select id="expiry" name="expiry"><option value="never">Jamais</option><option value="30">30 jours</option><option value="90">90 jours</option><option value="365">1 an</option></select>
+    <button type="submit">Créer la clé</button>
+  </form>
+</div>
 
 <div class="card">
   <h2>Brancher un assistant</h2>
@@ -529,62 +591,197 @@ pub async fn account_page(State(app): State<App>, headers: HeaderMap) -> Respons
   <p>En STDIO : <code>arcula mcp --account {account}</code></p>
 </div>
 
-<div class="card">
-  <h2>Renouveler ma clé</h2>
-  <p>Une nouvelle clé est créée et téléchargée. <strong>L'ancienne clé cesse de fonctionner immédiatement.</strong></p>
-  <form method="post" action="/account/renew">
-    <p><label><input type="checkbox" name="confirm" value="yes" required> Je comprends que l'ancienne clé sera révoquée tout de suite.</label></p>
-    <button type="submit">Renouveler ma clé</button>
-  </form>
-</div>
-
 <p style="margin-top:2rem"><a href="/app">Retour à ma mémoire</a></p>"#,
         account = escape(&account),
-        address = escape(&address)
+        address = escape(&address),
+        rows = rows
     );
-    page("Mon compte", &body).into_response()
+    page("Connexions", &body).into_response()
 }
 
 #[derive(Deserialize)]
-pub struct RenewForm {
+pub struct NewKeyForm {
+    pub name: String,
     #[serde(default)]
-    pub confirm: Option<String>,
+    pub scope: String,
+    #[serde(default)]
+    pub expiry: String,
 }
 
-pub async fn renew_key(
+pub async fn create_key(
     State(app): State<App>,
     headers: HeaderMap,
-    Form(form): Form<RenewForm>,
+    Form(form): Form<NewKeyForm>,
 ) -> Response {
     let Some(account) = current_account(&app, &headers) else {
         return Redirect::to("/").into_response();
     };
-    if form.confirm.as_deref() != Some("yes") {
-        return bad_request("La confirmation est nécessaire pour renouveler la clé.");
+    let name = form.name.trim();
+    if name.is_empty() {
+        return bad_request("Donnez un nom à la clé.");
     }
-    let address = base_url(&headers);
-    let key = {
-        let mut store = match app.store.lock() {
+    let scope = if form.scope == "admin" { "admin" } else { "memory" };
+    let expires_at = match form.expiry.as_str() {
+        "30" => Some(arcula_core::now() + 30 * 86400),
+        "90" => Some(arcula_core::now() + 90 * 86400),
+        "365" => Some(arcula_core::now() + 365 * 86400),
+        _ => None,
+    };
+    let (key, key_id) = {
+        let store = match app.store.lock() {
             Ok(store) => store,
             Err(_) => return unavailable(),
         };
-        if store.revoke_all_keys(&account).is_err() {
-            return unavailable();
+        match store.create_key_full(&account, name, scope, expires_at, None) {
+            Ok(pair) => pair,
+            Err(_) => return unavailable(),
         }
-        let key = match store.create_key(&account, Some("clé renouvelée")) {
-            Ok(key) => key,
+    };
+    let mut store = match app.store.lock() {
+        Ok(store) => store,
+        Err(_) => return unavailable(),
+    };
+    let _ = store.append(
+        &account,
+        "account",
+        EventKind::KeyCreated,
+        "site",
+        serde_json::json!({ "key_id": key_id, "name": name, "scope": scope }),
+    );
+    drop(store);
+
+    let address = base_url(&headers);
+    let key_html = key_block(&account, &key, &address, "clé d'accès");
+    let body = format!(
+        r#"<h1>Clé créée</h1><p>{name}</p>{key_html}<p><a href="/account">Connexions</a></p>"#,
+        name = escape(name)
+    );
+    page("Clé créée", &body).into_response()
+}
+
+#[derive(Deserialize)]
+pub struct KeyActionForm {
+    pub key_id: String,
+    #[serde(default)]
+    pub date: String,
+}
+
+pub async fn revoke_key(
+    State(app): State<App>,
+    headers: HeaderMap,
+    Form(form): Form<KeyActionForm>,
+) -> Response {
+    let Some(account) = current_account(&app, &headers) else {
+        return Redirect::to("/").into_response();
+    };
+    {
+        let store = match app.store.lock() {
+            Ok(store) => store,
             Err(_) => return unavailable(),
         };
-        let payload = serde_json::json!({ "event": "key_rotated" });
-        let _ = store.append(&account, "account", EventKind::KeyRotated, "site", payload);
-        key
+        let keys = store.list_keys(&account).unwrap_or_default();
+        let target = keys.iter().find(|key| key.key_id == form.key_id);
+        let is_admin = target.map(|key| key.scope == "admin").unwrap_or(false);
+        let active_admins = store.active_admin_keys(&account).unwrap_or(0);
+        if is_admin
+            && active_admins <= 1
+            && target.map(|key| key.revoked_at.is_none()).unwrap_or(false)
+        {
+            return bad_request(
+                "Impossible de révoquer la dernière clé d'administration active du propriétaire. Créez-en une autre d'abord.",
+            );
+        }
+        if !store.revoke_key_id(&account, &form.key_id).unwrap_or(false) {
+            return bad_request("Clé introuvable ou déjà révoquée.");
+        }
+    }
+    if let Ok(mut store) = app.store.lock() {
+        let _ = store.append(
+            &account,
+            "account",
+            EventKind::KeyRevoked,
+            "site",
+            serde_json::json!({ "key_id": form.key_id }),
+        );
+    }
+    Redirect::to("/account").into_response()
+}
+
+pub async fn key_expiry(
+    State(app): State<App>,
+    headers: HeaderMap,
+    Form(form): Form<KeyActionForm>,
+) -> Response {
+    let Some(account) = current_account(&app, &headers) else {
+        return Redirect::to("/").into_response();
     };
-    let key_html = key_block(&account, &key, &address, "nouvelle clé d'accès");
+    let expires_at = if form.date.is_empty() {
+        None
+    } else {
+        match chrono::NaiveDate::parse_from_str(&form.date, "%Y-%m-%d") {
+            Ok(date) => date
+                .and_hms_opt(23, 59, 59)
+                .and_then(|naive| naive.and_local_timezone(chrono::Local).single())
+                .map(|at| at.timestamp()),
+            Err(_) => None,
+        }
+    };
+    if let Ok(store) = app.store.lock() {
+        if !store.set_key_expiry(&account, &form.key_id, expires_at).unwrap_or(false) {
+            drop(store);
+            return bad_request("Clé introuvable.");
+        }
+    }
+    Redirect::to("/account").into_response()
+}
+
+pub async fn rotate_key(
+    State(app): State<App>,
+    headers: HeaderMap,
+    Form(form): Form<KeyActionForm>,
+) -> Response {
+    let Some(account) = current_account(&app, &headers) else {
+        return Redirect::to("/").into_response();
+    };
+    let (name, scope) = {
+        let store = match app.store.lock() {
+            Ok(store) => store,
+            Err(_) => return unavailable(),
+        };
+        match store
+            .list_keys(&account)
+            .unwrap_or_default()
+            .into_iter()
+            .find(|key| key.key_id == form.key_id)
+        {
+            Some(key) => (key.name, key.scope),
+            None => return bad_request("Clé introuvable."),
+        }
+    };
+    let (key, key_id) = {
+        let store = match app.store.lock() {
+            Ok(store) => store,
+            Err(_) => return unavailable(),
+        };
+        match store.create_key_full(&account, &name, &scope, None, None) {
+            Ok(pair) => pair,
+            Err(_) => return unavailable(),
+        }
+    };
+    if let Ok(mut store) = app.store.lock() {
+        let _ = store.append(
+            &account,
+            "account",
+            EventKind::KeyCreated,
+            "site",
+            serde_json::json!({ "key_id": key_id, "name": name, "scope": scope, "rotated_from": form.key_id }),
+        );
+    }
+    let address = base_url(&headers);
+    let key_html = key_block(&account, &key, &address, "nouvelle clé");
     let body = format!(
-        r#"<h1>Nouvelle clé</h1>
-<p>L'ancienne clé est révoquée.</p>
-{key_html}
-<p><a href="/account">Mon compte</a> · <a href="/app">Ma mémoire</a></p>"#
+        r#"<h1>Nouvelle clé</h1><p>{name} — l'ancienne reste active jusqu'à sa révocation ou sa date de fin.</p>{key_html}<p><a href="/account">Connexions</a></p>"#,
+        name = escape(&name)
     );
     page("Nouvelle clé", &body).into_response()
 }
@@ -746,7 +943,6 @@ pub async fn import_page(State(app): State<App>, headers: HeaderMap) -> Response
     page("Importer", &body).into_response()
 }
 
-/// An export folder proposed without upload, when the operator configured one.
 fn server_export_path() -> Option<std::path::PathBuf> {
     let path = std::path::PathBuf::from(std::env::var("ARCULA_EXPORT_DIR").ok()?);
     path.is_dir().then_some(path)
@@ -764,16 +960,6 @@ pub async fn import_server(State(app): State<App>, headers: HeaderMap) -> Respon
     };
     if app.db_path.as_os_str().is_empty() {
         return bad_request("Import indisponible sur cette instance.");
-    }
-    let already = app
-        .store
-        .lock()
-        .ok()
-        .and_then(|store| store.state().ok())
-        .map(|state| state.notes.values().any(|note| note.account == account))
-        .unwrap_or(false);
-    if already {
-        return bad_request("Cette mémoire contient déjà des notes : l'import est réservé à une mémoire vide.");
     }
     {
         let mut state = match app.import.lock() {

@@ -23,7 +23,13 @@ CREATE TABLE IF NOT EXISTS api_keys (
     account TEXT NOT NULL REFERENCES accounts(id),
     label TEXT,
     created_at INTEGER NOT NULL,
-    revoked_at INTEGER
+    revoked_at INTEGER,
+    key_id TEXT,
+    name TEXT,
+    scope TEXT NOT NULL DEFAULT 'memory',
+    expires_at INTEGER,
+    last_used_at INTEGER,
+    spaces TEXT
 );
 CREATE TABLE IF NOT EXISTS settings (
     key TEXT PRIMARY KEY,
@@ -75,6 +81,18 @@ pub enum StorageKind {
 
 pub struct Store {
     conn: Connection,
+}
+
+#[derive(Clone, Debug, serde::Serialize)]
+pub struct KeyInfo {
+    pub key_id: String,
+    pub name: String,
+    pub scope: String,
+    pub created_at: i64,
+    pub last_used_at: Option<i64>,
+    pub expires_at: Option<i64>,
+    pub revoked_at: Option<i64>,
+    pub spaces: Option<String>,
 }
 
 /// One event to insert in a bulk import.
@@ -154,6 +172,29 @@ impl Store {
         if version.is_none() {
             conn.execute("INSERT INTO schema_version (version) VALUES (1)", [])?;
         }
+        // Migrate an instance created before multiple keys existed.
+        for (column, ddl) in [
+            ("key_id", "ALTER TABLE api_keys ADD COLUMN key_id TEXT"),
+            ("name", "ALTER TABLE api_keys ADD COLUMN name TEXT"),
+            (
+                "scope",
+                "ALTER TABLE api_keys ADD COLUMN scope TEXT NOT NULL DEFAULT 'memory'",
+            ),
+            ("expires_at", "ALTER TABLE api_keys ADD COLUMN expires_at INTEGER"),
+            ("last_used_at", "ALTER TABLE api_keys ADD COLUMN last_used_at INTEGER"),
+            ("spaces", "ALTER TABLE api_keys ADD COLUMN spaces TEXT"),
+        ] {
+            ensure_column(&conn, "api_keys", column, ddl)?;
+        }
+        conn.execute(
+            "UPDATE api_keys SET key_id = lower(hex(randomblob(8))) WHERE key_id IS NULL",
+            [],
+        )?;
+        conn.execute(
+            "UPDATE api_keys SET name = coalesce(name, label, 'clé') WHERE name IS NULL",
+            [],
+        )?;
+        conn.execute("UPDATE api_keys SET scope = 'admin' WHERE scope IS NULL OR scope = ''", [])?;
         Ok(Store { conn })
     }
 
@@ -276,29 +317,116 @@ impl Store {
 
     /// Returns the plaintext key once; only its hash is stored.
     pub fn create_key(&self, account: &str, label: Option<&str>) -> Result<String> {
+        self.create_key_full(account, label.unwrap_or("clé"), "admin", None, None)
+            .map(|(key, _)| key)
+    }
+
+    pub fn create_key_full(
+        &self,
+        account: &str,
+        name: &str,
+        scope: &str,
+        expires_at: Option<i64>,
+        spaces: Option<&str>,
+    ) -> Result<(String, String)> {
         if !self.account_exists(account)? {
             return Err(Error::NotFound(format!("account {account}")));
         }
         let key = format!("ark_{}", uuid::Uuid::new_v4().simple());
+        let key_id = uuid::Uuid::new_v4().simple().to_string()[..16].to_string();
         self.conn.execute(
-            "INSERT INTO api_keys (key_hash, account, label, created_at) VALUES (?1, ?2, ?3, ?4)",
-            params![hash_key(&key), account, label, now()],
+            "INSERT INTO api_keys (key_hash, account, label, created_at, key_id, name, scope, expires_at, spaces)
+             VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9)",
+            params![
+                hash_key(&key),
+                account,
+                name,
+                now(),
+                key_id,
+                name,
+                scope,
+                expires_at,
+                spaces
+            ],
         )?;
-        Ok(key)
+        Ok((key, key_id))
     }
 
     pub fn account_for_key(&self, key: &str) -> Result<Option<String>> {
         if !key.starts_with("ark_") {
             return Ok(None);
         }
-        self.conn
+        let hash = hash_key(key);
+        let account: Option<String> = self
+            .conn
             .query_row(
-                "SELECT account FROM api_keys WHERE key_hash = ?1 AND revoked_at IS NULL",
-                params![hash_key(key)],
+                "SELECT account FROM api_keys
+                 WHERE key_hash = ?1 AND revoked_at IS NULL
+                   AND (expires_at IS NULL OR expires_at > ?2)",
+                params![hash, now()],
                 |row| row.get(0),
             )
-            .optional()
-            .map_err(Error::from)
+            .optional()?;
+        if account.is_some() {
+            let _ = self.conn.execute(
+                "UPDATE api_keys SET last_used_at = ?2
+                 WHERE key_hash = ?1 AND (last_used_at IS NULL OR last_used_at < ?3)",
+                params![hash, now(), now() - 60],
+            );
+        }
+        Ok(account)
+    }
+
+    pub fn list_keys(&self, account: &str) -> Result<Vec<KeyInfo>> {
+        let mut statement = self.conn.prepare(
+            "SELECT key_id, name, scope, created_at, last_used_at, expires_at, revoked_at, spaces
+             FROM api_keys WHERE account = ?1 ORDER BY created_at ASC",
+        )?;
+        let rows = statement.query_map(params![account], |row| {
+            Ok(KeyInfo {
+                key_id: row.get::<_, Option<String>>(0)?.unwrap_or_default(),
+                name: row.get::<_, Option<String>>(1)?.unwrap_or_default(),
+                scope: row.get::<_, Option<String>>(2)?.unwrap_or_else(|| "memory".into()),
+                created_at: row.get(3)?,
+                last_used_at: row.get(4)?,
+                expires_at: row.get(5)?,
+                revoked_at: row.get(6)?,
+                spaces: row.get(7)?,
+            })
+        })?;
+        rows.collect::<rusqlite::Result<Vec<_>>>().map_err(Error::from)
+    }
+
+    pub fn active_admin_keys(&self, account: &str) -> Result<i64> {
+        Ok(self.conn.query_row(
+            "SELECT COUNT(*) FROM api_keys
+             WHERE account = ?1 AND revoked_at IS NULL AND scope = 'admin'
+               AND (expires_at IS NULL OR expires_at > ?2)",
+            params![account, now()],
+            |row| row.get(0),
+        )?)
+    }
+
+    pub fn revoke_key_id(&self, account: &str, key_id: &str) -> Result<bool> {
+        let changed = self.conn.execute(
+            "UPDATE api_keys SET revoked_at = ?3
+             WHERE account = ?1 AND key_id = ?2 AND revoked_at IS NULL",
+            params![account, key_id, now()],
+        )?;
+        Ok(changed > 0)
+    }
+
+    pub fn set_key_expiry(
+        &self,
+        account: &str,
+        key_id: &str,
+        expires_at: Option<i64>,
+    ) -> Result<bool> {
+        let changed = self.conn.execute(
+            "UPDATE api_keys SET expires_at = ?3 WHERE account = ?1 AND key_id = ?2",
+            params![account, key_id, expires_at],
+        )?;
+        Ok(changed > 0)
     }
 
     /// Revoke every key of an account; returns how many were still active.
@@ -484,6 +612,17 @@ impl Store {
         }
         Ok(events.len())
     }
+}
+
+fn ensure_column(conn: &Connection, table: &str, column: &str, ddl: &str) -> Result<()> {
+    let mut statement = conn.prepare(&format!("PRAGMA table_info({table})"))?;
+    let names = statement
+        .query_map([], |row| row.get::<_, String>(1))?
+        .collect::<rusqlite::Result<Vec<_>>>()?;
+    if !names.iter().any(|name| name == column) {
+        conn.execute_batch(ddl)?;
+    }
+    Ok(())
 }
 
 fn apply_key(conn: &Connection, passphrase: &str) -> Result<()> {

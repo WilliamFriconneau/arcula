@@ -15,6 +15,8 @@ pub enum EventKind {
     BaseImported,
     DashboardImported,
     AliasDefined,
+    KeyCreated,
+    KeyRevoked,
 }
 
 impl EventKind {
@@ -30,6 +32,8 @@ impl EventKind {
             EventKind::BaseImported => "base_imported",
             EventKind::DashboardImported => "dashboard_imported",
             EventKind::AliasDefined => "alias_defined",
+            EventKind::KeyCreated => "key_created",
+            EventKind::KeyRevoked => "key_revoked",
         }
     }
 
@@ -45,6 +49,8 @@ impl EventKind {
             "base_imported" => EventKind::BaseImported,
             "dashboard_imported" => EventKind::DashboardImported,
             "alias_defined" => EventKind::AliasDefined,
+            "key_created" => EventKind::KeyCreated,
+            "key_revoked" => EventKind::KeyRevoked,
             _ => return None,
         })
     }

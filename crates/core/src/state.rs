@@ -209,7 +209,7 @@ impl State {
                     note.updated_at = event.at;
                 }
             }
-            EventKind::KeyRotated => {}
+            EventKind::KeyRotated | EventKind::KeyCreated | EventKind::KeyRevoked => {}
             EventKind::SpaceLabeled => {
                 let label = event
                     .payload

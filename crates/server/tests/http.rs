@@ -309,39 +309,75 @@ async fn expired_onboarding_window_is_closed() {
 }
 
 #[tokio::test]
-async fn key_is_downloadable_and_renewable() {
+async fn keys_are_listed_downloadable_rotated_and_revoked() {
     let dir = tempfile::tempdir().unwrap();
     let path = dir.path().join("arcula.db");
     let store = arcula_core::Store::open(&path).unwrap();
     store.create_account("alice", None).unwrap();
-    let old_key = store.create_key("alice", None).unwrap();
+    let (old_key, old_id) = store
+        .create_key_full("alice", "initiale", "admin", None, None)
+        .unwrap();
     let token = store.create_session("alice", 3600).unwrap();
     let app = arcula_server::router_with(store, false);
+    let cookie = format!("arcula_session={token}");
 
-    let response = app
+    let rotate = app
         .clone()
         .oneshot(
-            Request::post("/account/renew")
+            Request::post("/account/keys/rotate")
                 .header("content-type", "application/x-www-form-urlencoded")
-                .header("cookie", format!("arcula_session={token}"))
-                .body(Body::from("confirm=yes"))
+                .header("cookie", &cookie)
+                .body(Body::from(format!("key_id={old_id}")))
                 .unwrap(),
         )
         .await
         .unwrap();
-    assert_eq!(response.status(), StatusCode::OK);
-    let bytes = response.into_body().collect().await.unwrap().to_bytes();
-    let html = String::from_utf8(bytes.to_vec()).unwrap();
+    assert_eq!(rotate.status(), StatusCode::OK);
+    let html = String::from_utf8(
+        rotate.into_body().collect().await.unwrap().to_bytes().to_vec(),
+    )
+    .unwrap();
     assert!(html.contains("Télécharger à nouveau"));
     assert!(html.contains("arcula-cle-alice-"));
-    assert!(html.contains("Blob"));
 
     let reopened = arcula_core::Store::open(&path).unwrap();
-    assert_eq!(reopened.account_for_key(&old_key).unwrap(), None);
-    assert_eq!(reopened.active_key_count("alice").unwrap(), 1);
-    assert!(reopened
-        .events()
+    assert!(reopened.account_for_key(&old_key).unwrap().is_some());
+    assert_eq!(reopened.list_keys("alice").unwrap().len(), 2);
+
+    let revoke = app
+        .clone()
+        .oneshot(
+            Request::post("/account/keys/revoke")
+                .header("content-type", "application/x-www-form-urlencoded")
+                .header("cookie", &cookie)
+                .body(Body::from(format!("key_id={old_id}")))
+                .unwrap(),
+        )
+        .await
+        .unwrap();
+    assert_eq!(revoke.status(), StatusCode::SEE_OTHER);
+    let reopened = arcula_core::Store::open(&path).unwrap();
+    assert!(reopened.account_for_key(&old_key).unwrap().is_none());
+    assert_eq!(reopened.active_admin_keys("alice").unwrap(), 1);
+
+    // The last active admin key cannot be revoked.
+    let last_id = reopened
+        .list_keys("alice")
         .unwrap()
-        .iter()
-        .any(|event| event.kind == arcula_core::EventKind::KeyRotated));
+        .into_iter()
+        .find(|key| key.revoked_at.is_none())
+        .unwrap()
+        .key_id;
+    let refused = app
+        .oneshot(
+            Request::post("/account/keys/revoke")
+                .header("content-type", "application/x-www-form-urlencoded")
+                .header("cookie", &cookie)
+                .body(Body::from(format!("key_id={last_id}")))
+                .unwrap(),
+        )
+        .await
+        .unwrap();
+    assert_eq!(refused.status(), StatusCode::BAD_REQUEST);
 }
+
