@@ -64,10 +64,8 @@ async fn write_read_and_search_through_mcp() {
     )
     .await;
     assert_eq!(written["result"]["isError"], false);
-    let text: Value = serde_json::from_str(
-        written["result"]["content"][0]["text"].as_str().unwrap(),
-    )
-    .unwrap();
+    let text: Value =
+        serde_json::from_str(written["result"]["content"][0]["text"].as_str().unwrap()).unwrap();
     let note_id = text["note"]["id"].as_str().unwrap().to_string();
     assert_eq!(text["note"]["title"], "Café");
 
@@ -91,10 +89,8 @@ async fn write_read_and_search_through_mcp() {
         }),
     )
     .await;
-    let hits: Value = serde_json::from_str(
-        searched["result"]["content"][0]["text"].as_str().unwrap(),
-    )
-    .unwrap();
+    let hits: Value =
+        serde_json::from_str(searched["result"]["content"][0]["text"].as_str().unwrap()).unwrap();
     assert_eq!(hits["count"], 1);
 }
 
@@ -112,4 +108,72 @@ async fn rejects_missing_key() {
         .await
         .unwrap();
     assert_eq!(response.status(), StatusCode::UNAUTHORIZED);
+}
+
+#[tokio::test]
+async fn onboarding_creates_owner_and_session() {
+    let store = arcula_core::Store::in_memory().unwrap();
+    let app = arcula_server::router(store);
+
+    let response = app
+        .clone()
+        .oneshot(
+            Request::post("/onboarding")
+                .header("content-type", "application/x-www-form-urlencoded")
+                .body(Body::from(
+                    "account=alice&email=a%40example.test&accept=yes",
+                ))
+                .unwrap(),
+        )
+        .await
+        .unwrap();
+    assert_eq!(response.status(), StatusCode::OK);
+    let cookie = response
+        .headers()
+        .get("set-cookie")
+        .unwrap()
+        .to_str()
+        .unwrap()
+        .split(';')
+        .next()
+        .unwrap()
+        .to_string();
+    let bytes = response.into_body().collect().await.unwrap().to_bytes();
+    let html = String::from_utf8(bytes.to_vec()).unwrap();
+    assert!(html.contains("ark_"));
+
+    let home = app
+        .oneshot(
+            Request::get("/")
+                .header("cookie", cookie)
+                .body(Body::empty())
+                .unwrap(),
+        )
+        .await
+        .unwrap();
+    assert_eq!(home.status(), StatusCode::SEE_OTHER);
+
+    let anonymous = arcula_server::router(arcula_core::Store::in_memory().unwrap());
+    let forbidden = anonymous
+        .oneshot(Request::get("/app").body(Body::empty()).unwrap())
+        .await
+        .unwrap();
+    assert_eq!(forbidden.status(), StatusCode::SEE_OTHER);
+}
+
+#[tokio::test]
+async fn second_onboarding_is_refused() {
+    let store = arcula_core::Store::in_memory().unwrap();
+    store.create_account("alice", None).unwrap();
+    let app = arcula_server::router(store);
+    let response = app
+        .oneshot(
+            Request::post("/onboarding")
+                .header("content-type", "application/x-www-form-urlencoded")
+                .body(Body::from("account=bob&accept=yes"))
+                .unwrap(),
+        )
+        .await
+        .unwrap();
+    assert_eq!(response.status(), StatusCode::BAD_REQUEST);
 }

@@ -31,7 +31,7 @@ install -d -o "$USER_NAME" -g "$USER_NAME" -m 700 "$DATA"
 SRC="$(command -v "$BIN" || printf '%s' "$BIN")"
 install -m 755 "$SRC" "$PREFIX/bin/arcula"
 
-runuser -u "$USER_NAME" -- "$PREFIX/bin/arcula" init >/dev/null
+runuser -u "$USER_NAME" -- env ARCULA_DATA_DIR="$DATA" "$PREFIX/bin/arcula" init >/dev/null
 runuser -u "$USER_NAME" -- env ARCULA_DATA_DIR="$DATA" "$PREFIX/bin/arcula" service print --bind "$BIND" \
   > /etc/systemd/system/arcula.service
 

@@ -17,7 +17,13 @@ fn payload(note_id: Option<&str>, title: &str, body: &str) -> serde_json::Value 
 fn create_then_replay() {
     let mut store = Store::in_memory().unwrap();
     store
-        .append("alice", "inbox", EventKind::NoteCreated, "test", payload(None, "Hello", "World"))
+        .append(
+            "alice",
+            "inbox",
+            EventKind::NoteCreated,
+            "test",
+            payload(None, "Hello", "World"),
+        )
         .unwrap();
 
     let state = store.state().unwrap();
@@ -32,10 +38,22 @@ fn create_then_replay() {
 fn last_write_wins_and_history_kept() {
     let mut store = Store::in_memory().unwrap();
     store
-        .append("alice", "inbox", EventKind::NoteCreated, "test", payload(Some("n1"), "v1", "one"))
+        .append(
+            "alice",
+            "inbox",
+            EventKind::NoteCreated,
+            "test",
+            payload(Some("n1"), "v1", "one"),
+        )
         .unwrap();
     store
-        .append("alice", "inbox", EventKind::NoteUpdated, "test", payload(Some("n1"), "v2", "two"))
+        .append(
+            "alice",
+            "inbox",
+            EventKind::NoteUpdated,
+            "test",
+            payload(Some("n1"), "v2", "two"),
+        )
         .unwrap();
 
     let state = store.state().unwrap();
@@ -50,10 +68,22 @@ fn last_write_wins_and_history_kept() {
 fn retract_never_deletes() {
     let mut store = Store::in_memory().unwrap();
     store
-        .append("alice", "inbox", EventKind::NoteCreated, "test", payload(Some("n1"), "x", "y"))
+        .append(
+            "alice",
+            "inbox",
+            EventKind::NoteCreated,
+            "test",
+            payload(Some("n1"), "x", "y"),
+        )
         .unwrap();
     store
-        .append("alice", "inbox", EventKind::NoteRetracted, "test", payload(Some("n1"), "", ""))
+        .append(
+            "alice",
+            "inbox",
+            EventKind::NoteRetracted,
+            "test",
+            payload(Some("n1"), "", ""),
+        )
         .unwrap();
 
     let state = store.state().unwrap();
@@ -66,10 +96,22 @@ fn retract_never_deletes() {
 fn spaces_are_isolated_per_account() {
     let mut store = Store::in_memory().unwrap();
     store
-        .append("alice", "inbox", EventKind::NoteCreated, "test", payload(None, "a", ""))
+        .append(
+            "alice",
+            "inbox",
+            EventKind::NoteCreated,
+            "test",
+            payload(None, "a", ""),
+        )
         .unwrap();
     store
-        .append("bob", "inbox", EventKind::NoteCreated, "test", payload(None, "b", ""))
+        .append(
+            "bob",
+            "inbox",
+            EventKind::NoteCreated,
+            "test",
+            payload(None, "b", ""),
+        )
         .unwrap();
 
     let state = store.state().unwrap();
@@ -84,7 +126,10 @@ fn key_is_printed_once_and_hashed() {
     store.create_account("alice", None).unwrap();
     let key = store.create_key("alice", Some("laptop")).unwrap();
     assert!(key.starts_with("ark_"));
-    assert_eq!(store.account_for_key(&key).unwrap().as_deref(), Some("alice"));
+    assert_eq!(
+        store.account_for_key(&key).unwrap().as_deref(),
+        Some("alice")
+    );
     assert_eq!(store.account_for_key("ark_wrong").unwrap(), None);
     assert!(store.revoke_key(&key).unwrap());
     assert_eq!(store.account_for_key(&key).unwrap(), None);

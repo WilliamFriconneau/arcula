@@ -25,6 +25,12 @@ CREATE TABLE IF NOT EXISTS api_keys (
     created_at INTEGER NOT NULL,
     revoked_at INTEGER
 );
+CREATE TABLE IF NOT EXISTS sessions (
+    token TEXT PRIMARY KEY,
+    account TEXT NOT NULL REFERENCES accounts(id),
+    created_at INTEGER NOT NULL,
+    expires_at INTEGER NOT NULL
+);
 CREATE TABLE IF NOT EXISTS events (
     seq INTEGER PRIMARY KEY AUTOINCREMENT,
     id TEXT NOT NULL UNIQUE,
@@ -82,6 +88,51 @@ impl Store {
             "INSERT INTO accounts (id, email, created_at) VALUES (?1, ?2, ?3)",
             params![id, email, now()],
         )?;
+        Ok(())
+    }
+
+    pub fn account_count(&self) -> Result<i64> {
+        Ok(self
+            .conn
+            .query_row("SELECT COUNT(*) FROM accounts", [], |row| row.get(0))?)
+    }
+
+    /// The first account created is the owner of the instance.
+    pub fn owner(&self) -> Result<Option<String>> {
+        self.conn
+            .query_row(
+                "SELECT id FROM accounts ORDER BY created_at ASC, id ASC LIMIT 1",
+                [],
+                |row| row.get(0),
+            )
+            .optional()
+            .map_err(Error::from)
+    }
+
+    pub fn create_session(&self, account: &str, ttl_seconds: i64) -> Result<String> {
+        let token = uuid::Uuid::new_v4().simple().to_string();
+        let now = now();
+        self.conn.execute(
+            "INSERT INTO sessions (token, account, created_at, expires_at) VALUES (?1, ?2, ?3, ?4)",
+            params![token, account, now, now + ttl_seconds],
+        )?;
+        Ok(token)
+    }
+
+    pub fn account_for_session(&self, token: &str) -> Result<Option<String>> {
+        self.conn
+            .query_row(
+                "SELECT account FROM sessions WHERE token = ?1 AND expires_at > ?2",
+                params![token, now()],
+                |row| row.get(0),
+            )
+            .optional()
+            .map_err(Error::from)
+    }
+
+    pub fn delete_session(&self, token: &str) -> Result<()> {
+        self.conn
+            .execute("DELETE FROM sessions WHERE token = ?1", params![token])?;
         Ok(())
     }
 
@@ -149,15 +200,7 @@ impl Store {
             )
             .optional()?
             .unwrap_or_default();
-        let mut event = Event::new(
-            account,
-            space,
-            kind,
-            actor,
-            payload,
-            now(),
-            &prev_hash,
-        );
+        let mut event = Event::new(account, space, kind, actor, payload, now(), &prev_hash);
         tx.execute(
             "INSERT INTO events (id, account, space, kind, at, actor, payload, prev_hash, hash)
              VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9)",
@@ -263,10 +306,22 @@ mod tests {
         {
             let mut store = Store::open(&path).unwrap();
             store
-                .append("alice", "inbox", EventKind::NoteCreated, "test", payload("a"))
+                .append(
+                    "alice",
+                    "inbox",
+                    EventKind::NoteCreated,
+                    "test",
+                    payload("a"),
+                )
                 .unwrap();
             store
-                .append("alice", "inbox", EventKind::NoteCreated, "test", payload("b"))
+                .append(
+                    "alice",
+                    "inbox",
+                    EventKind::NoteCreated,
+                    "test",
+                    payload("b"),
+                )
                 .unwrap();
             assert_eq!(store.verify_chain().unwrap(), 2);
         }

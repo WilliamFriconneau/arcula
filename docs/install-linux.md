@@ -20,7 +20,12 @@ Le script :
 3. crée la base dans `/var/lib/arcula` ;
 4. installe et démarre un service systemd : démarrage au boot, redémarrage seul.
 
-## Premier compte
+## Premier lancement
+
+Ouvre <http://127.0.0.1:8791> : l'onboarding crée le premier compte, qui devient
+propriétaire de l'instance, et affiche une clé d'accès une seule fois.
+
+## Premier compte en ligne de commande (facultatif)
 
 ```sh
 sudo -u arcula arcula account create alice --email alice@example.com
