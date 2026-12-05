@@ -259,6 +259,8 @@ impl Store {
         for (column, ddl) in [
             ("password_hash", "ALTER TABLE accounts ADD COLUMN password_hash TEXT"),
             ("password_set_at", "ALTER TABLE accounts ADD COLUMN password_set_at INTEGER"),
+            ("totp_secret", "ALTER TABLE accounts ADD COLUMN totp_secret TEXT"),
+            ("totp_confirmed", "ALTER TABLE accounts ADD COLUMN totp_confirmed INTEGER NOT NULL DEFAULT 0"),
         ] {
             ensure_column(&conn, "accounts", column, ddl)?;
         }
@@ -352,6 +354,34 @@ impl Store {
             params![account, hash, now()],
         )?;
         Ok(changed > 0)
+    }
+
+    pub fn set_totp_secret(&self, account: &str, secret: &str) -> Result<()> {
+        self.conn.execute(
+            "UPDATE accounts SET totp_secret = ?2, totp_confirmed = 0 WHERE id = ?1",
+            params![account, secret],
+        )?;
+        Ok(())
+    }
+
+    pub fn confirm_totp(&self, account: &str) -> Result<()> {
+        self.conn.execute(
+            "UPDATE accounts SET totp_confirmed = 1 WHERE id = ?1",
+            params![account],
+        )?;
+        Ok(())
+    }
+
+    pub fn totp_state(&self, account: &str) -> Result<(Option<String>, bool)> {
+        self.conn
+            .query_row(
+                "SELECT totp_secret, totp_confirmed FROM accounts WHERE id = ?1",
+                params![account],
+                |row| Ok((row.get(0)?, row.get::<_, i64>(1)? != 0)),
+            )
+            .optional()
+            .map(|value| value.unwrap_or((None, false)))
+            .map_err(Error::from)
     }
 
     pub fn account_count(&self) -> Result<i64> {

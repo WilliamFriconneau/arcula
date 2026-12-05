@@ -7,6 +7,9 @@ use axum::{
     Json,
 };
 use argon2::password_hash::{PasswordHash, PasswordHasher, SaltString};
+use base32::Alphabet;
+use hmac::{Hmac, Mac};
+use sha1::Sha1;
 use argon2::{Argon2, PasswordVerifier};
 use serde::Deserialize;
 use serde_json::json;
@@ -321,6 +324,8 @@ pub async fn index(State(app): State<App>, peer: Peer, headers: HeaderMap) -> Re
     <input type="text" id="account" name="account" required autocomplete="username">
     <label for="password">Mot de passe</label>
     <input type="password" id="password" name="password" required autocomplete="current-password">
+    <label for="code">Code à deux facteurs (si activé)</label>
+    <input type="text" id="code" name="code" inputmode="numeric" autocomplete="one-time-code">
     <button type="submit">Se connecter</button>
   </div>
 </form>
@@ -411,6 +416,31 @@ En-tête : Authorization: Bearer {key}</pre>
     attach_session(&app, response, &token)
 }
 
+fn totp_code(secret_b32: &str, at: i64) -> Option<String> {
+    let key = base32::decode(Alphabet::Rfc4648 { padding: false }, secret_b32)?;
+    let step = (at / 30) as u64;
+    let mut mac = <Hmac<Sha1> as Mac>::new_from_slice(&key).ok()?;
+    mac.update(&step.to_be_bytes());
+    let bytes = mac.finalize().into_bytes();
+    let offset = (bytes[19] & 0x0f) as usize;
+    let value = (((bytes[offset] & 0x7f) as u32) << 24)
+        | ((bytes[offset + 1] as u32) << 16)
+        | ((bytes[offset + 2] as u32) << 8)
+        | (bytes[offset + 3] as u32);
+    Some(format!("{:06}", value % 1_000_000))
+}
+
+fn verify_totp(secret: &str, code: &str) -> bool {
+    let now = arcula_core::now();
+    (-1..=1).any(|delta| totp_code(secret, now + delta * 30).as_deref() == Some(code.trim()))
+}
+
+fn new_totp_secret() -> String {
+    let mut bytes = uuid::Uuid::new_v4().into_bytes().to_vec();
+    bytes.extend_from_slice(&uuid::Uuid::new_v4().into_bytes()[..4]);
+    base32::encode(Alphabet::Rfc4648 { padding: false }, &bytes)
+}
+
 fn hash_password(password: &str) -> Option<String> {
     let salt = SaltString::encode_b64(&uuid::Uuid::new_v4().into_bytes()).ok()?;
     Argon2::default()
@@ -433,6 +463,8 @@ fn verify_password(password: &str, hash: &str) -> bool {
 pub struct PasswordLoginForm {
     pub account: String,
     pub password: String,
+    #[serde(default)]
+    pub code: String,
 }
 
 fn csrf_ok(headers: &HeaderMap, field: &str) -> bool {
@@ -509,6 +541,17 @@ pub async fn login(State(app): State<App>, Form(form): Form<PasswordLoginForm>) 
         if !verify_password(&form.password, &hash) {
             record_failure(&app, &account);
             return bad_request("Identifiant ou mot de passe incorrect.");
+        }
+        let (secret, confirmed) = store.totp_state(&account).unwrap_or((None, false));
+        if confirmed {
+            let ok = secret
+                .as_deref()
+                .map(|secret| verify_totp(secret, &form.code))
+                .unwrap_or(false);
+            if !ok {
+                record_failure(&app, &account);
+                return bad_request("Code d'authentification requis ou invalide.");
+            }
         }
         match store.create_session(&account, SESSION_TTL) {
             Ok(token) => token,
@@ -1087,6 +1130,96 @@ fn ensure_storage(app: &App) -> Option<String> {
         .lock()
         .ok()
         .and_then(|store| store.setting("storage").ok().flatten())
+}
+
+pub async fn two_factor_page(State(app): State<App>, headers: HeaderMap) -> Response {
+    let Some(account) = current_account(&app, &headers) else {
+        return Redirect::to("/").into_response();
+    };
+    let (secret, confirmed) = app
+        .store
+        .lock()
+        .ok()
+        .and_then(|store| store.totp_state(&account).ok())
+        .unwrap_or((None, false));
+    let secret = match secret {
+        Some(secret) => secret,
+        None => {
+            let secret = new_totp_secret();
+            if let Ok(store) = app.store.lock() {
+                let _ = store.set_totp_secret(&account, &secret);
+            }
+            secret
+        }
+    };
+    let url = format!("otpauth://totp/Arcula:{account}?secret={secret}&issuer=Arcula");
+    let qr = qrcode::QrCode::new(url.as_bytes())
+        .ok()
+        .map(|code| {
+            code.render::<qrcode::render::svg::Color>()
+                .min_dimensions(220, 220)
+                .build()
+        })
+        .unwrap_or_default();
+    let state_line = if confirmed {
+        "<p>Le code à deux facteurs est actif sur ce compte.</p>"
+    } else {
+        "<p>Scannez ce QR code avec votre application d'authentification, puis saisissez le code affiché.</p>"
+    };
+    let body = format!(
+        r#"<h1>Code à deux facteurs</h1>
+{state_line}
+<div class="card">{qr}
+<p>Clé à saisir à la main : <code>{secret}</code></p>
+<form method="post" action="/account/2fa/confirm">
+  <label for="code">Code à 6 chiffres</label>
+  <input type="text" id="code" name="code" inputmode="numeric" required>
+  <button type="submit">Activer</button>
+</form>
+</div>
+<p><a href="/account">Retour</a></p>"#,
+        state_line = state_line,
+        qr = qr,
+        secret = escape(&secret)
+    );
+    page("Code à deux facteurs", &body).into_response()
+}
+
+#[derive(Deserialize)]
+pub struct TotpForm {
+    #[serde(default)]
+    pub csrf: String,
+    #[serde(default)]
+    pub code: String,
+}
+
+pub async fn two_factor_confirm(
+    State(app): State<App>,
+    headers: HeaderMap,
+    Form(form): Form<TotpForm>,
+) -> Response {
+    if !csrf_ok(&headers, &form.csrf) {
+        return (StatusCode::FORBIDDEN, page("Sécurité", "<h1>Requête refusée</h1>"))
+            .into_response();
+    }
+    let Some(account) = current_account(&app, &headers) else {
+        return Redirect::to("/").into_response();
+    };
+    let ok = app
+        .store
+        .lock()
+        .ok()
+        .and_then(|store| store.totp_state(&account).ok())
+        .and_then(|(secret, _)| secret)
+        .map(|secret| verify_totp(&secret, &form.code))
+        .unwrap_or(false);
+    if !ok {
+        return bad_request("Code invalide. Vérifiez l'heure de votre appareil et réessayez.");
+    }
+    if let Ok(store) = app.store.lock() {
+        let _ = store.confirm_totp(&account);
+    }
+    Redirect::to("/account").into_response()
 }
 
 pub async fn setup_page(State(app): State<App>, headers: HeaderMap) -> Response {
@@ -1971,4 +2104,17 @@ fn unavailable() -> Response {
         Json(serde_json::json!({ "error": "store unavailable" })),
     )
         .into_response()
+}
+
+#[cfg(test)]
+mod totp_tests {
+    use super::totp_code;
+
+    #[test]
+    fn matches_the_rfc_vector() {
+        // RFC 6238 test secret "12345678901234567890", T = 59, six digits.
+        let secret = "GEZDGNBVGY3TQOJQGEZDGNBVGY3TQOJQ";
+        assert_eq!(totp_code(secret, 59).as_deref(), Some("287082"));
+        assert_eq!(totp_code(secret, 1111111109).as_deref(), Some("081804"));
+    }
 }

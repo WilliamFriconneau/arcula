@@ -100,6 +100,8 @@ pub fn router_full(
         .route("/login/key", post(site::login_key))
         .route("/set-password", get(site::password_page).post(site::set_password))
         .route("/set-password/ack", post(site::password_ack))
+        .route("/account/2fa", get(site::two_factor_page))
+        .route("/account/2fa/confirm", post(site::two_factor_confirm))
         .route("/logout", post(site::logout))
         .route("/app", get(site::app_home))
         .route("/aide", get(site::help_page))
