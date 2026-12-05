@@ -1494,7 +1494,16 @@ pub async fn import_page(State(app): State<App>, headers: HeaderMap) -> Response
             r#"<div class="card">
   <h2>Export déjà présent sur ce serveur</h2>
   <p class="muted">{}</p>
-  <form method="post" action="/import/server"><button type="submit">Importer cet export</button></form>
+  <form method="post" action="/import/server">
+    <input type="hidden" name="mode" value="append">
+    <button type="submit">Importer cet export</button>
+  </form>
+  <form method="post" action="/import/server" style="margin-top:1.5rem">
+    <input type="hidden" name="mode" value="replace">
+    <p class="warn"><strong>Remplacer par un import frais</strong> : une sauvegarde de la base actuelle est conservée, l'import se fait dans une base temporaire, puis la bascule est atomique. En cas d'échec, rien ne change.</p>
+    <p><label><input type="checkbox" name="confirm" value="yes" required> Je comprends que la mémoire actuelle sera remplacée.</label></p>
+    <button type="submit">Remplacer par un import frais</button>
+  </form>
 </div>"#,
             escape(&path.display().to_string())
         ),
@@ -1556,7 +1565,25 @@ fn server_export_path() -> Option<std::path::PathBuf> {
     path.is_dir().then_some(path)
 }
 
-pub async fn import_server(State(app): State<App>, headers: HeaderMap) -> Response {
+#[derive(Deserialize)]
+pub struct ImportForm {
+    #[serde(default)]
+    pub csrf: String,
+    #[serde(default)]
+    pub mode: String,
+    #[serde(default)]
+    pub confirm: Option<String>,
+}
+
+pub async fn import_server(
+    State(app): State<App>,
+    headers: HeaderMap,
+    Form(form): Form<ImportForm>,
+) -> Response {
+    if !csrf_ok(&headers, &form.csrf) {
+        return (StatusCode::FORBIDDEN, page("Sécurité", "<h1>Requête refusée</h1>"))
+            .into_response();
+    }
     let Some(account) = current_account(&app, &headers) else {
         return Redirect::to("/").into_response();
     };
@@ -1588,8 +1615,32 @@ pub async fn import_server(State(app): State<App>, headers: HeaderMap) -> Respon
         return unavailable();
     }
     let db = dir.join("arcula.db");
+    let replace = form.mode == "replace";
+    if replace && form.confirm.as_deref() != Some("yes") {
+        return bad_request("Il faut confirmer le remplacement de la mémoire.");
+    }
+    if !replace {
+        let already = app
+            .memory(&account)
+            .map(|store| {
+                store
+                    .state()
+                    .map(|state| state.notes.values().any(|note| note.account == account))
+                    .unwrap_or(false)
+            })
+            .unwrap_or(false);
+        if already {
+            return bad_request(
+                "Cette mémoire contient déjà des notes : utilisez « Remplacer par un import frais ».",
+            );
+        }
+    }
     std::thread::spawn(move || {
-        crate::import::run(export, db, account, progress);
+        if replace {
+            crate::import::run_replace(export, db, account, progress);
+        } else {
+            crate::import::run(export, db, account, progress);
+        }
     });
     Redirect::to("/import").into_response()
 }

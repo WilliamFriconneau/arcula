@@ -36,6 +36,39 @@ struct AliasMeta {
     id: String,
 }
 
+/// Import into a temporary database, then swap it in atomically. On any
+/// failure the current database is untouched; a backup of it is kept.
+pub fn run_replace(
+    export: PathBuf,
+    db: PathBuf,
+    account: String,
+    progress: Arc<Mutex<ImportProgress>>,
+) {
+    let temp = db.with_extension("import.tmp");
+    let _ = std::fs::remove_file(&temp);
+    let result = import_inner(&export, &temp, &account, &progress);
+    let mut state = match progress.lock() {
+        Ok(state) => state,
+        Err(_) => return,
+    };
+    state.running = false;
+    state.finished = true;
+    if let Err(error) = result {
+        let _ = std::fs::remove_file(&temp);
+        state.error = Some(error);
+        return;
+    }
+    let backup = db.with_extension(format!(
+        "backup-{}",
+        arcula_core::now()
+    ));
+    if std::fs::rename(&db, &backup).is_err() || std::fs::rename(&temp, &db).is_err() {
+        state.error = Some("bascule impossible, la base actuelle est conservée".to_string());
+        let _ = std::fs::rename(&backup, &db);
+        return;
+    }
+}
+
 pub fn run(export: PathBuf, db: PathBuf, account: String, progress: Arc<Mutex<ImportProgress>>) {
     let result = import_inner(&export, &db, &account, &progress);
     if let Ok(mut state) = progress.lock() {
@@ -54,6 +87,7 @@ fn import_inner(
     progress: &Arc<Mutex<ImportProgress>>,
 ) -> std::result::Result<(), String> {
     let mut store = Store::open(db).map_err(|error| error.to_string())?;
+    let mut total_notes = 0usize;
 
     let spaces: Vec<SpaceMeta> = read_json(&export.join("_spaces.json")).unwrap_or_default();
     let aliases: Vec<AliasMeta> = read_json(&export.join("_aliases.json")).unwrap_or_default();
@@ -194,6 +228,7 @@ fn import_inner(
         }
 
         store.append_batch(batch).map_err(|e| e.to_string())?;
+        total_notes += space_notes;
 
         if let Ok(mut state) = progress.lock() {
             state.spaces_done = index + 1;
@@ -204,6 +239,9 @@ fn import_inner(
         }
     }
 
+    if total_notes == 0 {
+        return Err("export vide ou illisible, rien n'a été importé".to_string());
+    }
     Ok(())
 }
 
