@@ -1,9 +1,13 @@
+pub mod commands;
 pub mod error;
 pub mod event;
+pub mod guides;
 pub mod state;
 pub mod store;
 
+pub use commands::{CommandSpec, ParamKind, ParamSpec, COMMANDS};
 pub use error::{Error, Result};
 pub use event::{Event, EventKind, NotePayload};
+pub use guides::{ErrorSpec, HelpGuide, ERROR_SPECS, HELP_GUIDES};
 pub use state::{Base, BaseColumn, Dashboard, Note, NoteStatus, NoteVersion, Space, State};
-pub use store::{now, KeyInfo, NewEvent, StorageKind, Store};
+pub use store::{now, KeyAuth, KeyInfo, KeyScope, NewEvent, StorageKind, Store};

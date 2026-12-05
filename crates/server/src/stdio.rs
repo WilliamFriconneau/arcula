@@ -1,14 +1,16 @@
 use std::io::{BufRead, Write};
 
-use arcula_core::Store;
+use arcula_core::{KeyAuth, Store};
 use serde_json::{json, Value};
 
 use crate::{mcp, App};
 
 /// Newline-delimited JSON-RPC over stdin/stdout.
 /// Same handler and same canonical state as HTTP: no second server, no second store.
+/// A stdio session runs on the machine itself, so it gets the admin scope.
 pub fn run(store: Store, account: &str) -> std::io::Result<()> {
     let app = App::new(store);
+    let auth = KeyAuth::local(account);
     let stdin = std::io::stdin();
     let mut stdout = std::io::stdout();
 
@@ -18,7 +20,7 @@ pub fn run(store: Store, account: &str) -> std::io::Result<()> {
             continue;
         }
         let response = match serde_json::from_str::<Value>(&line) {
-            Ok(request) => mcp::dispatch(&app, account, &request),
+            Ok(request) => mcp::dispatch(&app, &auth, &request),
             Err(error) => Some(json!({
                 "jsonrpc": "2.0",
                 "id": Value::Null,

@@ -86,10 +86,33 @@ fn key_is_printed_once_and_hashed() {
     store.create_account("alice", None).unwrap();
     let key = store.create_key("alice", Some("laptop")).unwrap();
     assert!(key.starts_with("ark_"));
-    assert_eq!(store.account_for_key(&key).unwrap().as_deref(), Some("alice"));
-    assert_eq!(store.account_for_key("ark_wrong").unwrap(), None);
+    let auth = store.account_for_key(&key).unwrap().unwrap();
+    assert_eq!(auth.account, "alice");
+    assert_eq!(auth.scope, arcula_core::KeyScope::Admin);
+    assert!(store.account_for_key("ark_wrong").unwrap().is_none());
     assert!(store.revoke_key(&key).unwrap());
-    assert_eq!(store.account_for_key(&key).unwrap(), None);
+    assert!(store.account_for_key(&key).unwrap().is_none());
+}
+
+#[test]
+fn key_scope_and_spaces_are_returned_with_the_account() {
+    let store = Store::in_memory().unwrap();
+    store.create_account("alice", None).unwrap();
+    let (memory, _) = store
+        .create_key_full("alice", "phone", "memory", None, Some("inbox, journal"))
+        .unwrap();
+    let auth = store.account_for_key(&memory).unwrap().unwrap();
+    assert_eq!(auth.account, "alice");
+    assert_eq!(auth.scope, arcula_core::KeyScope::Memory);
+    assert!(!auth.is_admin());
+    assert!(auth.allows_space("inbox"));
+    assert!(!auth.allows_space("health"));
+
+    let expired = arcula_core::now() - 10;
+    let (stale, _) = store
+        .create_key_full("alice", "old", "admin", Some(expired), None)
+        .unwrap();
+    assert!(store.account_for_key(&stale).unwrap().is_none());
 }
 
 #[test]

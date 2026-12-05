@@ -1,4 +1,6 @@
-use arcula_core::{EventKind, NotePayload, NoteStatus};
+use arcula_core::{
+    commands, guides, EventKind, KeyAuth, NotePayload, NoteStatus,
+};
 use axum::{
     extract::State,
     http::{header, HeaderMap, StatusCode},
@@ -7,7 +9,7 @@ use axum::{
 };
 use serde_json::{json, Value};
 
-use crate::App;
+use crate::{admin, janitor, App};
 
 const PROTOCOL_VERSION: &str = "2025-06-18";
 
@@ -25,7 +27,7 @@ pub async fn handle(
     headers: HeaderMap,
     body: String,
 ) -> Response {
-    let Some(account) = account_from(&app, &headers) else {
+    let Some(auth) = auth_from(&app, &headers) else {
         return (
             StatusCode::UNAUTHORIZED,
             [(header::WWW_AUTHENTICATE, "Bearer")],
@@ -41,7 +43,7 @@ pub async fn handle(
         }
     };
 
-    match dispatch(&app, &account, &request) {
+    match dispatch(&app, &auth, &request) {
         Some(response) => Json(response).into_response(),
         None => StatusCode::ACCEPTED.into_response(),
     }
@@ -49,7 +51,7 @@ pub async fn handle(
 
 /// One request handler shared by the HTTP and the stdio transports.
 /// Returns `None` for a JSON-RPC notification (no response must be sent).
-pub fn dispatch(app: &App, account: &str, request: &Value) -> Option<Value> {
+pub fn dispatch(app: &App, auth: &KeyAuth, request: &Value) -> Option<Value> {
     let id = request.get("id")?.clone();
     let method = request.get("method").and_then(Value::as_str).unwrap_or("");
     let params = request.get("params").cloned().unwrap_or(Value::Null);
@@ -61,8 +63,8 @@ pub fn dispatch(app: &App, account: &str, request: &Value) -> Option<Value> {
             "serverInfo": { "name": "arcula", "version": env!("CARGO_PKG_VERSION") }
         })),
         "ping" => Ok(json!({})),
-        "tools/list" => Ok(json!({ "tools": tools() })),
-        "tools/call" => call_tool(app, account, &params),
+        "tools/list" => Ok(json!({ "tools": tools_for(auth) })),
+        "tools/call" => Ok(call_tool(app, auth, &params)),
         other => Err((-32601, format!("method not found: {other}"))),
     };
 
@@ -76,7 +78,7 @@ pub fn dispatch(app: &App, account: &str, request: &Value) -> Option<Value> {
     })
 }
 
-fn account_from(app: &App, headers: &HeaderMap) -> Option<String> {
+fn auth_from(app: &App, headers: &HeaderMap) -> Option<KeyAuth> {
     let value = headers.get(header::AUTHORIZATION)?.to_str().ok()?;
     let key = value.strip_prefix("Bearer ").or_else(|| value.strip_prefix("bearer "))?;
     let store = app.store.lock().ok()?;
@@ -92,82 +94,20 @@ fn rpc_error(id: Value, code: i64, message: &str) -> Response {
     .into_response()
 }
 
-fn tool(name: &str, description: &str, schema: Value) -> Value {
-    json!({ "name": name, "description": description, "inputSchema": schema })
+/// Tools visible for this key: admin tools are hidden from a memory key.
+pub fn tools_for(auth: &KeyAuth) -> Vec<Value> {
+    commands::COMMANDS
+        .iter()
+        .filter(|spec| !spec.admin_only || auth.is_admin())
+        .map(commands::tool_json)
+        .collect()
 }
 
-fn tools() -> Value {
-    json!([
-        tool(
-            "memory_write",
-            "Create or update a note. The journal keeps every version.",
-            json!({
-                "type": "object",
-                "properties": {
-                    "space": { "type": "string", "description": "Memory space, e.g. inbox" },
-                    "note_id": { "type": "string", "description": "Existing note to update; omit to create" },
-                    "title": { "type": "string" },
-                    "body": { "type": "string" },
-                    "tags": { "type": "array", "items": { "type": "string" } },
-                    "links": { "type": "array", "items": { "type": "string" } },
-                    "source": { "type": "string" }
-                },
-                "required": ["space", "title"]
-            }),
-        ),
-        tool(
-            "memory_read",
-            "Read one note by id.",
-            json!({
-                "type": "object",
-                "properties": {
-                    "space": { "type": "string" },
-                    "note_id": { "type": "string" }
-                },
-                "required": ["space", "note_id"]
-            }),
-        ),
-        tool(
-            "memory_search",
-            "Search active notes of this account by words.",
-            json!({
-                "type": "object",
-                "properties": {
-                    "query": { "type": "string" },
-                    "space": { "type": "string" },
-                    "limit": { "type": "integer", "minimum": 1, "maximum": 100 }
-                },
-                "required": ["query"]
-            }),
-        ),
-        tool(
-            "stats",
-            "Counts by type and sizes for this account, optionally for one space.",
-            json!({ "type": "object", "properties": { "space": { "type": "string" } } }),
-        ),
-        tool(
-            "whoami",
-            "Return the account this key belongs to, and the server version.",
-            json!({ "type": "object", "properties": {} }),
-        ),
-        tool(
-            "spaces_list",
-            "List the memory spaces of this account.",
-            json!({ "type": "object", "properties": {} }),
-        ),
-        tool(
-            "memory_retract",
-            "Retract a note: it stays in the journal and history, never deleted.",
-            json!({
-                "type": "object",
-                "properties": {
-                    "space": { "type": "string" },
-                    "note_id": { "type": "string" }
-                },
-                "required": ["space", "note_id"]
-            }),
-        ),
-    ])
+pub fn tool_names_for(auth: &KeyAuth) -> Vec<String> {
+    tools_for(auth)
+        .iter()
+        .filter_map(|tool| tool["name"].as_str().map(str::to_string))
+        .collect()
 }
 
 fn text(value: Value, is_error: bool) -> Value {
@@ -177,36 +117,113 @@ fn text(value: Value, is_error: bool) -> Value {
     })
 }
 
-fn call_tool(app: &App, account: &str, params: &Value) -> Result<Value, (i64, String)> {
+struct Failure {
+    code: &'static str,
+    detail: String,
+}
+
+impl Failure {
+    fn new(code: &'static str, detail: impl Into<String>) -> Self {
+        Failure {
+            code,
+            detail: detail.into(),
+        }
+    }
+
+    fn internal(error: impl std::fmt::Display) -> Self {
+        Failure::new("internal_error", error.to_string())
+    }
+}
+
+fn arg<'a>(args: &'a Value, field: &str) -> Result<&'a str, Failure> {
+    args.get(field)
+        .and_then(Value::as_str)
+        .filter(|value| !value.trim().is_empty())
+        .ok_or_else(|| Failure::new("invalid_argument", format!("paramètre « {field} » manquant")))
+}
+
+fn require_space(auth: &KeyAuth, space: &str) -> Result<(), Failure> {
+    if auth.allows_space(space) {
+        Ok(())
+    } else {
+        Err(Failure::new(
+            "space_not_allowed",
+            format!("espace « {space} »"),
+        ))
+    }
+}
+
+fn call_tool(app: &App, auth: &KeyAuth, params: &Value) -> Value {
     let name = params.get("name").and_then(Value::as_str).unwrap_or("");
     let args = params.get("arguments").cloned().unwrap_or(json!({}));
 
-    match name {
-        "memory_write" => memory_write(app, account, &args),
-        "memory_read" => memory_read(app, account, &args),
-        "memory_search" => memory_search(app, account, &args),
-        "stats" => {
-            let space = args.get("space").and_then(Value::as_str);
-            let store = match app.store.lock() {
-                Ok(store) => store,
-                Err(_) => return Ok(text(json!({ "error": "store busy" }), true)),
-            };
-            match store.state() {
-                Ok(state) => Ok(text(
-                    json!(crate::stats::compute(&state, account, space)),
-                    false,
-                )),
-                Err(error) => Ok(text(json!({ "error": error.to_string() }), true)),
-            }
-        }
-        "whoami" => Ok(text(
-            json!({ "account": account, "version": env!("CARGO_PKG_VERSION") }),
-            false,
-        )),
-        "spaces_list" => spaces_list(app, account),
-        "memory_retract" => memory_retract(app, account, &args),
-        other => Ok(text(json!({ "error": format!("unknown tool: {other}") }), true)),
+    let Some(spec) = commands::find(name) else {
+        return text(
+            guides::payload("unknown_tool", Some(name)),
+            true,
+        );
+    };
+    if spec.admin_only && !auth.is_admin() {
+        return text(
+            guides::payload(
+                "admin_scope_required",
+                Some(&format!("clé « {} » de portée mémoire", auth.name)),
+            ),
+            true,
+        );
     }
+
+    let outcome = match name {
+        "aide" => Ok(admin::aide(app)),
+        "status" => admin::status(app, auth).map_err(Failure::internal),
+        "whoami" => Ok(json!({
+            "account": auth.account,
+            "scope": auth.scope,
+            "spaces": auth.spaces,
+            "expires_at": auth.expires_at,
+            "version": env!("CARGO_PKG_VERSION"),
+        })),
+        "stats" => stats(app, auth, &args),
+        "spaces_list" => spaces_list(app, auth),
+        "memory_search" => memory_search(app, auth, &args),
+        "memory_read" => memory_read(app, auth, &args),
+        "memory_write" => memory_write(app, auth, &args),
+        "memory_retract" => memory_retract(app, auth, &args),
+        "todo" => todo(app, auth, &args),
+        "keys_list" => admin::keys_list(app, auth).map_err(Failure::internal),
+        "storage_list" => admin::storage_list(app, auth).map_err(Failure::internal),
+        "import_status" => admin::import_status(app).map_err(|error| {
+            Failure::new("import_unavailable", error)
+        }),
+        "janitor_status" => janitor::status(app, auth).map_err(Failure::internal),
+        "janitor_review" => janitor::reverify(app, auth).map_err(Failure::internal),
+        "janitor_run" => {
+            let apply = args.get("apply").and_then(Value::as_bool).unwrap_or(true);
+            janitor::run(app, auth, apply)
+                .map_err(|error| Failure::new("janitor_failed", error))
+        }
+        _ => Err(Failure::new("unknown_tool", name)),
+    };
+
+    match outcome {
+        Ok(value) => text(value, false),
+        Err(failure) => text(
+            guides::payload(failure.code, Some(&failure.detail)),
+            true,
+        ),
+    }
+}
+
+fn stats(app: &App, auth: &KeyAuth, args: &Value) -> Result<Value, Failure> {
+    let space = args.get("space").and_then(Value::as_str);
+    if let Some(space) = space {
+        require_space(auth, space)?;
+    }
+    let store = app.store.lock().map_err(|_| {
+        Failure::new("store_unavailable", "magasin occupé")
+    })?;
+    let state = store.state().map_err(Failure::internal)?;
+    Ok(json!(crate::stats::compute(&state, &auth.account, space)))
 }
 
 fn strings(args: &Value, field: &str) -> Vec<String> {
@@ -222,29 +239,24 @@ fn strings(args: &Value, field: &str) -> Vec<String> {
         .unwrap_or_default()
 }
 
-fn memory_write(app: &App, account: &str, args: &Value) -> Result<Value, (i64, String)> {
-    let space = args
-        .get("space")
-        .and_then(Value::as_str)
-        .filter(|s| !s.trim().is_empty())
-        .ok_or((-32602, "space is required".to_string()))?
-        .to_string();
-    let title = args
-        .get("title")
-        .and_then(Value::as_str)
-        .ok_or((-32602, "title is required".to_string()))?
-        .to_string();
+fn memory_write(app: &App, auth: &KeyAuth, args: &Value) -> Result<Value, Failure> {
+    let space = arg(args, "space")?.to_string();
+    require_space(auth, &space)?;
+    let title = arg(args, "title")?.to_string();
     let requested_id = args
         .get("note_id")
         .and_then(Value::as_str)
         .map(str::to_string);
 
-    let mut store = app.store.lock().map_err(|_| (-32603, "store busy".into()))?;
-    let state = store.state().map_err(|e| (-32603, e.to_string()))?;
+    let mut store = app
+        .store
+        .lock()
+        .map_err(|_| Failure::new("store_unavailable", "magasin occupé"))?;
+    let state = store.state().map_err(Failure::internal)?;
     let note_id = requested_id
         .clone()
         .unwrap_or_else(|| uuid::Uuid::new_v4().to_string());
-    let existing = state.note(account, &space, &note_id).is_some();
+    let existing = state.note(&auth.account, &space, &note_id).is_some();
     let kind = if existing {
         EventKind::NoteUpdated
     } else {
@@ -260,72 +272,71 @@ fn memory_write(app: &App, account: &str, args: &Value) -> Result<Value, (i64, S
             .to_string(),
         tags: strings(args, "tags"),
         links: strings(args, "links"),
-        source: args
-            .get("source")
-            .and_then(Value::as_str)
-            .map(str::to_string),
+        source: args.get("source").and_then(Value::as_str).map(str::to_string),
         pinned: args.get("pinned").and_then(Value::as_bool).unwrap_or(false),
         replaces: args
             .get("replaces")
             .and_then(Value::as_str)
             .map(str::to_string),
     };
-    let payload = serde_json::to_value(payload).map_err(|e| (-32603, e.to_string()))?;
+    let payload = serde_json::to_value(payload).map_err(Failure::internal)?;
     let event = store
-        .append(account, &space, kind, "mcp", payload)
-        .map_err(|e| (-32603, e.to_string()))?;
-    let state = store.state().map_err(|e| (-32603, e.to_string()))?;
+        .append(&auth.account, &space, kind, "mcp", payload)
+        .map_err(Failure::internal)?;
+    let state = store.state().map_err(Failure::internal)?;
     let note = state
-        .note(account, &space, &note_id)
-        .ok_or((-32603, "note missing after write".to_string()))?;
-    Ok(text(
-        json!({
-            "note": note,
-            "event": { "seq": event.seq, "id": event.id, "kind": event.kind },
-        }),
-        false,
-    ))
+        .note(&auth.account, &space, &note_id)
+        .ok_or_else(|| Failure::new("internal_error", "note absente après écriture"))?;
+    Ok(json!({
+        "note": note,
+        "event": { "seq": event.seq, "id": event.id, "kind": event.kind },
+    }))
 }
 
-fn memory_read(app: &App, account: &str, args: &Value) -> Result<Value, (i64, String)> {
-    let space = args
-        .get("space")
-        .and_then(Value::as_str)
-        .ok_or((-32602, "space is required".to_string()))?;
-    let note_id = args
-        .get("note_id")
-        .and_then(Value::as_str)
-        .ok_or((-32602, "note_id is required".to_string()))?;
-    let store = app.store.lock().map_err(|_| (-32603, "store busy".into()))?;
-    let state = store.state().map_err(|e| (-32603, e.to_string()))?;
-    match state.note(account, space, note_id) {
-        Some(note) => Ok(text(json!(note), false)),
-        None => Ok(text(json!({ "error": "not found" }), true)),
+fn memory_read(app: &App, auth: &KeyAuth, args: &Value) -> Result<Value, Failure> {
+    let space = arg(args, "space")?;
+    require_space(auth, space)?;
+    let note_id = arg(args, "note_id")?;
+    let store = app
+        .store
+        .lock()
+        .map_err(|_| Failure::new("store_unavailable", "magasin occupé"))?;
+    let state = store.state().map_err(Failure::internal)?;
+    match state.note(&auth.account, space, note_id) {
+        Some(note) => Ok(json!(note)),
+        None => Err(Failure::new("note_not_found", note_id)),
     }
 }
 
-fn memory_search(app: &App, account: &str, args: &Value) -> Result<Value, (i64, String)> {
+fn memory_search(app: &App, auth: &KeyAuth, args: &Value) -> Result<Value, Failure> {
     let query = args
         .get("query")
         .and_then(Value::as_str)
         .unwrap_or("")
         .to_lowercase();
     let space_filter = args.get("space").and_then(Value::as_str);
+    if let Some(space) = space_filter {
+        require_space(auth, space)?;
+    }
     let limit = args
         .get("limit")
         .and_then(Value::as_u64)
         .unwrap_or(20)
         .clamp(1, 100) as usize;
 
-    let store = app.store.lock().map_err(|_| (-32603, "store busy".into()))?;
-    let state = store.state().map_err(|e| (-32603, e.to_string()))?;
+    let store = app
+        .store
+        .lock()
+        .map_err(|_| Failure::new("store_unavailable", "magasin occupé"))?;
+    let state = store.state().map_err(Failure::internal)?;
     let words: Vec<&str> = query.split_whitespace().collect();
 
     let mut hits: Vec<Value> = state
         .notes
         .values()
-        .filter(|note| note.account == account)
+        .filter(|note| note.account == auth.account)
         .filter(|note| note.status != NoteStatus::Retracted)
+        .filter(|note| auth.allows_space(&note.space))
         .filter(|note| space_filter.is_none_or(|space| note.space == space))
         .filter(|note| {
             let haystack = format!(
@@ -353,43 +364,74 @@ fn memory_search(app: &App, account: &str, args: &Value) -> Result<Value, (i64, 
         .collect();
 
     hits.sort_by(|a, b| b["updated_at"].as_i64().cmp(&a["updated_at"].as_i64()));
-    Ok(text(json!({ "hits": hits, "count": hits.len() }), false))
+    Ok(json!({ "hits": hits, "count": hits.len() }))
 }
 
-fn spaces_list(app: &App, account: &str) -> Result<Value, (i64, String)> {
-    let store = app.store.lock().map_err(|_| (-32603, "store busy".into()))?;
-    let state = store.state().map_err(|e| (-32603, e.to_string()))?;
+fn spaces_list(app: &App, auth: &KeyAuth) -> Result<Value, Failure> {
+    let store = app
+        .store
+        .lock()
+        .map_err(|_| Failure::new("store_unavailable", "magasin occupé"))?;
+    let state = store.state().map_err(Failure::internal)?;
     let mut spaces = Vec::new();
-    for key in state.spaces.keys().filter(|(owner, _)| owner == account) {
+    for key in state
+        .spaces
+        .keys()
+        .filter(|(owner, _)| owner == &auth.account)
+        .filter(|(_, space)| auth.allows_space(space))
+    {
         spaces.push(json!({
             "account": key.0,
             "space": key.1,
-            "notes": state.note_count(account, &key.1),
+            "notes": state.note_count(&auth.account, &key.1),
         }));
     }
-    Ok(text(json!({ "spaces": spaces }), false))
+    Ok(json!({ "spaces": spaces }))
 }
 
-fn memory_retract(app: &App, account: &str, args: &Value) -> Result<Value, (i64, String)> {
-    let space = args
-        .get("space")
-        .and_then(Value::as_str)
-        .ok_or((-32602, "space is required".to_string()))?;
-    let note_id = args
-        .get("note_id")
-        .and_then(Value::as_str)
-        .ok_or((-32602, "note_id is required".to_string()))?;
-    let mut store = app.store.lock().map_err(|_| (-32603, "store busy".into()))?;
+fn todo(app: &App, auth: &KeyAuth, args: &Value) -> Result<Value, Failure> {
+    let space = arg(args, "space")?;
+    require_space(auth, space)?;
+    let store = app
+        .store
+        .lock()
+        .map_err(|_| Failure::new("store_unavailable", "magasin occupé"))?;
+    let state = store.state().map_err(Failure::internal)?;
+    let notes: Vec<Value> = state
+        .notes
+        .values()
+        .filter(|note| note.account == auth.account && note.space == space)
+        .filter(|note| note.pinned || note.tags.iter().any(|tag| tag == "todo"))
+        .filter(|note| note.status != NoteStatus::Retracted)
+        .map(|note| {
+            json!({
+                "id": note.id,
+                "space": note.space,
+                "title": note.title,
+                "body": note.body,
+                "tags": note.tags,
+                "updated_at": note.updated_at,
+            })
+        })
+        .collect();
+    Ok(json!({ "space": space, "todo": notes, "count": notes.len() }))
+}
+
+fn memory_retract(app: &App, auth: &KeyAuth, args: &Value) -> Result<Value, Failure> {
+    let space = arg(args, "space")?;
+    require_space(auth, space)?;
+    let note_id = arg(args, "note_id")?;
+    let mut store = app
+        .store
+        .lock()
+        .map_err(|_| Failure::new("store_unavailable", "magasin occupé"))?;
     let payload = serde_json::to_value(NotePayload {
         note_id: Some(note_id.to_string()),
         ..Default::default()
     })
-    .map_err(|e| (-32603, e.to_string()))?;
+    .map_err(Failure::internal)?;
     let event = store
-        .append(account, space, EventKind::NoteRetracted, "mcp", payload)
-        .map_err(|e| (-32603, e.to_string()))?;
-    Ok(text(
-        json!({ "retracted": note_id, "event": event.seq }),
-        false,
-    ))
+        .append(&auth.account, space, EventKind::NoteRetracted, "mcp", payload)
+        .map_err(Failure::internal)?;
+    Ok(json!({ "retracted": note_id, "event": event.seq }))
 }

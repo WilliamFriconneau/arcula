@@ -245,6 +245,7 @@ fn page(title: &str, body: &str) -> Html<String> {
   <a href="/account">Connexions</a>
   <a href="/storage">Stockage</a>
   <a href="/settings">Paramètres</a>
+  <a href="/aide">Aide</a>
 </nav><main>{body}</main></body>
 </html>"#
     ))
@@ -407,7 +408,7 @@ pub async fn login(State(app): State<App>, Form(form): Form<LoginForm>) -> Respo
             Err(_) => return unavailable(),
         };
         let account = match store.account_for_key(key) {
-            Ok(Some(account)) => account,
+            Ok(Some(auth)) => auth.account,
             _ => return bad_request("Clé inconnue ou révoquée."),
         };
         match store.create_session(&account, SESSION_TTL) {
@@ -1375,6 +1376,36 @@ pub async fn dashboard_page(
         "<p><a href=\"/app/dashboards\">Retour</a></p>"
     ));
     page(&dashboard.title, &body).into_response()
+}
+
+pub async fn help_page(State(app): State<App>) -> Response {
+    let version = env!("CARGO_PKG_VERSION");
+    let (storage, available) = match app.store.lock() {
+        Ok(store) => (crate::admin::storage_name(&store), store.state().is_ok()),
+        Err(_) => ("inconnu".to_string(), false),
+    };
+    let state = if available { "disponible" } else { "verrouillée" };
+    let mut guides = String::new();
+    for guide in arcula_core::HELP_GUIDES {
+        guides.push_str(&format!(
+            "<div class=\"card\"><h2>{title}</h2><ol>{steps}</ol></div>",
+            title = escape(guide.title),
+            steps = guide
+                .steps
+                .iter()
+                .map(|step| format!("<li>{}</li>", escape(step)))
+                .collect::<String>()
+        ));
+    }
+    let body = format!(
+        r#"<h1>Aide</h1>
+<p>Version {version} · stockage <strong>{storage}</strong> · état <strong>{state}</strong></p>
+<p>Les outils d'administration demandent une clé de portée « Administration », créée depuis <a href="/account">Connexions</a>. Une clé mémoire reçoit un refus explicite.</p>
+{guides}
+<p class="muted">Tout reste sur cette instance. Aucun secret n'apparaît sur cette page.</p>"#,
+        storage = escape(&storage),
+    );
+    page("Aide", &body).into_response()
 }
 
 pub async fn storage_page(State(app): State<App>, headers: HeaderMap) -> Response {

@@ -83,6 +83,69 @@ pub struct Store {
     conn: Connection,
 }
 
+#[derive(Clone, Copy, Debug, PartialEq, Eq, serde::Serialize)]
+#[serde(rename_all = "snake_case")]
+pub enum KeyScope {
+    /// Read and write the memory.
+    Memory,
+    /// Memory plus the administration tools.
+    Admin,
+}
+
+impl KeyScope {
+    pub fn as_str(self) -> &'static str {
+        match self {
+            KeyScope::Memory => "memory",
+            KeyScope::Admin => "admin",
+        }
+    }
+
+    pub fn parse(value: &str) -> Self {
+        if value.eq_ignore_ascii_case("admin") {
+            KeyScope::Admin
+        } else {
+            KeyScope::Memory
+        }
+    }
+}
+
+/// What a valid key may do: its account, its scope and its allowed spaces.
+#[derive(Clone, Debug, serde::Serialize)]
+pub struct KeyAuth {
+    pub account: String,
+    pub key_id: String,
+    pub name: String,
+    pub scope: KeyScope,
+    pub expires_at: Option<i64>,
+    /// `None` means every space of the account.
+    pub spaces: Option<Vec<String>>,
+}
+
+impl KeyAuth {
+    /// A local stdio session runs on the machine itself: full trust.
+    pub fn local(account: &str) -> Self {
+        KeyAuth {
+            account: account.to_string(),
+            key_id: String::new(),
+            name: "stdio".to_string(),
+            scope: KeyScope::Admin,
+            expires_at: None,
+            spaces: None,
+        }
+    }
+
+    pub fn is_admin(&self) -> bool {
+        self.scope == KeyScope::Admin
+    }
+
+    pub fn allows_space(&self, space: &str) -> bool {
+        match &self.spaces {
+            None => true,
+            Some(spaces) => spaces.iter().any(|allowed| allowed == space),
+        }
+    }
+}
+
 #[derive(Clone, Debug, serde::Serialize)]
 pub struct KeyInfo {
     pub key_id: String,
@@ -352,29 +415,60 @@ impl Store {
         Ok((key, key_id))
     }
 
-    pub fn account_for_key(&self, key: &str) -> Result<Option<String>> {
+    /// Resolve a plaintext key to its account, scope and allowed spaces.
+    /// Expired and revoked keys resolve to `None`.
+    pub fn account_for_key(&self, key: &str) -> Result<Option<KeyAuth>> {
         if !key.starts_with("ark_") {
             return Ok(None);
         }
         let hash = hash_key(key);
-        let account: Option<String> = self
+        let row: Option<(String, String, Option<String>, Option<String>, Option<String>, Option<i64>)> = self
             .conn
             .query_row(
-                "SELECT account FROM api_keys
+                "SELECT account, scope, name, key_id, spaces, expires_at FROM api_keys
                  WHERE key_hash = ?1 AND revoked_at IS NULL
                    AND (expires_at IS NULL OR expires_at > ?2)",
                 params![hash, now()],
-                |row| row.get(0),
+                |row| {
+                    Ok((
+                        row.get(0)?,
+                        row.get(1)?,
+                        row.get(2)?,
+                        row.get(3)?,
+                        row.get(4)?,
+                        row.get(5)?,
+                    ))
+                },
             )
             .optional()?;
-        if account.is_some() {
-            let _ = self.conn.execute(
-                "UPDATE api_keys SET last_used_at = ?2
-                 WHERE key_hash = ?1 AND (last_used_at IS NULL OR last_used_at < ?3)",
-                params![hash, now(), now() - 60],
-            );
-        }
-        Ok(account)
+        let Some((account, scope, name, key_id, spaces, expires_at)) = row else {
+            return Ok(None);
+        };
+        let _ = self.conn.execute(
+            "UPDATE api_keys SET last_used_at = ?2
+             WHERE key_hash = ?1 AND (last_used_at IS NULL OR last_used_at < ?3)",
+            params![hash, now(), now() - 60],
+        );
+        Ok(Some(KeyAuth {
+            account,
+            key_id: key_id.unwrap_or_default(),
+            name: name.unwrap_or_else(|| "clé".to_string()),
+            scope: KeyScope::parse(scope.as_str()),
+            expires_at,
+            spaces: spaces.and_then(|list| {
+                let parsed: Vec<String> = list
+                    .split(',')
+                    .map(str::trim)
+                    .filter(|item| !item.is_empty())
+                    .map(str::to_string)
+                    .collect();
+                if parsed.is_empty() {
+                    None
+                } else {
+                    Some(parsed)
+                }
+            }),
+        }))
     }
 
     pub fn list_keys(&self, account: &str) -> Result<Vec<KeyInfo>> {

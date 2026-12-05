@@ -1,5 +1,7 @@
+pub mod admin;
 pub mod cli;
 pub mod import;
+pub mod janitor;
 pub mod mcp;
 pub mod paths;
 pub mod service;
@@ -65,6 +67,7 @@ pub fn router_at(store: Store, public: bool, db_path: PathBuf) -> Router {
         .route("/login", post(site::login))
         .route("/logout", post(site::logout))
         .route("/app", get(site::app_home))
+        .route("/aide", get(site::help_page))
         .route("/account", get(site::account_page))
         .route("/account/keys", post(site::create_key))
         .route("/account/keys/revoke", post(site::revoke_key))

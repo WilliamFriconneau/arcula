@@ -1,7 +1,204 @@
 use std::io::IsTerminal;
 use std::path::PathBuf;
 
+use clap::{Parser, Subcommand};
 use serde_json::{json, Value};
+
+#[derive(Parser)]
+#[command(name = "arcula", version, about = "Arcula — personal memory server")]
+pub struct Cli {
+    /// Database file. Defaults to the data directory of this OS.
+    #[arg(long, global = true, env = "ARCULA_DB")]
+    pub db: Option<PathBuf>,
+
+    #[command(subcommand)]
+    pub command: Command,
+}
+
+#[derive(Subcommand)]
+pub enum Command {
+    /// Create the database and its schema.
+    Init,
+    /// Manage accounts.
+    Account {
+        #[command(subcommand)]
+        cmd: AccountCmd,
+    },
+    /// Manage API keys.
+    Key {
+        #[command(subcommand)]
+        cmd: KeyCmd,
+    },
+    /// Run the HTTP server: site and /mcp.
+    Serve {
+        /// Address to listen on.
+        #[arg(long, env = "ARCULA_BIND", default_value = "127.0.0.1:8791")]
+        bind: String,
+        /// Mark this instance as reachable through a public route.
+        #[arg(long, env = "ARCULA_PUBLIC")]
+        public: bool,
+    },
+    /// Speak MCP over stdin/stdout for a local assistant.
+    Mcp {
+        /// Account used by this stdio session.
+        #[arg(long, env = "ARCULA_ACCOUNT")]
+        account: String,
+    },
+    /// Check the journal hash chain.
+    Verify,
+    /// Connect this machine to an Arcula instance.
+    Login {
+        url: String,
+        /// API key; asked on the terminal when omitted.
+        #[arg(long)]
+        key: Option<String>,
+    },
+    /// Import an Arcula export (folder) into an account.
+    Import {
+        path: PathBuf,
+        #[arg(long)]
+        account: String,
+    },
+    /// Manage the temporary first-account installation window.
+    Onboarding {
+        #[command(subcommand)]
+        cmd: OnboardingCmd,
+    },
+    /// Print the service definition for this OS (systemd, launchd, sc.exe).
+    Service {
+        #[command(subcommand)]
+        cmd: ServiceCmd,
+    },
+    /// Commands that speak to an instance, named like the MCP tools.
+    #[command(flatten)]
+    Api(ApiCommand),
+}
+
+#[derive(Subcommand)]
+pub enum AccountCmd {
+    /// Create an account.
+    Create {
+        id: String,
+        #[arg(long)]
+        email: Option<String>,
+    },
+}
+
+#[derive(Subcommand)]
+pub enum OnboardingCmd {
+    /// Allow the first account for a few minutes, even through a public route.
+    Open {
+        #[arg(long, default_value_t = 15)]
+        minutes: i64,
+    },
+}
+
+#[derive(Subcommand)]
+pub enum ServiceCmd {
+    /// Print the unit file for this OS on stdout.
+    Print {
+        #[arg(long, default_value = "127.0.0.1:8791")]
+        bind: String,
+    },
+}
+
+#[derive(Subcommand)]
+pub enum KeyCmd {
+    /// Create a key and print it once.
+    Create {
+        account: String,
+        #[arg(long)]
+        label: Option<String>,
+    },
+}
+
+/// Every command of this group exists with the same name as an MCP tool.
+#[derive(Subcommand)]
+pub enum ApiCommand {
+    /// Help: version, storage, state and guides, even when the memory is locked.
+    #[command(name = "aide")]
+    Aide,
+    /// Instance status (admin key).
+    #[command(name = "status")]
+    Status,
+    /// Show the account bound to this machine.
+    #[command(name = "whoami")]
+    Whoami,
+    /// Counts by type and sizes.
+    #[command(name = "stats")]
+    Stats {
+        #[arg(long)]
+        space: Option<String>,
+        #[arg(long)]
+        json: bool,
+    },
+    /// List the memory spaces.
+    #[command(name = "spaces_list", alias = "spaces")]
+    SpacesList,
+    /// Search the memory.
+    #[command(name = "memory_search", alias = "recall")]
+    MemorySearch {
+        query: String,
+        #[arg(long)]
+        space: Option<String>,
+        #[arg(long)]
+        limit: Option<u32>,
+    },
+    /// Read a note by id.
+    #[command(name = "memory_read", alias = "read")]
+    MemoryRead {
+        id: String,
+        #[arg(long)]
+        space: Option<String>,
+    },
+    /// Write a note.
+    #[command(name = "memory_write", alias = "remember")]
+    MemoryWrite {
+        #[arg(long)]
+        space: String,
+        text: String,
+        #[arg(long)]
+        title: Option<String>,
+    },
+    /// Retract a note; the journal keeps every version.
+    #[command(name = "memory_retract")]
+    MemoryRetract {
+        #[arg(long)]
+        space: String,
+        id: String,
+    },
+    /// Show the pinned todo of a space.
+    #[command(name = "todo")]
+    Todo { space: String },
+    /// List the keys of the account: name, scope, dates and state (admin key).
+    #[command(name = "keys_list")]
+    KeysList,
+    /// Storage of the instance: kind and sizes (admin key).
+    #[command(name = "storage_list")]
+    StorageList,
+    /// State of the last import (admin key).
+    #[command(name = "import_status")]
+    ImportStatus,
+    /// Last janitor pass and pending work (admin key).
+    #[command(name = "janitor_status")]
+    JanitorStatus,
+    /// Run the janitor (admin key).
+    #[command(name = "janitor_run")]
+    JanitorRun {
+        /// Only show what would change.
+        #[arg(long)]
+        dry_run: bool,
+    },
+    /// List the notes the janitor proposes to retract (admin key).
+    #[command(name = "janitor_review")]
+    JanitorReview,
+}
+
+/// The MCP-equivalent command group, for surface alignment checks.
+pub fn api_command() -> clap::Command {
+    use clap::Subcommand as _;
+    ApiCommand::augment_subcommands(clap::Command::new("arcula"))
+}
 
 pub fn config_path() -> PathBuf {
     let base = std::env::var("XDG_CONFIG_HOME")
@@ -65,9 +262,34 @@ pub fn call(url: &str, key: &str, tool: &str, arguments: Value) -> Result<Value,
             .pointer("/content/0/text")
             .and_then(Value::as_str)
             .unwrap_or("erreur");
-        return Err(text.to_string());
+        return Err(render_error(url, text));
     }
     Ok(result)
+}
+
+/// Turn a structured MCP error into a readable message with its guide.
+fn render_error(url: &str, text: &str) -> String {
+    let Ok(value) = serde_json::from_str::<Value>(text) else {
+        return text.to_string();
+    };
+    let Some(error) = value.get("error") else {
+        return text.to_string();
+    };
+    let message = error
+        .get("message")
+        .and_then(Value::as_str)
+        .unwrap_or("erreur");
+    let mut out = message.to_string();
+    if let Some(detail) = error.get("detail").and_then(Value::as_str) {
+        out.push_str(&format!("\nDétail : {detail}"));
+    }
+    if let Some(steps) = error.get("guide").and_then(Value::as_array) {
+        for step in steps.iter().filter_map(Value::as_str) {
+            out.push_str(&format!("\n  - {step}"));
+        }
+    }
+    out.push_str(&format!("\nAide : {}/aide", url.trim_end_matches('/')));
+    out
 }
 
 pub fn text_of(result: &Value) -> String {
@@ -114,4 +336,113 @@ pub fn print_json(value: &Value) {
     } else {
         println!("{}", text_of(value));
     }
+}
+
+fn call_connected(tool: &str, arguments: Value) -> Result<Value, String> {
+    let (url, key) = require()?;
+    call(&url, &key, tool, arguments)
+}
+
+pub fn run_api(api: ApiCommand) -> Result<(), String> {
+    match api {
+        ApiCommand::Whoami => {
+            let result = call_connected("whoami", json!({}))?;
+            println!("{}", text_of(&result));
+        }
+        ApiCommand::Aide => print_json(&call_connected("aide", json!({}))?),
+        ApiCommand::Status => print_json(&call_connected("status", json!({}))?),
+        ApiCommand::SpacesList => print_json(&call_connected("spaces_list", json!({}))?),
+        ApiCommand::MemorySearch {
+            query,
+            space,
+            limit,
+        } => {
+            let mut args = json!({ "query": query });
+            if let Some(space) = space {
+                args["space"] = json!(space);
+            }
+            if let Some(limit) = limit {
+                args["limit"] = json!(limit);
+            }
+            print_json(&call_connected("memory_search", args)?);
+        }
+        ApiCommand::MemoryRead { id, space } => {
+            let space = match space {
+                Some(space) => space,
+                None => {
+                    let found = call_connected(
+                        "memory_search",
+                        json!({ "query": id }),
+                    )?;
+                    let text = text_of(&found);
+                    let value: Value = serde_json::from_str(&text).unwrap_or_default();
+                    value
+                        .pointer("/hits/0/space")
+                        .and_then(Value::as_str)
+                        .unwrap_or("inbox")
+                        .to_string()
+                }
+            };
+            print_json(&call_connected(
+                "memory_read",
+                json!({ "space": space, "note_id": id }),
+            )?);
+        }
+        ApiCommand::MemoryWrite {
+            space,
+            text,
+            title,
+        } => {
+            let title =
+                title.unwrap_or_else(|| text.lines().next().unwrap_or("Note").chars().take(80).collect());
+            print_json(&call_connected(
+                "memory_write",
+                json!({ "space": space, "title": title, "body": text }),
+            )?);
+        }
+        ApiCommand::MemoryRetract { space, id } => print_json(&call_connected(
+            "memory_retract",
+            json!({ "space": space, "note_id": id }),
+        )?),
+        ApiCommand::Todo { space } => {
+            print_json(&call_connected("todo", json!({ "space": space }))?)
+        }
+        ApiCommand::KeysList => print_json(&call_connected("keys_list", json!({}))?),
+        ApiCommand::StorageList => print_json(&call_connected("storage_list", json!({}))?),
+        ApiCommand::ImportStatus => print_json(&call_connected("import_status", json!({}))?),
+        ApiCommand::JanitorStatus => print_json(&call_connected("janitor_status", json!({}))?),
+        ApiCommand::JanitorRun { dry_run } => print_json(&call_connected(
+            "janitor_run",
+            json!({ "apply": !dry_run }),
+        )?),
+        ApiCommand::JanitorReview => print_json(&call_connected("janitor_review", json!({}))?),
+        ApiCommand::Stats { space, json } => {
+            let mut args = json!({});
+            if let Some(space) = space {
+                args["space"] = json!(space);
+            }
+            let result = call_connected("stats", args)?;
+            if json {
+                print_json(&result);
+            } else {
+                let text = text_of(&result);
+                let value: Value = serde_json::from_str(&text).unwrap_or_default();
+                println!(
+                    "{} : {} notes, {} todo, {} instructions, {} états, {} rêvées, {} santé, {} bases ({} lignes), {} tableaux, {} octets",
+                    value.get("scope").and_then(|v| v.as_str()).unwrap_or("mémoire"),
+                    value.get("notes").and_then(|v| v.as_u64()).unwrap_or(0),
+                    value.get("todo").and_then(|v| v.as_u64()).unwrap_or(0),
+                    value.get("instructions").and_then(|v| v.as_u64()).unwrap_or(0),
+                    value.get("etat").and_then(|v| v.as_u64()).unwrap_or(0),
+                    value.get("reve").and_then(|v| v.as_u64()).unwrap_or(0),
+                    value.get("sante").and_then(|v| v.as_u64()).unwrap_or(0),
+                    value.get("bases").and_then(|v| v.as_u64()).unwrap_or(0),
+                    value.get("base_rows").and_then(|v| v.as_u64()).unwrap_or(0),
+                    value.get("dashboards").and_then(|v| v.as_u64()).unwrap_or(0),
+                    value.get("text_bytes").and_then(|v| v.as_u64()).unwrap_or(0),
+                );
+            }
+        }
+    }
+    Ok(())
 }
