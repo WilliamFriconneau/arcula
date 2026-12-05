@@ -6,4 +6,4 @@ pub mod store;
 pub use error::{Error, Result};
 pub use event::{Event, EventKind, NotePayload};
 pub use state::{Note, NoteStatus, NoteVersion, Space, State};
-pub use store::{now, Store};
+pub use store::{now, StorageKind, Store};

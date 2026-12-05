@@ -307,3 +307,41 @@ async fn expired_onboarding_window_is_closed() {
         .unwrap();
     assert_eq!(response.status(), StatusCode::FORBIDDEN);
 }
+
+#[tokio::test]
+async fn key_is_downloadable_and_renewable() {
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("arcula.db");
+    let store = arcula_core::Store::open(&path).unwrap();
+    store.create_account("alice", None).unwrap();
+    let old_key = store.create_key("alice", None).unwrap();
+    let token = store.create_session("alice", 3600).unwrap();
+    let app = arcula_server::router_with(store, false);
+
+    let response = app
+        .clone()
+        .oneshot(
+            Request::post("/account/renew")
+                .header("content-type", "application/x-www-form-urlencoded")
+                .header("cookie", format!("arcula_session={token}"))
+                .body(Body::from("confirm=yes"))
+                .unwrap(),
+        )
+        .await
+        .unwrap();
+    assert_eq!(response.status(), StatusCode::OK);
+    let bytes = response.into_body().collect().await.unwrap().to_bytes();
+    let html = String::from_utf8(bytes.to_vec()).unwrap();
+    assert!(html.contains("Télécharger à nouveau"));
+    assert!(html.contains("arcula-cle-alice-"));
+    assert!(html.contains("Blob"));
+
+    let reopened = arcula_core::Store::open(&path).unwrap();
+    assert_eq!(reopened.account_for_key(&old_key).unwrap(), None);
+    assert_eq!(reopened.active_key_count("alice").unwrap(), 1);
+    assert!(reopened
+        .events()
+        .unwrap()
+        .iter()
+        .any(|event| event.kind == arcula_core::EventKind::KeyRotated));
+}

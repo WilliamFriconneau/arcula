@@ -159,6 +159,7 @@ impl State {
                     note.updated_at = event.at;
                 }
             }
+            EventKind::KeyRotated => {}
             EventKind::NoteConfirmed => {
                 let payload: NotePayload = serde_json::from_value(event.payload.clone())
                     .map_err(|error| Error::Invalid(format!("note payload: {error}")))?;

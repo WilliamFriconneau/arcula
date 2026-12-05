@@ -8,6 +8,8 @@ use axum::{
 };
 use serde::Deserialize;
 
+use arcula_core::EventKind;
+
 use crate::App;
 
 /// Peer address when the server was started with connect info; None in tests or
@@ -132,6 +134,68 @@ fn is_private(address: IpAddr) -> bool {
                 || (ip.segments()[0] & 0xffc0) == 0xfe80
         }
     }
+}
+
+fn base_url(headers: &HeaderMap) -> String {
+    let host = headers
+        .get(header::HOST)
+        .and_then(|value| value.to_str().ok())
+        .unwrap_or("127.0.0.1:8791");
+    format!("http://{host}")
+}
+
+/// Key block: the file is downloaded as soon as the page opens, and the
+/// visitor can download it again or copy it while the page stays open.
+fn key_block(account: &str, key: &str, address: &str, kind: &str) -> String {
+    let now = chrono::Local::now().format("%d/%m/%Y %H:%M").to_string();
+    let file_name = format!(
+        "arcula-cle-{}-{}.txt",
+        account,
+        chrono::Local::now().format("%Y-%m-%d")
+    );
+    let file_body = format!(
+        "Arcula — {kind}\n\
+         Compte : {account}\n\
+         Instance : {address}\n\
+         Créée le : {now}\n\n\
+         Cette clé donne accès à votre mémoire. Elle ne s'affiche qu'une fois.\n\
+         Gardez-la dans un gestionnaire de mots de passe.\n\
+         Pour la remplacer, ouvrez la page « Mon compte » et choisissez « Renouveler ma clé ».\n"
+    );
+    let key_js = serde_json::to_string(key).unwrap_or_else(|_| "\"\"".into());
+    let file_js = serde_json::to_string(&file_body).unwrap_or_else(|_| "\"\"".into());
+    let name_js = serde_json::to_string(&file_name).unwrap_or_else(|_| "\"cle.txt\"".into());
+    format!(
+        r#"<div class="card">
+  <h2>Votre clé d'accès</h2>
+  <p>Le fichier a été téléchargé automatiquement. Elle ne sera plus jamais affichée : gardez ce fichier dans votre gestionnaire de mots de passe.</p>
+  <pre>{key}</pre>
+  <p><button type="button" id="download-again">Télécharger à nouveau</button>
+     <button type="button" id="copy-key">Copier</button></p>
+  <p><a href="/account">Gérer mes clés</a></p>
+</div>
+<script>
+(function () {{
+  var key = {key_js};
+  var file = {file_js};
+  var name = {name_js};
+  function save() {{
+    var blob = new Blob([file], {{ type: "text/plain" }});
+    var a = document.createElement("a");
+    a.href = URL.createObjectURL(blob);
+    a.download = name;
+    document.body.appendChild(a);
+    a.click();
+    setTimeout(function () {{ URL.revokeObjectURL(a.href); a.remove(); }}, 1000);
+  }}
+  window.addEventListener("load", save);
+  document.getElementById("download-again").addEventListener("click", save);
+  document.getElementById("copy-key").addEventListener("click", function () {{
+    if (navigator.clipboard) {{ navigator.clipboard.writeText(key); }}
+  }});
+}})();
+</script>"#
+    )
 }
 
 fn page(title: &str, body: &str) -> Html<String> {
@@ -285,15 +349,13 @@ pub async fn onboarding(
         (key, token)
     };
 
+    let address = base_url(&headers);
+    let key_html = key_block(&account, &key, &address, "clé d'accès");
     let body = format!(
         r#"<h1>C'est prêt.</h1>
 <p>Votre compte <strong>{account}</strong> est le propriétaire de cette instance.</p>
 
-<div class="card">
-  <h2>Votre clé d'accès</h2>
-  <p>Elle ne sera plus jamais affichée. Copiez-la maintenant.</p>
-  <pre>{key}</pre>
-</div>
+{key_html}
 
 <div class="card">
   <h2>Brancher un assistant</h2>
@@ -426,6 +488,82 @@ pub async fn app_home(State(app): State<App>, headers: HeaderMap) -> Response {
 
     body.push_str(r#"<p style="margin-top:2.5rem"><form method="post" action="/logout"><button type="submit">Se déconnecter</button></form></p>"#);
     page("Ma mémoire", &body).into_response()
+}
+
+pub async fn account_page(State(app): State<App>, headers: HeaderMap) -> Response {
+    let Some(account) = current_account(&app, &headers) else {
+        return Redirect::to("/").into_response();
+    };
+    let address = base_url(&headers);
+    let body = format!(
+        r#"<h1>Mon compte</h1>
+<p class="muted">{account}</p>
+
+<div class="card">
+  <h2>Brancher un assistant</h2>
+  <p>Adresse MCP : <code>{address}/mcp</code></p>
+  <p>En HTTP : en-tête <code>Authorization: Bearer &lt;votre clé&gt;</code></p>
+  <p>En STDIO : <code>arcula mcp --account {account}</code></p>
+</div>
+
+<div class="card">
+  <h2>Renouveler ma clé</h2>
+  <p>Une nouvelle clé est créée et téléchargée. <strong>L'ancienne clé cesse de fonctionner immédiatement.</strong></p>
+  <form method="post" action="/account/renew">
+    <p><label><input type="checkbox" name="confirm" value="yes" required> Je comprends que l'ancienne clé sera révoquée tout de suite.</label></p>
+    <button type="submit">Renouveler ma clé</button>
+  </form>
+</div>
+
+<p style="margin-top:2rem"><a href="/app">Retour à ma mémoire</a></p>"#,
+        account = escape(&account),
+        address = escape(&address)
+    );
+    page("Mon compte", &body).into_response()
+}
+
+#[derive(Deserialize)]
+pub struct RenewForm {
+    #[serde(default)]
+    pub confirm: Option<String>,
+}
+
+pub async fn renew_key(
+    State(app): State<App>,
+    headers: HeaderMap,
+    Form(form): Form<RenewForm>,
+) -> Response {
+    let Some(account) = current_account(&app, &headers) else {
+        return Redirect::to("/").into_response();
+    };
+    if form.confirm.as_deref() != Some("yes") {
+        return bad_request("La confirmation est nécessaire pour renouveler la clé.");
+    }
+    let address = base_url(&headers);
+    let key = {
+        let mut store = match app.store.lock() {
+            Ok(store) => store,
+            Err(_) => return unavailable(),
+        };
+        if store.revoke_all_keys(&account).is_err() {
+            return unavailable();
+        }
+        let key = match store.create_key(&account, Some("clé renouvelée")) {
+            Ok(key) => key,
+            Err(_) => return unavailable(),
+        };
+        let payload = serde_json::json!({ "event": "key_rotated" });
+        let _ = store.append(&account, "account", EventKind::KeyRotated, "site", payload);
+        key
+    };
+    let key_html = key_block(&account, &key, &address, "nouvelle clé d'accès");
+    let body = format!(
+        r#"<h1>Nouvelle clé</h1>
+<p>L'ancienne clé est révoquée.</p>
+{key_html}
+<p><a href="/account">Mon compte</a> · <a href="/app">Ma mémoire</a></p>"#
+    );
+    page("Nouvelle clé", &body).into_response()
 }
 
 fn valid_account(account: &str) -> bool {

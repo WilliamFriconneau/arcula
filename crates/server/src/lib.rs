@@ -50,6 +50,8 @@ pub fn router_with(store: Store, public: bool) -> Router {
         .route("/login", post(site::login))
         .route("/logout", post(site::logout))
         .route("/app", get(site::app_home))
+        .route("/account", get(site::account_page))
+        .route("/account/renew", post(site::renew_key))
         .with_state(App::with_public(store, public))
 }
 

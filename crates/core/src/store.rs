@@ -60,6 +60,15 @@ pub fn now() -> i64 {
         .unwrap_or(0)
 }
 
+#[derive(Clone, Copy, Debug, PartialEq, Eq, serde::Serialize)]
+#[serde(rename_all = "snake_case")]
+pub enum StorageKind {
+    /// Plain SQLite file.
+    Sqlite,
+    /// SQLCipher file: unreadable without the passphrase.
+    SqlCipher,
+}
+
 pub struct Store {
     conn: Connection,
 }
@@ -72,6 +81,53 @@ impl Store {
 
     pub fn in_memory() -> Result<Self> {
         Self::from_connection(Connection::open_in_memory()?)
+    }
+
+    /// Open a database protected by a passphrase (SQLCipher).
+    pub fn open_with_key(path: impl AsRef<Path>, passphrase: &str) -> Result<Self> {
+        let conn = Connection::open(path)?;
+        apply_key(&conn, passphrase)?;
+        // Force a read so a wrong passphrase fails here, not later.
+        conn.query_row("SELECT count(*) FROM sqlite_master", [], |row| {
+            row.get::<_, i64>(0)
+        })?;
+        Self::from_connection(conn)
+    }
+
+    /// Detect the on-disk format without opening the database with a key.
+    pub fn detect_storage(path: impl AsRef<Path>) -> Result<StorageKind> {
+        use std::io::Read;
+        let mut file = std::fs::File::open(path)?;
+        let mut header = [0u8; 16];
+        let read = file.read(&mut header)?;
+        const PLAIN: &[u8; 16] = b"SQLite format 3\0";
+        if read == 16 && &header == PLAIN {
+            Ok(StorageKind::Sqlite)
+        } else {
+            Ok(StorageKind::SqlCipher)
+        }
+    }
+
+    /// Encrypt the current database in place with a passphrase.
+    pub fn rekey(&self, passphrase: &str) -> Result<()> {
+        let escaped = passphrase.replace('\'', "''");
+        self.conn
+            .execute_batch(&format!("PRAGMA rekey = '{escaped}';"))?;
+        Ok(())
+    }
+
+    /// Copy the whole database to a plain SQLite file (for export).
+    pub fn export_plain(&self, target: impl AsRef<Path>) -> Result<()> {
+        let target = target.as_ref();
+        if target.exists() {
+            return Err(Error::Invalid(format!(
+                "export target already exists: {}",
+                target.display()
+            )));
+        }
+        let escaped = target.display().to_string().replace('\'', "''");
+        self.conn.execute_batch(&format!("VACUUM INTO '{escaped}';"))?;
+        Ok(())
     }
 
     fn from_connection(conn: Connection) -> Result<Self> {
@@ -213,6 +269,23 @@ impl Store {
             .map_err(Error::from)
     }
 
+    /// Revoke every key of an account; returns how many were still active.
+    pub fn revoke_all_keys(&self, account: &str) -> Result<usize> {
+        let changed = self.conn.execute(
+            "UPDATE api_keys SET revoked_at = ?2 WHERE account = ?1 AND revoked_at IS NULL",
+            params![account, now()],
+        )?;
+        Ok(changed)
+    }
+
+    pub fn active_key_count(&self, account: &str) -> Result<i64> {
+        Ok(self.conn.query_row(
+            "SELECT COUNT(*) FROM api_keys WHERE account = ?1 AND revoked_at IS NULL",
+            params![account],
+            |row| row.get(0),
+        )?)
+    }
+
     pub fn revoke_key(&self, key: &str) -> Result<bool> {
         let changed = self.conn.execute(
             "UPDATE api_keys SET revoked_at = ?2 WHERE key_hash = ?1 AND revoked_at IS NULL",
@@ -229,7 +302,13 @@ impl Store {
         actor: &str,
         payload: Value,
     ) -> Result<Event> {
-        if kind != EventKind::SpaceCreated {
+        if matches!(
+            kind,
+            EventKind::NoteCreated
+                | EventKind::NoteUpdated
+                | EventKind::NoteRetracted
+                | EventKind::NoteConfirmed
+        ) {
             serde_json::from_value::<NotePayload>(payload.clone())?;
         }
         let tx = self.conn.transaction()?;
@@ -329,6 +408,12 @@ impl Store {
         }
         Ok(events.len())
     }
+}
+
+fn apply_key(conn: &Connection, passphrase: &str) -> Result<()> {
+    let escaped = passphrase.replace('\'', "''");
+    conn.execute_batch(&format!("PRAGMA key = '{escaped}';"))?;
+    Ok(())
 }
 
 fn hash_key(key: &str) -> String {

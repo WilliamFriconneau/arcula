@@ -10,6 +10,7 @@ pub enum EventKind {
     NoteUpdated,
     NoteRetracted,
     NoteConfirmed,
+    KeyRotated,
 }
 
 impl EventKind {
@@ -20,6 +21,7 @@ impl EventKind {
             EventKind::NoteUpdated => "note_updated",
             EventKind::NoteRetracted => "note_retracted",
             EventKind::NoteConfirmed => "note_confirmed",
+            EventKind::KeyRotated => "key_rotated",
         }
     }
 
@@ -30,6 +32,7 @@ impl EventKind {
             "note_updated" => EventKind::NoteUpdated,
             "note_retracted" => EventKind::NoteRetracted,
             "note_confirmed" => EventKind::NoteConfirmed,
+            "key_rotated" => EventKind::KeyRotated,
             _ => return None,
         })
     }
