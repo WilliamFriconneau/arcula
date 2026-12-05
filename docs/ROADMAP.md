@@ -82,6 +82,22 @@ seulement sur le site. »
 - Sans TPM détecté, l'option est grisée avec la raison.
 - L'installeur ne touche ni au boot, ni au chargeur, ni aux PCR.
 
+## Après les lots du 05/12 : ouverture (L7)
+
+- Licence AGPL-3.0 à la place de PolyForm, dans LICENSE, les en-têtes et le README.
+- Audit du dépôt et de tout l'historique avant publication (noms, adresses,
+  hôtes, IP, tailnet, chemins, jetons, mentions internes). Si quoi que ce soit
+  apparaît : dépôt public neuf depuis l'arbre propre, auteur générique, dépôt
+  privé intact.
+- gitleaks en CI, plus un contrôle de données personnelles sur chaque PR.
+- Documentation bilingue sur GitHub Pages, générée depuis docs/ : installer,
+  mise en place, stockages, clés et récupération, migrer, utilisateurs
+  multiples, accès local et Tailscale, assistants HTTP et STDIO, CLI et MCP
+  (référence générée), fournisseurs et janitor, sauvegardes, sécurité, FAQ,
+  aide « 3 ans après ».
+- Liste des fonctions réellement livrées fournie au Chef avant toute bascule
+  publique ; la vitrine loculus.dev passe par Lancement.
+
 ## Contrats à conserver
 
 `health_ingest` (vitals_day, sleep_night, body, workout) et les notes de
