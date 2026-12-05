@@ -46,6 +46,9 @@ pub struct App {
     /// Recovery key waiting for its four-character check, per account, with
     /// the character positions asked for.
     pub pending_recovery: Arc<Mutex<HashMap<String, (String, Vec<usize>)>>>,
+    /// Pending WebAuthn ceremonies, keyed by an unguessable ceremony id.
+    pub passkey_reg: Arc<Mutex<HashMap<String, (String, webauthn_rs::prelude::PasskeyRegistration)>>>,
+    pub passkey_auth: Arc<Mutex<HashMap<String, webauthn_rs::prelude::PasskeyAuthentication>>>,
     /// TPM used by the storage page; replaced by a fake in tests.
     pub tpm: Arc<dyn Tpm + Send + Sync>,
     pub tpm_paths: TpmPaths,
@@ -67,6 +70,8 @@ impl App {
             login_failures: Arc::new(Mutex::new(HashMap::new())),
             unlock_keys: Arc::new(Mutex::new(HashMap::new())),
             pending_recovery: Arc::new(Mutex::new(HashMap::new())),
+            passkey_reg: Arc::new(Mutex::new(HashMap::new())),
+            passkey_auth: Arc::new(Mutex::new(HashMap::new())),
             tpm: Arc::new(SystemTpm),
             tpm_paths: TpmPaths::from_env(&data),
         }
@@ -141,6 +146,11 @@ pub fn router_full(
         .route("/setup/recovery-ack", post(site::recovery_ack))
         .route("/storage/recovery", get(site::storage_recovery_page).post(site::storage_recovery))
         .route("/storage/convert", post(site::storage_convert))
+        .route("/account/passkey/start", post(site::passkey_register_start))
+        .route("/account/passkey/finish", post(site::passkey_register_finish))
+        .route("/account/passkey/delete", post(site::passkey_delete))
+        .route("/login/passkey/start", post(site::passkey_login_start))
+        .route("/login/passkey/finish", post(site::passkey_login_finish))
         .route("/unlock", get(site::unlock_page).post(site::unlock_submit))
         .route("/import", get(site::import_page))
         .route("/import/server", post(site::import_server))
@@ -169,6 +179,8 @@ pub fn router_full(
             login_failures: Arc::new(Mutex::new(HashMap::new())),
             unlock_keys: Arc::new(Mutex::new(HashMap::new())),
             pending_recovery: Arc::new(Mutex::new(HashMap::new())),
+            passkey_reg: Arc::new(Mutex::new(HashMap::new())),
+            passkey_auth: Arc::new(Mutex::new(HashMap::new())),
             tpm,
             tpm_paths,
         })
@@ -229,10 +241,9 @@ async fn ensure_csrf_cookie(request: axum::extract::Request, next: Next) -> Resp
         .and_then(|value| value.to_str().ok())
         .unwrap_or("")
         .to_string();
-    let has_session = cookies.contains("arcula_session=");
     let has_csrf = cookies.contains("arcula_csrf=");
     let mut response = next.run(request).await;
-    if has_session && !has_csrf {
+    if !has_csrf {
         let token = uuid::Uuid::new_v4().simple().to_string();
         let cookie = format!("arcula_csrf={token}; SameSite=Strict; Path=/");
         if let Ok(value) = header::HeaderValue::from_str(&cookie) {

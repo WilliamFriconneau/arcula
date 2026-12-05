@@ -329,7 +329,67 @@ pub async fn index(State(app): State<App>, peer: Peer, headers: HeaderMap) -> Re
     <button type="submit">Se connecter</button>
   </div>
 </form>
-<p class="muted"><a href="/login/key">Se connecter avec une clé d'accès</a> (première connexion d'un compte existant).</p>"#,
+<div class="card">
+  <h2>Sans mot de passe</h2>
+  <p>Utilisez une clé d'accès (passkey) déjà enregistrée sur cet appareil.</p>
+  <button type="button" id="passkey-login">Se connecter avec une clé d'accès</button>
+  <p id="passkey-login-msg" class="muted"></p>
+</div>
+<p class="muted"><a href="/login/key">Se connecter avec une clé d'accès API</a> (première connexion d'un compte existant).</p>
+<script>
+(function () {
+  function csrf() {
+    var match = document.cookie.match(/(?:^|; )arcula_csrf=([^;]+)/);
+    return match ? decodeURIComponent(match[1]) : "";
+  }
+  function b64(buffer) {
+    var bytes = new Uint8Array(buffer), text = "";
+    for (var i = 0; i < bytes.length; i++) text += String.fromCharCode(bytes[i]);
+    return btoa(text).replace(/\+/g, "-").replace(/\//g, "_").replace(/=+$/, "");
+  }
+  var button = document.getElementById("passkey-login");
+  var message = document.getElementById("passkey-login-msg");
+  button.addEventListener("click", async function () {
+    message.textContent = "Préparation…";
+    var started = await fetch("/login/passkey/start", { method: "POST", headers: { "x-csrf": csrf() } });
+    if (!started.ok) {
+      var failed = await started.json().catch(function () { return { error: "Passkey indisponible." }; });
+      message.textContent = failed.error || "Passkey indisponible.";
+      return;
+    }
+    var challenge = await started.json();
+    var credential;
+    try {
+      credential = await navigator.credentials.get(challenge.options);
+    } catch (error) {
+      message.textContent = "Connexion annulée : " + error;
+      return;
+    }
+    var payload = {
+      id: credential.id, rawId: b64(credential.rawId), type: credential.type,
+      response: {
+        clientDataJSON: b64(credential.response.clientDataJSON),
+        authenticatorData: b64(credential.response.authenticatorData),
+        signature: b64(credential.response.signature),
+        userHandle: credential.response.userHandle ? b64(credential.response.userHandle) : null
+      },
+      clientExtensionResults: credential.getClientExtensionResults()
+    };
+    var finished = await fetch("/login/passkey/finish", {
+      method: "POST",
+      headers: { "content-type": "application/json", "x-csrf": csrf() },
+      body: JSON.stringify({ ceremony: challenge.ceremony, credential: payload })
+    });
+    if (finished.ok) {
+      var data = await finished.json();
+      location.href = data.redirect || "/app";
+    } else {
+      var error = await finished.json().catch(function () { return { error: "Clé d'accès refusée." }; });
+      message.textContent = error.error || "Clé d'accès refusée.";
+    }
+  });
+})();
+</script>"#,
     )
     .into_response()
 }
@@ -882,12 +942,38 @@ pub async fn account_page(State(app): State<App>, headers: HeaderMap) -> Respons
         ));
     }
 
+    let passkeys = passkeys_of(&app, &account);
+    let mut passkey_rows = String::new();
+    for passkey in &passkeys {
+        use base64::Engine;
+        let id = base64::engine::general_purpose::URL_SAFE_NO_PAD.encode(passkey.cred_id().as_slice());
+        let short: String = id.chars().take(12).collect();
+        passkey_rows.push_str(&format!(
+            r#"<li><code>{short}…</code> <form method="post" action="/account/passkey/delete" style="display:inline"><input type="hidden" name="credential_id" value="{id}"><button type="submit">Retirer</button></form></li>"#,
+            short = escape(&short),
+            id = escape(&id)
+        ));
+    }
+    let passkey_list = if passkeys.is_empty() {
+        "<p class=\"muted\">Aucune clé d'accès pour ce compte.</p>".to_string()
+    } else {
+        format!("<ul>{passkey_rows}</ul>")
+    };
+
     let body = format!(
         r#"<h1>Connexions</h1>
 <p class="muted">Assistants, clés d'accès et sessions de {account}.</p>
 
 <div class="card">
-  <h2>Clés d'accès</h2>
+  <h2>Clés d'accès (passkey)</h2>
+  <p>Une clé d'accès remplace le mot de passe : empreinte, visage ou code de l'appareil. Elle est liée à ce compte et ne peut servir qu'ici.</p>
+  {passkey_list}
+  <button type="button" id="passkey-add">Ajouter une clé d'accès</button>
+  <p id="passkey-msg" class="muted"></p>
+</div>
+
+<div class="card">
+  <h2>Clés d'accès (API)</h2>
   <table cellpadding="6" border="1">
     <tr><th>Nom</th><th>Portée</th><th>Créée</th><th>Dernière utilisation</th><th>Fin</th><th>État</th><th>Actions</th></tr>
     {rows}
@@ -914,10 +1000,57 @@ pub async fn account_page(State(app): State<App>, headers: HeaderMap) -> Respons
   <p>En STDIO : <code>arcula mcp --account {account}</code></p>
 </div>
 
-<p style="margin-top:2rem"><a href="/app">Retour à ma mémoire</a></p>"#,
+<p style="margin-top:2rem"><a href="/app">Retour à ma mémoire</a></p>
+<script>
+(function () {{
+  function csrf() {{
+    var match = document.cookie.match(/(?:^|; )arcula_csrf=([^;]+)/);
+    return match ? decodeURIComponent(match[1]) : "";
+  }}
+  function b64(buffer) {{
+    var bytes = new Uint8Array(buffer), text = "";
+    for (var i = 0; i < bytes.length; i++) text += String.fromCharCode(bytes[i]);
+    return btoa(text).replace(/\+/g, "-").replace(/\//g, "_").replace(/=+$/, "");
+  }}
+  var button = document.getElementById("passkey-add");
+  var message = document.getElementById("passkey-msg");
+  button.addEventListener("click", async function () {{
+    message.textContent = "Préparation…";
+    var started = await fetch("/account/passkey/start", {{ method: "POST", headers: {{ "x-csrf": csrf() }} }});
+    if (!started.ok) {{ message.textContent = await started.text(); return; }}
+    var challenge = await started.json();
+    var credential;
+    try {{
+      credential = await navigator.credentials.create(challenge.options);
+    }} catch (error) {{
+      message.textContent = "Création annulée : " + error;
+      return;
+    }}
+    var payload = {{
+      id: credential.id, rawId: b64(credential.rawId), type: credential.type,
+      response: {{
+        clientDataJSON: b64(credential.response.clientDataJSON),
+        attestationObject: b64(credential.response.attestationObject)
+      }},
+      clientExtensionResults: credential.getClientExtensionResults()
+    }};
+    var finished = await fetch("/account/passkey/finish", {{
+      method: "POST",
+      headers: {{ "content-type": "application/json", "x-csrf": csrf() }},
+      body: JSON.stringify({{ ceremony: challenge.ceremony, credential: payload }})
+    }});
+    if (finished.ok) {{ location.reload(); }}
+    else {{
+      var data = await finished.json().catch(function () {{ return {{ error: "Échec." }}; }});
+      message.textContent = data.error || "La clé n'a pas pu être ajoutée.";
+    }}
+  }});
+}})();
+</script>"#,
         account = escape(&account),
         address = escape(&address),
-        rows = rows
+        rows = rows,
+        passkey_list = passkey_list
     );
     page("Connexions", &body).into_response()
 }
@@ -2329,6 +2462,295 @@ pub async fn help_page(State(app): State<App>) -> Response {
     page("Aide", &body).into_response()
 }
 
+
+// ---------------------------------------------------------------------------
+// Passkeys (WebAuthn)
+// ---------------------------------------------------------------------------
+
+fn webauthn_for(headers: &HeaderMap) -> Option<webauthn_rs::prelude::Webauthn> {
+    use webauthn_rs::prelude::{Url, WebauthnBuilder};
+    let host = headers
+        .get(header::HOST)
+        .and_then(|value| value.to_str().ok())
+        .unwrap_or("localhost");
+    let host = host.split(':').next().unwrap_or(host);
+    let (rp_id, origin) = match (
+        std::env::var("ARCULA_RP_ID").ok(),
+        std::env::var("ARCULA_RP_ORIGIN").ok(),
+    ) {
+        (Some(id), Some(origin)) => (id, origin),
+        _ => {
+            let scheme = if host == "localhost" || host == "127.0.0.1" {
+                "http"
+            } else {
+                "https"
+            };
+            let origin = format!("{scheme}://{host}");
+            (host.to_string(), origin)
+        }
+    };
+    let origin = Url::parse(&origin).ok()?;
+    WebauthnBuilder::new(&rp_id, &origin)
+        .ok()?
+        .rp_name("Arcula")
+        .build()
+        .ok()
+}
+
+fn csrf_header_ok(headers: &HeaderMap) -> bool {
+    let token = headers
+        .get("x-csrf")
+        .and_then(|value| value.to_str().ok())
+        .unwrap_or("");
+    csrf_ok(headers, token)
+}
+
+fn passkeys_of(app: &App, account: &str) -> Vec<webauthn_rs::prelude::Passkey> {
+    app.store
+        .lock()
+        .ok()
+        .and_then(|store| store.setting(&format!("passkeys:{account}")).ok().flatten())
+        .and_then(|text| serde_json::from_str(&text).ok())
+        .unwrap_or_default()
+}
+
+fn save_passkeys(app: &App, account: &str, passkeys: &[webauthn_rs::prelude::Passkey]) -> bool {
+    let Ok(text) = serde_json::to_string(passkeys) else {
+        return false;
+    };
+    app.store
+        .lock()
+        .map(|store| store.set_setting(&format!("passkeys:{account}"), &text).is_ok())
+        .unwrap_or(false)
+}
+
+fn passkey_user_id(app: &App, account: &str) -> uuid::Uuid {
+    let key = format!("passkey_user:{account}");
+    let existing = app
+        .store
+        .lock()
+        .ok()
+        .and_then(|store| store.setting(&key).ok().flatten())
+        .and_then(|value| uuid::Uuid::parse_str(&value).ok());
+    if let Some(id) = existing {
+        return id;
+    }
+    let id = uuid::Uuid::new_v4();
+    if let Ok(store) = app.store.lock() {
+        let _ = store.set_setting(&key, &id.to_string());
+    }
+    id
+}
+
+#[derive(Deserialize)]
+pub struct PasskeyFinish {
+    #[serde(default)]
+    pub csrf: String,
+    pub ceremony: String,
+    pub credential: serde_json::Value,
+}
+
+pub async fn passkey_register_start(State(app): State<App>, headers: HeaderMap) -> Response {
+    if !csrf_header_ok(&headers) {
+        return (StatusCode::FORBIDDEN, "Jeton de session manquant ou expiré.").into_response();
+    }
+    let Some(account) = current_account(&app, &headers) else {
+        return StatusCode::UNAUTHORIZED.into_response();
+    };
+    let Some(webauthn) = webauthn_for(&headers) else {
+        return (StatusCode::BAD_REQUEST, "Passkey indisponible sur cette adresse : utilisez HTTPS ou localhost.").into_response();
+    };
+    let existing = passkeys_of(&app, &account);
+    let exclude: Vec<_> = existing.iter().map(|passkey| passkey.cred_id().clone()).collect();
+    let user_id = passkey_user_id(&app, &account);
+    let Ok((options, state)) =
+        webauthn.start_passkey_registration(user_id, &account, &account, Some(exclude))
+    else {
+        return (StatusCode::INTERNAL_SERVER_ERROR, "Préparation de la clé impossible.").into_response();
+    };
+    let ceremony = uuid::Uuid::new_v4().simple().to_string();
+    if let Ok(mut pending) = app.passkey_reg.lock() {
+        pending.insert(ceremony.clone(), (account, state));
+    }
+    Json(json!({ "ceremony": ceremony, "options": options })).into_response()
+}
+
+pub async fn passkey_register_finish(
+    State(app): State<App>,
+    headers: HeaderMap,
+    Json(form): Json<PasskeyFinish>,
+) -> Response {
+    if !csrf_header_ok(&headers) {
+        return (StatusCode::FORBIDDEN, Json(json!({ "error": "Jeton de session manquant ou expiré." }))).into_response();
+    }
+    let Some(account) = current_account(&app, &headers) else {
+        return (StatusCode::UNAUTHORIZED, Json(json!({ "error": "Session absente." }))).into_response();
+    };
+    let Some(webauthn) = webauthn_for(&headers) else {
+        return (StatusCode::BAD_REQUEST, Json(json!({ "error": "Passkey indisponible." }))).into_response();
+    };
+    let pending = app
+        .passkey_reg
+        .lock()
+        .ok()
+        .and_then(|mut pending| pending.remove(&form.ceremony));
+    let Some((owner, state)) = pending else {
+        return (StatusCode::BAD_REQUEST, Json(json!({ "error": "Cette demande a expiré, recommencez." }))).into_response();
+    };
+    if owner != account {
+        return (StatusCode::FORBIDDEN, Json(json!({ "error": "Demande d'un autre compte." }))).into_response();
+    }
+    let Ok(credential) =
+        serde_json::from_value::<webauthn_rs::prelude::RegisterPublicKeyCredential>(form.credential)
+    else {
+        return (StatusCode::BAD_REQUEST, Json(json!({ "error": "Réponse de la clé illisible." }))).into_response();
+    };
+    let Ok(passkey) = webauthn.finish_passkey_registration(&credential, &state) else {
+        return (StatusCode::BAD_REQUEST, Json(json!({ "error": "La clé n'a pas pu être vérifiée." }))).into_response();
+    };
+    // A credential must belong to one account only.
+    let accounts = app
+        .store
+        .lock()
+        .ok()
+        .and_then(|store| store.accounts().ok())
+        .unwrap_or_default();
+    for other in accounts.iter().filter(|other| *other != &account) {
+        if passkeys_of(&app, other)
+            .iter()
+            .any(|existing| existing.cred_id() == passkey.cred_id())
+        {
+            return (StatusCode::CONFLICT, Json(json!({ "error": "Cette clé est déjà liée à un autre compte." }))).into_response();
+        }
+    }
+    let mut passkeys = passkeys_of(&app, &account);
+    if !passkeys.iter().any(|existing| existing.cred_id() == passkey.cred_id()) {
+        passkeys.push(passkey);
+    }
+    if !save_passkeys(&app, &account, &passkeys) {
+        return (StatusCode::INTERNAL_SERVER_ERROR, Json(json!({ "error": "Enregistrement impossible." }))).into_response();
+    }
+    Json(json!({ "ok": true })).into_response()
+}
+
+#[derive(Deserialize)]
+pub struct PasskeyDelete {
+    #[serde(default)]
+    pub csrf: String,
+    pub credential_id: String,
+}
+
+pub async fn passkey_delete(
+    State(app): State<App>,
+    headers: HeaderMap,
+    Form(form): Form<PasskeyDelete>,
+) -> Response {
+    if !csrf_ok(&headers, &form.csrf) {
+        return (StatusCode::FORBIDDEN, page("Sécurité", "<h1>Session expirée</h1><p>Votre session est ancienne. <a href=\"/\">Reconnectez-vous</a>, puis réessayez.</p>")).into_response();
+    }
+    let Some(account) = current_account(&app, &headers) else {
+        return Redirect::to("/").into_response();
+    };
+    let mut passkeys = passkeys_of(&app, &account);
+    passkeys.retain(|passkey| {
+        use base64::Engine;
+        let id = base64::engine::general_purpose::URL_SAFE_NO_PAD.encode(passkey.cred_id().as_slice());
+        id != form.credential_id
+    });
+    let _ = save_passkeys(&app, &account, &passkeys);
+    Redirect::to("/account").into_response()
+}
+
+pub async fn passkey_login_start(State(app): State<App>, headers: HeaderMap) -> Response {
+    if !csrf_header_ok(&headers) {
+        return (StatusCode::FORBIDDEN, Json(json!({ "error": "Jeton de session manquant ou expiré." }))).into_response();
+    }
+    let Some(webauthn) = webauthn_for(&headers) else {
+        return (StatusCode::BAD_REQUEST, Json(json!({ "error": "Passkey indisponible sur cette adresse." }))).into_response();
+    };
+    let accounts = app
+        .store
+        .lock()
+        .ok()
+        .and_then(|store| store.accounts().ok())
+        .unwrap_or_default();
+    let credentials: Vec<_> = accounts
+        .iter()
+        .flat_map(|account| passkeys_of(&app, account))
+        .collect();
+    if credentials.is_empty() {
+        return (StatusCode::BAD_REQUEST, Json(json!({ "error": "Aucune clé d'accès enregistrée sur cette instance." }))).into_response();
+    }
+    let Ok((options, state)) = webauthn.start_passkey_authentication(&credentials) else {
+        return (StatusCode::INTERNAL_SERVER_ERROR, Json(json!({ "error": "Préparation de la connexion impossible." }))).into_response();
+    };
+    let ceremony = uuid::Uuid::new_v4().simple().to_string();
+    if let Ok(mut pending) = app.passkey_auth.lock() {
+        pending.insert(ceremony.clone(), state);
+    }
+    Json(json!({ "ceremony": ceremony, "options": options })).into_response()
+}
+
+pub async fn passkey_login_finish(
+    State(app): State<App>,
+    headers: HeaderMap,
+    Json(form): Json<PasskeyFinish>,
+) -> Response {
+    if !csrf_header_ok(&headers) {
+        return (StatusCode::FORBIDDEN, Json(json!({ "error": "Jeton de session manquant ou expiré." }))).into_response();
+    }
+    let Some(webauthn) = webauthn_for(&headers) else {
+        return (StatusCode::BAD_REQUEST, Json(json!({ "error": "Passkey indisponible." }))).into_response();
+    };
+    let state = app
+        .passkey_auth
+        .lock()
+        .ok()
+        .and_then(|mut pending| pending.remove(&form.ceremony));
+    let Some(state) = state else {
+        return (StatusCode::BAD_REQUEST, Json(json!({ "error": "Cette demande a expiré, recommencez." }))).into_response();
+    };
+    let Ok(credential) =
+        serde_json::from_value::<webauthn_rs::prelude::PublicKeyCredential>(form.credential)
+    else {
+        return (StatusCode::BAD_REQUEST, Json(json!({ "error": "Réponse de la clé illisible." }))).into_response();
+    };
+    let Ok(result) = webauthn.finish_passkey_authentication(&credential, &state) else {
+        return (StatusCode::UNAUTHORIZED, Json(json!({ "error": "Clé d'accès refusée." }))).into_response();
+    };
+    let accounts = app
+        .store
+        .lock()
+        .ok()
+        .and_then(|store| store.accounts().ok())
+        .unwrap_or_default();
+    for account in accounts {
+        let mut passkeys = passkeys_of(&app, &account);
+        if let Some(position) = passkeys
+            .iter()
+            .position(|passkey| passkey.cred_id() == result.cred_id())
+        {
+            let mut passkey = passkeys[position].clone();
+            passkey.update_credential(&result);
+            passkeys[position] = passkey;
+            let _ = save_passkeys(&app, &account, &passkeys);
+            let token = match app
+                .store
+                .lock()
+                .ok()
+                .and_then(|store| store.create_session(&account, SESSION_TTL).ok())
+            {
+                Some(token) => token,
+                None => {
+                    return (StatusCode::INTERNAL_SERVER_ERROR, Json(json!({ "error": "Session impossible." }))).into_response();
+                }
+            };
+            let response = Json(json!({ "ok": true, "redirect": "/app" })).into_response();
+            return attach_session(&app, response, &token);
+        }
+    }
+    (StatusCode::UNAUTHORIZED, Json(json!({ "error": "Clé d'accès inconnue." }))).into_response()
+}
 
 fn is_owner(app: &App, account: &str) -> bool {
     app.store

@@ -610,6 +610,19 @@ impl Store {
         Ok(self.conn.query_row("SELECT COUNT(*) FROM accounts", [], |row| row.get(0))?)
     }
 
+    /// All account names, oldest first.
+    pub fn accounts(&self) -> Result<Vec<String>> {
+        let mut statement = self
+            .conn
+            .prepare("SELECT id FROM accounts ORDER BY created_at ASC, id ASC")?;
+        let rows = statement.query_map([], |row| row.get::<_, String>(0))?;
+        let mut out = Vec::new();
+        for row in rows {
+            out.push(row?);
+        }
+        Ok(out)
+    }
+
     /// The first account created is the owner of the instance.
     pub fn owner(&self) -> Result<Option<String>> {
         self.conn
