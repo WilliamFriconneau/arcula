@@ -5,6 +5,7 @@ pub mod keyring;
 pub mod janitor;
 pub mod mcp;
 pub mod paths;
+pub mod providers;
 pub mod service;
 pub mod stats;
 pub mod site;
@@ -111,6 +112,12 @@ pub fn router_full(
         .route("/account/2fa", get(site::two_factor_page))
         .route("/account/2fa/confirm", post(site::two_factor_confirm))
         .route("/users", get(site::users_page))
+        .route("/providers", get(site::providers_page))
+        .route("/providers/add", post(site::providers_add))
+        .route("/providers/test", post(site::providers_test))
+        .route("/providers/delete", post(site::providers_delete))
+        .route("/janitor", get(site::janitor_page))
+        .route("/janitor/run", post(site::janitor_run_web))
         .route("/users/invite", post(site::users_invite))
         .route("/join", get(site::join_page).post(site::join_submit))
         .route("/logout", post(site::logout))

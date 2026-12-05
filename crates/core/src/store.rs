@@ -31,6 +31,16 @@ CREATE TABLE IF NOT EXISTS api_keys (
     last_used_at INTEGER,
     spaces TEXT
 );
+CREATE TABLE IF NOT EXISTS providers (
+    id TEXT PRIMARY KEY,
+    name TEXT NOT NULL,
+    base_url TEXT NOT NULL,
+    model TEXT NOT NULL,
+    key_cipher TEXT NOT NULL,
+    state TEXT NOT NULL DEFAULT 'inconnu',
+    last_error TEXT,
+    created_at INTEGER NOT NULL
+);
 CREATE TABLE IF NOT EXISTS invites (
     token TEXT PRIMARY KEY,
     created_by TEXT NOT NULL,
@@ -439,6 +449,66 @@ impl Store {
             params![token, now(), now(), account],
         )?;
         Ok(changed > 0)
+    }
+
+
+    pub fn add_provider(
+        &self,
+        name: &str,
+        base_url: &str,
+        model: &str,
+        key_cipher: &str,
+    ) -> Result<String> {
+        let id = uuid::Uuid::new_v4().simple().to_string()[..16].to_string();
+        self.conn.execute(
+            "INSERT INTO providers (id, name, base_url, model, key_cipher, created_at)
+             VALUES (?1, ?2, ?3, ?4, ?5, ?6)",
+            params![id, name, base_url, model, key_cipher, now()],
+        )?;
+        Ok(id)
+    }
+
+    pub fn list_providers(&self) -> Result<Vec<(String, String, String, String, String, Option<String>)>> {
+        let mut statement = self.conn.prepare(
+            "SELECT id, name, base_url, model, state, last_error FROM providers ORDER BY created_at ASC",
+        )?;
+        let rows = statement.query_map([], |row| {
+            Ok((
+                row.get(0)?,
+                row.get(1)?,
+                row.get(2)?,
+                row.get(3)?,
+                row.get(4)?,
+                row.get(5)?,
+            ))
+        })?;
+        rows.collect::<rusqlite::Result<Vec<_>>>().map_err(Error::from)
+    }
+
+    pub fn provider_cipher(&self, id: &str) -> Result<Option<(String, String)>> {
+        self.conn
+            .query_row(
+                "SELECT key_cipher, base_url FROM providers WHERE id = ?1",
+                params![id],
+                |row| Ok((row.get(0)?, row.get(1)?)),
+            )
+            .optional()
+            .map_err(Error::from)
+    }
+
+    pub fn set_provider_state(&self, id: &str, state: &str, error: Option<&str>) -> Result<()> {
+        self.conn.execute(
+            "UPDATE providers SET state = ?2, last_error = ?3 WHERE id = ?1",
+            params![id, state, error],
+        )?;
+        Ok(())
+    }
+
+    pub fn delete_provider(&self, id: &str) -> Result<bool> {
+        Ok(self
+            .conn
+            .execute("DELETE FROM providers WHERE id = ?1", params![id])?
+            > 0)
     }
 
     pub fn account_count(&self) -> Result<i64> {

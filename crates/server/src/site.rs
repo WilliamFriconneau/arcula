@@ -2231,6 +2231,218 @@ pub async fn join_submit(
     Redirect::to("/").into_response()
 }
 
+pub async fn providers_page(State(app): State<App>, headers: HeaderMap) -> Response {
+    let Some(account) = current_account(&app, &headers) else {
+        return Redirect::to("/").into_response();
+    };
+    if !is_owner(&app, &account) {
+        return (StatusCode::FORBIDDEN, page("Fournisseurs", "<h1>Réservé au propriétaire</h1>")).into_response();
+    }
+    let providers = app
+        .store
+        .lock()
+        .ok()
+        .and_then(|store| store.list_providers().ok())
+        .unwrap_or_default();
+    let mut rows = String::new();
+    for (id, name, base_url, model, state, error) in &providers {
+        rows.push_str(&format!(
+            r#"<tr><td>{name}</td><td>{model}</td><td>{base_url}</td><td>{state}</td><td>{error}</td>
+<td>
+<form method="post" action="/providers/test" style="display:inline"><input type="hidden" name="id" value="{id}"><button type="submit">Tester</button></form>
+<form method="post" action="/providers/delete" style="display:inline"><input type="hidden" name="id" value="{id}"><button type="submit">Supprimer</button></form>
+</td></tr>"#,
+            name = escape(name),
+            model = escape(model),
+            base_url = escape(base_url),
+            state = escape(state),
+            error = escape(error.as_deref().unwrap_or("—")),
+            id = escape(id)
+        ));
+    }
+    let body = format!(
+        r#"<h1>Fournisseurs d'IA</h1>
+<p>Utilisés par le janitor et, plus tard, par les autres fonctions. La clé est chiffrée sur l'instance et n'est jamais réaffichée.</p>
+<div class="card">
+  <h2>Ajouter un fournisseur</h2>
+  <form method="post" action="/providers/add">
+    <label for="name">Nom</label><input type="text" id="name" name="name" required placeholder="AIRouter">
+    <label for="base_url">Adresse compatible OpenAI</label><input type="text" id="base_url" name="base_url" required placeholder="https://exemple.tld/v1">
+    <label for="model">Modèle</label><input type="text" id="model" name="model" required placeholder="modele">
+    <label for="key">Clé API</label><input type="password" id="key" name="key" required>
+    <button type="submit">Ajouter</button>
+  </form>
+</div>
+<div class="card">
+  <h2>Configurés</h2>
+  <table border="1" cellpadding="6"><tr><th>Nom</th><th>Modèle</th><th>Adresse</th><th>État</th><th>Dernière erreur</th><th>Actions</th></tr>{rows}</table>
+</div>
+<p><a href="/settings">Paramètres</a></p>"#,
+        rows = rows
+    );
+    page("Fournisseurs", &body).into_response()
+}
+
+#[derive(Deserialize)]
+pub struct ProviderForm {
+    #[serde(default)]
+    pub csrf: String,
+    #[serde(default)]
+    pub name: String,
+    #[serde(default)]
+    pub base_url: String,
+    #[serde(default)]
+    pub model: String,
+    #[serde(default)]
+    pub key: String,
+}
+
+pub async fn providers_add(
+    State(app): State<App>,
+    headers: HeaderMap,
+    Form(form): Form<ProviderForm>,
+) -> Response {
+    if !csrf_ok(&headers, &form.csrf) {
+        return (StatusCode::FORBIDDEN, page("Sécurité", "<h1>Requête refusée</h1>")).into_response();
+    }
+    let Some(account) = current_account(&app, &headers) else {
+        return Redirect::to("/").into_response();
+    };
+    if !is_owner(&app, &account) {
+        return StatusCode::FORBIDDEN.into_response();
+    }
+    let name = form.name.trim();
+    let base_url = form.base_url.trim();
+    let model = form.model.trim();
+    if name.is_empty() || base_url.is_empty() || model.is_empty() || form.key.trim().is_empty() {
+        return bad_request("Tous les champs sont nécessaires.");
+    }
+    let Some(cipher) = crate::providers::encrypt(&app.db_path, form.key.trim()) else {
+        return unavailable();
+    };
+    if let Ok(store) = app.store.lock() {
+        let _ = store.add_provider(name, base_url, model, &cipher);
+    }
+    Redirect::to("/providers").into_response()
+}
+
+#[derive(Deserialize)]
+pub struct ProviderIdForm {
+    #[serde(default)]
+    pub csrf: String,
+    #[serde(default)]
+    pub id: String,
+}
+
+pub async fn providers_test(
+    State(app): State<App>,
+    headers: HeaderMap,
+    Form(form): Form<ProviderIdForm>,
+) -> Response {
+    if !csrf_ok(&headers, &form.csrf) {
+        return (StatusCode::FORBIDDEN, page("Sécurité", "<h1>Requête refusée</h1>")).into_response();
+    }
+    let Some(account) = current_account(&app, &headers) else {
+        return Redirect::to("/").into_response();
+    };
+    if !is_owner(&app, &account) {
+        return StatusCode::FORBIDDEN.into_response();
+    }
+    let cipher = app
+        .store
+        .lock()
+        .ok()
+        .and_then(|store| store.provider_cipher(&form.id).ok().flatten());
+    let Some((cipher, base_url)) = cipher else {
+        return bad_request("Fournisseur introuvable.");
+    };
+    let Some(secret) = crate::providers::decrypt(&app.db_path, &cipher) else {
+        return unavailable();
+    };
+    let outcome = crate::providers::test(&base_url, &secret);
+    if let Ok(store) = app.store.lock() {
+        match &outcome {
+            Ok(()) => {
+                let _ = store.set_provider_state(&form.id, "connecté", None);
+            }
+            Err(error) => {
+                let _ = store.set_provider_state(&form.id, "en erreur", Some(error));
+            }
+        }
+    }
+    Redirect::to("/providers").into_response()
+}
+
+pub async fn providers_delete(
+    State(app): State<App>,
+    headers: HeaderMap,
+    Form(form): Form<ProviderIdForm>,
+) -> Response {
+    if !csrf_ok(&headers, &form.csrf) {
+        return (StatusCode::FORBIDDEN, page("Sécurité", "<h1>Requête refusée</h1>")).into_response();
+    }
+    let Some(account) = current_account(&app, &headers) else {
+        return Redirect::to("/").into_response();
+    };
+    if !is_owner(&app, &account) {
+        return StatusCode::FORBIDDEN.into_response();
+    }
+    if let Ok(store) = app.store.lock() {
+        let _ = store.delete_provider(&form.id);
+    }
+    Redirect::to("/providers").into_response()
+}
+
+pub async fn janitor_page(State(app): State<App>, headers: HeaderMap) -> Response {
+    let Some(account) = current_account(&app, &headers) else {
+        return Redirect::to("/").into_response();
+    };
+    if !is_owner(&app, &account) {
+        return (StatusCode::FORBIDDEN, page("Janitor", "<h1>Réservé au propriétaire</h1>")).into_response();
+    }
+    let status = {
+        let auth = arcula_core::KeyAuth::local(&account);
+        crate::janitor::status(&app, &auth).unwrap_or_else(|_| json!({ "error": "indisponible" }))
+    };
+    let body = format!(
+        r#"<h1>Janitor</h1>
+<p>Quand la mémoire est inactive, un modèle choisi relit les notes pour les relier, les taguer et repérer les doublons. Tout est proposé, rien n'est appliqué sans validation.</p>
+<div class="card">
+  <h2>État</h2>
+  <pre>{status}</pre>
+  <form method="post" action="/janitor/run"><button type="submit">Lancer maintenant</button></form>
+</div>
+<p><a href="/providers">Fournisseurs</a> · <a href="/settings">Paramètres</a></p>"#,
+        status = escape(&serde_json::to_string_pretty(&status).unwrap_or_default())
+    );
+    page("Janitor", &body).into_response()
+}
+
+#[derive(Deserialize)]
+pub struct CsrfOnlyForm {
+    #[serde(default)]
+    pub csrf: String,
+}
+
+pub async fn janitor_run_web(
+    State(app): State<App>,
+    headers: HeaderMap,
+    Form(form): Form<CsrfOnlyForm>,
+) -> Response {
+    if !csrf_ok(&headers, &form.csrf) {
+        return (StatusCode::FORBIDDEN, page("Sécurité", "<h1>Requête refusée</h1>")).into_response();
+    }
+    let Some(account) = current_account(&app, &headers) else {
+        return Redirect::to("/").into_response();
+    };
+    if !is_owner(&app, &account) {
+        return StatusCode::FORBIDDEN.into_response();
+    }
+    let auth = arcula_core::KeyAuth::local(&account);
+    let _ = crate::janitor::run(&app, &auth, false);
+    Redirect::to("/janitor").into_response()
+}
+
 pub async fn storage_page(State(app): State<App>, headers: HeaderMap) -> Response {
     let Some(account) = current_account(&app, &headers) else {
         return Redirect::to("/").into_response();
