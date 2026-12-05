@@ -1788,6 +1788,7 @@ pub async fn import_page(State(app): State<App>, headers: HeaderMap) -> Response
 <div class="card" id="progress" hidden>
   <h2>Import en cours</h2>
   <p id="line">Démarrage…</p>
+  <p id="counts" class="muted"></p>
   <progress id="bar" value="0" max="100" style="width:100%"></progress>
   <ul id="spaces"></ul>
 </div>
@@ -1804,8 +1805,11 @@ pub async fn import_page(State(app): State<App>, headers: HeaderMap) -> Response
         var pct = s.spaces_total ? Math.round(100 * s.spaces_done / s.spaces_total) : 0;
         document.getElementById("bar").value = pct;
         document.getElementById("line").textContent =
-          (s.finished ? "Terminé" : "Espace " + s.current) + " — " +
-          s.notes + " notes, " + s.bases + " bases, " + s.dashboards + " tableaux de bord";
+          (s.finished ? "Terminé" : "Import en cours") + " — " + pct + " %";
+        document.getElementById("counts").textContent =
+          s.spaces_done + " / " + s.spaces_total + " espaces · " +
+          s.notes + " notes, " + s.bases + " bases, " + s.dashboards + " tableaux de bord" +
+          (s.running ? " · " + (s.current || "") : "");
         var list = document.getElementById("spaces");
         list.innerHTML = "";
         (s.per_space || []).forEach(function (item) {{
