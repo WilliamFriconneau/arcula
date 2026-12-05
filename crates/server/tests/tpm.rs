@@ -98,6 +98,49 @@ fn disable_then_reenroll() {
 }
 
 #[test]
+fn replay_unsealed_passphrase_opens_the_encrypted_database() {
+    // Full replay of the boot path: the TPM gives the passphrase back, then
+    // that passphrase opens a real encrypted database and its note is read.
+    let dir = tempfile::tempdir().unwrap();
+    let paths = paths(&dir);
+    let db = encrypted_db(&dir, PASSPHRASE);
+    let tpm = FakeTpm::present();
+    tpm::enroll(&tpm, &paths, PASSPHRASE).unwrap();
+
+    let unsealed = tpm::unseal_passphrase(&tpm, &paths).unwrap();
+    let store = Store::open_with_key(&db, &unsealed).unwrap();
+    assert_eq!(Store::detect_storage(&db).unwrap(), StorageKind::SqlCipher);
+    assert!(store.account_exists("alice").unwrap());
+    assert!(store.events().unwrap().is_empty());
+}
+
+#[test]
+fn encrypted_database_converts_to_a_plain_copy() {
+    let dir = tempfile::tempdir().unwrap();
+    let db = encrypted_db(&dir, PASSPHRASE);
+    let mut store = Store::open_with_key(&db, PASSPHRASE).unwrap();
+    store
+        .append(
+            "alice",
+            "inbox",
+            arcula_core::EventKind::NoteCreated,
+            "test",
+            serde_json::json!({ "title": "Café", "body": "bonjour" }),
+        )
+        .unwrap();
+    let plain = dir.path().join("plain.db");
+    store.decrypt_to(&plain).unwrap();
+    drop(store);
+    assert_eq!(
+        Store::detect_storage(&plain).unwrap(),
+        StorageKind::Sqlite,
+        "the converted copy must be plain SQLite"
+    );
+    let copy = Store::open(&plain).unwrap();
+    assert_eq!(copy.events().unwrap().len(), 1);
+}
+
+#[test]
 fn absent_tpm_keeps_the_option_unavailable() {
     let dir = tempfile::tempdir().unwrap();
     let paths = paths(&dir);

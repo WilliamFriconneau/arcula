@@ -267,8 +267,19 @@ impl Store {
             )));
         }
         let escaped = target.display().to_string().replace('\'', "''");
-        self.conn.execute_batch(&format!("VACUUM INTO '{escaped}';"))?;
+        self.conn.execute_batch(&format!(
+            "ATTACH DATABASE '{escaped}' AS plaintext KEY '';
+             SELECT sqlcipher_export('plaintext');
+             DETACH DATABASE plaintext;"
+        ))?;
         Ok(())
+    }
+
+    /// Write a plain SQLite copy from an encrypted database (the reverse of
+    /// [`Store::export_encrypted`]). Used when the user switches back from
+    /// SQLCipher to SQLite; the journal is copied as-is.
+    pub fn decrypt_to(&self, target: impl AsRef<Path>) -> Result<()> {
+        self.export_plain(target)
     }
 
     fn from_connection(conn: Connection) -> Result<Self> {

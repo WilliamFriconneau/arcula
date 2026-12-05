@@ -43,6 +43,9 @@ pub struct App {
     pub login_failures: Arc<Mutex<HashMap<String, (u32, i64)>>>,
     /// SQLCipher keys held in memory only, per account.
     pub unlock_keys: Arc<Mutex<HashMap<String, String>>>,
+    /// Recovery key waiting for its four-character check, per account, with
+    /// the character positions asked for.
+    pub pending_recovery: Arc<Mutex<HashMap<String, (String, Vec<usize>)>>>,
     /// TPM used by the storage page; replaced by a fake in tests.
     pub tpm: Arc<dyn Tpm + Send + Sync>,
     pub tpm_paths: TpmPaths,
@@ -63,6 +66,7 @@ impl App {
             import: Arc::new(Mutex::new(ImportProgress::default())),
             login_failures: Arc::new(Mutex::new(HashMap::new())),
             unlock_keys: Arc::new(Mutex::new(HashMap::new())),
+            pending_recovery: Arc::new(Mutex::new(HashMap::new())),
             tpm: Arc::new(SystemTpm),
             tpm_paths: TpmPaths::from_env(&data),
         }
@@ -135,6 +139,8 @@ pub fn router_full(
         .route("/account/keys/rotate", post(site::rotate_key))
         .route("/setup", get(site::setup_page).post(site::setup_save))
         .route("/setup/recovery-ack", post(site::recovery_ack))
+        .route("/storage/recovery", get(site::storage_recovery_page).post(site::storage_recovery))
+        .route("/storage/convert", post(site::storage_convert))
         .route("/unlock", get(site::unlock_page).post(site::unlock_submit))
         .route("/import", get(site::import_page))
         .route("/import/server", post(site::import_server))
@@ -162,6 +168,7 @@ pub fn router_full(
             import: Arc::new(Mutex::new(ImportProgress::default())),
             login_failures: Arc::new(Mutex::new(HashMap::new())),
             unlock_keys: Arc::new(Mutex::new(HashMap::new())),
+            pending_recovery: Arc::new(Mutex::new(HashMap::new())),
             tpm,
             tpm_paths,
         })

@@ -88,6 +88,21 @@ impl Keyring {
         ))
     }
 
+    /// Replace the recovery envelope while keeping the same database key and
+    /// the existing passphrase envelope. The old recovery key stops working.
+    pub fn replace_recovery(&mut self, recovery: &str, key: &str) -> bool {
+        let Some(bytes) = unhex(key) else {
+            return false;
+        };
+        let Some((salt_recovery, nonce_recovery, wrapped_recovery)) = wrap(recovery, &bytes) else {
+            return false;
+        };
+        self.salt_recovery = salt_recovery;
+        self.nonce_recovery = nonce_recovery;
+        self.wrapped_recovery = wrapped_recovery;
+        true
+    }
+
     pub fn unwrap_with(&self, secret: &str) -> Option<String> {
         unwrap(
             secret,
@@ -150,6 +165,17 @@ mod tests {
         assert_eq!(keyring.unwrap_with("correct horse battery").as_deref(), Some(key.as_str()));
         assert_eq!(keyring.unwrap_with(&recovery).as_deref(), Some(key.as_str()));
         assert!(keyring.unwrap_with("wrong").is_none());
+    }
+
+    #[test]
+    fn replaces_only_the_recovery_envelope() {
+        let old = new_recovery_key();
+        let (mut keyring, key) = Keyring::create("correct horse battery", &old).unwrap();
+        let new = new_recovery_key();
+        assert!(keyring.replace_recovery(&new, &key));
+        assert_eq!(keyring.unwrap_with("correct horse battery").as_deref(), Some(key.as_str()));
+        assert_eq!(keyring.unwrap_with(&new).as_deref(), Some(key.as_str()));
+        assert!(keyring.unwrap_with(&old).is_none());
     }
 
     #[test]

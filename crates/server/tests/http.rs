@@ -723,3 +723,77 @@ async fn an_old_session_gets_a_csrf_cookie_and_can_submit() {
     assert_eq!(submitted.status(), StatusCode::SEE_OTHER);
     assert_eq!(submitted.headers().get("location").unwrap(), "/import");
 }
+
+#[tokio::test]
+async fn sqlcipher_setup_asks_for_four_recovery_characters() {
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("arcula.db");
+    let store = arcula_core::Store::open(&path).unwrap();
+    store.create_account("alice", None).unwrap();
+    let session = store.create_session("alice", 3600).unwrap();
+    let app = arcula_server::router_at(store, false, path);
+
+    let csrf = "csrf-setup";
+    let cookie = format!("arcula_session={session}; arcula_csrf={csrf}");
+    let response = app
+        .clone()
+        .oneshot(
+            Request::post("/setup")
+                .header("content-type", "application/x-www-form-urlencoded")
+                .header("cookie", &cookie)
+                .body(Body::from(format!(
+                    "storage=sqlcipher&passphrase=correct horse battery&confirm=correct horse battery&accept=yes&csrf={csrf}"
+                )))
+                .unwrap(),
+        )
+        .await
+        .unwrap();
+    assert_eq!(response.status(), StatusCode::OK);
+    let bytes = response.into_body().collect().await.unwrap().to_bytes();
+    let html = String::from_utf8(bytes.to_vec()).unwrap();
+    assert!(html.contains("<mark>"), "challenge characters are marked");
+    let marked: Vec<char> = html
+        .split("<mark>")
+        .skip(1)
+        .filter_map(|part| part.chars().next())
+        .collect();
+    assert_eq!(marked.len(), 4);
+    assert!(dir.path().join("accounts/alice/keyring.json").exists());
+
+    let wrong = app
+        .clone()
+        .oneshot(
+            Request::post("/setup/recovery-ack")
+                .header("content-type", "application/x-www-form-urlencoded")
+                .header("cookie", &cookie)
+                .body(Body::from(format!(
+                    "c1=Z&c2=Z&c3=Z&c4=Z&ack=yes&csrf={csrf}"
+                )))
+                .unwrap(),
+        )
+        .await
+        .unwrap();
+    assert_eq!(wrong.status(), StatusCode::BAD_REQUEST);
+
+    let accepted = app
+        .oneshot(
+            Request::post("/setup/recovery-ack")
+                .header("content-type", "application/x-www-form-urlencoded")
+                .header("cookie", &cookie)
+                .body(Body::from(format!(
+                    "c1={}&c2={}&c3={}&c4={}&ack=yes&next=/import&csrf={csrf}",
+                    marked[0], marked[1], marked[2], marked[3]
+                )))
+                .unwrap(),
+        )
+        .await
+        .unwrap();
+    let accepted_status = accepted.status();
+    let accepted_location = accepted.headers().get("location").cloned();
+    let accepted_body = accepted.into_body().collect().await.unwrap().to_bytes();
+    assert_eq!(accepted_status, StatusCode::SEE_OTHER, "body: {}", String::from_utf8_lossy(&accepted_body));
+    assert_eq!(accepted_location.unwrap(), "/import");
+
+    let header = std::fs::read(dir.path().join("accounts/alice/arcula.db")).unwrap();
+    assert_ne!(&header[..15], b"SQLite format 3");
+}
