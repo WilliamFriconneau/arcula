@@ -30,10 +30,12 @@ async fn call(app: axum::Router, key: &str, body: Value) -> (StatusCode, Value) 
 
 #[tokio::test]
 async fn write_read_and_search_through_mcp() {
-    let store = arcula_core::Store::in_memory().unwrap();
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("arcula.db");
+    let store = arcula_core::Store::open(&path).unwrap();
     store.create_account("alice", None).unwrap();
     let key = store.create_key("alice", None).unwrap();
-    let app = arcula_server::router(store);
+    let app = arcula_server::router_at(store, false, path.clone());
 
     let (status, init) = call(
         app.clone(),

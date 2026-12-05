@@ -85,13 +85,16 @@ pub fn review(state: &State, account: &str) -> Report {
 }
 
 pub fn status(app: &App, auth: &KeyAuth) -> Result<Value, String> {
-    let store = app.store.lock().map_err(|_| "store busy".to_string())?;
+    let store = app
+        .memory(&auth.account)
+        .ok_or_else(|| "store busy".to_string())?;
     let state = store.state().map_err(|error| error.to_string())?;
     let report = review(&state, &auth.account);
-    let last_run_at = store
-        .setting("janitor_last_run")
+    let last_run_at = app
+        .store
+        .lock()
         .ok()
-        .flatten()
+        .and_then(|meta| meta.setting("janitor_last_run").ok().flatten())
         .and_then(|value| value.parse::<i64>().ok());
     Ok(json!({
         "last_run_at": last_run_at,
@@ -103,7 +106,9 @@ pub fn status(app: &App, auth: &KeyAuth) -> Result<Value, String> {
 }
 
 pub fn reverify(app: &App, auth: &KeyAuth) -> Result<Value, String> {
-    let store = app.store.lock().map_err(|_| "store busy".to_string())?;
+    let store = app
+        .memory(&auth.account)
+        .ok_or_else(|| "store busy".to_string())?;
     let state = store.state().map_err(|error| error.to_string())?;
     let report = review(&state, &auth.account);
     Ok(json!({
@@ -117,7 +122,9 @@ pub fn reverify(app: &App, auth: &KeyAuth) -> Result<Value, String> {
 }
 
 pub fn run(app: &App, auth: &KeyAuth, apply: bool) -> Result<Value, String> {
-    let mut store = app.store.lock().map_err(|_| "store busy".to_string())?;
+    let mut store = app
+        .memory(&auth.account)
+        .ok_or_else(|| "store busy".to_string())?;
     let state = store.state().map_err(|error| error.to_string())?;
     let report = review(&state, &auth.account);
     let mut applied = 0;
@@ -142,7 +149,9 @@ pub fn run(app: &App, auth: &KeyAuth, apply: bool) -> Result<Value, String> {
             applied += 1;
         }
         let at = now().to_string();
-        let _ = store.set_setting("janitor_last_run", &at);
+        if let Ok(meta) = app.store.lock() {
+            let _ = meta.set_setting("janitor_last_run", &at);
+        }
     }
     Ok(json!({
         "applied": applied,
