@@ -81,6 +81,27 @@ pub const COMMANDS: &[CommandSpec] = &[
         admin_only: false,
     },
     CommandSpec {
+        name: "base_add",
+        aliases: &[],
+        summary: "Ajoute une ligne à une table typée ; la même ligne deux fois ne change rien.",
+        params: &[
+            param("space", ParamKind::Space, true, "Espace de la table."),
+            param("base_id", ParamKind::Text, true, "Identifiant de la table."),
+        ],
+        admin_only: false,
+    },
+    CommandSpec {
+        name: "base_update",
+        aliases: &[],
+        summary: "Remplace la ligne à un index donné dans une table typée.",
+        params: &[
+            param("space", ParamKind::Space, true, "Espace de la table."),
+            param("base_id", ParamKind::Text, true, "Identifiant de la table."),
+            param("index", ParamKind::Integer, true, "Index de la ligne à remplacer."),
+        ],
+        admin_only: false,
+    },
+    CommandSpec {
         name: "stats",
         aliases: &[],
         summary: "Nombre de notes par type et tailles, pour le compte ou pour un espace.",
@@ -268,5 +289,14 @@ mod tests {
                 assert!(required.iter().any(|item| item == param.name));
             }
         }
+    }
+}
+
+#[cfg(test)]
+mod registry_tests {
+    #[test]
+    fn base_tools_are_registered() {
+        assert!(super::find("base_add").is_some());
+        assert!(super::find("base_update").is_some());
     }
 }

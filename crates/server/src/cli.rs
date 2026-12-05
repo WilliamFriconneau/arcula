@@ -192,6 +192,25 @@ pub enum ApiCommand {
     /// List the notes the janitor proposes to retract (admin key).
     #[command(name = "janitor_review")]
     JanitorReview,
+    /// Add a row to a typed table.
+    #[command(name = "base_add")]
+    BaseAdd {
+        #[arg(long)]
+        space: String,
+        #[arg(long)]
+        base_id: String,
+        row: Vec<String>,
+    },
+    /// Replace a row of a typed table.
+    #[command(name = "base_update")]
+    BaseUpdate {
+        #[arg(long)]
+        space: String,
+        #[arg(long)]
+        base_id: String,
+        index: usize,
+        row: Vec<String>,
+    },
 }
 
 /// The MCP-equivalent command group, for surface alignment checks.
@@ -370,6 +389,29 @@ pub fn run_api(api: ApiCommand) -> Result<(), String> {
             println!("{}", text_of(&result));
         }
         ApiCommand::Aide => print_json(&call_connected("aide", json!({}))?),
+        ApiCommand::BaseAdd {
+            space,
+            base_id,
+            row,
+        } => {
+            let result = call_connected(
+                "base_add",
+                json!({ "space": space, "base_id": base_id, "row": row }),
+            )?;
+            print_json(&result);
+        }
+        ApiCommand::BaseUpdate {
+            space,
+            base_id,
+            index,
+            row,
+        } => {
+            let result = call_connected(
+                "base_update",
+                json!({ "space": space, "base_id": base_id, "index": index, "row": row }),
+            )?;
+            print_json(&result);
+        }
         ApiCommand::Status => print_json(&call_connected("status", json!({}))?),
         ApiCommand::SpacesList => print_json(&call_connected("spaces_list", json!({}))?),
         ApiCommand::MemorySearch {

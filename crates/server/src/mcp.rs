@@ -202,6 +202,17 @@ fn call_tool(app: &App, auth: &KeyAuth, params: &Value) -> Value {
             janitor::run(app, auth, apply)
                 .map_err(|error| Failure::new("janitor_failed", error))
         }
+        "base_add" => base_write(app, auth, &args, None),
+        "base_update" => {
+            let index = args
+                .get("index")
+                .and_then(Value::as_u64)
+                .map(|value| value as usize);
+            match index {
+                Some(index) => base_write(app, auth, &args, Some(index)),
+                None => Err(Failure::new("bad_request", "index requis")),
+            }
+        }
         _ => Err(Failure::new("unknown_tool", name)),
     };
 
@@ -224,6 +235,75 @@ fn stats(app: &App, auth: &KeyAuth, args: &Value) -> Result<Value, Failure> {
         .ok_or_else(|| Failure::new("store_unavailable", "magasin indisponible"))?;
     let state = store.state().map_err(Failure::internal)?;
     Ok(json!(crate::stats::compute(&state, &auth.account, space)))
+}
+
+fn base_write(
+    app: &App,
+    auth: &KeyAuth,
+    args: &Value,
+    index: Option<usize>,
+) -> Result<Value, Failure> {
+    let space = arg(args, "space")?.to_string();
+    require_space(auth, &space)?;
+    let base_id = arg(args, "base_id")?.to_string();
+    let row: Vec<String> = args
+        .get("row")
+        .and_then(Value::as_array)
+        .map(|values| {
+            values
+                .iter()
+                .filter_map(|value| value.as_str().map(str::to_string))
+                .collect()
+        })
+        .unwrap_or_default();
+    if row.is_empty() {
+        return Ok(text(json!({ "error": "row is empty" }), true));
+    }
+    let mut store = app
+        .memory(&auth.account)
+        .ok_or_else(|| Failure::new("store_unavailable", "magasin occupé"))?;
+    let state = store.state().map_err(Failure::internal)?;
+    let Some(base) = state.bases.get(&(auth.account.clone(), space.clone(), base_id.clone())) else {
+        return Ok(text(json!({ "error": "base introuvable", "help_url": "/aide" }), true));
+    };
+    let mut rows = base.rows.clone();
+    match index {
+        Some(index) => {
+            if index >= rows.len() {
+                return Ok(text(json!({ "error": "index hors de la table" }), true));
+            }
+            rows[index] = row;
+        }
+        None => {
+            if rows.iter().any(|existing| existing == &row) {
+                return Ok(text(
+                    json!({ "unchanged": true, "rows": rows.len() }),
+                    false,
+                ));
+            }
+            rows.push(row);
+        }
+    }
+    let payload = json!({
+        "id": base.id,
+        "name": base.name,
+        "columns": base.columns,
+        "rows": rows,
+        "created_at": base.created_at,
+    });
+    let event = store
+        .append(
+            &auth.account,
+            &space,
+            EventKind::BaseImported,
+            "mcp",
+            payload,
+        )
+        .map_err(Failure::internal)?;
+    Ok(text(
+        json!({ "rows": rows.len(), "event": event.seq }),
+        false,
+    ))
 }
 
 fn strings(args: &Value, field: &str) -> Vec<String> {

@@ -609,3 +609,63 @@ async fn accounts_have_separate_memory_databases() {
     let alice_db = arcula_core::Store::open(dir.path().join("accounts/alice/arcula.db")).unwrap();
     assert!(alice_db.events().unwrap().is_empty());
 }
+
+#[tokio::test]
+async fn base_add_is_idempotent() {
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("arcula.db");
+    let store = arcula_core::Store::open(&path).unwrap();
+    store.create_account("alice", None).unwrap();
+    let key = store.create_key("alice", None).unwrap();
+    let mut store = store;
+    store
+        .append(
+            "alice",
+            "sante",
+            arcula_core::EventKind::BaseImported,
+            "test",
+            json!({
+                "id": "b1",
+                "name": "Signes",
+                "columns": [
+                    { "name": "date", "kind": "date", "required": true },
+                    { "name": "signe", "kind": "text", "required": true },
+                    { "name": "intensite", "kind": "number", "required": false }
+                ],
+                "rows": [],
+                "created_at": 1796400000
+            }),
+        )
+        .unwrap();
+    let app = arcula_server::router_at(store, false, path.clone());
+
+    let add = |id: i64| {
+        let app = app.clone();
+        let key = key.clone();
+        async move {
+            call(
+                app,
+                &key,
+                json!({
+                    "jsonrpc": "2.0", "id": id, "method": "tools/call",
+                    "params": { "name": "base_add", "arguments": {
+                        "space": "sante", "base_id": "b1",
+                        "row": ["2026-12-05", "toux", "3"]
+                    }}
+                }),
+            )
+            .await
+        }
+    };
+
+    let (_, first) = add(1).await;
+    assert_eq!(first["result"]["isError"], false, "{first}");
+    let (_, second) = add(2).await;
+    assert!(second.to_string().contains("unchanged"));
+
+    let account_db = dir.path().join("accounts/alice/arcula.db");
+    let store = arcula_core::Store::open(&account_db).unwrap();
+    let state = store.state().unwrap();
+    let base = state.bases.values().next().unwrap();
+    assert_eq!(base.rows.len(), 1);
+}
