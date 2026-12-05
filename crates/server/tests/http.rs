@@ -669,3 +669,57 @@ async fn base_add_is_idempotent() {
     let base = state.bases.values().next().unwrap();
     assert_eq!(base.rows.len(), 1);
 }
+#[tokio::test]
+async fn an_old_session_gets_a_csrf_cookie_and_can_submit() {
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("arcula.db");
+    let store = arcula_core::Store::open(&path).unwrap();
+    store.create_account("alice", None).unwrap();
+    let session = store.create_session("alice", 3600).unwrap();
+    let app = arcula_server::router_at(store, false, path.clone());
+
+    let page = app
+        .clone()
+        .oneshot(
+            Request::get("/setup")
+                .header("cookie", format!("arcula_session={session}"))
+                .body(Body::empty())
+                .unwrap(),
+        )
+        .await
+        .unwrap();
+    assert_eq!(page.status(), StatusCode::OK);
+    let cookies: Vec<String> = page
+        .headers()
+        .get_all("set-cookie")
+        .iter()
+        .filter_map(|value| value.to_str().ok())
+        .map(str::to_string)
+        .collect();
+    let csrf_cookie = cookies
+        .iter()
+        .find(|cookie| cookie.starts_with("arcula_csrf="))
+        .expect("csrf cookie is set on an old session");
+    let csrf = csrf_cookie
+        .trim_start_matches("arcula_csrf=")
+        .split(';')
+        .next()
+        .unwrap()
+        .to_string();
+
+    let submitted = app
+        .oneshot(
+            Request::post("/setup")
+                .header("content-type", "application/x-www-form-urlencoded")
+                .header(
+                    "cookie",
+                    format!("arcula_session={session}; arcula_csrf={csrf}"),
+                )
+                .body(Body::from(format!("storage=sqlite&csrf={csrf}")))
+                .unwrap(),
+        )
+        .await
+        .unwrap();
+    assert_eq!(submitted.status(), StatusCode::SEE_OTHER);
+    assert_eq!(submitted.headers().get("location").unwrap(), "/import");
+}

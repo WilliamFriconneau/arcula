@@ -634,7 +634,7 @@ pub async fn set_password(
     Form(form): Form<SetPasswordForm>,
 ) -> Response {
     if !csrf_ok(&headers, &form.csrf) {
-        return (StatusCode::FORBIDDEN, page("Sécurité", "<h1>Requête refusée</h1><p>Rechargez la page et réessayez.</p>")).into_response();
+        return (StatusCode::FORBIDDEN, page("Sécurité", "<h1>Session expirée</h1><p>Votre session est ancienne. <a href=\"/\">Reconnectez-vous</a>, puis réessayez.</p>")).into_response();
     }
 
     let Some(account) = current_account(&app, &headers) else {
@@ -715,7 +715,7 @@ pub struct AckForm {
 
 pub async fn password_ack(State(app): State<App>, headers: HeaderMap, Form(form): Form<AckForm>) -> Response {
     if !csrf_ok(&headers, &form.csrf) {
-        return (StatusCode::FORBIDDEN, page("Sécurité", "<h1>Requête refusée</h1><p>Rechargez la page et réessayez.</p>")).into_response();
+        return (StatusCode::FORBIDDEN, page("Sécurité", "<h1>Session expirée</h1><p>Votre session est ancienne. <a href=\"/\">Reconnectez-vous</a>, puis réessayez.</p>")).into_response();
     }
 
     let Some(account) = current_account(&app, &headers) else {
@@ -939,7 +939,7 @@ pub async fn create_key(
     Form(form): Form<NewKeyForm>,
 ) -> Response {
     if !csrf_ok(&headers, &form.csrf) {
-        return (StatusCode::FORBIDDEN, page("Sécurité", "<h1>Requête refusée</h1><p>Rechargez la page et réessayez.</p>")).into_response();
+        return (StatusCode::FORBIDDEN, page("Sécurité", "<h1>Session expirée</h1><p>Votre session est ancienne. <a href=\"/\">Reconnectez-vous</a>, puis réessayez.</p>")).into_response();
     }
 
     let Some(account) = current_account(&app, &headers) else {
@@ -1003,7 +1003,7 @@ pub async fn revoke_key(
     Form(form): Form<KeyActionForm>,
 ) -> Response {
     if !csrf_ok(&headers, &form.csrf) {
-        return (StatusCode::FORBIDDEN, page("Sécurité", "<h1>Requête refusée</h1><p>Rechargez la page et réessayez.</p>")).into_response();
+        return (StatusCode::FORBIDDEN, page("Sécurité", "<h1>Session expirée</h1><p>Votre session est ancienne. <a href=\"/\">Reconnectez-vous</a>, puis réessayez.</p>")).into_response();
     }
 
     let Some(account) = current_account(&app, &headers) else {
@@ -1048,7 +1048,7 @@ pub async fn key_expiry(
     Form(form): Form<KeyActionForm>,
 ) -> Response {
     if !csrf_ok(&headers, &form.csrf) {
-        return (StatusCode::FORBIDDEN, page("Sécurité", "<h1>Requête refusée</h1><p>Rechargez la page et réessayez.</p>")).into_response();
+        return (StatusCode::FORBIDDEN, page("Sécurité", "<h1>Session expirée</h1><p>Votre session est ancienne. <a href=\"/\">Reconnectez-vous</a>, puis réessayez.</p>")).into_response();
     }
 
     let Some(account) = current_account(&app, &headers) else {
@@ -1080,7 +1080,7 @@ pub async fn rotate_key(
     Form(form): Form<KeyActionForm>,
 ) -> Response {
     if !csrf_ok(&headers, &form.csrf) {
-        return (StatusCode::FORBIDDEN, page("Sécurité", "<h1>Requête refusée</h1><p>Rechargez la page et réessayez.</p>")).into_response();
+        return (StatusCode::FORBIDDEN, page("Sécurité", "<h1>Session expirée</h1><p>Votre session est ancienne. <a href=\"/\">Reconnectez-vous</a>, puis réessayez.</p>")).into_response();
     }
 
     let Some(account) = current_account(&app, &headers) else {
@@ -1204,7 +1204,7 @@ pub async fn two_factor_confirm(
     Form(form): Form<TotpForm>,
 ) -> Response {
     if !csrf_ok(&headers, &form.csrf) {
-        return (StatusCode::FORBIDDEN, page("Sécurité", "<h1>Requête refusée</h1>"))
+        return (StatusCode::FORBIDDEN, page("Sécurité", "<h1>Session expirée</h1><p>Votre session est ancienne. <a href=\"/\">Reconnectez-vous</a>, puis réessayez.</p>"))
             .into_response();
     }
     let Some(account) = current_account(&app, &headers) else {
@@ -1308,7 +1308,7 @@ pub async fn setup_save(
     Form(form): Form<SetupForm>,
 ) -> Response {
     if !csrf_ok(&headers, &form.csrf) {
-        return (StatusCode::FORBIDDEN, page("Sécurité", "<h1>Requête refusée</h1>"))
+        return (StatusCode::FORBIDDEN, page("Sécurité", "<h1>Session expirée</h1><p>Votre session est ancienne. <a href=\"/\">Reconnectez-vous</a>, puis réessayez.</p>"))
             .into_response();
     }
     let Some(account) = current_account(&app, &headers) else {
@@ -1412,7 +1412,7 @@ pub async fn recovery_ack(
     Form(form): Form<AckOnly>,
 ) -> Response {
     if !csrf_ok(&headers, &form.csrf) {
-        return (StatusCode::FORBIDDEN, page("Sécurité", "<h1>Requête refusée</h1>"))
+        return (StatusCode::FORBIDDEN, page("Sécurité", "<h1>Session expirée</h1><p>Votre session est ancienne. <a href=\"/\">Reconnectez-vous</a>, puis réessayez.</p>"))
             .into_response();
     }
     let Some(account) = current_account(&app, &headers) else {
@@ -1459,7 +1459,7 @@ pub async fn unlock_submit(
     Form(form): Form<UnlockForm>,
 ) -> Response {
     if !csrf_ok(&headers, &form.csrf) {
-        return (StatusCode::FORBIDDEN, page("Sécurité", "<h1>Requête refusée</h1>"))
+        return (StatusCode::FORBIDDEN, page("Sécurité", "<h1>Session expirée</h1><p>Votre session est ancienne. <a href=\"/\">Reconnectez-vous</a>, puis réessayez.</p>"))
             .into_response();
     }
     let Some(account) = current_account(&app, &headers) else {
@@ -1581,7 +1581,7 @@ pub async fn import_server(
     Form(form): Form<ImportForm>,
 ) -> Response {
     if !csrf_ok(&headers, &form.csrf) {
-        return (StatusCode::FORBIDDEN, page("Sécurité", "<h1>Requête refusée</h1>"))
+        return (StatusCode::FORBIDDEN, page("Sécurité", "<h1>Session expirée</h1><p>Votre session est ancienne. <a href=\"/\">Reconnectez-vous</a>, puis réessayez.</p>"))
             .into_response();
     }
     let Some(account) = current_account(&app, &headers) else {
@@ -2137,7 +2137,7 @@ pub async fn users_invite(
     Form(form): Form<CsrfOnly>,
 ) -> Response {
     if !csrf_ok(&headers, &form.csrf) {
-        return (StatusCode::FORBIDDEN, page("Sécurité", "<h1>Requête refusée</h1>")).into_response();
+        return (StatusCode::FORBIDDEN, page("Sécurité", "<h1>Session expirée</h1><p>Votre session est ancienne. <a href=\"/\">Reconnectez-vous</a>, puis réessayez.</p>")).into_response();
     }
     let Some(account) = current_account(&app, &headers) else {
         return Redirect::to("/").into_response();
@@ -2303,7 +2303,7 @@ pub async fn providers_add(
     Form(form): Form<ProviderForm>,
 ) -> Response {
     if !csrf_ok(&headers, &form.csrf) {
-        return (StatusCode::FORBIDDEN, page("Sécurité", "<h1>Requête refusée</h1>")).into_response();
+        return (StatusCode::FORBIDDEN, page("Sécurité", "<h1>Session expirée</h1><p>Votre session est ancienne. <a href=\"/\">Reconnectez-vous</a>, puis réessayez.</p>")).into_response();
     }
     let Some(account) = current_account(&app, &headers) else {
         return Redirect::to("/").into_response();
@@ -2340,7 +2340,7 @@ pub async fn providers_test(
     Form(form): Form<ProviderIdForm>,
 ) -> Response {
     if !csrf_ok(&headers, &form.csrf) {
-        return (StatusCode::FORBIDDEN, page("Sécurité", "<h1>Requête refusée</h1>")).into_response();
+        return (StatusCode::FORBIDDEN, page("Sécurité", "<h1>Session expirée</h1><p>Votre session est ancienne. <a href=\"/\">Reconnectez-vous</a>, puis réessayez.</p>")).into_response();
     }
     let Some(account) = current_account(&app, &headers) else {
         return Redirect::to("/").into_response();
@@ -2379,7 +2379,7 @@ pub async fn providers_delete(
     Form(form): Form<ProviderIdForm>,
 ) -> Response {
     if !csrf_ok(&headers, &form.csrf) {
-        return (StatusCode::FORBIDDEN, page("Sécurité", "<h1>Requête refusée</h1>")).into_response();
+        return (StatusCode::FORBIDDEN, page("Sécurité", "<h1>Session expirée</h1><p>Votre session est ancienne. <a href=\"/\">Reconnectez-vous</a>, puis réessayez.</p>")).into_response();
     }
     let Some(account) = current_account(&app, &headers) else {
         return Redirect::to("/").into_response();
@@ -2516,7 +2516,7 @@ pub async fn janitor_settings(
     Form(form): Form<JanitorSettingsForm>,
 ) -> Response {
     if !csrf_ok(&headers, &form.csrf) {
-        return (StatusCode::FORBIDDEN, page("Sécurité", "<h1>Requête refusée</h1>"))
+        return (StatusCode::FORBIDDEN, page("Sécurité", "<h1>Session expirée</h1><p>Votre session est ancienne. <a href=\"/\">Reconnectez-vous</a>, puis réessayez.</p>"))
             .into_response();
     }
     let Some(account) = current_account(&app, &headers) else {
@@ -2542,7 +2542,7 @@ pub async fn janitor_decide(
     Form(form): Form<DecideForm>,
 ) -> Response {
     if !csrf_ok(&headers, &form.csrf) {
-        return (StatusCode::FORBIDDEN, page("Sécurité", "<h1>Requête refusée</h1>"))
+        return (StatusCode::FORBIDDEN, page("Sécurité", "<h1>Session expirée</h1><p>Votre session est ancienne. <a href=\"/\">Reconnectez-vous</a>, puis réessayez.</p>"))
             .into_response();
     }
     let Some(account) = current_account(&app, &headers) else {
@@ -2562,7 +2562,7 @@ pub async fn janitor_run_web(
     Form(form): Form<CsrfOnly>,
 ) -> Response {
     if !csrf_ok(&headers, &form.csrf) {
-        return (StatusCode::FORBIDDEN, page("Sécurité", "<h1>Requête refusée</h1>"))
+        return (StatusCode::FORBIDDEN, page("Sécurité", "<h1>Session expirée</h1><p>Votre session est ancienne. <a href=\"/\">Reconnectez-vous</a>, puis réessayez.</p>"))
             .into_response();
     }
     let Some(account) = current_account(&app, &headers) else {
@@ -2734,7 +2734,7 @@ pub async fn storage_tpm(
     Form(form): Form<TpmForm>,
 ) -> Response {
     if !csrf_ok(&headers, &form.csrf) {
-        return (StatusCode::FORBIDDEN, page("Sécurité", "<h1>Requête refusée</h1><p>Rechargez la page et réessayez.</p>")).into_response();
+        return (StatusCode::FORBIDDEN, page("Sécurité", "<h1>Session expirée</h1><p>Votre session est ancienne. <a href=\"/\">Reconnectez-vous</a>, puis réessayez.</p>")).into_response();
     }
 
     let Some(account) = current_account(&app, &headers) else {
@@ -2795,25 +2795,93 @@ pub async fn settings_page(State(app): State<App>, headers: HeaderMap) -> Respon
     let Some(account) = current_account(&app, &headers) else {
         return Redirect::to("/").into_response();
     };
-    let is_owner = app
+    if !is_owner(&app, &account) {
+        return (
+            StatusCode::FORBIDDEN,
+            page("Paramètres", "<h1>Paramètres</h1><p>Réservé au propriétaire de l'instance.</p>"),
+        )
+            .into_response();
+    }
+    let address = base_url(&headers);
+    let version = env!("CARGO_PKG_VERSION");
+    let window = app
         .store
         .lock()
         .ok()
-        .and_then(|store| store.owner().ok().flatten())
-        .map(|owner| owner == account)
+        .and_then(|store| store.onboarding_window_open().ok())
         .unwrap_or(false);
-    if !is_owner {
-        return (StatusCode::FORBIDDEN, page("Paramètres", "<h1>Paramètres</h1><p>Réservé au propriétaire de l'instance.</p>")).into_response();
+    let window_line = if window {
+        "Une fenêtre d'installation est ouverte (15 minutes)."
+    } else {
+        "Aucune fenêtre d'installation ouverte."
+    };
+    let body = format!(
+        r#"<h1>Paramètres du serveur</h1>
+
+<div class="card">
+  <h2>Adresse et accès</h2>
+  <p>Adresse publique de cette instance : <code>{address}</code></p>
+  <p>MCP : <code>{address}/mcp</code></p>
+  <p>Accès local : <code>http://127.0.0.1:8791</code> (ou l'adresse de la machine sur votre réseau).</p>
+</div>
+
+<div class="card">
+  <h2>Fenêtre d'installation</h2>
+  <p>{window_line} Elle permet de créer le premier compte depuis une route publique.</p>
+  <form method="post" action="/settings/window"><button type="submit">Ouvrir 15 minutes</button></form>
+</div>
+
+<div class="card">
+  <h2>Stockage et mémoire</h2>
+  <p><a href="/storage">Stockage</a> · <a href="/providers">Fournisseurs</a> · <a href="/janitor">Janitor</a> · <a href="/users">Utilisateurs</a></p>
+</div>
+
+<div class="card">
+  <h2>Service</h2>
+  <p>Démarrage automatique : géré par le service du système. Pour l'activer ou le désactiver :</p>
+  <pre>sudo systemctl enable --now arcula
+sudo systemctl disable --now arcula</pre>
+</div>
+
+<div class="card">
+  <h2>Version</h2>
+  <p>Arcula {version}</p>
+</div>"#,
+        address = escape(&address),
+        window_line = window_line,
+        version = version
+    );
+    page("Paramètres", &body).into_response()
+}
+
+#[derive(Deserialize)]
+pub struct WindowForm {
+    #[serde(default)]
+    pub csrf: String,
+}
+
+pub async fn settings_window(
+    State(app): State<App>,
+    headers: HeaderMap,
+    Form(form): Form<WindowForm>,
+) -> Response {
+    if !csrf_ok(&headers, &form.csrf) {
+        return (
+            StatusCode::FORBIDDEN,
+            page("Sécurité", "<h1>Session expirée</h1><p>Votre session est ancienne. <a href=\"/\">Reconnectez-vous</a>, puis réessayez.</p>"),
+        )
+            .into_response();
     }
-    let body = r#"<h1>Paramètres du serveur</h1>
-<ul>
-  <li>Démarrage automatique : géré par le service (systemd).</li>
-  <li>Adresse et accès : local, Tailscale, loculus.</li>
-  <li>Fenêtre d'installation : <code>arcula onboarding open --minutes 15</code>.</li>
-  <li>Sauvegardes, janitor, mises à jour, journaux, version : prochaine version.</li>
-</ul>
-<p class="muted">Cette page est en cours de construction.</p>"#;
-    page("Paramètres", body).into_response()
+    let Some(account) = current_account(&app, &headers) else {
+        return Redirect::to("/").into_response();
+    };
+    if !is_owner(&app, &account) {
+        return StatusCode::FORBIDDEN.into_response();
+    }
+    if let Ok(store) = app.store.lock() {
+        let _ = store.open_onboarding_window(15);
+    }
+    Redirect::to("/settings").into_response()
 }
 
 fn human(bytes: u64) -> String {

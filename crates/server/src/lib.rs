@@ -22,6 +22,9 @@ use crate::tpm::{SystemTpm, Tpm, TpmPaths};
 
 use arcula_core::Store;
 use axum::{
+    http::header,
+    middleware::Next,
+    response::Response,
     routing::{get, post},
     Router,
 };
@@ -139,6 +142,7 @@ pub fn router_full(
         .route("/storage", get(site::storage_page))
         .route("/storage/tpm", post(site::storage_tpm))
         .route("/settings", get(site::settings_page))
+        .route("/settings/window", post(site::settings_window))
         .route("/app/space/{space}", get(site::space_page))
         .route("/app/note/{space}/{id}", get(site::note_page))
         .route("/app/search", get(site::search_page))
@@ -146,6 +150,7 @@ pub fn router_full(
         .route("/app/base/{space}/{id}", get(site::base_page))
         .route("/app/dashboards", get(site::dashboards_page))
         .route("/app/dashboard/{space}/{id}", get(site::dashboard_page))
+        .layer(axum::middleware::from_fn(ensure_csrf_cookie))
         .with_state(App {
             store: Arc::new(Mutex::new(store)),
             public,
@@ -206,6 +211,28 @@ impl App {
         }
         Some(store)
     }
+}
+
+/// Give an older session its CSRF cookie on the next page load, so forms
+/// rendered by that response can work.
+async fn ensure_csrf_cookie(request: axum::extract::Request, next: Next) -> Response {
+    let cookies = request
+        .headers()
+        .get(header::COOKIE)
+        .and_then(|value| value.to_str().ok())
+        .unwrap_or("")
+        .to_string();
+    let has_session = cookies.contains("arcula_session=");
+    let has_csrf = cookies.contains("arcula_csrf=");
+    let mut response = next.run(request).await;
+    if has_session && !has_csrf {
+        let token = uuid::Uuid::new_v4().simple().to_string();
+        let cookie = format!("arcula_csrf={token}; SameSite=Strict; Path=/");
+        if let Ok(value) = header::HeaderValue::from_str(&cookie) {
+            response.headers_mut().append(header::SET_COOKIE, value);
+        }
+    }
+    response
 }
 
 async fn healthz() -> axum::Json<serde_json::Value> {
