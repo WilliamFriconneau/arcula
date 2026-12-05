@@ -97,6 +97,26 @@ pub fn login(url: &str, key: Option<String>) -> Result<(), String> {
     Ok(())
 }
 
+/// Read a secret from the controlling terminal (`/dev/tty`). Secrets are never
+/// accepted as command-line arguments and never echoed.
+pub fn read_passphrase(prompt: &str) -> Result<String, String> {
+    rpassword::prompt_password(prompt)
+        .map_err(|error| format!("lecture sur le terminal impossible : {error}"))
+}
+
+/// Read the same secret twice; refuses an empty or differing entry.
+pub fn read_new_passphrase() -> Result<String, String> {
+    let first = read_passphrase("Phrase de passe de la base : ")?;
+    if first.is_empty() {
+        return Err("La phrase de passe est vide.".to_string());
+    }
+    let again = read_passphrase("Répétez la phrase de passe : ")?;
+    if first != again {
+        return Err("Les deux saisies diffèrent.".to_string());
+    }
+    Ok(first)
+}
+
 pub fn require() -> Result<(String, String), String> {
     load().ok_or_else(|| {
         "Aucune instance connectée. Lancez : arcula login <adresse> --key <clé>".to_string()

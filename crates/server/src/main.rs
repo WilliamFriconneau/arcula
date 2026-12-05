@@ -1,6 +1,7 @@
 use std::path::{Path, PathBuf};
 
-use arcula_core::Store;
+use arcula_core::{StorageKind, Store};
+use arcula_server::tpm::{self, SystemTpm, TpmPaths};
 use clap::{Parser, Subcommand};
 use tracing_subscriber::EnvFilter;
 
@@ -100,6 +101,36 @@ enum Command {
         #[command(subcommand)]
         cmd: ServiceCmd,
     },
+    /// Automatic unlock at boot with the TPM 2.0 chip (Linux).
+    Tpm {
+        #[command(subcommand)]
+        cmd: TpmCmd,
+    },
+    /// Rescue: open the encrypted database with its passphrase and serve it.
+    Unlock {
+        /// Address to listen on.
+        #[arg(long, env = "ARCULA_BIND", default_value = "127.0.0.1:8791")]
+        bind: String,
+        /// Mark this instance as reachable through a public route.
+        #[arg(long, env = "ARCULA_PUBLIC")]
+        public: bool,
+    },
+}
+
+#[derive(Subcommand)]
+enum TpmCmd {
+    /// Show TPM availability and enrollment state.
+    Status {
+        /// Print machine-readable JSON.
+        #[arg(long)]
+        json: bool,
+    },
+    /// Seal the database passphrase with the TPM (prompted on the terminal).
+    Enroll,
+    /// Revoke the enrollment; the passphrase still opens the database.
+    Disable,
+    /// Revoke then seal again, after a motherboard change.
+    Reenroll,
 }
 
 #[derive(Subcommand)]
@@ -179,20 +210,8 @@ async fn run(cli: Cli) -> Result<(), Box<dyn std::error::Error>> {
             }
         }
         Command::Serve { bind, public } => {
-            tracing_subscriber::fmt()
-                .with_env_filter(
-                    EnvFilter::try_from_default_env().unwrap_or_else(|_| EnvFilter::new("info")),
-                )
-                .init();
-            let store = Store::open(&path)?;
-            let listener = tokio::net::TcpListener::bind(&bind).await?;
-            println!("Arcula listening on http://{bind}");
-            let app = arcula_server::router_at(store, public, path.clone());
-            axum::serve(
-                listener,
-                app.into_make_service_with_connect_info::<std::net::SocketAddr>(),
-            )
-            .await?;
+            let store = open_database(&path)?;
+            serve(store, bind, public, path.clone()).await?;
         }
         Command::Mcp { account } => {
             let store = Store::open(&path)?;
@@ -338,6 +357,58 @@ async fn run(cli: Cli) -> Result<(), Box<dyn std::error::Error>> {
                 print!("{}", arcula_server::service::render(&bin, &data, &bind));
             }
         },
+        Command::Tpm { cmd } => {
+            let data = path
+                .parent()
+                .map(Path::to_path_buf)
+                .unwrap_or_else(arcula_server::paths::data_dir);
+            let tpm_paths = TpmPaths::from_env(&data);
+            let tpm = SystemTpm;
+            match cmd {
+                TpmCmd::Status { json } => {
+                    let status = tpm::status(&tpm, &tpm_paths);
+                    if json {
+                        println!("{}", serde_json::to_string_pretty(&status)?);
+                    } else {
+                        print_tpm_status(&status);
+                    }
+                }
+                TpmCmd::Enroll => {
+                    require_encrypted(&path)?;
+                    let passphrase = arcula_server::cli::read_new_passphrase()?;
+                    verify_passphrase(&path, &passphrase)?;
+                    tpm::enroll(&tpm, &tpm_paths, &passphrase)?;
+                    println!("Déverrouillage automatique activé : la base se déverrouille seule au démarrage.");
+                }
+                TpmCmd::Disable => {
+                    tpm::disable(&tpm_paths)?;
+                    println!("Déverrouillage automatique désactivé : la base reste chiffrée et se déverrouille avec la phrase de passe.");
+                }
+                TpmCmd::Reenroll => {
+                    require_encrypted(&path)?;
+                    let passphrase = arcula_server::cli::read_new_passphrase()?;
+                    verify_passphrase(&path, &passphrase)?;
+                    tpm::reenroll(&tpm, &tpm_paths, &passphrase)?;
+                    println!("Nouvel enrôlement TPM enregistré.");
+                }
+            }
+        }
+        Command::Unlock { bind, public } => {
+            if !path.exists() {
+                return Err(format!("Base introuvable : {}", path.display()).into());
+            }
+            match Store::detect_storage(&path)? {
+                StorageKind::SqlCipher => {}
+                StorageKind::Sqlite => {
+                    return Err("Cette base n'est pas chiffrée : rien à déverrouiller.".into())
+                }
+            }
+            let passphrase = arcula_server::cli::read_passphrase("Phrase de passe : ")?;
+            let store = Store::open_with_key(&path, &passphrase)
+                .map_err(|_| "Phrase de passe incorrecte ou base illisible.")?;
+            println!("Base déverrouillée.");
+            serve(store, bind, public, path.clone()).await?;
+        }
         Command::Verify => {
             let store = Store::open(&path)?;
             let checked = store.verify_chain()?;
@@ -345,4 +416,101 @@ async fn run(cli: Cli) -> Result<(), Box<dyn std::error::Error>> {
         }
     }
     Ok(())
+}
+
+async fn serve(
+    store: Store,
+    bind: String,
+    public: bool,
+    path: PathBuf,
+) -> Result<(), Box<dyn std::error::Error>> {
+    tracing_subscriber::fmt()
+        .with_env_filter(
+            EnvFilter::try_from_default_env().unwrap_or_else(|_| EnvFilter::new("info")),
+        )
+        .init();
+    let listener = tokio::net::TcpListener::bind(&bind).await?;
+    println!("Arcula listening on http://{bind}");
+    let app = arcula_server::router_at(store, public, path);
+    axum::serve(
+        listener,
+        app.into_make_service_with_connect_info::<std::net::SocketAddr>(),
+    )
+    .await?;
+    Ok(())
+}
+
+/// Open the database at boot. Plain SQLite opens directly. SQLCipher first
+/// looks for the passphrase unsealed by systemd (`LoadCredentialEncrypted=`),
+/// then tries the TPM itself; otherwise it reports the rescue command.
+fn open_database(path: &Path) -> Result<Store, Box<dyn std::error::Error>> {
+    if !path.exists() {
+        return Ok(Store::open(path)?);
+    }
+    match Store::detect_storage(path)? {
+        StorageKind::Sqlite => Ok(Store::open(path)?),
+        StorageKind::SqlCipher => {
+            if let Some(directory) = std::env::var_os("CREDENTIALS_DIRECTORY") {
+                let file = PathBuf::from(directory).join(tpm::CREDENTIAL_NAME);
+                if let Ok(passphrase) = std::fs::read_to_string(&file) {
+                    return Ok(Store::open_with_key(path, passphrase.trim_end_matches('\n'))?);
+                }
+            }
+            let data = path
+                .parent()
+                .map(Path::to_path_buf)
+                .unwrap_or_else(arcula_server::paths::data_dir);
+            let tpm_paths = TpmPaths::from_env(&data);
+            match tpm::unseal_passphrase(&SystemTpm, &tpm_paths) {
+                Ok(passphrase) => Ok(Store::open_with_key(path, &passphrase)?),
+                Err(_) => Err(
+                    "Base chiffrée verrouillée. Lancez `arcula unlock` pour saisir la phrase de passe."
+                        .into(),
+                ),
+            }
+        }
+    }
+}
+
+fn require_encrypted(path: &Path) -> Result<(), String> {
+    match Store::detect_storage(path) {
+        Ok(StorageKind::SqlCipher) => Ok(()),
+        _ => Err(
+            "La base n'est pas chiffrée : activez d'abord le stockage chiffré SQLCipher."
+                .to_string(),
+        ),
+    }
+}
+
+fn verify_passphrase(path: &Path, passphrase: &str) -> Result<(), String> {
+    Store::open_with_key(path, passphrase)
+        .map(|_| ())
+        .map_err(|_| "Phrase de passe incorrecte ou base illisible.".to_string())
+}
+
+fn print_tpm_status(status: &tpm::Status) {
+    if status.available {
+        println!("TPM 2.0 : disponible");
+    } else {
+        println!("TPM 2.0 : indisponible");
+        if let Some(reason) = &status.reason {
+            println!("Raison : {reason}");
+        }
+    }
+    if status.enrolled {
+        println!("Enrôlement : actif — se déverrouille seule au démarrage");
+    } else {
+        println!("Enrôlement : inactif — verrouillée après chaque redémarrage");
+    }
+    println!("Credential : {}", status.credential_path);
+    if let Some(at) = status.enrolled_at {
+        let when = chrono::DateTime::from_timestamp(at, 0)
+            .map(|at| at.with_timezone(&chrono::Local))
+            .map(|at| at.format("%Y-%m-%d %H:%M").to_string())
+            .unwrap_or_else(|| at.to_string());
+        println!("Enrôlé le : {when}");
+    }
+    if let Some(error) = &status.last_error {
+        println!("Dernière erreur de descellement : {error}");
+    }
 }

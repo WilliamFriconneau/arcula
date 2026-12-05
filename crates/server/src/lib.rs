@@ -6,11 +6,13 @@ pub mod service;
 pub mod stats;
 pub mod site;
 pub mod stdio;
+pub mod tpm;
 
 use std::path::PathBuf;
 use std::sync::{Arc, Mutex};
 
 use crate::import::ImportProgress;
+use crate::tpm::{SystemTpm, Tpm, TpmPaths};
 
 use arcula_core::Store;
 use axum::{
@@ -27,6 +29,9 @@ pub struct App {
     /// Where the database lives; used by the importer.
     pub db_path: PathBuf,
     pub import: Arc<Mutex<ImportProgress>>,
+    /// TPM used by the storage page; replaced by a fake in tests.
+    pub tpm: Arc<dyn Tpm + Send + Sync>,
+    pub tpm_paths: TpmPaths,
 }
 
 impl App {
@@ -35,11 +40,14 @@ impl App {
     }
 
     pub fn with_public(store: Store, public: bool) -> Self {
+        let data = crate::paths::data_dir();
         App {
             store: Arc::new(Mutex::new(store)),
             public,
             db_path: PathBuf::new(),
             import: Arc::new(Mutex::new(ImportProgress::default())),
+            tpm: Arc::new(SystemTpm),
+            tpm_paths: TpmPaths::from_env(&data),
         }
     }
 }
@@ -57,6 +65,27 @@ pub fn router_with(store: Store, public: bool) -> Router {
 }
 
 pub fn router_at(store: Store, public: bool, db_path: PathBuf) -> Router {
+    let data = db_path
+        .parent()
+        .map(std::path::Path::to_path_buf)
+        .unwrap_or_else(crate::paths::data_dir);
+    router_full(
+        store,
+        public,
+        db_path,
+        Arc::new(SystemTpm),
+        TpmPaths::from_env(&data),
+    )
+}
+
+/// Router with an injected TPM implementation, used by tests.
+pub fn router_full(
+    store: Store,
+    public: bool,
+    db_path: PathBuf,
+    tpm: Arc<dyn Tpm + Send + Sync>,
+    tpm_paths: TpmPaths,
+) -> Router {
     Router::new()
         .route("/healthz", get(healthz))
         .route("/mcp", post(mcp::handle).get(mcp::describe))
@@ -75,6 +104,7 @@ pub fn router_at(store: Store, public: bool, db_path: PathBuf) -> Router {
         .route("/import/server", post(site::import_server))
         .route("/import/status", get(site::import_status))
         .route("/storage", get(site::storage_page))
+        .route("/storage/tpm", post(site::storage_tpm))
         .route("/settings", get(site::settings_page))
         .route("/app/space/{space}", get(site::space_page))
         .route("/app/note/{space}/{id}", get(site::note_page))
@@ -88,6 +118,8 @@ pub fn router_at(store: Store, public: bool, db_path: PathBuf) -> Router {
             public,
             db_path,
             import: Arc::new(Mutex::new(ImportProgress::default())),
+            tpm,
+            tpm_paths,
         })
 }
 

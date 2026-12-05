@@ -9,8 +9,9 @@ use axum::{
 use serde::Deserialize;
 use serde_json::json;
 
-use arcula_core::EventKind;
+use arcula_core::{EventKind, StorageKind, Store};
 
+use crate::tpm;
 use crate::App;
 
 /// Peer address when the server was started with connect info; None in tests or
@@ -1395,6 +1396,35 @@ pub async fn storage_page(State(app): State<App>, headers: HeaderMap) -> Respons
         .and_then(|store| store.state().ok())
         .map(|state| crate::stats::compute(&state, &account, None).text_bytes)
         .unwrap_or(0);
+    let encrypted = !app.db_path.as_os_str().is_empty()
+        && matches!(Store::detect_storage(&app.db_path), Ok(StorageKind::SqlCipher));
+    let tpm_state = tpm::status(app.tpm.as_ref(), &app.tpm_paths);
+    let cipher_card = if encrypted {
+        r#"<div class="bento-card chosen">
+    <strong>SQLCipher</strong>
+    <p>Actif. Base chiffrée dans le dossier de l'application.</p>
+    <p class="muted">État : chiffré.</p>
+  </div>"#
+            .to_string()
+    } else {
+        r#"<div class="bento-card disabled"><strong>SQLCipher</strong><p class="soon">Prochaine version</p></div>"#
+            .to_string()
+    };
+    let sqlite_card = if encrypted {
+        r#"<div class="bento-card">
+    <strong>SQLite</strong>
+    <p>Base en clair, remplacée par SQLCipher.</p>
+    <p class="muted">État : inactif.</p>
+  </div>"#
+            .to_string()
+    } else {
+        r#"<div class="bento-card chosen">
+    <strong>SQLite</strong>
+    <p>Actif. Base en clair dans le dossier de l'application.</p>
+    <p class="muted">État : à jour.</p>
+  </div>"#
+            .to_string()
+    };
     let body = format!(
         r#"<h1>Stockage</h1>
 <div class="card">
@@ -1402,23 +1432,155 @@ pub async fn storage_page(State(app): State<App>, headers: HeaderMap) -> Respons
   <p>Base : {db} · journal WAL : {wal} · texte indexé : {text} · espace libre sur le volume : {free}</p>
 </div>
 <div class="bento">
-  <div class="bento-card chosen">
-    <strong>SQLite</strong>
-    <p>Actif. Base en clair dans le dossier de l'application.</p>
-    <p class="muted">État : à jour.</p>
-  </div>
-  <div class="bento-card disabled"><strong>SQLCipher</strong><p class="soon">Prochaine version</p></div>
+  {sqlite}
+  {cipher}
   <div class="bento-card disabled"><strong>Dossier Markdown</strong><p class="soon">Prochaine version</p></div>
   <div class="bento-card disabled"><strong>Google Docs</strong><p class="soon">Bientôt</p></div>
 </div>
+{tpm}
 <p>Stockage retenu : <strong>{storage}</strong></p>
 <p><a href="/import">Importer un export</a></p>"#,
         db = human(db_size),
         wal = human(wal_size),
         text = human(text_bytes as u64),
         free = human(free),
+        sqlite = sqlite_card,
+        cipher = cipher_card,
+        tpm = tpm_card(encrypted, &tpm_state),
     );
     page("Stockage", &body).into_response()
+}
+
+/// The "Mon compte > Stockage" card for the TPM option. Shows the current
+/// state and the switch in both directions.
+fn tpm_card(encrypted: bool, status: &tpm::Status) -> String {
+    if !encrypted {
+        return r#"<div class="card">
+  <h2>Déverrouillage automatique (TPM)</h2>
+  <p class="muted">Disponible avec le stockage chiffré SQLCipher. Une base en clair n'a rien à protéger par la puce.</p>
+</div>"#
+            .to_string();
+    }
+    let error = match &status.last_error {
+        Some(error) => format!(
+            r#"<p class="warn">Dernière erreur de descellement : {}</p>"#,
+            escape(error)
+        ),
+        None => String::new(),
+    };
+    if !status.available {
+        let reason = escape(
+            status
+                .reason
+                .as_deref()
+                .unwrap_or("Aucune puce TPM 2.0 utilisable."),
+        );
+        return format!(
+            r#"<div class="card">
+  <h2>Déverrouillage automatique (TPM)</h2>
+  <p class="warn">Option indisponible : {reason}</p>
+  <p class="muted">La base reste verrouillée après chaque redémarrage et s'ouvre avec la phrase de passe (<code>arcula unlock</code>).</p>
+  {error}
+</div>"#
+        );
+    }
+    if status.enrolled {
+        format!(
+            r#"<div class="card">
+  <h2>Déverrouillage automatique (TPM)</h2>
+  <p><strong>Se déverrouille seule au démarrage.</strong></p>
+  <p class="muted">La phrase de passe est scellée par la puce TPM. Elle reste aussi valable à la main si le TPM disparaît.</p>
+  <form method="post" action="/storage/tpm">
+    <input type="hidden" name="action" value="disable">
+    <button type="submit">Désactiver</button>
+  </form>
+  {error}
+</div>"#
+        )
+    } else {
+        format!(
+            r#"<div class="card">
+  <h2>Déverrouillage automatique (TPM)</h2>
+  <p><strong>Verrouillée après chaque redémarrage.</strong></p>
+  <p class="muted">Activez cette option pour sceller la phrase de passe dans la puce TPM. La phrase de passe reste nécessaire après un changement de carte mère.</p>
+  <form method="post" action="/storage/tpm">
+    <input type="hidden" name="action" value="enable">
+    <label for="tpm-passphrase">Phrase de passe de la base</label>
+    <input type="password" id="tpm-passphrase" name="passphrase" required autocomplete="current-password">
+    <button type="submit">Activer</button>
+  </form>
+  {error}
+</div>"#
+        )
+    }
+}
+
+#[derive(Deserialize)]
+pub struct TpmForm {
+    pub action: String,
+    #[serde(default)]
+    pub passphrase: String,
+}
+
+/// Enable or disable the TPM option from the storage page. The passphrase is
+/// sent in the request body, never in the URL, and is not logged.
+pub async fn storage_tpm(
+    State(app): State<App>,
+    headers: HeaderMap,
+    Form(form): Form<TpmForm>,
+) -> Response {
+    let Some(account) = current_account(&app, &headers) else {
+        return Redirect::to("/").into_response();
+    };
+    let is_owner = app
+        .store
+        .lock()
+        .ok()
+        .and_then(|store| store.owner().ok().flatten())
+        .map(|owner| owner == account)
+        .unwrap_or(false);
+    if !is_owner {
+        return (
+            StatusCode::FORBIDDEN,
+            page(
+                "Stockage",
+                "<h1>Stockage</h1><p>Réservé au propriétaire de l'instance.</p>",
+            ),
+        )
+            .into_response();
+    }
+    let encrypted = !app.db_path.as_os_str().is_empty()
+        && matches!(
+            Store::detect_storage(&app.db_path),
+            Ok(StorageKind::SqlCipher)
+        );
+    match form.action.as_str() {
+        "enable" => {
+            if !encrypted {
+                return bad_request("Activez d'abord le stockage chiffré SQLCipher.");
+            }
+            if !app.tpm.available() {
+                return bad_request(&format!(
+                    "Option indisponible : {}",
+                    app.tpm.unavailable_reason()
+                ));
+            }
+            if Store::open_with_key(&app.db_path, &form.passphrase).is_err() {
+                return bad_request("Phrase de passe incorrecte ou base illisible.");
+            }
+            if let Err(error) = tpm::enroll(app.tpm.as_ref(), &app.tpm_paths, &form.passphrase) {
+                return bad_request(&format!("Activation impossible : {error}"));
+            }
+            Redirect::to("/storage").into_response()
+        }
+        "disable" => {
+            if let Err(error) = tpm::disable(&app.tpm_paths) {
+                return bad_request(&format!("Désactivation impossible : {error}"));
+            }
+            Redirect::to("/storage").into_response()
+        }
+        _ => bad_request("Action inconnue."),
+    }
 }
 
 pub async fn settings_page(State(app): State<App>, headers: HeaderMap) -> Response {
