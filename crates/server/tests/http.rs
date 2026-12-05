@@ -64,8 +64,10 @@ async fn write_read_and_search_through_mcp() {
     )
     .await;
     assert_eq!(written["result"]["isError"], false);
-    let text: Value =
-        serde_json::from_str(written["result"]["content"][0]["text"].as_str().unwrap()).unwrap();
+    let text: Value = serde_json::from_str(
+        written["result"]["content"][0]["text"].as_str().unwrap(),
+    )
+    .unwrap();
     let note_id = text["note"]["id"].as_str().unwrap().to_string();
     assert_eq!(text["note"]["title"], "Café");
 
@@ -89,8 +91,10 @@ async fn write_read_and_search_through_mcp() {
         }),
     )
     .await;
-    let hits: Value =
-        serde_json::from_str(searched["result"]["content"][0]["text"].as_str().unwrap()).unwrap();
+    let hits: Value = serde_json::from_str(
+        searched["result"]["content"][0]["text"].as_str().unwrap(),
+    )
+    .unwrap();
     assert_eq!(hits["count"], 1);
 }
 
@@ -120,9 +124,7 @@ async fn onboarding_creates_owner_and_session() {
         .oneshot(
             Request::post("/onboarding")
                 .header("content-type", "application/x-www-form-urlencoded")
-                .body(Body::from(
-                    "account=alice&email=a%40example.test&accept=yes",
-                ))
+                .body(Body::from("account=alice&email=a%40example.test&accept=yes"))
                 .unwrap(),
         )
         .await

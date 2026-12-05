@@ -20,7 +20,11 @@ pub async fn describe() -> Json<Value> {
     }))
 }
 
-pub async fn handle(State(app): State<App>, headers: HeaderMap, body: String) -> Response {
+pub async fn handle(
+    State(app): State<App>,
+    headers: HeaderMap,
+    body: String,
+) -> Response {
     let Some(account) = account_from(&app, &headers) else {
         return (
             StatusCode::UNAUTHORIZED,
@@ -74,9 +78,7 @@ pub fn dispatch(app: &App, account: &str, request: &Value) -> Option<Value> {
 
 fn account_from(app: &App, headers: &HeaderMap) -> Option<String> {
     let value = headers.get(header::AUTHORIZATION)?.to_str().ok()?;
-    let key = value
-        .strip_prefix("Bearer ")
-        .or_else(|| value.strip_prefix("bearer "))?;
+    let key = value.strip_prefix("Bearer ").or_else(|| value.strip_prefix("bearer "))?;
     let store = app.store.lock().ok()?;
     store.account_for_key(key.trim()).ok().flatten()
 }
@@ -175,10 +177,7 @@ fn call_tool(app: &App, account: &str, params: &Value) -> Result<Value, (i64, St
         "memory_search" => memory_search(app, account, &args),
         "spaces_list" => spaces_list(app, account),
         "memory_retract" => memory_retract(app, account, &args),
-        other => Ok(text(
-            json!({ "error": format!("unknown tool: {other}") }),
-            true,
-        )),
+        other => Ok(text(json!({ "error": format!("unknown tool: {other}") }), true)),
     }
 }
 
@@ -212,10 +211,7 @@ fn memory_write(app: &App, account: &str, args: &Value) -> Result<Value, (i64, S
         .and_then(Value::as_str)
         .map(str::to_string);
 
-    let mut store = app
-        .store
-        .lock()
-        .map_err(|_| (-32603, "store busy".into()))?;
+    let mut store = app.store.lock().map_err(|_| (-32603, "store busy".into()))?;
     let state = store.state().map_err(|e| (-32603, e.to_string()))?;
     let note_id = requested_id
         .clone()
@@ -267,10 +263,7 @@ fn memory_read(app: &App, account: &str, args: &Value) -> Result<Value, (i64, St
         .get("note_id")
         .and_then(Value::as_str)
         .ok_or((-32602, "note_id is required".to_string()))?;
-    let store = app
-        .store
-        .lock()
-        .map_err(|_| (-32603, "store busy".into()))?;
+    let store = app.store.lock().map_err(|_| (-32603, "store busy".into()))?;
     let state = store.state().map_err(|e| (-32603, e.to_string()))?;
     match state.note(account, space, note_id) {
         Some(note) => Ok(text(json!(note), false)),
@@ -291,10 +284,7 @@ fn memory_search(app: &App, account: &str, args: &Value) -> Result<Value, (i64, 
         .unwrap_or(20)
         .clamp(1, 100) as usize;
 
-    let store = app
-        .store
-        .lock()
-        .map_err(|_| (-32603, "store busy".into()))?;
+    let store = app.store.lock().map_err(|_| (-32603, "store busy".into()))?;
     let state = store.state().map_err(|e| (-32603, e.to_string()))?;
     let words: Vec<&str> = query.split_whitespace().collect();
 
@@ -334,10 +324,7 @@ fn memory_search(app: &App, account: &str, args: &Value) -> Result<Value, (i64, 
 }
 
 fn spaces_list(app: &App, account: &str) -> Result<Value, (i64, String)> {
-    let store = app
-        .store
-        .lock()
-        .map_err(|_| (-32603, "store busy".into()))?;
+    let store = app.store.lock().map_err(|_| (-32603, "store busy".into()))?;
     let state = store.state().map_err(|e| (-32603, e.to_string()))?;
     let mut spaces = Vec::new();
     for key in state.spaces.keys().filter(|(owner, _)| owner == account) {
@@ -359,10 +346,7 @@ fn memory_retract(app: &App, account: &str, args: &Value) -> Result<Value, (i64,
         .get("note_id")
         .and_then(Value::as_str)
         .ok_or((-32602, "note_id is required".to_string()))?;
-    let mut store = app
-        .store
-        .lock()
-        .map_err(|_| (-32603, "store busy".into()))?;
+    let mut store = app.store.lock().map_err(|_| (-32603, "store busy".into()))?;
     let payload = serde_json::to_value(NotePayload {
         note_id: Some(note_id.to_string()),
         ..Default::default()

@@ -83,7 +83,7 @@ fn page(title: &str, body: &str) -> Html<String> {
 }
 
 pub async fn index(State(app): State<App>, headers: HeaderMap) -> Response {
-    if let Some(account) = current_account(&app, &headers) {
+    if current_account(&app, &headers).is_some() {
         return Redirect::to("/app").into_response();
     }
     let count = {
@@ -200,8 +200,7 @@ En-tête : Authorization: Bearer {key}</pre>
     );
 
     let mut response = page("Bienvenue", &body).into_response();
-    let cookie =
-        format!("{SESSION_COOKIE}={token}; HttpOnly; SameSite=Lax; Path=/; Max-Age={SESSION_TTL}");
+    let cookie = format!("{SESSION_COOKIE}={token}; HttpOnly; SameSite=Lax; Path=/; Max-Age={SESSION_TTL}");
     if let Ok(value) = header::HeaderValue::from_str(&cookie) {
         response.headers_mut().insert(header::SET_COOKIE, value);
     }
@@ -225,8 +224,7 @@ pub async fn login(State(app): State<App>, Form(form): Form<LoginForm>) -> Respo
         }
     };
     let mut response = Redirect::to("/app").into_response();
-    let cookie =
-        format!("{SESSION_COOKIE}={token}; HttpOnly; SameSite=Lax; Path=/; Max-Age={SESSION_TTL}");
+    let cookie = format!("{SESSION_COOKIE}={token}; HttpOnly; SameSite=Lax; Path=/; Max-Age={SESSION_TTL}");
     if let Ok(value) = header::HeaderValue::from_str(&cookie) {
         response.headers_mut().insert(header::SET_COOKIE, value);
     }
@@ -242,9 +240,7 @@ pub async fn logout(State(app): State<App>, headers: HeaderMap) -> Response {
     let mut response = Redirect::to("/").into_response();
     response.headers_mut().insert(
         header::SET_COOKIE,
-        header::HeaderValue::from_static(
-            "arcula_session=; HttpOnly; SameSite=Lax; Path=/; Max-Age=0",
-        ),
+        header::HeaderValue::from_static("arcula_session=; HttpOnly; SameSite=Lax; Path=/; Max-Age=0"),
     );
     response
 }
@@ -273,9 +269,7 @@ pub async fn app_home(State(app): State<App>, headers: HeaderMap) -> Response {
         let mut notes: Vec<_> = state
             .notes
             .values()
-            .filter(|note| {
-                note.account == account && note.status != arcula_core::NoteStatus::Retracted
-            })
+            .filter(|note| note.account == account && note.status != arcula_core::NoteStatus::Retracted)
             .collect();
         notes.sort_by(|a, b| b.updated_at.cmp(&a.updated_at));
         let recent: Vec<(String, String, String)> = notes
@@ -327,9 +321,9 @@ pub async fn app_home(State(app): State<App>, headers: HeaderMap) -> Response {
 fn valid_account(account: &str) -> bool {
     let len = account.chars().count();
     (2..=41).contains(&len)
-        && account.chars().all(|c| {
-            c.is_ascii_lowercase() || c.is_ascii_digit() || c == '.' || c == '-' || c == '_'
-        })
+        && account
+            .chars()
+            .all(|c| c.is_ascii_lowercase() || c.is_ascii_digit() || c == '.' || c == '-' || c == '_')
 }
 
 fn bad_request(message: &str) -> Response {

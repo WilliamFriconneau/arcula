@@ -92,9 +92,7 @@ impl Store {
     }
 
     pub fn account_count(&self) -> Result<i64> {
-        Ok(self
-            .conn
-            .query_row("SELECT COUNT(*) FROM accounts", [], |row| row.get(0))?)
+        Ok(self.conn.query_row("SELECT COUNT(*) FROM accounts", [], |row| row.get(0))?)
     }
 
     /// The first account created is the owner of the instance.
@@ -200,7 +198,15 @@ impl Store {
             )
             .optional()?
             .unwrap_or_default();
-        let mut event = Event::new(account, space, kind, actor, payload, now(), &prev_hash);
+        let mut event = Event::new(
+            account,
+            space,
+            kind,
+            actor,
+            payload,
+            now(),
+            &prev_hash,
+        );
         tx.execute(
             "INSERT INTO events (id, account, space, kind, at, actor, payload, prev_hash, hash)
              VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9)",
@@ -306,22 +312,10 @@ mod tests {
         {
             let mut store = Store::open(&path).unwrap();
             store
-                .append(
-                    "alice",
-                    "inbox",
-                    EventKind::NoteCreated,
-                    "test",
-                    payload("a"),
-                )
+                .append("alice", "inbox", EventKind::NoteCreated, "test", payload("a"))
                 .unwrap();
             store
-                .append(
-                    "alice",
-                    "inbox",
-                    EventKind::NoteCreated,
-                    "test",
-                    payload("b"),
-                )
+                .append("alice", "inbox", EventKind::NoteCreated, "test", payload("b"))
                 .unwrap();
             assert_eq!(store.verify_chain().unwrap(), 2);
         }
