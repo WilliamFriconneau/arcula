@@ -1046,3 +1046,80 @@ async fn missing_dashboard_base_and_note_render_the_shared_error_page() {
         assert!(html.contains(backlink), "route {route}: missing back link");
     }
 }
+
+#[tokio::test]
+async fn corrupt_dashboard_does_not_break_the_whole_memory() {
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("arcula.db");
+    let store = arcula_core::Store::open(&path).unwrap();
+    store.create_account("alice", None).unwrap();
+    let token = store.create_session("alice", 3600).unwrap();
+
+    // Fill the account memory with a healthy space, a healthy dashboard and one
+    // dashboard whose payload no longer decodes. Appending keeps the hash chain.
+    let account_path = dir.path().join("accounts/alice/arcula.db");
+    std::fs::create_dir_all(account_path.parent().unwrap()).unwrap();
+    let mut memory = arcula_core::Store::open(&account_path).unwrap();
+    memory
+        .append(
+            "alice",
+            "maison",
+            arcula_core::EventKind::NoteCreated,
+            "test",
+            json!({ "note_id": "note-ok", "title": "Note saine", "body": "contenu" }),
+        )
+        .unwrap();
+    memory
+        .append(
+            "alice",
+            "maison",
+            arcula_core::EventKind::DashboardImported,
+            "test",
+            json!({ "id": "dash-ok", "title": "Tableau sain", "definition": { "cards": [] } }),
+        )
+        .unwrap();
+    memory
+        .append(
+            "alice",
+            "maison",
+            arcula_core::EventKind::DashboardImported,
+            "test",
+            json!({ "id": "dash-bad" }),
+        )
+        .unwrap();
+    drop(memory);
+
+    let app = arcula_server::router_at(store, false, path.clone());
+    let get = |url: &str| {
+        app.clone().oneshot(
+            Request::get(url)
+                .header("cookie", format!("arcula_session={token}; arcula_csrf=good"))
+                .body(Body::empty())
+                .unwrap(),
+        )
+    };
+
+    let space = get("/app/space/maison").await.unwrap();
+    assert_eq!(space.status(), StatusCode::OK, "the healthy space must load");
+    let home = get("/app").await.unwrap();
+    let home_status = home.status();
+    assert!(
+        home_status.is_success() || home_status.is_redirection(),
+        "the spaces list must load, got {home_status}"
+    );
+
+    let good = get("/app/dashboard/maison/dash-ok").await.unwrap();
+    assert_eq!(good.status(), StatusCode::OK, "a healthy dashboard must load");
+    let good_body = good.into_body().collect().await.unwrap().to_bytes();
+    assert!(String::from_utf8_lossy(&good_body).contains("Tableau sain"));
+
+    let bad = get("/app/dashboard/maison/dash-bad").await.unwrap();
+    let bad_status = bad.status();
+    let bad_body = bad.into_body().collect().await.unwrap().to_bytes();
+    let bad_text = String::from_utf8_lossy(&bad_body);
+    assert!(!bad_text.contains("store unavailable"), "no raw English JSON error");
+    assert!(bad_text.contains("<!doctype html>"), "the error is a full page");
+    assert!(bad_text.contains("nav class=\"tabs\""), "the error keeps the shell");
+    assert!(bad_status.is_client_error() || bad_status.is_server_error(), "status {bad_status}");
+    assert_eq!(bad_status, StatusCode::INTERNAL_SERVER_ERROR);
+}

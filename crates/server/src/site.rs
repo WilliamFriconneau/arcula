@@ -2402,6 +2402,11 @@ pub async fn dashboards_page(State(app): State<App>, headers: HeaderMap) -> Resp
         .filter(|d| d.account == account)
         .collect();
     dashboards.sort_by(|a, b| a.title.cmp(&b.title));
+    let broken: Vec<_> = state
+        .broken_dashboards
+        .keys()
+        .filter(|(acc, _, _)| acc == &account)
+        .collect();
     for dashboard in &dashboards {
         body.push_str(&format!(
             "<li><a href=\"/app/dashboard/{}/{}\">{}</a> <span class=\"muted\">{}</span></li>",
@@ -2411,7 +2416,15 @@ pub async fn dashboards_page(State(app): State<App>, headers: HeaderMap) -> Resp
             escape(&dashboard.space)
         ));
     }
-    if dashboards.is_empty() {
+    for (_, space, id) in &broken {
+        body.push_str(&format!(
+            "<li><a href=\"/app/dashboard/{}/{}\">Tableau de bord illisible</a> <span class=\"muted\">{}</span></li>",
+            escape(space),
+            escape(id),
+            escape(space)
+        ));
+    }
+    if dashboards.is_empty() && broken.is_empty() {
         body.push_str("<li class=\"muted\">Aucun tableau de bord.</li>");
     }
     body.push_str("</ul><p><a href=\"/app\">Retour</a></p>");
@@ -2434,6 +2447,12 @@ pub async fn dashboard_page(
         Ok(state) => state,
         Err(_) => return unavailable(),
     };
+    if state
+        .broken_dashboards
+        .contains_key(&(account.clone(), space.clone(), id.clone()))
+    {
+        return broken_dashboard(&id);
+    }
     let Some(dashboard) = state.dashboards.get(&(account.clone(), space.clone(), id.clone())) else {
         return (
             StatusCode::NOT_FOUND,
@@ -3839,6 +3858,16 @@ fn bad_request(message: &str) -> Response {
         ),
     )
         .into_response()
+}
+
+/// A dashboard whose stored payload cannot be decoded fails on its own page,
+/// never for the rest of the memory. The page keeps the application shell.
+fn broken_dashboard(id: &str) -> Response {
+    let body = format!(
+        "<h1>Tableau de bord indisponible</h1><p>Le contenu enregistré pour « {} » ne peut pas être lu.</p><p class=\"muted\">Le reste de la mémoire et les autres tableaux de bord restent accessibles.</p><p><a href=\"/app/dashboards\">Retour aux tableaux de bord</a></p>",
+        escape(id)
+    );
+    (StatusCode::INTERNAL_SERVER_ERROR, page("Tableau de bord indisponible", &body)).into_response()
 }
 
 fn unavailable() -> Response {

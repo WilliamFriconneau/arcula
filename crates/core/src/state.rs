@@ -128,6 +128,9 @@ pub struct State {
     pub notes: BTreeMap<(String, String, String), Note>,
     pub bases: BTreeMap<(String, String, String), Base>,
     pub dashboards: BTreeMap<(String, String, String), Dashboard>,
+    /// Dashboards whose journal event could not be decoded. They are kept aside
+    /// so one broken dashboard only affects its own page, not the whole memory.
+    pub broken_dashboards: BTreeMap<(String, String, String), String>,
     pub aliases: BTreeMap<String, String>,
 }
 
@@ -248,20 +251,37 @@ impl State {
                 );
             }
             EventKind::DashboardImported => {
-                let dashboard: Dashboard = serde_json::from_value(event.payload.clone())
-                    .map_err(|error| Error::Invalid(format!("dashboard payload: {error}")))?;
-                self.dashboards.insert(
-                    (
-                        event.account.clone(),
-                        event.space.clone(),
-                        dashboard.id.clone(),
-                    ),
-                    Dashboard {
-                        account: event.account.clone(),
-                        space: event.space.clone(),
-                        ..dashboard
-                    },
-                );
+                let key = |id: String| (event.account.clone(), event.space.clone(), id);
+                match serde_json::from_value::<Dashboard>(event.payload.clone()) {
+                    Ok(dashboard) => {
+                        self.broken_dashboards.remove(&key(dashboard.id.clone()));
+                        self.dashboards.insert(
+                            key(dashboard.id.clone()),
+                            Dashboard {
+                                account: event.account.clone(),
+                                space: event.space.clone(),
+                                ..dashboard
+                            },
+                        );
+                    }
+                    // A dashboard whose payload no longer decodes is recorded
+                    // aside: its own page reports the problem, every other
+                    // space, note and dashboard keeps working.
+                    Err(error) => {
+                        let id = event
+                            .payload
+                            .get("id")
+                            .and_then(Value::as_str)
+                            .filter(|id| !id.is_empty())
+                            .unwrap_or(event.id.as_str())
+                            .to_string();
+                        self.dashboards.remove(&key(id.clone()));
+                        self.broken_dashboards.insert(
+                            key(id),
+                            format!("dashboard payload: {error}"),
+                        );
+                    }
+                }
             }
             EventKind::AliasDefined => {
                 if let (Some(name), Some(id)) = (

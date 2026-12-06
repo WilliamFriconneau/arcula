@@ -984,6 +984,13 @@ impl Store {
     }
 
     pub fn events(&self) -> Result<Vec<Event>> {
+        self.events_inner(true)
+    }
+
+    /// Reads the journal in order. With `strict` false, a dashboard event whose
+    /// raw payload no longer parses is replaced by a marker instead of failing
+    /// the whole read, so one broken dashboard cannot hide the rest.
+    fn events_inner(&self, strict: bool) -> Result<Vec<Event>> {
         let mut statement = self.conn.prepare(
             "SELECT seq, id, account, space, kind, at, actor, payload, prev_hash, hash
              FROM events ORDER BY seq ASC",
@@ -1009,7 +1016,13 @@ impl Store {
             let (seq, id, account, space, kind, at, actor, payload, prev_hash, hash) = row?;
             let kind = EventKind::parse(&kind)
                 .ok_or_else(|| Error::Invalid(format!("unknown event kind {kind}")))?;
-            let payload: Value = serde_json::from_str(&payload)?;
+            let payload: Value = match serde_json::from_str(&payload) {
+                Ok(payload) => payload,
+                Err(error) if !strict && kind == EventKind::DashboardImported => {
+                    serde_json::json!({ "id": id.clone(), "__decode_error": error.to_string() })
+                }
+                Err(error) => return Err(error.into()),
+            };
             events.push(Event {
                 seq,
                 id,
@@ -1027,7 +1040,8 @@ impl Store {
     }
 
     pub fn state(&self) -> Result<State> {
-        State::replay(&self.events()?)
+        // A dashboard whose stored JSON is unreadable is isolated, not fatal.
+        State::replay(&self.events_inner(false)?)
     }
 
     /// Recomputes the hash chain; returns the number of checked events.
@@ -1076,6 +1090,39 @@ mod tests {
             ..Default::default()
         })
         .unwrap()
+    }
+
+    #[test]
+    fn a_dashboard_with_unreadable_json_does_not_break_state() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("arcula.db");
+        {
+            let mut store = Store::open(&path).unwrap();
+            store
+                .append(
+                    "alice",
+                    "maison",
+                    EventKind::DashboardImported,
+                    "test",
+                    serde_json::json!({ "id": "dash-bad", "title": "T", "definition": { "cards": [] } }),
+                )
+                .unwrap();
+            store
+                .append("alice", "maison", EventKind::NoteCreated, "test", payload("ok"))
+                .unwrap();
+        }
+        {
+            let conn = Connection::open(&path).unwrap();
+            conn.execute(
+                "UPDATE events SET payload = ?1 WHERE seq = 1",
+                params!["{\"id\":"],
+            )
+            .unwrap();
+        }
+        let store = Store::open(&path).unwrap();
+        let state = store.state().unwrap();
+        assert_eq!(state.broken_dashboards.len(), 1);
+        assert_eq!(state.notes.len(), 1);
     }
 
     #[test]
