@@ -266,7 +266,8 @@ fn shell(title: &str, body: &str, nav: bool) -> Html<String> {
   .soon {{ font-size: .8rem; color: #6b6b70; font-style: italic; }}
   .pros li::marker {{ content: "✓ "; color: #15803d; }}
   .cons li::marker {{ content: "✗ "; color: #b91c1c; }}
-  table {{ border-collapse: collapse; font-size: .92em; display: block; max-width: 100%; overflow-x: auto; }}
+  .table-wrap {{ max-width: 100%; overflow-x: auto; }}
+  table {{ border-collapse: collapse; font-size: .92em; }}
   img, input, select, textarea, button {{ max-width: 100%; }}
   code {{ overflow-wrap: anywhere; }}
   pre.note {{ white-space: pre-wrap; }}
@@ -1019,10 +1020,10 @@ pub async fn account_page(State(app): State<App>, headers: HeaderMap) -> Respons
 
 <div class="card">
   <h2>Clés d'accès (API)</h2>
-  <table cellpadding="6" border="1">
+  <div class="table-wrap"><table cellpadding="6" border="1">
     <tr><th>Nom</th><th>Portée</th><th>Créée</th><th>Dernière utilisation</th><th>Fin</th><th>État</th><th>Actions</th></tr>
     {rows}
-  </table>
+  </table></div>
 </div>
 
 <div class="card">
@@ -2354,7 +2355,7 @@ pub async fn base_page(
     let Some(base) = state.bases.get(&(account, space.clone(), id.clone())) else {
         return (StatusCode::NOT_FOUND, "Base introuvable").into_response();
     };
-    let mut body = format!("<h1>{}</h1><table border=\"1\" cellpadding=\"6\"><tr>", escape(&base.name));
+    let mut body = format!("<h1>{}</h1><div class=\"table-wrap\"><table border=\"1\" cellpadding=\"6\"><tr>", escape(&base.name));
     for column in &base.columns {
         body.push_str(&format!("<th>{}</th>", escape(&column.name)));
     }
@@ -2366,7 +2367,7 @@ pub async fn base_page(
         }
         body.push_str("</tr>");
     }
-    body.push_str("</table>");
+    body.push_str("</table></div>");
     body.push_str(&format!(
         "<p class=\"muted\">{} lignes affichées sur {}</p><p><a href=\"/app/bases\">Retour</a></p>",
         base.rows.len().min(500),
@@ -2452,7 +2453,7 @@ pub async fn dashboard_page(
                                 .collect()
                         })
                         .unwrap_or_else(|| base.columns.iter().map(|c| c.name.clone()).collect());
-                    body.push_str("<table border=\"1\" cellpadding=\"6\"><tr>");
+                    body.push_str("<div class=\"table-wrap\"><table border=\"1\" cellpadding=\"6\"><tr>");
                     for column in &columns {
                         body.push_str(&format!("<th>{}</th>", escape(column)));
                     }
@@ -2473,7 +2474,7 @@ pub async fn dashboard_page(
                         }
                         body.push_str("</tr>");
                     }
-                    body.push_str("</table>");
+                    body.push_str("</table></div>");
                 } else {
                     body.push_str("<p class=\"muted\">Base introuvable.</p>");
                 }
@@ -2866,10 +2867,10 @@ pub async fn users_page(State(app): State<App>, headers: HeaderMap) -> Response 
 </div>
 <div class="card">
   <h2>Invitations</h2>
-  <table border="1" cellpadding="6">
+  <div class="table-wrap"><table border="1" cellpadding="6">
     <tr><th>Lien</th><th>Expire</th><th>État</th><th>Utilisée par</th></tr>
     {list}
-  </table>
+  </table></div>
 </div>
 <p><a href="/account">Mon compte</a></p>"#,
         list = list
@@ -3027,7 +3028,7 @@ pub async fn providers_page(State(app): State<App>, headers: HeaderMap) -> Respo
 </div>
 <div class="card">
   <h2>Configurés</h2>
-  <table border="1" cellpadding="6"><tr><th>Nom</th><th>Modèle</th><th>Adresse</th><th>État</th><th>Dernière erreur</th><th>Actions</th></tr>{rows}</table>
+  <div class="table-wrap"><table border="1" cellpadding="6"><tr><th>Nom</th><th>Modèle</th><th>Adresse</th><th>État</th><th>Dernière erreur</th><th>Actions</th></tr>{rows}</table></div>
 </div>
 <p><a href="/settings">Paramètres</a></p>"#,
         rows = rows
@@ -3352,12 +3353,11 @@ pub async fn storage_page(State(app): State<App>, headers: HeaderMap) -> Respons
         .unwrap_or(0);
     // The encrypted memory is the account database; the auth database can
     // stay plain. Fall back to the single database when no account dir exists.
-    let encrypted = if account_db.exists() {
-        matches!(Store::detect_storage(&account_db), Ok(StorageKind::SqlCipher))
+    let encrypted = Store::is_encrypted(if account_db.exists() {
+        &account_db
     } else {
-        !app.db_path.as_os_str().is_empty()
-            && matches!(Store::detect_storage(&app.db_path), Ok(StorageKind::SqlCipher))
-    };
+        &app.db_path
+    });
     let tpm_state = tpm::status(app.tpm.as_ref(), &app.tpm_paths);
     let cipher_card = if encrypted {
         r#"<div class="bento-card chosen">
@@ -3592,15 +3592,11 @@ pub async fn storage_tpm(
             .into_response();
     }
     let account_db = app.accounts_dir.join(&account).join("arcula.db");
-    let encrypted = if account_db.exists() {
-        matches!(Store::detect_storage(&account_db), Ok(StorageKind::SqlCipher))
+    let encrypted = Store::is_encrypted(if account_db.exists() {
+        &account_db
     } else {
-        !app.db_path.as_os_str().is_empty()
-            && matches!(
-                Store::detect_storage(&app.db_path),
-                Ok(StorageKind::SqlCipher)
-            )
-    };
+        &app.db_path
+    });
     match form.action.as_str() {
         "enable" => {
             if !encrypted {

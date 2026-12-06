@@ -478,10 +478,22 @@ async fn pages_are_not_cached() {
         "no-store"
     );
     let missing = app
+        .clone()
         .oneshot(Request::get("/nimportequoi").body(Body::empty()).unwrap())
         .await
         .unwrap();
     assert_eq!(missing.headers().get("cache-control").unwrap(), "no-store");
+    // A redirect must not be cacheable either.
+    let redirect = app
+        .clone()
+        .oneshot(Request::get("/app").body(Body::empty()).unwrap())
+        .await
+        .unwrap();
+    assert!(redirect.status().is_redirection(), "{}", redirect.status());
+    assert_eq!(
+        redirect.headers().get("cache-control").unwrap(),
+        "no-store"
+    );
 }
 
 #[tokio::test]
@@ -505,18 +517,28 @@ async fn app_pages_keep_the_navigation() {
 }
 
 #[tokio::test]
-async fn pages_keep_their_layout_on_narrow_screens() {
+async fn narrow_screens_scroll_a_table_wrapper() {
     let store = arcula_core::Store::in_memory().unwrap();
     store.create_account("alice", None).unwrap();
+    let token = store.create_session("alice", 3600).unwrap();
     let app = arcula_server::router_with(store, false);
     let response = app
-        .oneshot(Request::get("/").body(Body::empty()).unwrap())
+        .oneshot(
+            Request::get("/account")
+                .header("cookie", format!("arcula_session={token}; arcula_csrf=good"))
+                .body(Body::empty())
+                .unwrap(),
+        )
         .await
         .unwrap();
+    assert_eq!(response.status(), StatusCode::OK);
     let body = response.into_body().collect().await.unwrap().to_bytes();
     let text = String::from_utf8(body.to_vec()).unwrap();
-    assert!(text.contains("grid-column: 1 / -1"));
-    assert!(text.contains("display: block; max-width: 100%; overflow-x: auto"));
+    // A table keeps its table semantics; scrolling happens on a wrapper.
+    assert!(!text.contains("font-size: .92em; display: block"));
+    assert!(text.contains(".table-wrap { max-width: 100%; overflow-x: auto; }"));
+    // The real 390 px check lives in scripts/narrow-render.mjs, which renders
+    // the page in Chromium instead of matching CSS substrings.
 }
 
 #[tokio::test]

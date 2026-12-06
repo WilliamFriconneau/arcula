@@ -505,12 +505,11 @@ fn open_database(path: &Path) -> Result<Store, Box<dyn std::error::Error>> {
 }
 
 fn require_encrypted(path: &Path) -> Result<(), String> {
-    match Store::detect_storage(path) {
-        Ok(StorageKind::SqlCipher) => Ok(()),
-        _ => Err(
-            "La base n'est pas chiffrée : activez d'abord le stockage chiffré SQLCipher."
-                .to_string(),
-        ),
+    if Store::is_encrypted(path) {
+        Ok(())
+    } else {
+        Err("La base n'est pas chiffrée : activez d'abord le stockage chiffré SQLCipher."
+            .to_string())
     }
 }
 

@@ -225,6 +225,12 @@ impl Store {
         Self::from_connection(conn)
     }
 
+    /// Whether the database at `path` is SQLCipher-encrypted. One place for the
+    /// check used by the site and the CLI.
+    pub fn is_encrypted(path: impl AsRef<Path>) -> bool {
+        matches!(Self::detect_storage(path), Ok(StorageKind::SqlCipher))
+    }
+
     /// Detect the on-disk format without opening the database with a key.
     pub fn detect_storage(path: impl AsRef<Path>) -> Result<StorageKind> {
         use std::io::Read;
