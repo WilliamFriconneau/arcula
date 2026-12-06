@@ -464,6 +464,7 @@ async fn pages_are_not_cached() {
     let token = store.create_session("alice", 3600).unwrap();
     let app = arcula_server::router_with(store, true);
     let response = app
+        .clone()
         .oneshot(
             Request::get("/app")
                 .header("cookie", format!("arcula_session={token}; arcula_csrf=good"))
@@ -476,6 +477,31 @@ async fn pages_are_not_cached() {
         response.headers().get("cache-control").unwrap(),
         "no-store"
     );
+    let missing = app
+        .oneshot(Request::get("/nimportequoi").body(Body::empty()).unwrap())
+        .await
+        .unwrap();
+    assert_eq!(missing.headers().get("cache-control").unwrap(), "no-store");
+}
+
+#[tokio::test]
+async fn app_pages_keep_the_navigation() {
+    let store = arcula_core::Store::in_memory().unwrap();
+    store.create_account("alice", None).unwrap();
+    let token = store.create_session("alice", 3600).unwrap();
+    let app = arcula_server::router_with(store, true);
+    let response = app
+        .oneshot(
+            Request::get("/aide")
+                .header("cookie", format!("arcula_session={token}; arcula_csrf=good"))
+                .body(Body::empty())
+                .unwrap(),
+        )
+        .await
+        .unwrap();
+    let body = response.into_body().collect().await.unwrap().to_bytes();
+    let text = String::from_utf8(body.to_vec()).unwrap();
+    assert!(text.contains("nav class=\"tabs\""));
 }
 
 #[tokio::test]
@@ -534,12 +560,23 @@ async fn sign_in_page_hides_the_app_navigation() {
     store.create_account("alice", None).unwrap();
     let app = arcula_server::router_with(store, false);
     let response = app
+        .clone()
         .oneshot(Request::get("/").body(Body::empty()).unwrap())
         .await
         .unwrap();
     let body = response.into_body().collect().await.unwrap().to_bytes();
     let text = String::from_utf8(body.to_vec()).unwrap();
     assert!(!text.contains("nav class=\"tabs\""));
+    for path in ["/login/key", "/nimportequoi"] {
+        let page = app
+            .clone()
+            .oneshot(Request::get(path).body(Body::empty()).unwrap())
+            .await
+            .unwrap();
+        let body = page.into_body().collect().await.unwrap().to_bytes();
+        let text = String::from_utf8(body.to_vec()).unwrap();
+        assert!(!text.contains("nav class=\"tabs\""), "{path} shows the app navigation");
+    }
 }
 
 #[tokio::test]
@@ -861,6 +898,29 @@ async fn sqlcipher_setup_asks_for_four_recovery_characters() {
         .collect();
     assert_eq!(marked.len(), 4);
     assert!(dir.path().join("accounts/alice/keyring.json").exists());
+
+    let unlock = app
+        .clone()
+        .oneshot(
+            Request::get("/unlock")
+                .header("cookie", &cookie)
+                .body(Body::empty())
+                .unwrap(),
+        )
+        .await
+        .unwrap();
+    assert_eq!(unlock.status(), StatusCode::OK);
+    let unlock_html = String::from_utf8(
+        unlock
+            .into_body()
+            .collect()
+            .await
+            .unwrap()
+            .to_bytes()
+            .to_vec(),
+    )
+    .unwrap();
+    assert!(unlock_html.contains("name=\"secret\""));
 
     let wrong = app
         .clone()

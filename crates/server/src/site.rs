@@ -287,15 +287,14 @@ document.querySelectorAll("form").forEach(function (form) {{
     ))
 }
 
-pub async fn not_found() -> Response {
-    (
-        StatusCode::NOT_FOUND,
-        page(
-            "Page introuvable",
-            "<h1>Page introuvable</h1><p>Cette adresse n'existe pas.</p><p><a href=\"/\">Revenir à l'accueil</a></p>",
-        ),
-    )
-        .into_response()
+pub async fn not_found(State(app): State<App>, headers: HeaderMap) -> Response {
+    let body = "<h1>Page introuvable</h1><p>Cette adresse n'existe pas.</p><p><a href=\"/\">Revenir à l'accueil</a></p>";
+    let html = if current_account(&app, &headers).is_some() {
+        page("Page introuvable", body)
+    } else {
+        page_public("Page introuvable", body)
+    };
+    (StatusCode::NOT_FOUND, html).into_response()
 }
 
 pub async fn index(State(app): State<App>, peer: Peer, headers: HeaderMap) -> Response {
@@ -669,7 +668,7 @@ pub async fn login_key_page(State(app): State<App>, headers: HeaderMap) -> Respo
   </div>
 </form>
 <p class="muted"><a href="/">Revenir à la connexion</a></p>"#;
-    page("Clé API", body).into_response()
+    page_public("Clé API", body).into_response()
 }
 
 pub async fn login_key(State(app): State<App>, Form(form): Form<LoginForm>) -> Response {
@@ -1877,21 +1876,9 @@ pub async fn unlock_page(State(app): State<App>, headers: HeaderMap) -> Response
         return Redirect::to("/").into_response();
     };
     // A plain-text memory has nothing to unlock: send the user to the app
-    // instead of a password prompt that cannot work.
-    let account_db = app.accounts_dir.join(&account).join("arcula.db");
-    let encrypted = if account_db.exists() {
-        matches!(
-            Store::detect_storage(&account_db),
-            Ok(StorageKind::SqlCipher)
-        )
-    } else {
-        !app.db_path.as_os_str().is_empty()
-            && matches!(
-                Store::detect_storage(&app.db_path),
-                Ok(StorageKind::SqlCipher)
-            )
-    };
-    if !encrypted {
+    // instead of a password prompt that cannot work. The keyring is what
+    // makes a memory encrypted, exactly as in `unlock_submit` and `app_home`.
+    if !crate::keyring::Keyring::path(&app.accounts_dir.join(&account)).exists() {
         return Redirect::to("/app").into_response();
     }
     let body = format!(
