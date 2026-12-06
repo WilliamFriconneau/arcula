@@ -207,6 +207,7 @@ pub fn router_with_app(app: App) -> Router {
         .route("/app/dashboards", get(site::dashboards_page))
         .route("/app/dashboard/{space}/{id}", get(site::dashboard_page))
         .layer(axum::middleware::from_fn(ensure_csrf_cookie))
+        .fallback(site::not_found)
         .layer(axum::middleware::from_fn(no_store))
         .with_state(app)
 }

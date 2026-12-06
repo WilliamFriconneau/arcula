@@ -208,6 +208,28 @@ fn key_block(account: &str, key: &str, address: &str, kind: &str) -> String {
 }
 
 fn page(title: &str, body: &str) -> Html<String> {
+    shell(title, body, true)
+}
+
+/// Pages shown before a session exists: the application navigation would
+/// only bounce back to the sign-in form, so it stays hidden.
+fn page_public(title: &str, body: &str) -> Html<String> {
+    shell(title, body, false)
+}
+
+fn shell(title: &str, body: &str, nav: bool) -> Html<String> {
+    let tabs = if nav {
+        r#"<nav class="tabs">
+  <a href="/app">Mémoire</a>
+  <a href="/app/dashboards">Tableaux de bord</a>
+  <a href="/account">Connexions</a>
+  <a href="/storage">Stockage</a>
+  <a href="/settings">Paramètres</a>
+  <a href="/aide">Aide</a>
+</nav>"#
+    } else {
+        ""
+    };
     Html(format!(
         r#"<!doctype html>
 <html lang="fr">
@@ -225,15 +247,16 @@ fn page(title: &str, body: &str) -> Html<String> {
   .muted {{ color: #6b6b70; }}
   .card {{ background: #fff; border: 1px solid #e5e3df; border-radius: 12px; padding: 1.25rem; margin: 1rem 0; }}
   label {{ display: block; font-weight: 600; margin: .9rem 0 .3rem; }}
-  input[type=text], input[type=email], input[type=password] {{ width: 100%; box-sizing: border-box; padding: .6rem .7rem; font: inherit; border: 1px solid #cfccc6; border-radius: 8px; }}
-  button {{ margin-top: 1.1rem; padding: .65rem 1.1rem; font: inherit; font-weight: 600; color: #fff; background: #1d1d1f; border: 0; border-radius: 8px; cursor: pointer; }}
+  input[type=text], input[type=email], input[type=password], select {{ width: 100%; box-sizing: border-box; padding: .6rem .7rem; min-height: 44px; font: inherit; border: 1px solid #cfccc6; border-radius: 8px; }}
+  button {{ margin-top: 1.1rem; padding: .65rem 1.1rem; min-height: 44px; font: inherit; font-weight: 600; color: #fff; background: #1d1d1f; border: 0; border-radius: 8px; cursor: pointer; }}
   code, pre {{ font-family: ui-monospace, SFMono-Regular, Menlo, monospace; font-size: .9em; }}
   pre {{ background: #f2f0ec; padding: .8rem; border-radius: 8px; overflow-x: auto; }}
   .warn {{ border-left: 4px solid #b45309; padding: .2rem 0 .2rem .9rem; }}
   ul {{ padding-left: 1.2rem; }}
   a {{ color: #0b5cad; }}
   nav.tabs {{ display: flex; gap: 1rem; flex-wrap: wrap; padding: .8rem 1.25rem; border-bottom: 1px solid #e5e3df; background: #fff; }}
-  nav.tabs a {{ text-decoration: none; font-weight: 600; }}
+  nav.tabs a {{ display: inline-flex; align-items: center; min-height: 44px; text-decoration: none; font-weight: 600; }}
+  a.touch {{ display: inline-flex; align-items: center; min-height: 44px; }}
   .bento {{ display: grid; grid-template-columns: repeat(auto-fit, minmax(16rem, 1fr)); gap: 1rem; }}
   .bento-card {{ display: block; border: 1px solid #e5e3df; border-radius: 12px; padding: 1rem; background: #fff; }}
   .bento-card.disabled {{ opacity: .55; }}
@@ -249,14 +272,7 @@ fn page(title: &str, body: &str) -> Html<String> {
   pre.note {{ white-space: pre-wrap; }}
 </style>
 </head>
-<body><nav class="tabs">
-  <a href="/app">Mémoire</a>
-  <a href="/app/dashboards">Tableaux de bord</a>
-  <a href="/account">Connexions</a>
-  <a href="/storage">Stockage</a>
-  <a href="/settings">Paramètres</a>
-  <a href="/aide">Aide</a>
-</nav><main>{body}</main><script>
+<body>{tabs}<main>{body}</main><script>
 document.querySelectorAll("form").forEach(function (form) {{
   if (form.querySelector("input[name=csrf]")) {{ return; }}
   var match = document.cookie.match(/(?:^|; )arcula_csrf=([^;]+)/);
@@ -266,8 +282,20 @@ document.querySelectorAll("form").forEach(function (form) {{
   form.appendChild(input);
 }});
 </script></body>
-</html>"#
+</html>"#,
+        tabs = tabs
     ))
+}
+
+pub async fn not_found() -> Response {
+    (
+        StatusCode::NOT_FOUND,
+        page(
+            "Page introuvable",
+            "<h1>Page introuvable</h1><p>Cette adresse n'existe pas.</p><p><a href=\"/\">Revenir à l'accueil</a></p>",
+        ),
+    )
+        .into_response()
 }
 
 pub async fn index(State(app): State<App>, peer: Peer, headers: HeaderMap) -> Response {
@@ -283,7 +311,7 @@ pub async fn index(State(app): State<App>, peer: Peer, headers: HeaderMap) -> Re
     };
     if count == 0 {
         if !onboarding_allowed(&app, &peer, &headers) {
-            return page(
+            return page_public(
                 "Installation",
                 r#"<h1>Arcula</h1>
 <p>Cette instance est joignable depuis l'extérieur.</p>
@@ -291,7 +319,7 @@ pub async fn index(State(app): State<App>, peer: Peer, headers: HeaderMap) -> Re
             )
             .into_response();
         }
-        return page(
+        return page_public(
             "Installation",
             r#"<h1>Arcula</h1>
 <p class="muted">Mémoire personnelle, sur cet ordinateur.</p>
@@ -317,7 +345,7 @@ pub async fn index(State(app): State<App>, peer: Peer, headers: HeaderMap) -> Re
         )
         .into_response();
     }
-    page(
+    page_public(
         "Connexion",
         r#"<h1>Arcula</h1>
 <p class="muted">Cette instance est déjà configurée.</p>
@@ -338,7 +366,7 @@ pub async fn index(State(app): State<App>, peer: Peer, headers: HeaderMap) -> Re
   <button type="button" id="passkey-login">Se connecter avec une clé d'accès</button>
   <p id="passkey-login-msg" class="muted"></p>
 </div>
-<p class="muted"><a href="/login/key">Se connecter avec une clé API</a> (première connexion d'un compte existant).</p>
+<p class="muted"><a class="touch" href="/login/key">Se connecter avec une clé API</a> (première connexion d'un compte existant).</p>
 <script>
 (function () {
   function csrf() {
@@ -756,7 +784,6 @@ pub async fn set_password(
     let body = format!(
         r#"<h1>Codes de récupération</h1>
 <p>Dix codes à usage unique. Le fichier a été téléchargé. Chacun remplace votre mot de passe une seule fois.</p>
-<pre>{codes_text}</pre>
 <ul>{codes_html}</ul>
 <p><a id="download-again" href="/set-password">Télécharger à nouveau</a></p>
 <form method="post" action="/set-password/ack">
@@ -778,7 +805,6 @@ pub async fn set_password(
   document.getElementById("download-again").addEventListener("click", function (event) {{ event.preventDefault(); save(); }});
 }})();
 </script>"#,
-        codes_text = codes.join("\n"),
         codes_html = codes_html,
         body_js = serde_json::to_string(&body_text).unwrap_or_else(|_| "\"\"".into())
     );
@@ -949,7 +975,7 @@ pub async fn account_page(State(app): State<App>, headers: HeaderMap) -> Respons
 <td>{name}</td><td>{scope}</td><td>{created}</td><td>{used}</td><td>{expires}</td><td>{state}</td>
 <td>
 <form method="post" action="/account/keys/revoke" style="display:inline"><input type="hidden" name="key_id" value="{id}"><button type="submit">Révoquer</button></form>
-<form method="post" action="/account/keys/expiry" style="display:inline"><input type="hidden" name="key_id" value="{id}"><input type="date" name="date"><button type="submit">Date de fin</button></form>
+<form method="post" action="/account/keys/expiry" style="display:inline"><input type="hidden" name="key_id" value="{id}"><input type="date" name="date" aria-label="Date de fin de la clé"><button type="submit">Date de fin</button></form>
 <form method="post" action="/account/keys/rotate" style="display:inline"><input type="hidden" name="key_id" value="{id}"><button type="submit">Renouveler</button></form>
 </td></tr>"#,
             name = escape(if key.name.is_empty() { "clé" } else { &key.name }),
@@ -1850,6 +1876,24 @@ pub async fn unlock_page(State(app): State<App>, headers: HeaderMap) -> Response
     let Some(account) = current_account(&app, &headers) else {
         return Redirect::to("/").into_response();
     };
+    // A plain-text memory has nothing to unlock: send the user to the app
+    // instead of a password prompt that cannot work.
+    let account_db = app.accounts_dir.join(&account).join("arcula.db");
+    let encrypted = if account_db.exists() {
+        matches!(
+            Store::detect_storage(&account_db),
+            Ok(StorageKind::SqlCipher)
+        )
+    } else {
+        !app.db_path.as_os_str().is_empty()
+            && matches!(
+                Store::detect_storage(&app.db_path),
+                Ok(StorageKind::SqlCipher)
+            )
+    };
+    if !encrypted {
+        return Redirect::to("/app").into_response();
+    }
     let body = format!(
         r#"<h1>Mémoire verrouillée</h1>
 <p>Cette mémoire est chiffrée. Entrez la phrase de passe ou la clé de récupération pour la déverrouiller.</p>
@@ -1938,6 +1982,7 @@ pub async fn import_page(State(app): State<App>, headers: HeaderMap) -> Response
   <h2>Téléverser un zip</h2>
   <p class="soon">Dans la prochaine version</p>
 </div>
+<p style="margin-top:1.5rem"><a href="/app"><strong>Passer : aller directement à ma mémoire</strong></a></p>
 <div class="card" id="progress" hidden>
   <h2>Import en cours</h2>
   <p id="line">Démarrage…</p>
@@ -2160,7 +2205,14 @@ pub async fn note_page(
         Err(_) => return unavailable(),
     };
     let Some(note) = state.note(&account, &space, &id) else {
-        return (StatusCode::NOT_FOUND, "Note introuvable").into_response();
+        return (
+            StatusCode::NOT_FOUND,
+            page(
+                "Note introuvable",
+                "<h1>Note introuvable</h1><p>Cette note n'existe pas ou a été retirée.</p><p><a href=\"/app\">Retour à la mémoire</a></p>",
+            ),
+        )
+            .into_response();
     };
     let mut body = format!(
         r#"<h1>{title}</h1>
@@ -2248,7 +2300,7 @@ pub async fn search_page(
     hits.sort_by(|a, b| b.3.cmp(&a.3));
     let mut body = format!(
         r#"<h1>Recherche</h1>
-<form method="get" action="/app/search"><input type="text" name="q" value="{q}" placeholder="Chercher dans ma mémoire"> <button type="submit">Chercher</button></form>"#,
+<form method="get" action="/app/search"><input type="text" name="q" value="{q}" placeholder="Chercher dans ma mémoire" aria-label="Rechercher dans ma mémoire"> <button type="submit">Chercher</button></form>"#,
         q = escape(&query.q)
     );
     body.push_str(&format!("<p class=\"muted\">{} résultat(s)</p><ul>", hits.len()));
@@ -2909,7 +2961,7 @@ pub async fn join_page(
 </form>"#,
         token = escape(&token)
     );
-    page("Invitation", &body).into_response()
+    page_public("Invitation", &body).into_response()
 }
 
 pub async fn join_submit(
