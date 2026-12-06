@@ -457,6 +457,58 @@ async fn password_login_and_recovery_codes() {
 }
 
 #[tokio::test]
+async fn pages_are_not_cached() {
+    let store = arcula_core::Store::in_memory().unwrap();
+    store.create_account("alice", None).unwrap();
+    let token = store.create_session("alice", 3600).unwrap();
+    let app = arcula_server::router_with(store, true);
+    let response = app
+        .oneshot(
+            Request::get("/app")
+                .header("cookie", format!("arcula_session={token}; arcula_csrf=good"))
+                .body(Body::empty())
+                .unwrap(),
+        )
+        .await
+        .unwrap();
+    assert_eq!(
+        response.headers().get("cache-control").unwrap(),
+        "no-store"
+    );
+}
+
+#[tokio::test]
+async fn pages_keep_their_layout_on_narrow_screens() {
+    let store = arcula_core::Store::in_memory().unwrap();
+    store.create_account("alice", None).unwrap();
+    let app = arcula_server::router_with(store, false);
+    let response = app
+        .oneshot(Request::get("/").body(Body::empty()).unwrap())
+        .await
+        .unwrap();
+    let body = response.into_body().collect().await.unwrap().to_bytes();
+    let text = String::from_utf8(body.to_vec()).unwrap();
+    assert!(text.contains("grid-column: 1 / -1"));
+    assert!(text.contains("display: block; max-width: 100%; overflow-x: auto"));
+}
+
+#[tokio::test]
+async fn legacy_key_login_page_is_served() {
+    let store = arcula_core::Store::in_memory().unwrap();
+    store.create_account("alice", None).unwrap();
+    let app = arcula_server::router_with(store, false);
+    let response = app
+        .oneshot(Request::get("/login/key").body(Body::empty()).unwrap())
+        .await
+        .unwrap();
+    assert_eq!(response.status(), StatusCode::OK);
+    let body = response.into_body().collect().await.unwrap().to_bytes();
+    let text = String::from_utf8(body.to_vec()).unwrap();
+    assert!(text.contains("action=\"/login/key\""));
+    assert!(text.contains("name=\"key\""));
+}
+
+#[tokio::test]
 async fn legacy_key_login_forces_a_password() {
     let store = arcula_core::Store::in_memory().unwrap();
     store.create_account("alice", None).unwrap();

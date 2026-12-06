@@ -157,7 +157,7 @@ pub fn router_with_app(app: App) -> Router {
         .route("/", get(site::index))
         .route("/onboarding", post(site::onboarding))
         .route("/login", post(site::login))
-        .route("/login/key", post(site::login_key))
+        .route("/login/key", get(site::login_key_page).post(site::login_key))
         .route("/set-password", get(site::password_page).post(site::set_password))
         .route("/set-password/ack", post(site::password_ack))
         .route("/account/2fa", get(site::two_factor_page))
@@ -207,6 +207,7 @@ pub fn router_with_app(app: App) -> Router {
         .route("/app/dashboards", get(site::dashboards_page))
         .route("/app/dashboard/{space}/{id}", get(site::dashboard_page))
         .layer(axum::middleware::from_fn(ensure_csrf_cookie))
+        .layer(axum::middleware::from_fn(no_store))
         .with_state(app)
 }
 
@@ -274,6 +275,15 @@ async fn ensure_csrf_cookie(request: axum::extract::Request, next: Next) -> Resp
             response.headers_mut().append(header::SET_COOKIE, value);
         }
     }
+    response
+}
+
+async fn no_store(request: axum::extract::Request, next: Next) -> Response {
+    let mut response = next.run(request).await;
+    response.headers_mut().insert(
+        header::CACHE_CONTROL,
+        header::HeaderValue::from_static("no-store"),
+    );
     response
 }
 
