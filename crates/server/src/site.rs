@@ -2353,7 +2353,14 @@ pub async fn base_page(
         Err(_) => return unavailable(),
     };
     let Some(base) = state.bases.get(&(account, space.clone(), id.clone())) else {
-        return (StatusCode::NOT_FOUND, "Base introuvable").into_response();
+        return (
+            StatusCode::NOT_FOUND,
+            page(
+                "Base introuvable",
+                "<h1>Base introuvable</h1><p>Cette base n'existe pas ou a été retirée.</p><p><a href=\"/app/bases\">Retour aux bases</a></p>",
+            ),
+        )
+            .into_response();
     };
     let mut body = format!("<h1>{}</h1><div class=\"table-wrap\"><table border=\"1\" cellpadding=\"6\"><tr>", escape(&base.name));
     for column in &base.columns {
@@ -2428,7 +2435,14 @@ pub async fn dashboard_page(
         Err(_) => return unavailable(),
     };
     let Some(dashboard) = state.dashboards.get(&(account.clone(), space.clone(), id.clone())) else {
-        return (StatusCode::NOT_FOUND, "Tableau de bord introuvable").into_response();
+        return (
+            StatusCode::NOT_FOUND,
+            page(
+                "Tableau de bord introuvable",
+                "<h1>Tableau de bord introuvable</h1><p>Ce tableau de bord n'existe pas ou a été retiré.</p><p><a href=\"/app/dashboards\">Retour aux tableaux de bord</a></p>",
+            ),
+        )
+            .into_response();
     };
     let mut body = format!("<h1>{}</h1>", escape(&dashboard.title));
     let cards = dashboard

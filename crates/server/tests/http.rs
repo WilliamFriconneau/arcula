@@ -998,3 +998,51 @@ async fn sqlcipher_setup_asks_for_four_recovery_characters() {
     assert!(html.contains("Repasser en base en clair"));
     assert!(html.contains("Clé de récupération"));
 }
+
+#[tokio::test]
+async fn missing_dashboard_base_and_note_render_the_shared_error_page() {
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("arcula.db");
+    let store = arcula_core::Store::open(&path).unwrap();
+    store.create_account("alice", None).unwrap();
+    let session = store.create_session("alice", 3600).unwrap();
+    let app = arcula_server::router_at(store, false, path.clone());
+    let cookie = format!("arcula_session={session}; arcula_csrf=csrf3");
+
+    let setup = app
+        .clone()
+        .oneshot(
+            Request::post("/setup")
+                .header("content-type", "application/x-www-form-urlencoded")
+                .header("cookie", &cookie)
+                .body(Body::from("storage=sqlite&csrf=csrf3"))
+                .unwrap(),
+        )
+        .await
+        .unwrap();
+    assert_eq!(setup.status(), StatusCode::SEE_OTHER);
+
+    for (route, heading, backlink) in [
+        ("/app/dashboard/maison/absent", "Tableau de bord introuvable", "Retour aux tableaux de bord"),
+        ("/app/base/maison/absente", "Base introuvable", "Retour aux bases"),
+        ("/app/note/maison/absente", "Note introuvable", "Retour à la mémoire"),
+    ] {
+        let response = app
+            .clone()
+            .oneshot(
+                Request::get(route)
+                    .header("cookie", &cookie)
+                    .body(Body::empty())
+                    .unwrap(),
+            )
+            .await
+            .unwrap();
+        assert_eq!(response.status(), StatusCode::NOT_FOUND, "route {route}");
+        let bytes = response.into_body().collect().await.unwrap().to_bytes();
+        let html = String::from_utf8(bytes.to_vec()).unwrap();
+        assert!(html.contains("<html"), "route {route}: raw body {html}");
+        assert!(html.contains("<nav class=\"tabs\">"), "route {route}: no navigation");
+        assert!(html.contains(heading), "route {route}: missing heading");
+        assert!(html.contains(backlink), "route {route}: missing back link");
+    }
+}
