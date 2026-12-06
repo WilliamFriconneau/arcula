@@ -363,6 +363,49 @@ impl Store {
     }
 
 
+    pub fn account_email(&self, account: &str) -> Result<Option<String>> {
+        self.conn
+            .query_row(
+                "SELECT email FROM accounts WHERE id = ?1",
+                params![account],
+                |row| row.get::<_, Option<String>>(0),
+            )
+            .optional()
+            .map(|value| value.flatten())
+            .map_err(Error::from)
+    }
+
+    /// The account's email is optional: passing None clears it.
+    pub fn set_email(&self, account: &str, email: Option<&str>) -> Result<()> {
+        self.conn.execute(
+            "UPDATE accounts SET email = ?2 WHERE id = ?1",
+            params![account, email],
+        )?;
+        Ok(())
+    }
+
+    pub fn account_created_at(&self, account: &str) -> Result<Option<i64>> {
+        self.conn
+            .query_row(
+                "SELECT created_at FROM accounts WHERE id = ?1",
+                params![account],
+                |row| row.get(0),
+            )
+            .optional()
+            .map_err(Error::from)
+    }
+
+    /// Signs out every other browser after a password change, keeping the
+    /// session that made the change.
+    pub fn delete_other_sessions(&self, account: &str, keep: &str) -> Result<usize> {
+        self.conn
+            .execute(
+                "DELETE FROM sessions WHERE account = ?1 AND token <> ?2",
+                params![account, keep],
+            )
+            .map_err(Error::from)
+    }
+
     pub fn password_hash(&self, account: &str) -> Result<Option<String>> {
         self.conn
             .query_row(

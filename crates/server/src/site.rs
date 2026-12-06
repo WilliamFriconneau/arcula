@@ -181,7 +181,7 @@ fn key_block(account: &str, key: &str, address: &str, kind: &str) -> String {
   <pre>{key}</pre>
   <p><button type="button" id="download-again">Télécharger à nouveau</button>
      <button type="button" id="copy-key">Copier</button></p>
-  <p><a href="/account">Gérer mes clés</a></p>
+  <p><a href="/account">Mon compte</a></p>
 </div>
 <script>
 (function () {{
@@ -222,7 +222,7 @@ fn shell(title: &str, body: &str, nav: bool) -> Html<String> {
         r#"<nav class="tabs">
   <a href="/app">Mémoire</a>
   <a href="/app/dashboards">Tableaux de bord</a>
-  <a href="/account">Connexions</a>
+  <a href="/account">Compte</a>
   <a href="/storage">Stockage</a>
   <a href="/settings">Paramètres</a>
   <a href="/aide">Aide</a>
@@ -942,11 +942,46 @@ pub async fn app_home(State(app): State<App>, headers: HeaderMap) -> Response {
     page("Ma mémoire", &body).into_response()
 }
 
-pub async fn account_page(State(app): State<App>, headers: HeaderMap) -> Response {
+#[derive(Deserialize)]
+pub struct SavedQuery {
+    #[serde(default)]
+    pub saved: String,
+}
+
+pub async fn account_page(
+    State(app): State<App>,
+    headers: HeaderMap,
+    axum::extract::Query(query): axum::extract::Query<SavedQuery>,
+) -> Response {
     let Some(account) = current_account(&app, &headers) else {
         return Redirect::to("/").into_response();
     };
     let address = base_url(&headers);
+    let (email, created_at) = app
+        .store
+        .lock()
+        .ok()
+        .map(|store| {
+            (
+                store.account_email(&account).ok().flatten().unwrap_or_default(),
+                store.account_created_at(&account).ok().flatten(),
+            )
+        })
+        .unwrap_or_default();
+    let created_line = created_at
+        .and_then(|at| chrono::DateTime::from_timestamp(at, 0))
+        .map(|at| {
+            format!(
+                " · compte créé le {}",
+                at.with_timezone(&chrono::Local).format("%d/%m/%Y")
+            )
+        })
+        .unwrap_or_default();
+    let saved_line = match query.saved.as_str() {
+        "email" => "<p><strong>Adresse e-mail enregistrée.</strong></p>",
+        "password" => "<p><strong>Mot de passe changé. Les autres sessions ont été déconnectées.</strong></p>",
+        _ => "",
+    };
     let keys = app
         .store
         .lock()
@@ -1007,8 +1042,32 @@ pub async fn account_page(State(app): State<App>, headers: HeaderMap) -> Respons
     };
 
     let body = format!(
-        r#"<h1>Connexions</h1>
+        r#"<h1>Compte</h1>
 <p class="muted">Assistants, clés d'accès et sessions de {account}.</p>
+
+<div class="card" id="identite">
+  <h2>Identité</h2>
+  {saved_line}
+  <p>Identifiant : <code>{account}</code>{created_line}</p>
+  <form method="post" action="/account/email">
+    <label for="account-email">Adresse e-mail</label>
+    <input type="email" id="account-email" name="email" value="{email}" autocomplete="email">
+    <label for="email-current">Mot de passe actuel</label>
+    <input type="password" id="email-current" name="password" required autocomplete="current-password">
+    <button type="submit">Enregistrer l'adresse</button>
+    <p class="muted">L'adresse reste une information de contact : Arcula ne l'utilise pas encore pour envoyer des codes.</p>
+  </form>
+  <hr>
+  <form method="post" action="/account/password">
+    <label for="password-current">Mot de passe actuel</label>
+    <input type="password" id="password-current" name="current" autocomplete="current-password">
+    <label for="password-new">Nouveau mot de passe (10 caractères minimum)</label>
+    <input type="password" id="password-new" name="new" required minlength="10" autocomplete="new-password">
+    <label for="password-confirm">Confirmer le nouveau mot de passe</label>
+    <input type="password" id="password-confirm" name="confirm" required minlength="10" autocomplete="new-password">
+    <button type="submit">Changer le mot de passe</button>
+  </form>
+</div>
 
 <div class="card">
   <h2>Clés d'accès (passkey)</h2>
@@ -1096,9 +1155,125 @@ pub async fn account_page(State(app): State<App>, headers: HeaderMap) -> Respons
         account = escape(&account),
         address = escape(&address),
         rows = rows,
-        passkey_list = passkey_list
+        passkey_list = passkey_list,
+        email = escape(&email),
+        created_line = created_line,
+        saved_line = saved_line
     );
-    page("Connexions", &body).into_response()
+    page("Compte", &body).into_response()
+}
+
+
+fn valid_email(value: &str) -> bool {
+    if value.len() > 254 || value.contains(char::is_whitespace) {
+        return false;
+    }
+    let Some((local, domain)) = value.split_once('@') else {
+        return false;
+    };
+    !local.is_empty()
+        && !domain.is_empty()
+        && !domain.contains('@')
+        && domain.contains('.')
+        && !domain.starts_with('.')
+        && !domain.ends_with('.')
+}
+
+#[derive(Deserialize)]
+pub struct EmailChangeForm {
+    #[serde(default)]
+    pub csrf: String,
+    #[serde(default)]
+    pub password: String,
+    #[serde(default)]
+    pub email: String,
+}
+
+pub async fn account_email(
+    State(app): State<App>,
+    headers: HeaderMap,
+    Form(form): Form<EmailChangeForm>,
+) -> Response {
+    if !csrf_ok(&headers, &form.csrf) {
+        return (StatusCode::FORBIDDEN, page("Sécurité", "<h1>Session expirée</h1><p>Votre session est ancienne. <a href=\"/\">Reconnectez-vous</a>, puis réessayez.</p>")).into_response();
+    }
+    let Some(account) = current_account(&app, &headers) else {
+        return Redirect::to("/").into_response();
+    };
+    let email = form.email.trim().to_lowercase();
+    if !email.is_empty() && !valid_email(&email) {
+        return bad_request("Cette adresse e-mail n'est pas valide.");
+    }
+    let store = match app.store.lock() {
+        Ok(store) => store,
+        Err(_) => return unavailable(),
+    };
+    let hash = match store.password_hash(&account) {
+        Ok(Some(hash)) => hash,
+        Ok(None) => return bad_request("Définissez d'abord un mot de passe pour ce compte."),
+        Err(_) => return unavailable(),
+    };
+    if !verify_password(&form.password, &hash) {
+        return bad_request("Mot de passe actuel incorrect.");
+    }
+    if store
+        .set_email(&account, (!email.is_empty()).then_some(email.as_str()))
+        .is_err()
+    {
+        return unavailable();
+    }
+    Redirect::to("/account?saved=email").into_response()
+}
+
+#[derive(Deserialize)]
+pub struct PasswordChangeForm {
+    #[serde(default)]
+    pub csrf: String,
+    #[serde(default)]
+    pub current: String,
+    #[serde(default)]
+    pub new: String,
+    #[serde(default)]
+    pub confirm: String,
+}
+
+pub async fn account_password(
+    State(app): State<App>,
+    headers: HeaderMap,
+    Form(form): Form<PasswordChangeForm>,
+) -> Response {
+    if !csrf_ok(&headers, &form.csrf) {
+        return (StatusCode::FORBIDDEN, page("Sécurité", "<h1>Session expirée</h1><p>Votre session est ancienne. <a href=\"/\">Reconnectez-vous</a>, puis réessayez.</p>")).into_response();
+    }
+    let Some(account) = current_account(&app, &headers) else {
+        return Redirect::to("/").into_response();
+    };
+    if form.new.len() < 10 {
+        return bad_request("Le nouveau mot de passe doit faire au moins 10 caractères.");
+    }
+    if form.new != form.confirm {
+        return bad_request("Les deux mots de passe ne correspondent pas.");
+    }
+    let token = session_token(&headers).unwrap_or_default();
+    let store = match app.store.lock() {
+        Ok(store) => store,
+        Err(_) => return unavailable(),
+    };
+    if let Ok(Some(hash)) = store.password_hash(&account) {
+        if !verify_password(&form.current, &hash) {
+            return bad_request("Mot de passe actuel incorrect.");
+        }
+    }
+    let Some(hash) = hash_password(&form.new) else {
+        return unavailable();
+    };
+    if store.set_password(&account, &hash).is_err() {
+        return unavailable();
+    }
+    if !token.is_empty() {
+        let _ = store.delete_other_sessions(&account, &token);
+    }
+    Redirect::to("/account?saved=password").into_response()
 }
 
 #[derive(Deserialize)]

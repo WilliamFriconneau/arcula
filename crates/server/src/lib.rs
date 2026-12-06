@@ -177,6 +177,8 @@ pub fn router_with_app(app: App) -> Router {
         .route("/app", get(site::app_home))
         .route("/aide", get(site::help_page))
         .route("/account", get(site::account_page))
+        .route("/account/email", post(site::account_email))
+        .route("/account/password", post(site::account_password))
         .route("/account/keys", post(site::create_key))
         .route("/account/keys/revoke", post(site::revoke_key))
         .route("/account/keys/expiry", post(site::key_expiry))
