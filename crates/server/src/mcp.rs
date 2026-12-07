@@ -101,6 +101,7 @@ pub fn tools_for(auth: &KeyAuth) -> Vec<Value> {
         .iter()
         .filter(|spec| !spec.admin_only || auth.is_admin())
         .map(commands::tool_json)
+        .chain(crate::compat::tools())
         .collect()
 }
 
@@ -165,6 +166,20 @@ fn call_tool(app: &App, auth: &KeyAuth, params: &Value) -> Value {
         if let Ok(meta) = app.store.lock() {
             let _ = meta.set_setting("janitor_last_activity", &arcula_core::now().to_string());
         }
+    }
+    if crate::compat::is_write(name) {
+        if let Ok(meta) = app.store.lock() {
+            let _ = meta.set_setting("janitor_last_activity", &arcula_core::now().to_string());
+        }
+    }
+    if let Some(outcome) = crate::compat::call(app, auth, name, &args) {
+        return match outcome {
+            Ok(value) => text(value, false),
+            Err((code, detail)) => text(
+                json!({ "error": { "code": code, "detail": detail, "help_url": "/aide" } }),
+                true,
+            ),
+        };
     }
     let Some(spec) = commands::find(name) else {
         return text(
@@ -421,7 +436,7 @@ fn memory_search(app: &App, auth: &KeyAuth, args: &Value) -> Result<Value, Failu
         .notes
         .values()
         .filter(|note| note.account == auth.account)
-        .filter(|note| note.status != NoteStatus::Retracted)
+        .filter(|note| !matches!(note.status, NoteStatus::Retracted | NoteStatus::Replaced))
         .filter(|note| auth.allows_space(&note.space))
         .filter(|note| space_filter.is_none_or(|space| note.space == space))
         .filter(|note| {
@@ -486,7 +501,7 @@ fn todo(app: &App, auth: &KeyAuth, args: &Value) -> Result<Value, Failure> {
         .values()
         .filter(|note| note.account == auth.account && note.space == space)
         .filter(|note| note.pinned || note.tags.iter().any(|tag| tag == "todo"))
-        .filter(|note| note.status != NoteStatus::Retracted)
+        .filter(|note| !matches!(note.status, NoteStatus::Retracted | NoteStatus::Replaced))
         .map(|note| {
             json!({
                 "id": note.id,
