@@ -1287,7 +1287,15 @@ async fn account_identity_checks_the_current_password_and_updates() {
     .await
     .unwrap();
     assert_eq!(changed.status(), StatusCode::SEE_OTHER);
-    assert_eq!(changed.headers().get("location").unwrap(), "/account?saved=email");
+    assert_eq!(changed.headers().get("location").unwrap(), "/account");
+    let flash = changed
+        .headers()
+        .get("set-cookie")
+        .unwrap()
+        .to_str()
+        .unwrap()
+        .to_string();
+    assert!(flash.contains("arcula_flash=email"), "{flash}");
     let store = arcula_core::Store::open(&path).unwrap();
     assert_eq!(
         store.account_email("alice").unwrap().as_deref(),
@@ -1318,7 +1326,15 @@ async fn account_identity_checks_the_current_password_and_updates() {
     .await
     .unwrap();
     assert_eq!(changed.status(), StatusCode::SEE_OTHER);
-    assert_eq!(changed.headers().get("location").unwrap(), "/account?saved=password");
+    assert_eq!(changed.headers().get("location").unwrap(), "/account");
+    let flash = changed
+        .headers()
+        .get("set-cookie")
+        .unwrap()
+        .to_str()
+        .unwrap()
+        .to_string();
+    assert!(flash.contains("arcula_flash=password"), "{flash}");
 
     let store = arcula_core::Store::open(&path).unwrap();
     assert_eq!(store.account_for_session(&second).unwrap(), None);
@@ -1516,4 +1532,64 @@ async fn changing_an_existing_password_requires_the_current_one() {
         .await
         .unwrap();
     assert_eq!(new_login.status(), StatusCode::SEE_OTHER);
+}
+
+#[tokio::test]
+async fn setup_keeps_the_current_storage_and_a_saved_link_shows_nothing() {
+    let store = arcula_core::Store::in_memory().unwrap();
+    store.create_account("alice", None).unwrap();
+    store.set_setting("storage", "sqlite").unwrap();
+    let token = store.create_session("alice", 3600).unwrap();
+    let app = arcula_server::router_with(store, false);
+    let cookie = format!("arcula_session={token}; arcula_csrf=good");
+
+    let setup = app
+        .clone()
+        .oneshot(
+            Request::get("/setup")
+                .header("cookie", &cookie)
+                .body(Body::empty())
+                .unwrap(),
+        )
+        .await
+        .unwrap();
+    assert_eq!(setup.status(), StatusCode::OK);
+    let html = String::from_utf8(
+        setup.into_body().collect().await.unwrap().to_bytes().to_vec(),
+    )
+    .unwrap();
+    // The storage in use is shown as selected instead of leaving both radios
+    // unchecked.
+    assert!(html.contains(r#"name="storage" value="sqlite" checked"#), "{html}");
+    assert!(!html.contains(r#"name="storage" value="sqlcipher" checked"#), "{html}");
+
+    // Submitting the page without picking a storage is a no-op, not a 400.
+    let unchanged = app
+        .clone()
+        .oneshot(
+            Request::post("/setup")
+                .header("content-type", "application/x-www-form-urlencoded")
+                .header("cookie", &cookie)
+                .body(Body::from("csrf=good&storage="))
+                .unwrap(),
+        )
+        .await
+        .unwrap();
+    assert_eq!(unchanged.status(), StatusCode::SEE_OTHER);
+
+    // A crafted link cannot claim a password change.
+    let forged = app
+        .oneshot(
+            Request::get("/account?saved=password")
+                .header("cookie", &cookie)
+                .body(Body::empty())
+                .unwrap(),
+        )
+        .await
+        .unwrap();
+    let html = String::from_utf8(
+        forged.into_body().collect().await.unwrap().to_bytes().to_vec(),
+    )
+    .unwrap();
+    assert!(!html.contains("Mot de passe changé"), "{html}");
 }

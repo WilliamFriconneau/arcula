@@ -42,6 +42,9 @@ impl<S: Send + Sync> FromRequestParts<S> for Peer {
 
 const SESSION_COOKIE: &str = "arcula_session";
 const CSRF_COOKIE: &str = "arcula_csrf";
+/// One-shot message shown once on the account page after a real change, so a
+/// crafted `?saved=` link cannot fake a confirmation.
+const FLASH_COOKIE: &str = "arcula_flash";
 const SESSION_TTL: i64 = 60 * 60 * 24 * 30;
 
 #[derive(Deserialize)]
@@ -628,6 +631,21 @@ fn session_cookie(app: &App, token: &str) -> String {
     format!("{SESSION_COOKIE}={token}; HttpOnly; SameSite=Strict; Path=/; Max-Age={SESSION_TTL}{secure}")
 }
 
+/// Sends the browser back to the account page with a one-shot success message.
+/// The message travels in a short-lived cookie instead of the URL, so a link
+/// such as `/account?saved=password` no longer claims a change that never
+/// happened.
+fn flash_to_account(app: &App, kind: &str) -> Response {
+    let secure = if app.public { "; Secure" } else { "" };
+    let mut response = Redirect::to("/account").into_response();
+    if let Ok(value) = header::HeaderValue::from_str(&format!(
+        "{FLASH_COOKIE}={kind}; HttpOnly; SameSite=Strict; Path=/account; Max-Age=60{secure}"
+    )) {
+        response.headers_mut().append(header::SET_COOKIE, value);
+    }
+    response
+}
+
 fn too_many_attempts(app: &App, account: &str) -> bool {
     let Ok(attempts) = app.login_failures.lock() else {
         return false;
@@ -996,20 +1014,24 @@ pub async fn app_home(State(app): State<App>, headers: HeaderMap) -> Response {
     page("Ma mémoire", &body).into_response()
 }
 
-#[derive(Deserialize)]
-pub struct SavedQuery {
-    #[serde(default)]
-    pub saved: String,
-}
-
 pub async fn account_page(
     State(app): State<App>,
     headers: HeaderMap,
-    axum::extract::Query(query): axum::extract::Query<SavedQuery>,
 ) -> Response {
     let Some(account) = current_account(&app, &headers) else {
         return Redirect::to("/").into_response();
     };
+    let flash = headers
+        .get(header::COOKIE)
+        .and_then(|value| value.to_str().ok())
+        .and_then(|cookies| {
+            cookies.split(';').find_map(|part| {
+                part.trim()
+                    .strip_prefix(FLASH_COOKIE)
+                    .map(|value| value.trim_start_matches('=').to_string())
+            })
+        })
+        .filter(|value| !value.is_empty());
     let address = base_url(&headers);
     let (email, created_at) = app
         .store
@@ -1031,9 +1053,9 @@ pub async fn account_page(
             )
         })
         .unwrap_or_default();
-    let saved_line = match query.saved.as_str() {
-        "email" => "<p><strong>Adresse e-mail enregistrée.</strong></p>",
-        "password" => "<p><strong>Mot de passe changé. Les autres sessions ont été déconnectées.</strong></p>",
+    let saved_line = match flash.as_deref() {
+        Some("email") => "<p><strong>Adresse e-mail enregistrée.</strong></p>",
+        Some("password") => "<p><strong>Mot de passe changé. Les autres sessions ont été déconnectées.</strong></p>",
         _ => "",
     };
     let keys = app
@@ -1214,7 +1236,16 @@ pub async fn account_page(
         created_line = created_line,
         saved_line = saved_line
     );
-    page("Compte", &body).into_response()
+    let mut response = page("Compte", &body).into_response();
+    if flash.is_some() {
+        if let Ok(value) = header::HeaderValue::from_str(&format!(
+            "{}=; HttpOnly; SameSite=Strict; Path=/account; Max-Age=0",
+            FLASH_COOKIE
+        )) {
+            response.headers_mut().append(header::SET_COOKIE, value);
+        }
+    }
+    response
 }
 
 
@@ -1276,7 +1307,7 @@ pub async fn account_email(
     {
         return unavailable();
     }
-    Redirect::to("/account?saved=email").into_response()
+    flash_to_account(&app, "email")
 }
 
 #[derive(Deserialize)]
@@ -1327,7 +1358,7 @@ pub async fn account_password(
     if !token.is_empty() {
         let _ = store.delete_other_sessions(&account, &token);
     }
-    Redirect::to("/account?saved=password").into_response()
+    flash_to_account(&app, "password")
 }
 
 #[derive(Deserialize)]
@@ -1662,7 +1693,7 @@ pub async fn setup_page(State(app): State<App>, headers: HeaderMap) -> Response 
   </label>
 
   <label class="bento-card">
-    <input type="radio" name="storage" value="sqlcipher">
+    <input type="radio" name="storage" value="sqlcipher" {cipher_checked}>
     <strong>SQLCipher</strong>
     <p>La même base, chiffrée par une phrase de passe.</p>
     <ul class="pros"><li>Chiffrée sur la machine.</li><li>Tout fonctionne.</li></ul>
@@ -1690,8 +1721,9 @@ pub async fn setup_page(State(app): State<App>, headers: HeaderMap) -> Response 
 </div>
 <p><button type="submit">Continuer</button></p>
 </form>"#,
-        sqlite_class = if chosen.is_empty() { "chosen" } else { "" },
-        sqlite_checked = if chosen.is_empty() { "checked" } else { "" },
+        sqlite_class = if chosen == "sqlcipher" { "" } else { "chosen" },
+        sqlite_checked = if chosen == "sqlcipher" { "" } else { "checked" },
+        cipher_checked = if chosen == "sqlcipher" { "checked" } else { "" },
     );
     page("Mise en place", &body).into_response()
 }
@@ -1792,7 +1824,14 @@ pub async fn setup_save(
             let body = recovery_panel(&account, &recovery, &positions, "/setup/recovery-ack", "/import", "");
             page("Clé de récupération", &body).into_response()
         }
-        _ => bad_request("Ce stockage arrive dans la prochaine version."),
+        _ => {
+            // Resubmitting the page without picking a storage must not fail
+            // when a storage is already in place.
+            if !ensure_storage(&app).unwrap_or_default().is_empty() {
+                return Redirect::to("/import").into_response();
+            }
+            bad_request("Ce stockage arrive dans la prochaine version.")
+        }
     }
 }
 
