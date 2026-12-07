@@ -126,6 +126,7 @@ fn import_inner(
         }
 
         let mut batch = Vec::new();
+        let mut history_ids: std::collections::BTreeSet<String> = std::collections::BTreeSet::new();
         batch.push(NewEvent {
             account: account.to_string(),
             space: meta.name.clone(),
@@ -138,7 +139,23 @@ fn import_inner(
         // Notes, current versions and history, rebuilt in creation order.
         let mut versions: BTreeMap<String, Vec<(i64, NotePayload)>> = BTreeMap::new();
         collect_notes(&space_dir, &mut versions, true);
-        collect_notes(&space_dir.join("_history"), &mut versions, false);
+        // Earlier versions kept by the source (superseded or retired notes): they are
+        // imported for history, then retracted so that only current notes stay active.
+        let mut earlier: BTreeMap<String, Vec<(i64, NotePayload)>> = BTreeMap::new();
+        collect_notes(&space_dir.join("_history"), &mut earlier, false);
+        for (id, items) in earlier {
+            if !versions.contains_key(&id) {
+                let retracted: Vec<(i64, NotePayload)> = items
+                    .into_iter()
+                    .map(|(at, mut payload)| {
+                        payload.pinned = false;
+                        (at, payload)
+                    })
+                    .collect();
+                history_ids.insert(id.clone());
+                versions.insert(id, retracted);
+            }
+        }
         let mut space_notes = 0usize;
         for (id, mut items) in versions {
             if items.is_empty() {
@@ -146,6 +163,7 @@ fn import_inner(
             }
             items.sort_by_key(|(at, _)| *at);
             let mut first = true;
+            let last_at = items.last().map(|(at, _)| *at).unwrap_or(0);
             for (at, payload) in items {
                 batch.push(NewEvent {
                     account: account.to_string(),
@@ -160,7 +178,20 @@ fn import_inner(
                     payload: serde_json::to_value(payload).map_err(|e| e.to_string())?,
                 });
                 first = false;
-                let _ = id;
+            }
+            if history_ids.contains(&id) {
+                batch.push(NewEvent {
+                    account: account.to_string(),
+                    space: meta.name.clone(),
+                    kind: EventKind::NoteRetracted,
+                    at: last_at,
+                    actor: "import".to_string(),
+                    payload: serde_json::to_value(NotePayload {
+                        note_id: Some(id.clone()),
+                        ..Default::default()
+                    })
+                    .map_err(|e| e.to_string())?,
+                });
             }
             space_notes += 1;
         }
