@@ -1243,3 +1243,53 @@ async fn account_identity_checks_the_current_password_and_updates() {
         .unwrap();
     assert_eq!(new_login.status(), StatusCode::SEE_OTHER);
 }
+
+#[tokio::test]
+async fn sqlcipher_switch_leaves_no_plaintext_copy() {
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("arcula.db");
+    let store = arcula_core::Store::open(&path).unwrap();
+    store.create_account("alice", None).unwrap();
+    let session = store.create_session("alice", 3600).unwrap();
+    let app = arcula_server::router_at(store, false, path);
+    let cookie = format!("arcula_session={session}; arcula_csrf=csrf9");
+
+    let response = app
+        .oneshot(
+            Request::post("/setup")
+                .header("content-type", "application/x-www-form-urlencoded")
+                .header("cookie", &cookie)
+                .body(Body::from(
+                    "storage=sqlcipher&passphrase=correct horse battery&confirm=correct horse battery&accept=yes&csrf=csrf9",
+                ))
+                .unwrap(),
+        )
+        .await
+        .unwrap();
+    assert_eq!(response.status(), StatusCode::OK);
+
+    let account_dir = dir.path().join("accounts/alice");
+    let mut files = Vec::new();
+    for entry in std::fs::read_dir(&account_dir).unwrap() {
+        let entry = entry.unwrap();
+        if entry.path().is_file() {
+            files.push(entry.file_name().to_string_lossy().into_owned());
+        }
+    }
+    assert!(
+        !files.contains(&"arcula.db.plain-backup".to_string()),
+        "the plaintext copy survives the switch: {files:?}"
+    );
+    for name in &files {
+        if name == "arcula.db" {
+            let header = std::fs::read(account_dir.join(name)).unwrap();
+            assert_ne!(
+                &header[..15],
+                b"SQLite format 3",
+                "the account database is still plaintext"
+            );
+        } else {
+            assert_eq!(name, "keyring.json", "unexpected file after the switch: {name}");
+        }
+    }
+}
