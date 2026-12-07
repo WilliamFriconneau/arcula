@@ -545,6 +545,34 @@ async fn pages_offer_a_skip_link_and_a_visible_focus_ring() {
 }
 
 #[tokio::test]
+async fn dark_mode_has_its_own_palette() {
+    let store = arcula_core::Store::in_memory().unwrap();
+    store.create_account("alice", None).unwrap();
+    store.set_setting("storage", "sqlite").unwrap();
+    let token = store.create_session("alice", 3600).unwrap();
+    let app = arcula_server::router_with(store, true);
+    let response = app
+        .oneshot(
+            Request::get("/aide")
+                .header("cookie", format!("arcula_session={token}; arcula_csrf=good"))
+                .body(Body::empty())
+                .unwrap(),
+        )
+        .await
+        .unwrap();
+    let body = response.into_body().collect().await.unwrap().to_bytes();
+    let text = String::from_utf8(body.to_vec()).unwrap();
+    // The page must not claim a dark scheme while only the native widgets
+    // follow it: the palette itself switches.
+    assert!(text.contains("@media (prefers-color-scheme: dark) {"));
+    assert!(text.contains("body { background: #111214; color: #ececee; }"));
+    assert!(text.contains(".card, .bento-card, nav.tabs { background: #1a1c20;"));
+    // Disabled cards used to fade their text to 2.2:1 with opacity .55.
+    assert!(!text.contains("opacity: .55"));
+    assert!(text.contains(".bento-card.disabled { background: #f7f6f4; border-style: dashed; }"));
+}
+
+#[tokio::test]
 async fn narrow_screens_scroll_a_table_wrapper() {
     let store = arcula_core::Store::in_memory().unwrap();
     store.create_account("alice", None).unwrap();

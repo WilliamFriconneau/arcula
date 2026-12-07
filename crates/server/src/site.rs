@@ -266,7 +266,8 @@ fn shell(title: &str, body: &str, nav: bool) -> Html<String> {
   a.touch {{ display: inline-flex; align-items: center; min-height: 44px; }}
   .bento {{ display: grid; grid-template-columns: repeat(auto-fit, minmax(16rem, 1fr)); gap: 1rem; }}
   .bento-card {{ display: block; border: 1px solid #e5e3df; border-radius: 12px; padding: 1rem; background: #fff; }}
-  .bento-card.disabled {{ opacity: .55; }}
+  .bento-card.disabled {{ background: #f7f6f4; border-style: dashed; }}
+  .bento-card.disabled strong, .bento-card.disabled p, .bento-card.disabled li, .bento-card.disabled .soon {{ color: #6b6b70; }}
   .bento-card.chosen {{ outline: 2px solid #1d1d1f; }}
   .bento-wide {{ grid-column: 1 / -1; }}
   .badge {{ font-size: .75rem; background: #1d1d1f; color: #fff; border-radius: 999px; padding: .1rem .5rem; }}
@@ -278,6 +279,19 @@ fn shell(title: &str, body: &str, nav: bool) -> Html<String> {
   img, input, select, textarea, button {{ max-width: 100%; }}
   code {{ overflow-wrap: anywhere; }}
   pre.note {{ white-space: pre-wrap; }}
+  @media (prefers-color-scheme: dark) {{
+    body {{ background: #111214; color: #ececee; }}
+    .muted, .soon {{ color: #a8a8b0; }}
+    .card, .bento-card, nav.tabs {{ background: #1a1c20; border-color: #2f333a; }}
+    .bento-card.disabled {{ background: #16181b; }}
+    .bento-card.disabled strong, .bento-card.disabled p, .bento-card.disabled li, .bento-card.disabled .soon {{ color: #a8a8b0; }}
+    pre {{ background: #1a1c20; }}
+    input[type=text], input[type=email], input[type=password], select {{ background: #14161a; color: #ececee; border-color: #3c414a; }}
+    button {{ background: #ececee; color: #111214; }}
+    .bento-card.chosen {{ outline-color: #ececee; }}
+    .badge {{ background: #ececee; color: #111214; }}
+    a {{ color: #7fb6e8; }}
+  }}
 </style>
 </head>
 <body>{tabs}<main id="contenu">{body}</main><script>
