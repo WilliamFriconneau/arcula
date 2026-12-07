@@ -1243,3 +1243,121 @@ async fn account_identity_checks_the_current_password_and_updates() {
         .unwrap();
     assert_eq!(new_login.status(), StatusCode::SEE_OTHER);
 }
+
+#[tokio::test]
+async fn memory_key_does_not_open_the_web_account() {
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("arcula.db");
+    let store = arcula_core::Store::open(&path).unwrap();
+    store.create_account("alice", None).unwrap();
+    let (key, _) = store
+        .create_key_full("alice", "assistant", "memory", None, None)
+        .unwrap();
+    let app = arcula_server::router_at(store, false, path);
+
+    for route in ["/account", "/storage", "/set-password"] {
+        let login = app
+            .clone()
+            .oneshot(
+                Request::post("/login/key")
+                    .header("content-type", "application/x-www-form-urlencoded")
+                    .body(Body::from(format!("key={key}")))
+                    .unwrap(),
+            )
+            .await
+            .unwrap();
+        assert_eq!(
+            login.status(),
+            StatusCode::BAD_REQUEST,
+            "a memory key must not open a web session ({route})"
+        );
+        let cookies: Vec<String> = login
+            .headers()
+            .get_all("set-cookie")
+            .iter()
+            .filter_map(|value| value.to_str().ok())
+            .map(str::to_string)
+            .collect();
+        assert!(
+            !cookies.iter().any(|cookie| cookie.starts_with("arcula_session=")),
+            "no session cookie for a memory key ({route})"
+        );
+        let page = app
+            .clone()
+            .oneshot(Request::get(route).body(Body::empty()).unwrap())
+            .await
+            .unwrap();
+        assert_eq!(page.status(), StatusCode::SEE_OTHER, "route {route}");
+        assert_eq!(page.headers().get("location").unwrap(), "/", "route {route}");
+    }
+}
+
+#[tokio::test]
+async fn changing_an_existing_password_requires_the_current_one() {
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("arcula.db");
+    let store = arcula_core::Store::open(&path).unwrap();
+    store.create_account("alice", None).unwrap();
+    let old = arcula_server::site::hash_password("old-password-123").unwrap();
+    store.set_password("alice", &old).unwrap();
+    let session = store.create_session("alice", 3600).unwrap();
+    let app = arcula_server::router_at(store, false, path.clone());
+    let cookie = format!("arcula_session={session}; arcula_csrf=csrf5");
+    let post = |body: String| {
+        app.clone().oneshot(
+            Request::post("/set-password")
+                .header("content-type", "application/x-www-form-urlencoded")
+                .header("cookie", &cookie)
+                .body(Body::from(body))
+                .unwrap(),
+        )
+    };
+
+    let without_old = post(
+        "csrf=csrf5&password=new-password-456&confirm=new-password-456".to_string(),
+    )
+    .await
+    .unwrap();
+    assert_eq!(
+        without_old.status(),
+        StatusCode::BAD_REQUEST,
+        "the old password must be required"
+    );
+
+    let wrong = post(
+        "csrf=csrf5&current=wrong&password=new-password-456&confirm=new-password-456".to_string(),
+    )
+    .await
+    .unwrap();
+    assert_eq!(wrong.status(), StatusCode::BAD_REQUEST);
+
+    let accepted = post(
+        "csrf=csrf5&current=old-password-123&password=new-password-456&confirm=new-password-456"
+            .to_string(),
+    )
+    .await
+    .unwrap();
+    assert_eq!(accepted.status(), StatusCode::OK, "the recovery codes page");
+
+    let old_login = app
+        .clone()
+        .oneshot(
+            Request::post("/login")
+                .header("content-type", "application/x-www-form-urlencoded")
+                .body(Body::from("account=alice&password=old-password-123"))
+                .unwrap(),
+        )
+        .await
+        .unwrap();
+    assert_eq!(old_login.status(), StatusCode::BAD_REQUEST);
+    let new_login = app
+        .oneshot(
+            Request::post("/login")
+                .header("content-type", "application/x-www-form-urlencoded")
+                .body(Body::from("account=alice&password=new-password-456"))
+                .unwrap(),
+        )
+        .await
+        .unwrap();
+    assert_eq!(new_login.status(), StatusCode::SEE_OTHER);
+}
