@@ -66,6 +66,12 @@ fn escape(value: &str) -> String {
         .replace('"', "&quot;")
 }
 
+/// A count with its noun, singular for zero and one as French usage wants
+/// ("1 élément", "0 note").
+fn plural(n: usize, one: &str, many: &str) -> String {
+    format!("{} {}", n, if n <= 1 { one } else { many })
+}
+
 fn session_token(headers: &HeaderMap) -> Option<String> {
     let cookies = headers.get(header::COOKIE)?.to_str().ok()?;
     for cookie in cookies.split(';') {
@@ -952,7 +958,7 @@ pub async fn app_home(State(app): State<App>, headers: HeaderMap) -> Response {
 <span class="chip">{} bases · {} lignes</span><span class="chip">{} tableaux</span>
 <span class="chip">{} octets de texte</span>
 </div>"#,
-        stats.notes, stats.todo, stats.instructions, stats.etat, stats.reve,
+        plural(stats.notes, "note", "notes"), stats.todo, stats.instructions, stats.etat, stats.reve,
         stats.sante, stats.bases, stats.base_rows, stats.dashboards, stats.text_bytes
     ));
     body.push_str("<h2>Espaces</h2>");
@@ -962,9 +968,9 @@ pub async fn app_home(State(app): State<App>, headers: HeaderMap) -> Response {
         body.push_str("<ul>");
         for (space, count) in &spaces {
             body.push_str(&format!(
-                "<li><strong>{}</strong> — {} note(s)</li>",
+                "<li><strong>{}</strong> — {}</li>",
                 escape(space),
-                count
+                plural(*count, "note", "notes")
             ));
         }
         body.push_str("</ul>");
@@ -2386,7 +2392,7 @@ pub async fn space_page(
     });
     let mut body = format!("<h1>{}</h1>", escape(&space));
     body.push_str(&format!(
-        r#"<p class="muted">{} éléments · {} octets de texte · {} actives, {} remplacées, {} retirées</p>
+        r#"<p class="muted">{} · {} · {} · {} · {}</p>
 <div class="chips">
 <a class="chip" href="/app/space/{space}">Tout</a>
 <a class="chip" href="/app/space/{space}?type=todo">Todo {}</a>
@@ -2396,7 +2402,11 @@ pub async fn space_page(
 <a class="chip" href="/app/space/{space}?type=sante">Santé {}</a>
 <a class="chip" href="/app/space/{space}?type=note">Notes {}</a>
 </div>"#,
-        stats.total, stats.text_bytes, stats.active, stats.replaced, stats.retracted,
+        plural(stats.total, "élément", "éléments"),
+        plural(stats.text_bytes, "octet de texte", "octets de texte"),
+        plural(stats.active, "active", "actives"),
+        plural(stats.replaced, "remplacée", "remplacées"),
+        plural(stats.retracted, "retirée", "retirées"),
         stats.todo, stats.instructions, stats.etat, stats.reve, stats.sante, stats.notes,
         space = escape(&space)
     ));
@@ -2530,7 +2540,10 @@ pub async fn search_page(
 <form method="get" action="/app/search"><input type="text" name="q" value="{q}" placeholder="Chercher dans ma mémoire" aria-label="Rechercher dans ma mémoire"> <button type="submit">Chercher</button></form>"#,
         q = escape(&query.q)
     );
-    body.push_str(&format!("<p class=\"muted\">{} résultat(s)</p><ul>", hits.len()));
+    body.push_str(&format!(
+        "<p class=\"muted\">{}</p><ul>",
+        plural(hits.len(), "résultat", "résultats")
+    ));
     for (space, id, title, _) in hits.iter().take(200) {
         body.push_str(&format!(
             "<li><a href=\"/app/note/{}/{}\">{}</a> <span class=\"muted\">{}</span></li>",
@@ -3708,8 +3721,13 @@ pub async fn storage_page(State(app): State<App>, headers: HeaderMap) -> Respons
                             .map(|error| format!("<p class=\"warn\">{}</p>", escape(error)))
                             .unwrap_or_default();
                         format!(
-                            "<p class=\"muted\">Dernière synchronisation : {} éléments, {} fichiers, {} mises à jour, {} créations, {} nouveaux fichiers.</p>{}",
-                            report.files, report.written, report.updated, report.created, report.skipped, error
+                            "<p class=\"muted\">Dernière synchronisation : {}, {}, {}, {}, {}.</p>{}",
+                            plural(report.files, "élément", "éléments"),
+                            plural(report.written, "fichier écrit", "fichiers écrits"),
+                            plural(report.updated, "mise à jour", "mises à jour"),
+                            plural(report.created, "création", "créations"),
+                            plural(report.skipped, "fichier ignoré", "fichiers ignorés"),
+                            error
                         )
                     })
                     .unwrap_or_else(|| "<p class=\"muted\">Pas encore synchronisé.</p>".to_string())

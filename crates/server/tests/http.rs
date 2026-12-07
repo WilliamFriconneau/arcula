@@ -573,6 +573,56 @@ async fn dark_mode_has_its_own_palette() {
 }
 
 #[tokio::test]
+async fn counts_use_french_plurals() {
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("arcula.db");
+    let store = arcula_core::Store::open(&path).unwrap();
+    store.create_account("alice", None).unwrap();
+    store.set_setting("storage", "sqlite").unwrap();
+    let hash = arcula_server::site::hash_password("test-password-123").unwrap();
+    store.set_password("alice", &hash).unwrap();
+    let key = store.create_key("alice", None).unwrap();
+    let session = store.create_session("alice", 3600).unwrap();
+    let app = arcula_server::router_at(store, false, path.clone());
+    let (_, written) = call(
+        app.clone(),
+        &key,
+        json!({
+            "jsonrpc": "2.0", "id": 1, "method": "tools/call",
+            "params": { "name": "memory_write", "arguments": {
+                "space": "inbox", "title": "Café", "body": "une seule note", "tags": ["test"]
+            }}
+        }),
+    )
+    .await;
+    assert_eq!(written["result"]["isError"], false);
+    let cookie = format!("arcula_session={session}; arcula_csrf=good");
+    let text = |route: &'static str| {
+        let app = app.clone();
+        let cookie = cookie.clone();
+        async move {
+            let response = app
+                .oneshot(
+                    Request::get(route)
+                        .header("cookie", cookie)
+                        .body(Body::empty())
+                        .unwrap(),
+                )
+                .await
+                .unwrap();
+            let bytes = response.into_body().collect().await.unwrap().to_bytes();
+            String::from_utf8(bytes.to_vec()).unwrap()
+        }
+    };
+    let space = text("/app/space/inbox").await;
+    assert!(space.contains("1 élément ·"), "{space}");
+    assert!(!space.contains("1 éléments"), "{space}");
+    let home = text("/app").await;
+    assert!(home.contains("— 1 note</li>"), "{home}");
+    assert!(!home.contains("note(s)"), "{home}");
+}
+
+#[tokio::test]
 async fn narrow_screens_scroll_a_table_wrapper() {
     let store = arcula_core::Store::in_memory().unwrap();
     store.create_account("alice", None).unwrap();
