@@ -517,6 +517,34 @@ async fn app_pages_keep_the_navigation() {
 }
 
 #[tokio::test]
+async fn pages_offer_a_skip_link_and_a_visible_focus_ring() {
+    let store = arcula_core::Store::in_memory().unwrap();
+    store.create_account("alice", None).unwrap();
+    let token = store.create_session("alice", 3600).unwrap();
+    let app = arcula_server::router_with(store, true);
+    let response = app
+        .oneshot(
+            Request::get("/aide")
+                .header("cookie", format!("arcula_session={token}; arcula_csrf=good"))
+                .body(Body::empty())
+                .unwrap(),
+        )
+        .await
+        .unwrap();
+    let body = response.into_body().collect().await.unwrap().to_bytes();
+    let text = String::from_utf8(body.to_vec()).unwrap();
+    // A keyboard user can jump past the navigation.
+    assert!(text.contains(r##"<a class="skip" href="#contenu">"##));
+    assert!(text.contains(r##"<main id="contenu">"##));
+    // The focus ring is drawn by the stylesheet instead of the browser default,
+    // which had a 1.13:1 contrast on the dark buttons.
+    assert!(text.contains(":focus-visible { outline: 3px solid #0b5cad;"));
+    assert!(text.contains("nav.tabs a[aria-current=\"page\"]"));
+    // Inline links in lists keep a usable touch target on a phone.
+    assert!(text.contains("min-height: 28px"));
+}
+
+#[tokio::test]
 async fn narrow_screens_scroll_a_table_wrapper() {
     let store = arcula_core::Store::in_memory().unwrap();
     store.create_account("alice", None).unwrap();

@@ -219,14 +219,15 @@ fn page_public(title: &str, body: &str) -> Html<String> {
 
 fn shell(title: &str, body: &str, nav: bool) -> Html<String> {
     let tabs = if nav {
-        r#"<nav class="tabs">
+        r##"<a class="skip" href="#contenu">Aller au contenu</a>
+<nav class="tabs">
   <a href="/app">Mémoire</a>
   <a href="/app/dashboards">Tableaux de bord</a>
   <a href="/account">Compte</a>
   <a href="/storage">Stockage</a>
   <a href="/settings">Paramètres</a>
   <a href="/aide">Aide</a>
-</nav>"#
+</nav>"##
     } else {
         ""
     };
@@ -254,8 +255,14 @@ fn shell(title: &str, body: &str, nav: bool) -> Html<String> {
   .warn {{ border-left: 4px solid #b45309; padding: .2rem 0 .2rem .9rem; }}
   ul {{ padding-left: 1.2rem; }}
   a {{ color: #0b5cad; }}
+  :focus-visible {{ outline: 3px solid #0b5cad; outline-offset: 2px; box-shadow: 0 0 0 2px #faf9f7; border-radius: 4px; }}
+  .skip {{ position: absolute; left: -999px; top: 0; }}
+  .skip:focus {{ left: 1rem; top: 1rem; z-index: 10; background: #fff; color: #1d1d1f; padding: .5rem .75rem; border-radius: 8px; box-shadow: 0 2px 8px rgba(0,0,0,.2); }}
+  .chips {{ display: flex; flex-wrap: wrap; gap: .25rem .75rem; }}
+  .chips a, ul.notes a, main > p > a {{ display: inline-flex; align-items: center; min-height: 28px; }}
   nav.tabs {{ display: flex; gap: 1rem; flex-wrap: wrap; padding: .8rem 1.25rem; border-bottom: 1px solid #e5e3df; background: #fff; }}
   nav.tabs a {{ display: inline-flex; align-items: center; min-height: 44px; text-decoration: none; font-weight: 600; }}
+  nav.tabs a[aria-current="page"] {{ text-decoration: underline; text-underline-offset: .3em; }}
   a.touch {{ display: inline-flex; align-items: center; min-height: 44px; }}
   .bento {{ display: grid; grid-template-columns: repeat(auto-fit, minmax(16rem, 1fr)); gap: 1rem; }}
   .bento-card {{ display: block; border: 1px solid #e5e3df; border-radius: 12px; padding: 1rem; background: #fff; }}
@@ -273,7 +280,7 @@ fn shell(title: &str, body: &str, nav: bool) -> Html<String> {
   pre.note {{ white-space: pre-wrap; }}
 </style>
 </head>
-<body>{tabs}<main>{body}</main><script>
+<body>{tabs}<main id="contenu">{body}</main><script>
 document.querySelectorAll("form").forEach(function (form) {{
   if (form.querySelector("input[name=csrf]")) {{ return; }}
   var match = document.cookie.match(/(?:^|; )arcula_csrf=([^;]+)/);
@@ -282,6 +289,17 @@ document.querySelectorAll("form").forEach(function (form) {{
   input.type = "hidden"; input.name = "csrf"; input.value = decodeURIComponent(match[1]);
   form.appendChild(input);
 }});
+(function () {{
+  var path = location.pathname;
+  var best = null;
+  document.querySelectorAll("nav.tabs a").forEach(function (link) {{
+    var href = link.getAttribute("href");
+    if (path === href || path.indexOf(href + "/") === 0) {{
+      if (!best || href.length > best.getAttribute("href").length) {{ best = link; }}
+    }}
+  }});
+  if (best) {{ best.setAttribute("aria-current", "page"); }}
+}})();
 </script></body>
 </html>"#,
         tabs = tabs
