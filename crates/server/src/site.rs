@@ -1695,7 +1695,9 @@ pub async fn setup_save(
             let plain = dir.join("arcula.db");
             let cipher = dir.join("arcula.db.cipher");
             let backup = dir.join("arcula.db.plain-backup");
+            let expected = store.events().map(|events| events.len()).unwrap_or(0);
             let _ = std::fs::remove_file(&cipher);
+            let _ = std::fs::remove_file(&backup);
             if store.export_encrypted(&cipher, &db_key).is_err() {
                 return unavailable();
             }
@@ -1706,6 +1708,20 @@ pub async fn setup_save(
                 return unavailable();
             }
             if keyring.save(&dir).is_err() {
+                let _ = std::fs::rename(&backup, &plain);
+                return unavailable();
+            }
+            // The ciphertext replaced the plaintext database. Verify it opens
+            // with the new key, then remove the clear copy: it must not survive
+            // the switch. Any failure rolls the plain database back.
+            let verified = arcula_core::Store::open_with_key(&plain, &db_key)
+                .and_then(|store| store.events())
+                .map(|events| events.len() == expected)
+                .unwrap_or(false);
+            let removed = verified && std::fs::remove_file(&backup).is_ok();
+            if !removed {
+                let _ = std::fs::remove_file(crate::keyring::Keyring::path(&dir));
+                let _ = std::fs::remove_file(&plain);
                 let _ = std::fs::rename(&backup, &plain);
                 return unavailable();
             }
