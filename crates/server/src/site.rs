@@ -2417,6 +2417,21 @@ pub async fn space_page(
         Ok(state) => state,
         Err(_) => return unavailable(),
     };
+    let known = state.spaces.contains_key(&(account.clone(), space.clone()))
+        || state
+            .notes
+            .values()
+            .any(|note| note.account == account && note.space == space);
+    if !known {
+        return (
+            StatusCode::NOT_FOUND,
+            page(
+                "Espace introuvable",
+                "<h1>Espace introuvable</h1><p>Cet espace n'existe pas ou a été retiré.</p><p><a href=\"/app\">Retour à la mémoire</a></p>",
+            ),
+        )
+            .into_response();
+    }
     let stats = crate::stats::compute(&state, &account, Some(&space));
     let wanted = query.r#type.trim();
     let mut notes: Vec<_> = state

@@ -623,6 +623,47 @@ async fn counts_use_french_plurals() {
 }
 
 #[tokio::test]
+async fn unknown_space_is_a_real_404() {
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("arcula.db");
+    let store = arcula_core::Store::open(&path).unwrap();
+    store.create_account("alice", None).unwrap();
+    let token = store.create_session("alice", 3600).unwrap();
+    let key = store.create_key("alice", None).unwrap();
+    let app = arcula_server::router_at(store, false, path.clone());
+    let (_, written) = call(
+        app.clone(),
+        &key,
+        json!({
+            "jsonrpc": "2.0", "id": 1, "method": "tools/call",
+            "params": { "name": "memory_write", "arguments": {
+                "space": "inbox", "title": "Café", "body": "note de test", "tags": ["test"]
+            }}
+        }),
+    )
+    .await;
+    assert_eq!(written["result"]["isError"], false);
+
+    let get = |url: &'static str| {
+        app.clone().oneshot(
+            Request::get(url)
+                .header("cookie", format!("arcula_session={token}; arcula_csrf=good"))
+                .body(Body::empty())
+                .unwrap(),
+        )
+    };
+
+    let missing = get("/app/space/inexistant").await.unwrap();
+    assert_eq!(missing.status(), StatusCode::NOT_FOUND);
+    let bytes = missing.into_body().collect().await.unwrap().to_bytes();
+    let text = String::from_utf8(bytes.to_vec()).unwrap();
+    assert!(text.contains("Espace introuvable"), "{text}");
+
+    let known = get("/app/space/inbox").await.unwrap();
+    assert_eq!(known.status(), StatusCode::OK);
+}
+
+#[tokio::test]
 async fn narrow_screens_scroll_a_table_wrapper() {
     let store = arcula_core::Store::in_memory().unwrap();
     store.create_account("alice", None).unwrap();
