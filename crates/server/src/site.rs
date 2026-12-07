@@ -268,6 +268,7 @@ fn shell(title: &str, body: &str, nav: bool) -> Html<String> {
   .skip {{ position: absolute; left: -999px; top: 0; }}
   .skip:focus {{ left: 1rem; top: 1rem; z-index: 10; background: #fff; color: #1d1d1f; padding: .5rem .75rem; border-radius: 8px; box-shadow: 0 2px 8px rgba(0,0,0,.2); }}
   .chips {{ display: flex; flex-wrap: wrap; gap: .25rem .75rem; }}
+  .chip {{ display: inline-flex; align-items: center; min-height: 28px; padding: .1rem .6rem; border: 1px solid #cfccc6; border-radius: 999px; text-decoration: none; }}
   .chips a, ul.notes a, main > p > a {{ display: inline-flex; align-items: center; min-height: 28px; }}
   nav.tabs {{ display: flex; gap: 1rem; flex-wrap: wrap; padding: .8rem 1.25rem; border-bottom: 1px solid #e5e3df; background: #fff; }}
   nav.tabs a {{ display: inline-flex; align-items: center; min-height: 44px; text-decoration: none; font-weight: 600; }}
@@ -287,7 +288,7 @@ fn shell(title: &str, body: &str, nav: bool) -> Html<String> {
   table {{ border-collapse: collapse; font-size: .92em; }}
   img, input, select, textarea, button {{ max-width: 100%; }}
   code {{ overflow-wrap: anywhere; }}
-  pre.note {{ white-space: pre-wrap; }}
+  pre.note {{ white-space: pre-wrap; overflow-wrap: anywhere; word-break: break-word; }}
   @media (prefers-color-scheme: dark) {{
     body {{ background: #111214; color: #ececee; }}
     .muted, .soon {{ color: #a8a8b0; }}
@@ -298,6 +299,7 @@ fn shell(title: &str, body: &str, nav: bool) -> Html<String> {
     input[type=text], input[type=email], input[type=password], select {{ background: #14161a; color: #ececee; border-color: #3c414a; }}
     button {{ background: #ececee; color: #111214; }}
     .bento-card.chosen {{ outline-color: #ececee; }}
+    .chip {{ border-color: #3c414a; }}
     .badge {{ background: #ececee; color: #111214; }}
     a {{ color: #7fb6e8; }}
   }}
@@ -1155,7 +1157,7 @@ pub async fn account_page(
 
 <div class="card">
   <h2>Clés d'accès (API)</h2>
-  <div class="table-wrap"><table cellpadding="6" border="1">
+  <div class="table-wrap" tabindex="0" role="region" aria-label="Tableau"><table cellpadding="6" border="1">
     <tr><th>Nom</th><th>Portée</th><th>Créée</th><th>Dernière utilisation</th><th>Fin</th><th>État</th><th>Actions</th></tr>
     {rows}
   </table></div>
@@ -2653,7 +2655,7 @@ pub async fn base_page(
         )
             .into_response();
     };
-    let mut body = format!("<h1>{}</h1><div class=\"table-wrap\"><table border=\"1\" cellpadding=\"6\"><tr>", escape(&base.name));
+    let mut body = format!("<h1>{}</h1><div class=\"table-wrap\" tabindex=\"0\" role=\"region\" aria-label=\"Tableau\"><table border=\"1\" cellpadding=\"6\"><tr>", escape(&base.name));
     for column in &base.columns {
         body.push_str(&format!("<th>{}</th>", escape(&column.name)));
     }
@@ -2777,7 +2779,7 @@ pub async fn dashboard_page(
                                 .collect()
                         })
                         .unwrap_or_else(|| base.columns.iter().map(|c| c.name.clone()).collect());
-                    body.push_str("<div class=\"table-wrap\"><table border=\"1\" cellpadding=\"6\"><tr>");
+                    body.push_str("<div class=\"table-wrap\" tabindex=\"0\" role=\"region\" aria-label=\"Tableau\"><table border=\"1\" cellpadding=\"6\"><tr>");
                     for column in &columns {
                         body.push_str(&format!("<th>{}</th>", escape(column)));
                     }
@@ -3191,7 +3193,7 @@ pub async fn users_page(State(app): State<App>, headers: HeaderMap) -> Response 
 </div>
 <div class="card">
   <h2>Invitations</h2>
-  <div class="table-wrap"><table border="1" cellpadding="6">
+  <div class="table-wrap" tabindex="0" role="region" aria-label="Tableau"><table border="1" cellpadding="6">
     <tr><th>Lien</th><th>Expire</th><th>État</th><th>Utilisée par</th></tr>
     {list}
   </table></div>
@@ -3352,7 +3354,7 @@ pub async fn providers_page(State(app): State<App>, headers: HeaderMap) -> Respo
 </div>
 <div class="card">
   <h2>Configurés</h2>
-  <div class="table-wrap"><table border="1" cellpadding="6"><tr><th>Nom</th><th>Modèle</th><th>Adresse</th><th>État</th><th>Dernière erreur</th><th>Actions</th></tr>{rows}</table></div>
+  <div class="table-wrap" tabindex="0" role="region" aria-label="Tableau"><table border="1" cellpadding="6"><tr><th>Nom</th><th>Modèle</th><th>Adresse</th><th>État</th><th>Dernière erreur</th><th>Actions</th></tr>{rows}</table></div>
 </div>
 <p><a href="/settings">Paramètres</a></p>"#,
         rows = rows

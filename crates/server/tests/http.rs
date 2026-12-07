@@ -648,6 +648,32 @@ async fn narrow_screens_scroll_a_table_wrapper() {
 }
 
 #[tokio::test]
+async fn long_urls_wrap_and_tables_take_keyboard_focus() {
+    let store = arcula_core::Store::in_memory().unwrap();
+    store.create_account("alice", None).unwrap();
+    let token = store.create_session("alice", 3600).unwrap();
+    let app = arcula_server::router_with(store, false);
+    let response = app
+        .oneshot(
+            Request::get("/account")
+                .header("cookie", format!("arcula_session={token}; arcula_csrf=good"))
+                .body(Body::empty())
+                .unwrap(),
+        )
+        .await
+        .unwrap();
+    assert_eq!(response.status(), StatusCode::OK);
+    let body = response.into_body().collect().await.unwrap().to_bytes();
+    let text = String::from_utf8(body.to_vec()).unwrap();
+    // A long unbroken URL used to push a 350 px note wider than its column.
+    assert!(text.contains("pre.note { white-space: pre-wrap; overflow-wrap: anywhere;"));
+    // The scroll container itself must be reachable with Tab before its links.
+    assert!(text.contains(r#"<div class="table-wrap" tabindex="0" role="region" aria-label="Tableau">"#));
+    // Filter chips were plain links without any visual affordance.
+    assert!(text.contains(".chip { display: inline-flex;"));
+}
+
+#[tokio::test]
 async fn legacy_key_login_page_is_served() {
     let store = arcula_core::Store::in_memory().unwrap();
     store.create_account("alice", None).unwrap();
