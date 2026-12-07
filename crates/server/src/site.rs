@@ -660,7 +660,7 @@ pub async fn login_key_page(State(app): State<App>, headers: HeaderMap) -> Respo
         return Redirect::to("/app").into_response();
     }
     let body = r#"<h1>Se connecter avec une clé API</h1>
-<p>Réservé à une première connexion sur un compte existant : utilisez la clé affichée à la création du compte. Vous choisirez ensuite un mot de passe.</p>
+<p>Réservé à une clé d'administration, pour une première connexion sur un compte existant. Une clé mémoire n'ouvre pas le site : elle sert seulement aux assistants.</p>
 <form method="post" action="/login/key">
   <div class="card">
     <label for="key">Clé API</label>
@@ -679,10 +679,15 @@ pub async fn login_key(State(app): State<App>, Form(form): Form<LoginForm>) -> R
             Ok(store) => store,
             Err(_) => return unavailable(),
         };
-        let account = match store.account_for_key(key) {
-            Ok(Some(auth)) => auth.account,
-            _ => return bad_request("Clé inconnue ou révoquée."),
+        let Some(auth) = store.account_for_key(key).ok().flatten() else {
+            return bad_request("Clé inconnue ou révoquée.");
         };
+        if !auth.is_admin() {
+            return bad_request(
+                "Cette clé ne donne pas accès au site : elle sert seulement aux assistants.",
+            );
+        }
+        let account = auth.account;
         let has_password = store.password_hash(&account).ok().flatten().is_some();
         let token = match store.create_session(&account, SESSION_TTL) {
             Ok(token) => token,
@@ -705,7 +710,9 @@ pub async fn password_page(State(app): State<App>, headers: HeaderMap) -> Respon
 <p>Il ouvre le site. La clé d'accès ne sert plus qu'aux assistants.</p>
 <form method="post" action="/set-password">
   <div class="card">
-    <label for="password">Mot de passe (10 caractères minimum)</label>
+    <label for="current">Mot de passe actuel (si un mot de passe existe déjà)</label>
+    <input type="password" id="current" name="current" autocomplete="current-password">
+    <label for="password">Nouveau mot de passe (10 caractères minimum)</label>
     <input type="password" id="password" name="password" required minlength="10" autocomplete="new-password">
     <label for="confirm">Confirmer</label>
     <input type="password" id="confirm" name="confirm" required minlength="10" autocomplete="new-password">
@@ -719,6 +726,8 @@ pub async fn password_page(State(app): State<App>, headers: HeaderMap) -> Respon
 pub struct SetPasswordForm {
     #[serde(default)]
     pub csrf: String,
+    #[serde(default)]
+    pub current: String,
     pub password: String,
     pub confirm: String,
 }
@@ -767,6 +776,13 @@ pub async fn set_password(
             Ok(store) => store,
             Err(_) => return unavailable(),
         };
+        // Replacing an existing password requires it: a session opened with a
+        // key must not let someone else take the account over.
+        if let Ok(Some(current)) = store.password_hash(&account) {
+            if !verify_password(&form.current, &current) {
+                return bad_request("Mot de passe actuel incorrect.");
+            }
+        }
         if store.set_password(&account, &hash).is_err()
             || store.replace_recovery_codes(&account, &hashes).is_err()
         {
