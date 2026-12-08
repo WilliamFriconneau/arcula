@@ -222,6 +222,7 @@ pub fn router_with_app(app: App) -> Router {
         .route("/janitor/decide", post(site::janitor_decide))
         .route("/janitor/settings", post(site::janitor_settings))
         .route("/users/invite", post(site::users_invite))
+        .route("/loculus/invitation", post(site::users_loculus_invite))
         .route("/join", get(site::join_page).post(site::join_submit))
         .route("/logout", post(site::logout))
         .route("/app", get(site::app_home))

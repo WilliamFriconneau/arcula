@@ -3453,6 +3453,7 @@ pub async fn users_page(State(app): State<App>, headers: HeaderMap) -> Response 
     <button type="submit">Créer un lien d'invitation (7 jours)</button>
   </form>
 </div>
+LOCULUS_INVITE_CARD
 <div class="card">
   <h2>Invitations</h2>
   <div class="table-wrap" tabindex="0" role="region" aria-label="Tableau"><table border="1" cellpadding="6">
@@ -3463,7 +3464,60 @@ pub async fn users_page(State(app): State<App>, headers: HeaderMap) -> Response 
 <p><a href="/account">Mon compte</a></p>"#,
         list = list
     );
-    page("Utilisateurs", &body).into_response()
+    let card = if crate::loculus::enabled() {
+        r#"<div class="card">
+  <h2>Inviter avec un compte Loculus</h2>
+  <p>La personne crée son compte Loculus, puis obtient sa propre mémoire, séparée de la vôtre.</p>
+  <form method="post" action="/loculus/invitation">
+    <label for="invite-email">Adresse e-mail de la personne (facultatif)</label>
+    <input type="email" id="invite-email" name="email" autocomplete="off">
+    <button type="submit">Inviter avec Loculus (lien de 7 jours)</button>
+  </form>
+</div>"#
+    } else {
+        ""
+    };
+    page("Utilisateurs", &body.replace("LOCULUS_INVITE_CARD", card)).into_response()
+}
+
+#[derive(Deserialize)]
+pub struct LoculusInviteForm {
+    #[serde(default)]
+    pub csrf: String,
+    #[serde(default)]
+    pub email: String,
+}
+
+pub async fn users_loculus_invite(
+    State(app): State<App>,
+    headers: HeaderMap,
+    Form(form): Form<LoculusInviteForm>,
+) -> Response {
+    if !csrf_ok(&headers, &form.csrf) {
+        return (StatusCode::FORBIDDEN, page("Sécurité", "<h1>Session expirée</h1><p>Votre session est ancienne. <a href=\"/\">Reconnectez-vous</a>, puis réessayez.</p>")).into_response();
+    }
+    let Some(account) = current_account(&app, &headers) else {
+        return Redirect::to("/").into_response();
+    };
+    if !is_owner(&app, &account) {
+        return StatusCode::FORBIDDEN.into_response();
+    }
+    let email = form.email.trim().to_lowercase();
+    let email = (!email.is_empty()).then_some(email);
+    let by = account.clone();
+    let result = tokio::task::spawn_blocking(move || crate::loculus::create_invitation(email.as_deref(), &by)).await;
+    match result {
+        Ok(Ok(url)) => page(
+            "Invitation",
+            &format!(
+                "<h1>Invitation créée</h1><p>Lien à transmettre à la personne (valable 7 jours, une seule fois) :</p><pre>{}</pre><p><a href=\"/users\">Utilisateurs</a></p>",
+                escape(&url)
+            ),
+        )
+        .into_response(),
+        Ok(Err(message)) => bad_request(&message),
+        Err(_) => unavailable(),
+    }
 }
 
 #[derive(Deserialize)]

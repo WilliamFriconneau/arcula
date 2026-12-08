@@ -338,3 +338,14 @@ pub async fn callback(State(app): State<App>, headers: HeaderMap, Query(q): Quer
     );
     response
 }
+
+/// Demande a l'ecran de compte un lien d'invitation pour une nouvelle personne (nouvelle memoire, isolee).
+pub fn create_invitation(email: Option<&str>, by: &str) -> Result<String, String> {
+    let c = cfg().ok_or("Loculus n'est pas activé sur cette instance")?;
+    let mut r = ureq::post(&format!("{}/internal/invitations", c.compte_url))
+        .header("X-Internal-Key", &c.compte_key)
+        .send_json(serde_json::json!({"email": email, "days": 7, "note": format!("invité depuis Arcula par {by}")}))
+        .map_err(|e| format!("service de comptes injoignable ({e})"))?;
+    let v: Value = r.body_mut().read_json().map_err(|_| "réponse illisible".to_string())?;
+    v["url"].as_str().map(String::from).ok_or_else(|| "réponse inattendue".into())
+}
