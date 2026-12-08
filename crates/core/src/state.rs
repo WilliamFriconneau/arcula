@@ -92,7 +92,7 @@ pub struct Space {
     pub parent: Option<String>,
 }
 
-#[derive(Clone, Debug, Serialize, Deserialize, PartialEq)]
+#[derive(Clone, Debug, Default, Serialize, Deserialize, PartialEq)]
 pub struct BaseColumn {
     pub name: String,
     #[serde(default)]
@@ -138,7 +138,7 @@ pub struct BaseRow {
     pub reason: Option<String>,
 }
 
-#[derive(Clone, Debug, Serialize, Deserialize, PartialEq)]
+#[derive(Clone, Debug, Default, Serialize, Deserialize, PartialEq)]
 pub struct Base {
     pub id: String,
     #[serde(default)]
@@ -234,6 +234,11 @@ impl Base {
 
     pub fn active_count(&self) -> usize {
         self.active.len()
+    }
+
+    /// The active rows, in the order of `rows`.
+    pub fn active_rows(&self) -> impl Iterator<Item = &BaseRow> + '_ {
+        self.active.iter().map(|index| &self.row_log[*index])
     }
 
     pub fn row_by_id(&self, id: &str) -> Option<&BaseRow> {

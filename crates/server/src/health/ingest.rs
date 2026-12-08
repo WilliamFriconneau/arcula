@@ -3,7 +3,7 @@
 use super::model::{self, ACTIVITIES, ACTIVITY_COLUMNS, DAILY, DAILY_COLUMNS, DAILY_VIEW};
 use super::normalize::{normalize, Delta, Reject, Target, KINDS};
 use super::table::{same, Change, Table, WriteError};
-use arcula_core::{Base, EventKind, State, Store};
+use arcula_core::{Base, State, Store};
 use serde::ser::{SerializeSeq, Serializer};
 use serde::{Deserialize, Serialize};
 use serde_json::{json, Map, Value};
@@ -288,20 +288,15 @@ pub(super) fn run_all(
     Ok(written)
 }
 
-/// Journals the table when a row was added or replaced since the last flush.
+/// Journals the base (when new) and the rows added or replaced since the last flush.
 fn flush(ctx: &mut Context<'_>, table: Option<&mut Table>) -> Result<(), WriteError> {
     let Some(table) = table else { return Ok(()) };
-    if !table.take_dirty() {
+    let events = table.take_events(ctx.account, ctx.space, ctx.author);
+    if events.is_empty() {
         return Ok(());
     }
     ctx.store
-        .append(
-            ctx.account,
-            ctx.space,
-            EventKind::BaseImported,
-            ctx.author,
-            table.payload(),
-        )
+        .append_batch(events)
         .map_err(|_| WriteError::Internal)?;
     Ok(())
 }
