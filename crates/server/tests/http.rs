@@ -1683,3 +1683,226 @@ async fn setup_keeps_the_current_storage_and_a_saved_link_shows_nothing() {
     .unwrap();
     assert!(!html.contains("Mot de passe changé"), "{html}");
 }
+
+fn public_peer(app: axum::Router) -> axum::Router {
+    app.layer(axum::Extension(ConnectInfo(SocketAddr::from(([203, 0, 113, 7], 4242)))))
+}
+
+async fn issuer_for(app: axum::Router, headers: Vec<(&str, &str)>) -> String {
+    let mut request = Request::get("/.well-known/oauth-authorization-server");
+    for (name, value) in headers {
+        request = request.header(name, value);
+    }
+    let response = app
+        .oneshot(request.body(Body::empty()).unwrap())
+        .await
+        .unwrap();
+    let bytes = response.into_body().collect().await.unwrap().to_bytes();
+    let value: Value = serde_json::from_slice(&bytes).unwrap();
+    value["issuer"].as_str().unwrap().to_string()
+}
+
+#[tokio::test]
+async fn security_headers_are_sent_on_every_route() {
+    let store = arcula_core::Store::in_memory().unwrap();
+    store.create_account("alice", None).unwrap();
+    let app = local(arcula_server::router(store));
+    let paths = [
+        ("/", StatusCode::OK),
+        ("/aide", StatusCode::OK),
+        ("/login/key", StatusCode::OK),
+        ("/.well-known/oauth-authorization-server", StatusCode::OK),
+        ("/introuvable", StatusCode::NOT_FOUND),
+    ];
+    for (path, expected) in paths {
+        let response = app
+            .clone()
+            .oneshot(Request::get(path).body(Body::empty()).unwrap())
+            .await
+            .unwrap();
+        assert_eq!(response.status(), expected, "{path}");
+        let headers = response.headers();
+        let hsts = headers
+            .get("strict-transport-security")
+            .expect("hsts")
+            .to_str()
+            .unwrap();
+        assert!(hsts.contains("max-age=31536000"), "{path}: {hsts}");
+        assert!(hsts.contains("includeSubDomains"), "{path}: {hsts}");
+        let csp = headers
+            .get("content-security-policy")
+            .expect("csp")
+            .to_str()
+            .unwrap();
+        assert!(csp.contains("frame-ancestors 'none'"), "{path}: {csp}");
+        assert!(csp.contains("script-src 'nonce-"), "{path}: {csp}");
+        assert!(!csp.contains("script-src 'unsafe-inline'"), "{path}: {csp}");
+        assert_eq!(
+            headers.get("x-content-type-options").unwrap(),
+            "nosniff",
+            "{path}"
+        );
+        assert_eq!(
+            headers.get("referrer-policy").unwrap(),
+            "strict-origin-when-cross-origin",
+            "{path}"
+        );
+        assert_eq!(headers.get("x-frame-options").unwrap(), "DENY", "{path}");
+        assert_eq!(headers.get("cache-control").unwrap(), "no-store", "{path}");
+    }
+    // A refused /mcp answer carries the same headers.
+    let response = app
+        .oneshot(
+            Request::post("/mcp")
+                .header("content-type", "application/json")
+                .body(Body::from("{}"))
+                .unwrap(),
+        )
+        .await
+        .unwrap();
+    assert_eq!(response.status(), StatusCode::UNAUTHORIZED);
+    let csp = response
+        .headers()
+        .get("content-security-policy")
+        .unwrap()
+        .to_str()
+        .unwrap();
+    assert!(csp.contains("script-src 'nonce-"));
+}
+
+#[tokio::test]
+async fn inline_scripts_get_the_csp_nonce() {
+    let store = arcula_core::Store::in_memory().unwrap();
+    let app = local(arcula_server::router(store));
+    let response = app
+        .oneshot(Request::get("/aide").body(Body::empty()).unwrap())
+        .await
+        .unwrap();
+    let csp = response
+        .headers()
+        .get("content-security-policy")
+        .unwrap()
+        .to_str()
+        .unwrap()
+        .to_string();
+    let nonce = csp.split("'nonce-").nth(1).unwrap().split('\'').next().unwrap();
+    let bytes = response.into_body().collect().await.unwrap().to_bytes();
+    let html = String::from_utf8(bytes.to_vec()).unwrap();
+    assert_eq!(html.matches("<script>").count(), 0, "un script sans nonce");
+    assert!(
+        html.contains(&format!("<script nonce=\"{nonce}\">")),
+        "le script inline doit porter le nonce de la CSP"
+    );
+}
+
+#[tokio::test]
+async fn plain_http_from_a_public_address_is_refused() {
+    let store = arcula_core::Store::in_memory().unwrap();
+    let app = public_peer(arcula_server::router(store));
+    let refused = app
+        .clone()
+        .oneshot(Request::get("/healthz").body(Body::empty()).unwrap())
+        .await
+        .unwrap();
+    assert_eq!(refused.status(), StatusCode::FORBIDDEN);
+    // The same address over an https proxy signal keeps working.
+    let served = app
+        .oneshot(
+            Request::get("/healthz")
+                .header(
+                    "cf-visitor",
+                    r#"{"same_ip":false,"proto":"https","forwarded":"for=203.0.113.7"}"#,
+                )
+                .body(Body::empty())
+                .unwrap(),
+        )
+        .await
+        .unwrap();
+    assert_eq!(served.status(), StatusCode::OK);
+}
+
+#[tokio::test]
+async fn generated_urls_are_https_outside_local_access() {
+    // Direct local peer without a proxy header: plain http stays.
+    let issuer = issuer_for(
+        local(arcula_server::router(arcula_core::Store::in_memory().unwrap())),
+        vec![],
+    )
+    .await;
+    assert!(issuer.starts_with("http://"), "{issuer}");
+    // Behind a proxy whose own hop is plain http: https anyway.
+    let issuer = issuer_for(
+        local(arcula_server::router(arcula_core::Store::in_memory().unwrap())),
+        vec![("x-forwarded-proto", "http")],
+    )
+    .await;
+    assert!(issuer.starts_with("https://"), "{issuer}");
+    // Cloudflare and https proxy signals.
+    let issuer = issuer_for(
+        local(arcula_server::router(arcula_core::Store::in_memory().unwrap())),
+        vec![("cf-visitor", r#"{"proto":"https"}"#)],
+    )
+    .await;
+    assert!(issuer.starts_with("https://"), "{issuer}");
+    let issuer = issuer_for(
+        local(arcula_server::router(arcula_core::Store::in_memory().unwrap())),
+        vec![("x-forwarded-proto", "https")],
+    )
+    .await;
+    assert!(issuer.starts_with("https://"), "{issuer}");
+    // A public instance never hands out a plain-http address.
+    let issuer = issuer_for(
+        local(arcula_server::router_with(
+            arcula_core::Store::in_memory().unwrap(),
+            true,
+        )),
+        vec![],
+    )
+    .await;
+    assert!(issuer.starts_with("https://"), "{issuer}");
+}
+
+#[tokio::test]
+async fn csrf_cookie_is_secure_on_a_public_instance() {
+    let store = arcula_core::Store::in_memory().unwrap();
+    store.create_account("alice", None).unwrap();
+    let app = local(arcula_server::router_with(store, true));
+    let response = app
+        .oneshot(Request::get("/aide").body(Body::empty()).unwrap())
+        .await
+        .unwrap();
+    let cookies: Vec<String> = response
+        .headers()
+        .get_all("set-cookie")
+        .iter()
+        .map(|value| value.to_str().unwrap().to_string())
+        .collect();
+    let csrf = cookies
+        .iter()
+        .find(|cookie| cookie.starts_with("arcula_csrf="))
+        .expect("cookie csrf présent");
+    assert!(csrf.contains("Secure"), "{csrf}");
+    assert!(csrf.contains("SameSite=Strict"), "{csrf}");
+    assert!(csrf.contains("Max-Age="), "{csrf}");
+    assert!(
+        !csrf.contains("HttpOnly"),
+        "le cookie CSRF reste lisible par les pages (double-submit) : {csrf}"
+    );
+    // Local instance: no Secure flag, so plain-http local use keeps working.
+    let app = local(arcula_server::router(arcula_core::Store::in_memory().unwrap()));
+    let response = app
+        .oneshot(Request::get("/aide").body(Body::empty()).unwrap())
+        .await
+        .unwrap();
+    let cookies: Vec<String> = response
+        .headers()
+        .get_all("set-cookie")
+        .iter()
+        .map(|value| value.to_str().unwrap().to_string())
+        .collect();
+    let csrf = cookies
+        .iter()
+        .find(|cookie| cookie.starts_with("arcula_csrf="))
+        .expect("cookie csrf présent");
+    assert!(!csrf.contains("Secure"), "{csrf}");
+}

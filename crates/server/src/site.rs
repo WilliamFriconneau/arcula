@@ -45,7 +45,7 @@ const CSRF_COOKIE: &str = "arcula_csrf";
 /// One-shot message shown once on the account page after a real change, so a
 /// crafted `?saved=` link cannot fake a confirmation.
 const FLASH_COOKIE: &str = "arcula_flash";
-const SESSION_TTL: i64 = 60 * 60 * 24 * 30;
+pub(crate) const SESSION_TTL: i64 = 60 * 60 * 24 * 30;
 
 #[derive(Deserialize)]
 pub struct OnboardingForm {
@@ -135,7 +135,7 @@ fn onboarding_allowed(app: &App, peer: &Peer, headers: &HeaderMap) -> bool {
         .unwrap_or(false)
 }
 
-fn is_private(address: IpAddr) -> bool {
+pub(crate) fn is_private(address: IpAddr) -> bool {
     match address {
         IpAddr::V4(ip) => {
             ip.is_loopback()
@@ -158,6 +158,12 @@ fn is_private(address: IpAddr) -> bool {
 /// reverse proxy the scheme comes from `X-Forwarded-Proto`, so the account and
 /// settings pages show the https:// address that actually works. A public
 /// instance defaults to https; `ARCULA_PUBLIC_URL` overrides everything.
+///
+/// Any request that went through a proxy (`X-Forwarded-Proto` or
+/// `CF-Visitor` present) counts as reachable beyond this machine, so the
+/// generated address is https even when the proxy hop itself is plain http;
+/// only a direct connection without proxy headers stays plain http, for local
+/// and private-network visitors.
 pub(crate) fn external_base(app: &App, headers: &HeaderMap) -> String {
     if let Ok(base) = std::env::var("ARCULA_PUBLIC_URL") {
         let base = base.trim().trim_end_matches('/').to_string();
@@ -182,9 +188,14 @@ pub(crate) fn external_base(app: &App, headers: &HeaderMap) -> String {
         .and_then(|value| value.split(',').next())
         .map(|value| value.trim().to_string())
         .filter(|value| value == "http" || value == "https");
+    let proxied = forwarded.is_some()
+        || headers
+            .get("cf-visitor")
+            .and_then(|value| value.to_str().ok())
+            .is_some();
     let scheme = if cf_https || forwarded.as_deref() == Some("https") {
         "https".to_string()
-    } else if app.public {
+    } else if app.public || proxied {
         "https".to_string()
     } else {
         "http".to_string()
