@@ -526,6 +526,8 @@ pub struct SyncReport {
     pub notes_unchanged: usize,
     pub bases_new: usize,
     pub bases_updated: usize,
+    pub rows_added: usize,
+    pub rows_retired: usize,
     pub dashboards_new: usize,
     pub dashboards_updated: usize,
     pub aliases_new: usize,
@@ -838,9 +840,80 @@ pub fn sync_incremental_with(
                     Some(base) => {
                         let incoming: Option<arcula_core::Base> =
                             serde_json::from_value(payload.clone()).ok();
-                        let same = incoming.as_ref().is_some_and(|b| {
-                            b.name == base.name && b.columns == base.columns && b.rows == base.rows
-                        });
+                        let Some(incoming) = incoming else { continue };
+                        let source_ids: Vec<String> = payload
+                            .get("row_ids")
+                            .and_then(Value::as_array)
+                            .map(|ids| ids.iter().filter_map(|v| v.as_str().map(str::to_string)).collect())
+                            .unwrap_or_default();
+                        let same_shape = incoming.name == base.name && incoming.columns == base.columns;
+                        let active: Vec<&arcula_core::BaseRow> = base
+                            .row_log
+                            .iter()
+                            .filter(|row| row.status == arcula_core::RowStatus::Active)
+                            .collect();
+                        if same_shape && !source_ids.is_empty() && source_ids.len() == incoming.rows.len() {
+                            // Row by row, by id: new rows are added, rows gone from the source are
+                            // retired (only those that came from the synchronisation or the import).
+                            let have: std::collections::BTreeSet<&str> = active.iter().map(|r| r.id.as_str()).collect();
+                            let wanted: std::collections::BTreeSet<&str> = source_ids.iter().map(String::as_str).collect();
+                            let ats: Vec<i64> = payload
+                                .get("row_at")
+                                .and_then(Value::as_array)
+                                .map(|a| a.iter().filter_map(Value::as_i64).collect())
+                                .unwrap_or_default();
+                            let mut added = Vec::new();
+                            for (index, row_id) in source_ids.iter().enumerate() {
+                                if have.contains(row_id.as_str()) {
+                                    continue;
+                                }
+                                added.push(json!({
+                                    "id": row_id,
+                                    "values": arcula_core::typed_values(&incoming.columns, &incoming.rows[index]),
+                                    "at": ats.get(index).copied().unwrap_or(0),
+                                    "author": SYNC_ACTOR,
+                                    "source": SYNC_ACTOR,
+                                }));
+                            }
+                            let mut retired = 0usize;
+                            for row in &active {
+                                if wanted.contains(row.id.as_str()) {
+                                    continue;
+                                }
+                                if matches!(row.author.as_str(), "import" | SYNC_ACTOR) {
+                                    retired += 1;
+                                    batch.push(new_event(
+                                        &meta.name,
+                                        EventKind::RowRetired,
+                                        0,
+                                        json!({ "base": id, "row": row.id, "reason": "retirée ou remplacée dans la source" }),
+                                    ));
+                                } else {
+                                    report.conflicts.push(format!(
+                                        "ligne {} de la base {}/{} écrite dans Arcula, conservée",
+                                        row.id, meta.name, id
+                                    ));
+                                }
+                            }
+                            if !added.is_empty() {
+                                report.rows_added += added.len();
+                                for chunk in added.chunks(500) {
+                                    batch.push(new_event(
+                                        &meta.name,
+                                        EventKind::RowsAdded,
+                                        0,
+                                        json!({ "base": id, "rows": chunk }),
+                                    ));
+                                }
+                            }
+                            report.rows_retired += retired;
+                            if !added.is_empty() || retired > 0 {
+                                report.bases_updated += 1;
+                            }
+                            continue;
+                        }
+                        // No ids on either side, or another shape: compare the values only.
+                        let same = same_shape && incoming.rows == base.rows;
                         if same {
                             continue;
                         }
@@ -1287,5 +1360,79 @@ mod sync_tests {
         assert_eq!(report.files_new, 1, "{report:?}");
         let state = store.state().unwrap();
         assert_eq!(state.files.get(&("w".into(), "health".into(), "f9".into())).unwrap().name, "'cours.pdf");
+    }
+
+    #[test]
+    fn a_base_imported_without_ids_takes_the_source_row_ids_once() {
+        let tmp = tempfile::tempdir().unwrap();
+        export_with(tmp.path());
+        let dir = tmp.path().join("health");
+        let id1 = "a".repeat(32);
+        base_files(&dir, "b1", &format!("{id1},1,x\n"));
+        let mut store = Store::in_memory().unwrap();
+        // A legacy snapshot: same values, no row ids.
+        store
+            .append_batch(vec![NewEvent {
+                account: "w".into(),
+                space: "health".into(),
+                kind: EventKind::BaseImported,
+                at: 50,
+                actor: "import".into(),
+                payload: json!({ "id": "b1", "name": "Mesures", "created_at": 100,
+                    "columns": [{ "kind": "text", "name": "a", "required": true }], "rows": [["x"]] }),
+            }])
+            .unwrap();
+        let first = sync_incremental(&mut store, tmp.path(), "w", false).unwrap();
+        assert_eq!(first.bases_updated, 1, "{first:?}");
+        let state = store.state().unwrap();
+        let base = state.bases.get(&("w".into(), "health".into(), "b1".into())).unwrap();
+        let active: Vec<&str> = base
+            .row_log
+            .iter()
+            .filter(|r| r.status == arcula_core::RowStatus::Active)
+            .map(|r| r.id.as_str())
+            .collect();
+        assert_eq!(active, vec![id1.as_str()]);
+        assert_eq!(base.rows, vec![vec!["x".to_string()]]);
+        let second = sync_incremental(&mut store, tmp.path(), "w", false).unwrap();
+        assert_eq!(second.bases_updated, 0, "{second:?}");
+    }
+
+    #[test]
+    fn rows_are_added_and_retired_by_id_and_rows_written_here_are_kept() {
+        let tmp = tempfile::tempdir().unwrap();
+        export_with(tmp.path());
+        let dir = tmp.path().join("health");
+        let (a, b, c) = ("a".repeat(32), "b".repeat(32), "c".repeat(32));
+        base_files(&dir, "b1", &format!("{a},1,x\n{b},2,y\n"));
+        let mut store = Store::in_memory().unwrap();
+        sync_incremental(&mut store, tmp.path(), "w", false).unwrap();
+        // A row written here, through the usual tool path (another author).
+        store
+            .append_batch(vec![NewEvent {
+                account: "w".into(),
+                space: "health".into(),
+                kind: EventKind::RowsAdded,
+                at: 9000,
+                actor: "chef".into(),
+                payload: json!({ "base": "b1", "rows": [{ "id": "d".repeat(32), "values": { "a": "ici" }, "at": 9000 }] }),
+            }])
+            .unwrap();
+        base_files(&dir, "b1", &format!("{b},2,y\n{c},3,z\n"));
+        let report = sync_incremental(&mut store, tmp.path(), "w", false).unwrap();
+        assert_eq!((report.rows_added, report.rows_retired), (1, 1), "{report:?}");
+        assert_eq!(report.conflicts.len(), 1, "{report:?}");
+        let state = store.state().unwrap();
+        let base = state.bases.get(&("w".into(), "health".into(), "b1".into())).unwrap();
+        let mut active: Vec<String> = base
+            .row_log
+            .iter()
+            .filter(|r| r.status == arcula_core::RowStatus::Active)
+            .map(|r| r.id.clone())
+            .collect();
+        active.sort();
+        assert_eq!(active, vec![b.clone(), c.clone(), "d".repeat(32)]);
+        let again = sync_incremental(&mut store, tmp.path(), "w", false).unwrap();
+        assert_eq!((again.rows_added, again.rows_retired), (0, 0), "{again:?}");
     }
 }
