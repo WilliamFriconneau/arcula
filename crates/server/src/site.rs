@@ -3414,8 +3414,7 @@ fn is_owner(app: &App, account: &str) -> bool {
     app.store
         .lock()
         .ok()
-        .and_then(|store| store.owner().ok().flatten())
-        .map(|owner| owner == account)
+        .and_then(|store| store.account_is_admin(account).ok())
         .unwrap_or(false)
 }
 
@@ -4231,13 +4230,7 @@ pub async fn storage_tpm(
     let Some(account) = current_account(&app, &headers) else {
         return Redirect::to("/").into_response();
     };
-    let is_owner = app
-        .store
-        .lock()
-        .ok()
-        .and_then(|store| store.owner().ok().flatten())
-        .map(|owner| owner == account)
-        .unwrap_or(false);
+    let is_owner = is_owner(&app, &account);
     if !is_owner {
         return (
             StatusCode::FORBIDDEN,

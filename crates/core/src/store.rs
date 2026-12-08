@@ -867,6 +867,18 @@ impl Store {
         Ok(out)
     }
 
+    /// Administrators: the owner, plus every account the owner promoted.
+    pub fn account_is_admin(&self, account: &str) -> Result<bool> {
+        if self.owner()?.as_deref() == Some(account) {
+            return Ok(true);
+        }
+        Ok(self.setting(&format!("admin:{account}"))?.as_deref() == Some("1"))
+    }
+
+    pub fn set_admin(&self, account: &str, admin: bool) -> Result<()> {
+        self.set_setting(&format!("admin:{account}"), if admin { "1" } else { "0" })
+    }
+
     /// The first account created is the owner of the instance.
     pub fn owner(&self) -> Result<Option<String>> {
         self.conn

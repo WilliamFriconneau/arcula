@@ -159,6 +159,12 @@ enum AccountCmd {
     },
     /// Autorise, une seule fois, la reprise d'un compte existant par un compte Loculus.
     AllowClaim { id: String },
+    /// Donne (ou retire avec --remove) les droits d'administration de l'instance.
+    Admin {
+        id: String,
+        #[arg(long)]
+        remove: bool,
+    },
 }
 
 #[derive(Subcommand)]
@@ -231,6 +237,13 @@ async fn run(cli: Cli) -> Result<(), Box<dyn std::error::Error>> {
                     }
                     store.set_setting(&format!("loculus_claim_ok:{id}"), "ok")?;
                     println!("reprise de {id} autorisee une fois");
+                }
+                AccountCmd::Admin { id, remove } => {
+                    if !store.account_exists(&id)? {
+                        return Err(format!("compte inconnu : {id}").into());
+                    }
+                    store.set_admin(&id, !remove)?;
+                    println!("{id} : administrateur = {}", !remove);
                 }
             }
         }
