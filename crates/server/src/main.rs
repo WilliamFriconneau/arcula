@@ -377,10 +377,11 @@ async fn run(cli: Cli) -> Result<(), Box<dyn std::error::Error>> {
             }
         }
         Command::SyncImport { path: export, account, dry_run } => {
-            let mut store = Store::open(path).map_err(|e| format!("base illisible : {e}"))?;
+            let mut store = Store::open(&path).map_err(|e| format!("base illisible : {e}"))?;
+            let blobs = path.parent().map(|dir| dir.join("blobs"));
             let mut last = None;
             for attempt in 0..4 {
-                match arcula_server::import::sync_incremental(&mut store, &export, &account, dry_run) {
+                match arcula_server::import::sync_incremental_with(&mut store, &export, &account, dry_run, blobs.as_deref()) {
                     Ok(report) => {
                         last = Some(Ok(report));
                         break;

@@ -124,6 +124,43 @@ pub struct Dashboard {
     pub definition: Value,
 }
 
+#[derive(Clone, Copy, Debug, Serialize, Deserialize, PartialEq, Eq)]
+#[serde(rename_all = "snake_case")]
+pub enum FileStatus {
+    Active,
+    Retired,
+    Superseded,
+}
+
+impl FileStatus {
+    pub fn as_str(self) -> &'static str {
+        match self {
+            FileStatus::Active => "active",
+            FileStatus::Retired => "retired",
+            FileStatus::Superseded => "superseded",
+        }
+    }
+}
+
+/// A stored file: the record lives in the journal, the content on disk under its hash.
+#[derive(Clone, Debug, Serialize, Deserialize, PartialEq)]
+pub struct FileRecord {
+    pub id: String,
+    pub account: String,
+    pub space: String,
+    pub name: String,
+    pub mime: String,
+    pub size: u64,
+    pub sha256: String,
+    pub note: Option<String>,
+    pub created_at: i64,
+    pub status: FileStatus,
+    pub reason: Option<String>,
+    pub replaces: Option<String>,
+    /// Position in the journal: orders files created in the same second.
+    pub seq: u64,
+}
+
 /// Materialised view of the journal. Rebuilt by replay; never edited directly.
 #[derive(Clone, Debug, Default)]
 pub struct State {
@@ -135,6 +172,8 @@ pub struct State {
     /// so one broken dashboard only affects its own page, not the whole memory.
     pub broken_dashboards: BTreeMap<(String, String, String), String>,
     pub aliases: BTreeMap<String, String>,
+    pub files: BTreeMap<(String, String, String), FileRecord>,
+    file_seq: u64,
     /// Retired spaces, hidden from listings but not erased: a `space_created` or
     /// `space_labeled` event on the same name brings the space back.
     pub retired_spaces: std::collections::BTreeSet<(String, String)>,
@@ -305,6 +344,61 @@ impl State {
                         self.aliases.remove(name);
                     } else {
                         self.aliases.insert(name.to_string(), id.to_string());
+                    }
+                }
+            }
+            EventKind::FileStored => {
+                let text = |name: &str| event.payload.get(name).and_then(Value::as_str).map(str::to_string);
+                let (Some(id), Some(name), Some(sha256)) = (text("id"), text("name"), text("sha256")) else {
+                    return Err(Error::Invalid("file payload".into()));
+                };
+                let replaces = text("replaces").filter(|old| old != &id);
+                self.file_seq += 1;
+                self.files.insert(
+                    (event.account.clone(), event.space.clone(), id.clone()),
+                    FileRecord {
+                        id: id.clone(),
+                        account: event.account.clone(),
+                        space: event.space.clone(),
+                        name,
+                        mime: text("mime").unwrap_or_else(|| "application/octet-stream".into()),
+                        size: event.payload.get("size").and_then(Value::as_u64).unwrap_or(0),
+                        sha256,
+                        note: text("note"),
+                        created_at: event.at,
+                        status: FileStatus::Active,
+                        reason: None,
+                        replaces: replaces.clone(),
+                        seq: self.file_seq,
+                    },
+                );
+                if let Some(old) = replaces {
+                    if let Some(previous) =
+                        self.files.get_mut(&(event.account.clone(), event.space.clone(), old))
+                    {
+                        if previous.status == FileStatus::Active {
+                            previous.status = FileStatus::Superseded;
+                            previous.reason = Some(format!("Replaced by {id}"));
+                        }
+                    }
+                }
+                self.spaces
+                    .entry((event.account.clone(), event.space.clone()))
+                    .or_insert(Space {
+                        account: event.account.clone(),
+                        space: event.space.clone(),
+                        created_at: event.at,
+                        label: None,
+                        parent: None,
+                    });
+            }
+            EventKind::FileRetired => {
+                if let Some(id) = event.payload.get("id").and_then(Value::as_str) {
+                    if let Some(file) =
+                        self.files.get_mut(&(event.account.clone(), event.space.clone(), id.to_string()))
+                    {
+                        file.status = FileStatus::Retired;
+                        file.reason = event.payload.get("reason").and_then(Value::as_str).map(str::to_string);
                     }
                 }
             }

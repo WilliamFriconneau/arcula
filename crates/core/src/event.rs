@@ -19,6 +19,8 @@ pub enum EventKind {
     KeyCreated,
     KeyRevoked,
     SpaceRetired,
+    FileStored,
+    FileRetired,
 }
 
 impl EventKind {
@@ -37,6 +39,8 @@ impl EventKind {
             EventKind::KeyCreated => "key_created",
             EventKind::KeyRevoked => "key_revoked",
             EventKind::SpaceRetired => "space_retired",
+            EventKind::FileStored => "file_stored",
+            EventKind::FileRetired => "file_retired",
         }
     }
 
@@ -55,6 +59,8 @@ impl EventKind {
             "key_created" => EventKind::KeyCreated,
             "key_revoked" => EventKind::KeyRevoked,
             "space_retired" => EventKind::SpaceRetired,
+            "file_stored" => EventKind::FileStored,
+            "file_retired" => EventKind::FileRetired,
             _ => return None,
         })
     }

@@ -44,6 +44,7 @@ fn registry_matches_both_surfaces() {
     let auth = KeyAuth::local("alice");
     let compat: BTreeSet<String> = arcula_server::compat::tools()
         .iter()
+        .chain(arcula_server::files::tools().iter())
         .filter_map(|tool| tool["name"].as_str().map(str::to_string))
         .collect();
     let mcp: BTreeSet<String> = arcula_server::mcp::tool_names_for(&auth)

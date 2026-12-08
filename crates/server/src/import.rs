@@ -513,6 +513,9 @@ pub struct SyncReport {
     pub dashboards_updated: usize,
     pub aliases_new: usize,
     pub events_appended: usize,
+    pub files_new: usize,
+    pub files_retired: usize,
+    pub files_missing_content: Vec<(String, String, String)>,
     pub conflicts: Vec<String>,
 }
 
@@ -542,6 +545,19 @@ pub fn sync_incremental(
     account: &str,
     dry_run: bool,
 ) -> std::result::Result<SyncReport, String> {
+    sync_incremental_with(store, export, account, dry_run, None)
+}
+
+/// Same, with the folder holding the file contents (`blobs`): files are then synchronised
+/// too (record by id, content by hash). A file whose content is not in the export is listed
+/// in `files_missing_content` so that the caller can fetch it and run again.
+pub fn sync_incremental_with(
+    store: &mut Store,
+    export: &Path,
+    account: &str,
+    dry_run: bool,
+    blobs: Option<&Path>,
+) -> std::result::Result<SyncReport, String> {
     let spaces: Vec<SpaceMeta> = read_json(&export.join("_spaces.json"))
         .ok_or_else(|| "export illisible : _spaces.json absent ou invalide".to_string())?;
     if spaces.is_empty() {
@@ -555,6 +571,7 @@ pub fn sync_incremental(
     let mut note_owner: Owners = Owners::new();
     let mut base_owner: Owners = Owners::new();
     let mut dash_owner: Owners = Owners::new();
+    let mut file_owner: Owners = Owners::new();
     let mut label_owner: std::collections::HashMap<String, String> = Default::default();
     for event in &events {
         if event.account != account {
@@ -583,6 +600,11 @@ pub fn sync_incremental(
             EventKind::DashboardImported => {
                 if let Some(id) = id {
                     dash_owner.insert((event.space.clone(), id), event.actor.clone());
+                }
+            }
+            EventKind::FileStored | EventKind::FileRetired => {
+                if let Some(id) = id {
+                    file_owner.insert((event.space.clone(), id), event.actor.clone());
                 }
             }
             EventKind::SpaceLabeled => {
@@ -874,6 +896,73 @@ pub fn sync_incremental(
                 }
             }
         }
+
+        // Files: records by id, content by hash. Never removes content; a file gone from
+        // the source is retired (soft) only if it came from the synchronisation itself.
+        if let Some(blobs) = blobs {
+            let files_dir = space_dir.join("_files");
+            let mut seen: std::collections::BTreeSet<String> = Default::default();
+            if let Ok(entries) = fs::read_dir(&files_dir) {
+                let mut cards: Vec<PathBuf> = entries
+                    .flatten()
+                    .map(|e| e.path())
+                    .filter(|p| p.extension().and_then(|e| e.to_str()) == Some("md"))
+                    .collect();
+                cards.sort();
+                for card in cards {
+                    let Some(card) = read_file_card(&card) else { continue };
+                    seen.insert(card.id.clone());
+                    let key = (account.to_string(), meta.name.clone(), card.id.clone());
+                    if state.files.contains_key(&key) {
+                        continue;
+                    }
+                    let content = files_dir.join(&card.id).join(&card.name);
+                    let Ok(bytes) = fs::read(&content) else {
+                        report.files_missing_content.push((meta.name.clone(), card.id.clone(), card.name.clone()));
+                        continue;
+                    };
+                    use sha2::{Digest, Sha256};
+                    let sha = format!("{:x}", Sha256::digest(&bytes));
+                    if sha != card.sha256 {
+                        report.conflicts.push(format!(
+                            "fichier {}/{} : contenu différent de l'empreinte annoncée, ignoré",
+                            meta.name, card.id
+                        ));
+                        continue;
+                    }
+                    if !dry_run {
+                        crate::files::store_blob(blobs, &sha, &bytes)?;
+                    }
+                    let mut payload = json!({
+                        "id": card.id, "name": card.name, "mime": card.mime,
+                        "size": bytes.len(), "sha256": sha,
+                    });
+                    if let Some(note) = card.note {
+                        payload["note"] = json!(note);
+                    }
+                    report.files_new += 1;
+                    batch.push(new_event(&meta.name, EventKind::FileStored, card.created, payload));
+                }
+            }
+            if !seen.is_empty() {
+                for ((owner_account, owner_space, id), file) in state.files.iter() {
+                    if owner_account == account
+                        && owner_space == &meta.name
+                        && file.status == arcula_core::FileStatus::Active
+                        && !seen.contains(id)
+                        && pensine_owned(file_owner.get(&(meta.name.clone(), id.clone())))
+                    {
+                        report.files_retired += 1;
+                        batch.push(new_event(
+                            &meta.name,
+                            EventKind::FileRetired,
+                            0,
+                            json!({ "id": id, "reason": "retiré ou remplacé dans la source" }),
+                        ));
+                    }
+                }
+            }
+        }
     }
 
     if report.notes_seen == 0 {
@@ -884,6 +973,44 @@ pub fn sync_incremental(
         store.append_batch(batch).map_err(|e| e.to_string())?;
     }
     Ok(report)
+}
+
+struct FileCard {
+    id: String,
+    name: String,
+    mime: String,
+    created: i64,
+    sha256: String,
+    note: Option<String>,
+}
+
+/// `_files/<id>.md` of an export: front matter (id, name, mime, created, sha256), then the note.
+fn read_file_card(path: &Path) -> Option<FileCard> {
+    let text = fs::read_to_string(path).ok()?;
+    let rest = text.strip_prefix("---\n")?;
+    let (head, body) = rest.split_once("\n---")?;
+    let (mut id, mut name, mut mime, mut created, mut sha256) = (None, None, None, 0i64, None);
+    for line in head.lines() {
+        let Some((key, raw)) = line.split_once(':') else { continue };
+        let raw = raw.trim();
+        match key.trim() {
+            "id" => id = Some(unquote(raw)),
+            "name" => name = Some(unquote(raw)),
+            "mime" => mime = Some(unquote(raw)),
+            "created" => created = raw.parse().unwrap_or(0),
+            "sha256" => sha256 = Some(unquote(raw)),
+            _ => {}
+        }
+    }
+    let note = body.trim().to_string();
+    Some(FileCard {
+        id: id?,
+        name: name?,
+        mime: mime.unwrap_or_else(|| "application/octet-stream".into()),
+        created,
+        sha256: sha256?,
+        note: if note.is_empty() { None } else { Some(note) },
+    })
 }
 
 #[cfg(test)]
@@ -1056,5 +1183,69 @@ mod sync_tests {
         assert!(sync_incremental(&mut store, empty.path(), "w", false).is_err());
         write(&empty.path().join("_spaces.json"), "[]");
         assert!(sync_incremental(&mut store, empty.path(), "w", false).is_err());
+    }
+
+    fn file_card(dir: &Path, id: &str, name: &str, content: Option<&[u8]>) -> String {
+        use sha2::{Digest, Sha256};
+        let sha = format!("{:x}", Sha256::digest(content.unwrap_or(b"absent")));
+        write(
+            &dir.join("_files").join(format!("{id}.md")),
+            &format!("---\nid: \"{id}\"\nname: \"{name}\"\nmime: \"text/plain\"\ncreated: 1500\nsha256: \"{sha}\"\n---\nune note\n"),
+        );
+        if let Some(bytes) = content {
+            let path = dir.join("_files").join(id).join(name);
+            fs::create_dir_all(path.parent().unwrap()).unwrap();
+            fs::write(path, bytes).unwrap();
+        }
+        sha
+    }
+
+    #[test]
+    fn files_are_synced_by_id_with_content_by_hash_and_missing_ones_are_listed() {
+        let tmp = tempfile::tempdir().unwrap();
+        let blobs = tempfile::tempdir().unwrap();
+        export_with(tmp.path());
+        let dir = tmp.path().join("health");
+        let sha = file_card(&dir, "f1", "a.txt", Some(b"contenu"));
+        file_card(&dir, "f2", "b.txt", None);
+        let mut store = Store::in_memory().unwrap();
+        let first = sync_incremental_with(&mut store, tmp.path(), "w", false, Some(blobs.path())).unwrap();
+        assert_eq!(first.files_new, 1);
+        assert_eq!(first.files_missing_content, vec![("health".to_string(), "f2".to_string(), "b.txt".to_string())]);
+        assert!(blobs.path().join(&sha[..2]).join(&sha).exists());
+        let state = store.state().unwrap();
+        let file = state.files.get(&("w".into(), "health".into(), "f1".into())).unwrap();
+        assert_eq!(file.size, 7);
+        assert_eq!(file.note.as_deref(), Some("une note"));
+        // Content arrives later: only the missing one is added, then nothing changes.
+        file_card(&dir, "f2", "b.txt", Some(b"autre"));
+        let second = sync_incremental_with(&mut store, tmp.path(), "w", false, Some(blobs.path())).unwrap();
+        assert_eq!((second.files_new, second.files_missing_content.len()), (1, 0));
+        let third = sync_incremental_with(&mut store, tmp.path(), "w", false, Some(blobs.path())).unwrap();
+        assert_eq!(third.events_appended, 0, "{third:?}");
+        // A file gone from the source is retired here, not erased.
+        fs::remove_file(dir.join("_files/f1.md")).unwrap();
+        let fourth = sync_incremental_with(&mut store, tmp.path(), "w", false, Some(blobs.path())).unwrap();
+        assert_eq!(fourth.files_retired, 1);
+        let state = store.state().unwrap();
+        assert_eq!(
+            state.files.get(&("w".into(), "health".into(), "f1".into())).unwrap().status,
+            arcula_core::FileStatus::Retired
+        );
+        assert!(blobs.path().join(&sha[..2]).join(&sha).exists());
+    }
+
+    #[test]
+    fn a_file_with_a_wrong_hash_is_not_imported() {
+        let tmp = tempfile::tempdir().unwrap();
+        let blobs = tempfile::tempdir().unwrap();
+        export_with(tmp.path());
+        let dir = tmp.path().join("health");
+        file_card(&dir, "f1", "a.txt", Some(b"contenu"));
+        fs::write(dir.join("_files/f1/a.txt"), b"altere").unwrap();
+        let mut store = Store::in_memory().unwrap();
+        let report = sync_incremental_with(&mut store, tmp.path(), "w", false, Some(blobs.path())).unwrap();
+        assert_eq!(report.files_new, 0);
+        assert_eq!(report.conflicts.len(), 1);
     }
 }

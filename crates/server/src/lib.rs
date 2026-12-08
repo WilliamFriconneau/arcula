@@ -7,6 +7,7 @@ pub mod import;
 pub mod markdown;
 pub mod keyring;
 pub mod janitor;
+pub mod files;
 pub mod mcp;
 pub mod oauth;
 pub mod paths;
@@ -165,7 +166,12 @@ pub fn router_full(
 pub fn router_with_app(app: App) -> Router {
     Router::new()
         .route("/healthz", get(healthz))
-        .route("/mcp", post(mcp::handle).get(mcp::describe))
+        .route(
+            "/mcp",
+            post(mcp::handle)
+                .layer(axum::extract::DefaultBodyLimit::max(100 * 1024 * 1024))
+                .get(mcp::describe),
+        )
         .route(
             "/.well-known/oauth-protected-resource",
             get(oauth::protected_resource),

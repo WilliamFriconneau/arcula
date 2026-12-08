@@ -10,5 +10,5 @@ pub use commands::{CommandSpec, ParamKind, ParamSpec, COMMANDS};
 pub use error::{Error, Result};
 pub use event::{Event, EventKind, NotePayload};
 pub use guides::{ErrorSpec, HelpGuide, ERROR_SPECS, HELP_GUIDES};
-pub use state::{Base, BaseColumn, Dashboard, Note, NoteStatus, NoteVersion, Space, State};
+pub use state::{FileRecord, FileStatus, Base, BaseColumn, Dashboard, Note, NoteStatus, NoteVersion, Space, State};
 pub use store::{normalize_space_grants, now, KeyAuth, KeyInfo, KeyScope, NewEvent, OAuthClient, OAuthCode, StorageKind, Store};

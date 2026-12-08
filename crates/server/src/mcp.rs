@@ -116,6 +116,7 @@ pub fn tools_for(auth: &KeyAuth) -> Vec<Value> {
         .filter(|spec| !spec.admin_only || auth.is_admin())
         .map(commands::tool_json)
         .chain(crate::compat::tools())
+        .chain(crate::files::tools())
         .collect()
 }
 
@@ -192,12 +193,14 @@ fn call_tool(app: &App, auth: &KeyAuth, params: &Value) -> Value {
             let _ = meta.set_setting("janitor_last_activity", &arcula_core::now().to_string());
         }
     }
-    if crate::compat::is_write(name) {
+    if crate::compat::is_write(name) || crate::files::is_write(name) {
         if let Ok(meta) = app.store.lock() {
             let _ = meta.set_setting("janitor_last_activity", &arcula_core::now().to_string());
         }
     }
-    if let Some(outcome) = crate::compat::call(app, auth, name, &args) {
+    if let Some(outcome) = crate::files::call(app, auth, name, &args)
+        .or_else(|| crate::compat::call(app, auth, name, &args))
+    {
         return match outcome {
             Ok(value) => text(value, false),
             Err((code, detail)) => text(
