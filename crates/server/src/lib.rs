@@ -8,6 +8,7 @@ pub mod markdown;
 pub mod keyring;
 pub mod janitor;
 pub mod mcp;
+pub mod oauth;
 pub mod paths;
 pub mod providers;
 pub mod service;
@@ -160,10 +161,34 @@ pub fn router_with_app(app: App) -> Router {
     Router::new()
         .route("/healthz", get(healthz))
         .route("/mcp", post(mcp::handle).get(mcp::describe))
+        .route(
+            "/.well-known/oauth-protected-resource",
+            get(oauth::protected_resource),
+        )
+        .route(
+            "/.well-known/oauth-protected-resource/mcp",
+            get(oauth::protected_resource),
+        )
+        .route(
+            "/.well-known/oauth-authorization-server",
+            get(oauth::authorization_server),
+        )
+        .route(
+            "/.well-known/oauth-authorization-server/mcp",
+            get(oauth::authorization_server),
+        )
+        .route("/register", post(oauth::register))
+        .route("/authorize", get(oauth::authorize).post(oauth::authorize_submit))
+        .route("/authorize/consent", post(oauth::consent))
+        .route("/token", post(oauth::token))
         .route("/", get(site::index))
         .route("/onboarding", post(site::onboarding))
         .route("/login", post(site::login))
         .route("/login/key", get(site::login_key_page).post(site::login_key))
+        .route(
+            "/login/recovery",
+            get(site::login_recovery_page).post(site::login_recovery),
+        )
         .route("/set-password", get(site::password_page).post(site::set_password))
         .route("/set-password/ack", post(site::password_ack))
         .route("/account/2fa", get(site::two_factor_page))
@@ -189,6 +214,8 @@ pub fn router_with_app(app: App) -> Router {
         .route("/account/keys/revoke", post(site::revoke_key))
         .route("/account/keys/expiry", post(site::key_expiry))
         .route("/account/keys/rotate", post(site::rotate_key))
+        .route("/account/recovery-codes", post(site::account_recovery_codes))
+        .route("/account/oauth/revoke", post(site::account_oauth_revoke))
         .route("/setup", get(site::setup_page).post(site::setup_save))
         .route("/setup/recovery-ack", post(site::recovery_ack))
         .route("/storage/recovery", get(site::storage_recovery_page).post(site::storage_recovery))

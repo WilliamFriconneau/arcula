@@ -61,7 +61,7 @@ pub struct LoginForm {
     pub key: String,
 }
 
-fn escape(value: &str) -> String {
+pub(crate) fn escape(value: &str) -> String {
     value
         .replace('&', "&amp;")
         .replace('<', "&lt;")
@@ -75,7 +75,7 @@ fn plural(n: usize, one: &str, many: &str) -> String {
     format!("{} {}", n, if n <= 1 { one } else { many })
 }
 
-fn session_token(headers: &HeaderMap) -> Option<String> {
+pub(crate) fn session_token(headers: &HeaderMap) -> Option<String> {
     let cookies = headers.get(header::COOKIE)?.to_str().ok()?;
     for cookie in cookies.split(';') {
         let (name, value) = cookie.trim().split_once('=')?;
@@ -86,7 +86,7 @@ fn session_token(headers: &HeaderMap) -> Option<String> {
     None
 }
 
-fn current_account(app: &App, headers: &HeaderMap) -> Option<String> {
+pub(crate) fn current_account(app: &App, headers: &HeaderMap) -> Option<String> {
     let token = session_token(headers)?;
     let store = app.store.lock().ok()?;
     store.account_for_session(&token).ok().flatten()
@@ -154,12 +154,42 @@ fn is_private(address: IpAddr) -> bool {
     }
 }
 
-fn base_url(headers: &HeaderMap) -> String {
+/// Absolute address the visitor reached this instance through. Behind the
+/// reverse proxy the scheme comes from `X-Forwarded-Proto`, so the account and
+/// settings pages show the https:// address that actually works. A public
+/// instance defaults to https; `ARCULA_PUBLIC_URL` overrides everything.
+pub(crate) fn external_base(app: &App, headers: &HeaderMap) -> String {
+    if let Ok(base) = std::env::var("ARCULA_PUBLIC_URL") {
+        let base = base.trim().trim_end_matches('/').to_string();
+        if !base.is_empty() {
+            return base;
+        }
+    }
     let host = headers
         .get(header::HOST)
         .and_then(|value| value.to_str().ok())
         .unwrap_or("127.0.0.1:8791");
-    format!("http://{host}")
+    // Cloudflare terminates TLS and tells the origin the original scheme in
+    // `CF-Visitor`; the proxy in front of this instance may only stamp its own
+    // http hop in `X-Forwarded-Proto`, so both are read, https first.
+    let cf_https = headers
+        .get("cf-visitor")
+        .and_then(|value| value.to_str().ok())
+        .is_some_and(|value| value.contains("\"https\""));
+    let forwarded = headers
+        .get("x-forwarded-proto")
+        .and_then(|value| value.to_str().ok())
+        .and_then(|value| value.split(',').next())
+        .map(|value| value.trim().to_string())
+        .filter(|value| value == "http" || value == "https");
+    let scheme = if cf_https || forwarded.as_deref() == Some("https") {
+        "https".to_string()
+    } else if app.public {
+        "https".to_string()
+    } else {
+        "http".to_string()
+    };
+    format!("{scheme}://{host}")
 }
 
 /// Key block: the file is downloaded as soon as the page opens, and the
@@ -216,13 +246,13 @@ fn key_block(account: &str, key: &str, address: &str, kind: &str) -> String {
     )
 }
 
-fn page(title: &str, body: &str) -> Html<String> {
+pub(crate) fn page(title: &str, body: &str) -> Html<String> {
     shell(title, body, true)
 }
 
 /// Pages shown before a session exists: the application navigation would
 /// only bounce back to the sign-in form, so it stays hidden.
-fn page_public(title: &str, body: &str) -> Html<String> {
+pub(crate) fn page_public(title: &str, body: &str) -> Html<String> {
     shell(title, body, false)
 }
 
@@ -409,6 +439,7 @@ pub async fn index(State(app): State<App>, peer: Peer, headers: HeaderMap) -> Re
   <button type="button" id="passkey-login">Se connecter avec une clé d'accès</button>
   <p id="passkey-login-msg" class="muted"></p>
 </div>
+<p class="muted"><a class="touch" href="/login/recovery">Mot de passe oublié : utiliser un code de récupération</a></p>
 <p class="muted"><a class="touch" href="/login/key">Se connecter avec une clé API</a> (première connexion d'un compte existant).</p>
 <script>
 (function () {
@@ -524,8 +555,8 @@ pub async fn onboarding(
         (key, token)
     };
 
-    let address = base_url(&headers);
-    let key_html = key_block(&account, &key, &address, "clé d'accès");
+    let address = external_base(&app, &headers);
+    let key_html = key_block(&account, &key, &address, "clé API");
     let body = format!(
         r#"<h1>C'est prêt.</h1>
 <p>Votre compte <strong>{account}</strong> est le propriétaire de cette instance.</p>
@@ -534,16 +565,14 @@ pub async fn onboarding(
 
 <div class="card">
   <h2>Brancher un assistant</h2>
-  <p>En HTTP, depuis cette machine ou votre réseau :</p>
-  <pre>Adresse : http://127.0.0.1:8791/mcp
-En-tête : Authorization: Bearer {key}</pre>
+  <p><strong>Recommandé.</strong> Ajoutez l'adresse <code>{address}/mcp</code> dans votre application : la page de connexion d'Arcula s'ouvre, vous vous connectez et vous autorisez l'accès.</p>
+  <p>Avec la clé API ci-dessus, en-tête <code>Authorization: Bearer &lt;votre clé&gt;</code>.</p>
   <p>En STDIO, si l'assistant tourne sur cette machine :</p>
   <pre>arcula mcp --account {account}</pre>
 </div>
 
 <p><a href="/app">Ouvrir ma mémoire</a></p>"#,
-        account = escape(&account),
-        key = escape(&key)
+        account = escape(&account)
     );
 
     let response = page("Bienvenue", &body).into_response();
@@ -564,7 +593,7 @@ pub fn totp_code(secret_b32: &str, at: i64) -> Option<String> {
     Some(format!("{:06}", value % 1_000_000))
 }
 
-fn verify_totp(secret: &str, code: &str) -> bool {
+pub(crate) fn verify_totp(secret: &str, code: &str) -> bool {
     let now = arcula_core::now();
     (-1..=1).any(|delta| totp_code(secret, now + delta * 30).as_deref() == Some(code.trim()))
 }
@@ -583,7 +612,7 @@ pub fn hash_password(password: &str) -> Option<String> {
         .map(|hash| hash.to_string())
 }
 
-fn verify_password(password: &str, hash: &str) -> bool {
+pub(crate) fn verify_password(password: &str, hash: &str) -> bool {
     PasswordHash::new(hash)
         .map(|parsed| {
             Argon2::default()
@@ -601,7 +630,21 @@ pub struct PasswordLoginForm {
     pub code: String,
 }
 
-fn csrf_ok(headers: &HeaderMap, field: &str) -> bool {
+/// Value of the double-submit CSRF cookie, put into forms rendered by the
+/// server (OAuth sign-in included).
+pub(crate) fn csrf_token(headers: &HeaderMap) -> String {
+    headers
+        .get(header::COOKIE)
+        .and_then(|value| value.to_str().ok())
+        .unwrap_or("")
+        .split(';')
+        .filter_map(|part| part.trim().strip_prefix("arcula_csrf="))
+        .next()
+        .unwrap_or("")
+        .to_string()
+}
+
+pub(crate) fn csrf_ok(headers: &HeaderMap, field: &str) -> bool {
     let cookies = headers
         .get(header::COOKIE)
         .and_then(|value| value.to_str().ok())
@@ -614,7 +657,7 @@ fn csrf_ok(headers: &HeaderMap, field: &str) -> bool {
     !cookie.is_empty() && !field.is_empty() && cookie == field
 }
 
-fn attach_session(app: &App, mut response: Response, token: &str) -> Response {
+pub(crate) fn attach_session(app: &App, mut response: Response, token: &str) -> Response {
     let csrf = uuid::Uuid::new_v4().simple().to_string();
     let secure = if app.public { "; Secure" } else { "" };
     for cookie in [
@@ -648,7 +691,7 @@ fn flash_to_account(app: &App, kind: &str) -> Response {
     response
 }
 
-fn too_many_attempts(app: &App, account: &str) -> bool {
+pub(crate) fn too_many_attempts(app: &App, account: &str) -> bool {
     let Ok(attempts) = app.login_failures.lock() else {
         return false;
     };
@@ -658,7 +701,7 @@ fn too_many_attempts(app: &App, account: &str) -> bool {
     }
 }
 
-fn record_failure(app: &App, account: &str) {
+pub(crate) fn record_failure(app: &App, account: &str) {
     if let Ok(mut attempts) = app.login_failures.lock() {
         let entry = attempts.entry(account.to_string()).or_insert((0, 0));
         entry.0 += 1;
@@ -666,7 +709,7 @@ fn record_failure(app: &App, account: &str) {
     }
 }
 
-fn clear_failures(app: &App, account: &str) {
+pub(crate) fn clear_failures(app: &App, account: &str) {
     if let Ok(mut attempts) = app.login_failures.lock() {
         attempts.remove(account);
     }
@@ -713,6 +756,79 @@ pub async fn login(State(app): State<App>, Form(form): Form<PasswordLoginForm>) 
 }
 
 /// Legacy path: a key opens a session once, then the account must set a password.
+#[derive(Deserialize)]
+pub struct RecoveryLoginForm {
+    pub account: String,
+    pub code: String,
+    #[serde(default)]
+    pub csrf: String,
+}
+
+pub async fn login_recovery_page(State(app): State<App>, headers: HeaderMap) -> Response {
+    if current_account(&app, &headers).is_some() {
+        return Redirect::to("/app").into_response();
+    }
+    let body = format!(
+        r#"<h1>Code de récupération</h1>
+<p>Chaque code remplace votre mot de passe une seule fois. Après connexion, choisissez un nouveau mot de passe.</p>
+<form method="post" action="/login/recovery">
+  <input type="hidden" name="csrf" value="{csrf}">
+  <div class="card">
+    <label for="recovery-account">Identifiant</label>
+    <input type="text" id="recovery-account" name="account" required autocomplete="username" autocapitalize="none" spellcheck="false">
+    <label for="recovery-code">Code de récupération</label>
+    <input type="text" id="recovery-code" name="code" required autocomplete="one-time-code" spellcheck="false">
+    <button type="submit">Se connecter</button>
+  </div>
+</form>
+<p class="muted"><a href="/">Revenir à la connexion</a></p>"#,
+        csrf = escape(&csrf_token(&headers))
+    );
+    page_public("Code de récupération", &body).into_response()
+}
+
+pub async fn login_recovery(
+    State(app): State<App>,
+    headers: HeaderMap,
+    Form(form): Form<RecoveryLoginForm>,
+) -> Response {
+    if !csrf_ok(&headers, &form.csrf) {
+        return (StatusCode::FORBIDDEN, page_public("Sécurité", "<h1>Session expirée</h1><p>Rechargez la page et réessayez.</p>")).into_response();
+    }
+    let account = form.account.trim().to_lowercase();
+    if too_many_attempts(&app, &account) {
+        return bad_request("Trop de tentatives. Réessayez dans une minute.");
+    }
+    let code = form.code.trim().to_uppercase();
+    let token = {
+        let store = match app.store.lock() {
+            Ok(store) => store,
+            Err(_) => return unavailable(),
+        };
+        let hashes = store.recovery_code_hashes(&account).unwrap_or_default();
+        let mut matched = None;
+        for hash in hashes {
+            if verify_password(&code, &hash)
+                && store.consume_recovery_code(&account, &hash).unwrap_or(false)
+            {
+                matched = Some(hash);
+                break;
+            }
+        }
+        match matched {
+            Some(_) => store.create_session(&account, SESSION_TTL).ok(),
+            None => None,
+        }
+    };
+    let Some(token) = token else {
+        record_failure(&app, &account);
+        return bad_request("Identifiant ou code de récupération incorrect.");
+    };
+    clear_failures(&app, &account);
+    let response = Redirect::to("/set-password").into_response();
+    attach_session(&app, response, &token)
+}
+
 pub async fn login_key_page(State(app): State<App>, headers: HeaderMap) -> Response {
     if current_account(&app, &headers).is_some() {
         return Redirect::to("/app").into_response();
@@ -824,11 +940,6 @@ pub async fn set_password(
     let Some(hash) = hash_password(&form.password) else {
         return unavailable();
     };
-    let codes: Vec<String> = (0..10).map(|_| recovery_code()).collect();
-    let hashes: Vec<String> = codes
-        .iter()
-        .filter_map(|code| hash_password(code))
-        .collect();
     {
         let store = match app.store.lock() {
             Ok(store) => store,
@@ -841,9 +952,37 @@ pub async fn set_password(
                 return bad_request("Mot de passe actuel incorrect.");
             }
         }
-        if store.set_password(&account, &hash).is_err()
-            || store.replace_recovery_codes(&account, &hashes).is_err()
-        {
+        if store.set_password(&account, &hash).is_err() {
+            return unavailable();
+        }
+        // A new password closes the sessions OAuth applications still hold.
+        let _ = store.oauth_revoke_account(&account);
+        let _ = store.set_setting(&format!("recovery_acked:{account}"), "yes");
+    }
+    flash_to_account(&app, "password")
+}
+
+/// Ten one-time recovery codes, shown once. They are optional: the account is
+/// fully usable without them, and they replace a forgotten password once.
+pub async fn account_recovery_codes(
+    State(app): State<App>,
+    headers: HeaderMap,
+    Form(form): Form<CsrfOnly>,
+) -> Response {
+    if !csrf_ok(&headers, &form.csrf) {
+        return (StatusCode::FORBIDDEN, page("Sécurité", "<h1>Session expirée</h1><p>Votre session est ancienne. <a href=\"/\">Reconnectez-vous</a>, puis réessayez.</p>")).into_response();
+    }
+    let Some(account) = current_account(&app, &headers) else {
+        return Redirect::to("/").into_response();
+    };
+    let codes: Vec<String> = (0..10).map(|_| recovery_code()).collect();
+    let hashes: Vec<String> = codes.iter().filter_map(|code| hash_password(code)).collect();
+    {
+        let store = match app.store.lock() {
+            Ok(store) => store,
+            Err(_) => return unavailable(),
+        };
+        if store.replace_recovery_codes(&account, &hashes).is_err() {
             return unavailable();
         }
     }
@@ -857,13 +996,10 @@ pub async fn set_password(
         .collect();
     let body = format!(
         r#"<h1>Codes de récupération</h1>
-<p>Dix codes à usage unique. Le fichier a été téléchargé. Chacun remplace votre mot de passe une seule fois.</p>
+<p>Dix codes à usage unique. Chacun remplace votre mot de passe une seule fois. Ils ne chiffrent rien : sans chiffrement SQLCipher, la base reste lisible sur le disque par qui y a accès.</p>
 <ul>{codes_html}</ul>
-<p><a id="download-again" href="/set-password">Télécharger à nouveau</a></p>
-<form method="post" action="/set-password/ack">
-  <p><label><input type="checkbox" name="ack" value="yes" required> Je les ai rangés en lieu sûr.</label></p>
-  <button type="submit">Continuer</button>
-</form>
+<form method="post" action="/account/keys/revoke" hidden></form>
+<p><a id="download-again" href="/account">Télécharger à nouveau</a> · <a href="/account">Retour au compte</a></p>
 <script>
 (function () {{
   var text = {body_js};
@@ -883,6 +1019,31 @@ pub async fn set_password(
         body_js = serde_json::to_string(&body_text).unwrap_or_else(|_| "\"\"".into())
     );
     page("Codes de récupération", &body).into_response()
+}
+
+#[derive(Deserialize)]
+pub struct OAuthRevokeForm {
+    #[serde(default)]
+    pub csrf: String,
+    #[serde(default)]
+    pub client_id: String,
+}
+
+pub async fn account_oauth_revoke(
+    State(app): State<App>,
+    headers: HeaderMap,
+    Form(form): Form<OAuthRevokeForm>,
+) -> Response {
+    if !csrf_ok(&headers, &form.csrf) {
+        return (StatusCode::FORBIDDEN, page("Sécurité", "<h1>Session expirée</h1><p>Votre session est ancienne. <a href=\"/\">Reconnectez-vous</a>, puis réessayez.</p>")).into_response();
+    }
+    let Some(account) = current_account(&app, &headers) else {
+        return Redirect::to("/").into_response();
+    };
+    if let Ok(store) = app.store.lock() {
+        let _ = store.oauth_revoke_client(&account, &form.client_id);
+    }
+    flash_to_account(&app, "oauth")
 }
 
 #[derive(Deserialize)]
@@ -1034,7 +1195,7 @@ pub async fn account_page(
             })
         })
         .filter(|value| !value.is_empty());
-    let address = base_url(&headers);
+    let address = external_base(&app, &headers);
     let (email, created_at) = app
         .store
         .lock()
@@ -1058,6 +1219,7 @@ pub async fn account_page(
     let saved_line = match flash.as_deref() {
         Some("email") => "<p><strong>Adresse e-mail enregistrée.</strong></p>",
         Some("password") => "<p><strong>Mot de passe changé. Les autres sessions ont été déconnectées.</strong></p>",
+        Some("oauth") => "<p><strong>Accès OAuth retiré.</strong></p>",
         _ => "",
     };
     let keys = app
@@ -1119,15 +1281,52 @@ pub async fn account_page(
         format!("<ul>{passkey_rows}</ul>")
     };
 
+    let oauth_rows = app
+        .store
+        .lock()
+        .ok()
+        .and_then(|store| store.oauth_grants(&account).ok())
+        .unwrap_or_default();
+    let mut grants = String::new();
+    for (client_id, client_name, scopes, created_at, last_used) in &oauth_rows {
+        let format = |value: Option<i64>| {
+            value
+                .and_then(|at| chrono::DateTime::from_timestamp(at, 0))
+                .map(|at| at.with_timezone(&chrono::Local).format("%d/%m/%Y").to_string())
+                .unwrap_or_else(|| "—".to_string())
+        };
+        grants.push_str(&format!(
+            r#"<tr><td>{name}</td><td>{scopes}</td><td>{created}</td><td>{used}</td><td>
+<form method="post" action="/account/oauth/revoke" style="display:inline"><input type="hidden" name="client_id" value="{id}"><button type="submit">Retirer l'accès</button></form>
+</td></tr>"#,
+            name = escape(client_name),
+            scopes = escape(scopes),
+            created = format(Some(*created_at)),
+            used = format(*last_used),
+            id = escape(client_id)
+        ));
+    }
+    let grants_table = if oauth_rows.is_empty() {
+        "<p class=\"muted\">Aucune application connectée par OAuth.</p>".to_string()
+    } else {
+        format!(
+            r#"<div class="table-wrap" tabindex="0" role="region" aria-label="Applications OAuth"><table cellpadding="6" border="1">
+<tr><th>Application</th><th>Droits</th><th>Autorisée le</th><th>Dernier appel</th><th>Actions</th></tr>
+{grants}
+</table></div>"#
+        )
+    };
+
     let body = format!(
         r#"<h1>Compte</h1>
-<p class="muted">Assistants, clés d'accès et sessions de {account}.</p>
+<p class="muted">Connexion, clés et sessions de {account}.</p>
 
 <div class="card" id="identite">
-  <h2>Identité</h2>
+  <h2>Identité et mot de passe</h2>
   {saved_line}
   <p>Identifiant : <code>{account}</code>{created_line}</p>
   <form method="post" action="/account/email">
+    <input type="text" name="username" value="{account}" autocomplete="username" readonly hidden>
     <label for="account-email">Adresse e-mail</label>
     <input type="email" id="account-email" name="email" value="{email}" autocomplete="email">
     <label for="email-current">Mot de passe actuel</label>
@@ -1137,6 +1336,7 @@ pub async fn account_page(
   </form>
   <hr>
   <form method="post" action="/account/password">
+    <input type="text" name="username" value="{account}" autocomplete="username" readonly hidden>
     <label for="password-current">Mot de passe actuel</label>
     <input type="password" id="password-current" name="current" autocomplete="current-password">
     <label for="password-new">Nouveau mot de passe (10 caractères minimum)</label>
@@ -1148,38 +1348,50 @@ pub async fn account_page(
 </div>
 
 <div class="card">
-  <h2>Clés d'accès (passkey)</h2>
-  <p>Une clé d'accès remplace le mot de passe : empreinte, visage ou code de l'appareil. Elle est liée à ce compte et ne peut servir qu'ici.</p>
+  <h2>Clé d'accès (passkey)</h2>
+  <p>Une clé d'accès remplace le mot de passe sur ce site : empreinte, visage ou code de l'appareil. Elle ne sert qu'à vous connecter ici.</p>
   {passkey_list}
   <button type="button" id="passkey-add">Ajouter une clé d'accès</button>
   <p id="passkey-msg" class="muted"></p>
 </div>
 
-<div class="card">
-  <h2>Clés d'accès (API)</h2>
-  <div class="table-wrap" tabindex="0" role="region" aria-label="Tableau"><table cellpadding="6" border="1">
+<div class="card" id="cles-api">
+  <h2>Clés API (agents et MCP)</h2>
+  <p>Une clé API est un mot de passe long, réservé aux applications : assistants MCP, applications de bureau, scripts. Elle donne accès à la mémoire sans passer par cette page.</p>
+  <div class="table-wrap" tabindex="0" role="region" aria-label="Clés API"><table cellpadding="6" border="1">
     <tr><th>Nom</th><th>Portée</th><th>Créée</th><th>Dernière utilisation</th><th>Fin</th><th>État</th><th>Actions</th></tr>
     {rows}
   </table></div>
-</div>
-
-<div class="card">
-  <h2>Nouvelle clé</h2>
+  <h3>Nouvelle clé API</h3>
   <form method="post" action="/account/keys">
-    <label for="name">Nom (par exemple « OpenBot », « Claude Desktop Mac »)</label>
+    <label for="name">Nom (par exemple « Assistant du bureau », « Téléphone »)</label>
     <input type="text" id="name" name="name" required>
     <label for="scope">Portée</label>
     <select id="scope" name="scope"><option value="memory">Mémoire seulement</option><option value="admin">Administration</option></select>
     <label for="expiry">Date de fin</label>
     <select id="expiry" name="expiry"><option value="never">Jamais</option><option value="30">30 jours</option><option value="90">90 jours</option><option value="365">1 an</option></select>
-    <button type="submit">Créer la clé</button>
+    <button type="submit">Créer la clé API</button>
+  </form>
+</div>
+
+<div class="card" id="applications">
+  <h2>Applications connectées (OAuth)</h2>
+  <p>Les applications qui utilisent la page de connexion d'Arcula apparaissent ici avec les droits que vous leur avez accordés.</p>
+  {grants_table}
+</div>
+
+<div class="card" id="recuperation">
+  <h2>Codes de récupération (facultatif)</h2>
+  <p>Dix codes à usage unique qui remplacent une fois votre mot de passe si vous l'oubliez. Ils ne chiffrent rien : la base reste un fichier SQLite lisible par qui a accès au disque.</p>
+  <form method="post" action="/account/recovery-codes">
+    <button type="submit">Générer de nouveaux codes</button>
   </form>
 </div>
 
 <div class="card">
   <h2>Brancher un assistant</h2>
-  <p>Adresse MCP : <code>{address}/mcp</code></p>
-  <p>En HTTP : en-tête <code>Authorization: Bearer &lt;votre clé&gt;</code></p>
+  <p><strong>Recommandé.</strong> Ajoutez l'adresse <code>{address}/mcp</code> dans votre application : la page de connexion d'Arcula s'ouvre, vous vous connectez et vous autorisez l'accès. Aucune clé à copier.</p>
+  <p>Autre possibilité, avec une clé API : en-tête <code>Authorization: Bearer &lt;votre clé&gt;</code>.</p>
   <p>En STDIO : <code>arcula mcp --account {account}</code></p>
 </div>
 
@@ -1360,6 +1572,7 @@ pub async fn account_password(
     if !token.is_empty() {
         let _ = store.delete_other_sessions(&account, &token);
     }
+    let _ = store.oauth_revoke_account(&account);
     flash_to_account(&app, "password")
 }
 
@@ -1420,8 +1633,8 @@ pub async fn create_key(
     );
     drop(store);
 
-    let address = base_url(&headers);
-    let key_html = key_block(&account, &key, &address, "clé d'accès");
+    let address = external_base(&app, &headers);
+    let key_html = key_block(&account, &key, &address, "clé API");
     let body = format!(
         r#"<h1>Clé créée</h1><p>{name}</p>{key_html}<p><a href="/account">Connexions</a></p>"#,
         name = escape(name)
@@ -1561,7 +1774,7 @@ pub async fn rotate_key(
             serde_json::json!({ "key_id": key_id, "name": name, "scope": scope, "rotated_from": form.key_id }),
         );
     }
-    let address = base_url(&headers);
+    let address = external_base(&app, &headers);
     let key_html = key_block(&account, &key, &address, "nouvelle clé");
     let body = format!(
         r#"<h1>Nouvelle clé</h1><p>{name} — l'ancienne reste active jusqu'à sa révocation ou sa date de fin.</p>{key_html}<p><a href="/account">Connexions</a></p>"#,
@@ -2855,7 +3068,15 @@ pub async fn help_page(State(app): State<App>) -> Response {
     let body = format!(
         r#"<h1>Aide</h1>
 <p>Version {version} · stockage <strong>{storage}</strong> · état <strong>{state}</strong></p>
-<p>Les outils d'administration demandent une clé de portée « Administration », créée depuis <a href="/account">Connexions</a>. Une clé mémoire reçoit un refus explicite.</p>
+<div class="card">
+  <h2>Brancher une application (MCP)</h2>
+  <ol>
+    <li>Dans l'application, ajoutez un serveur MCP par son adresse : <code>/mcp</code> de cette instance.</li>
+    <li>L'application ouvre la page de connexion d'Arcula : connectez-vous, puis choisissez les droits (lire, écrire, déposer).</li>
+    <li>L'application apparaît ensuite dans <a href="/account">Compte</a>, section « Applications connectées », où vous pouvez retirer son accès.</li>
+  </ol>
+  <p>Une clé API reste possible pour les applications qui ne savent pas passer par la page de connexion. Les outils d'administration demandent une clé de portée « Administration », créée depuis la section « Clés API (agents et MCP) ». Une clé mémoire reçoit un refus explicite.</p>
+</div>
 {guides}
 <p class="muted">Tout reste sur cette instance. Aucun secret n'apparaît sur cette page.</p>"#,
         storage = escape(&storage),
@@ -3251,7 +3472,7 @@ pub async fn users_invite(
     };
     let body = format!(
         "<h1>Invitation créée</h1><p>Lien à transmettre :</p><pre>{}/join?token={}</pre><p><a href=\"/users\">Utilisateurs</a></p>",
-        escape(&base_url(&headers)),
+        escape(&external_base(&app, &headers)),
         escape(&token)
     );
     page("Invitation", &body).into_response()
@@ -4058,7 +4279,7 @@ pub async fn settings_page(State(app): State<App>, headers: HeaderMap) -> Respon
         )
             .into_response();
     }
-    let address = base_url(&headers);
+    let address = external_base(&app, &headers);
     let version = env!("CARGO_PKG_VERSION");
     let window = app
         .store
@@ -4159,7 +4380,7 @@ fn valid_account(account: &str) -> bool {
             .all(|c| c.is_ascii_lowercase() || c.is_ascii_digit() || c == '.' || c == '-' || c == '_')
 }
 
-fn bad_request(message: &str) -> Response {
+pub(crate) fn bad_request(message: &str) -> Response {
     (
         StatusCode::BAD_REQUEST,
         page(
@@ -4183,7 +4404,7 @@ fn broken_dashboard(id: &str) -> Response {
     (StatusCode::INTERNAL_SERVER_ERROR, page("Tableau de bord indisponible", &body)).into_response()
 }
 
-fn unavailable() -> Response {
+pub(crate) fn unavailable() -> Response {
     (
         StatusCode::SERVICE_UNAVAILABLE,
         Json(serde_json::json!({ "error": "store unavailable" })),

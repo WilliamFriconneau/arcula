@@ -14,12 +14,14 @@ use crate::{admin, janitor, App};
 
 const PROTOCOL_VERSION: &str = "2025-06-18";
 
-pub async fn describe() -> Json<Value> {
+pub async fn describe(State(app): State<App>, headers: HeaderMap) -> Json<Value> {
     Json(json!({
         "service": "arcula",
         "transport": "streamable-http",
         "endpoint": "/mcp",
-        "auth": "Bearer <api key>"
+        "auth": "OAuth 2.1 (page de connexion) ou Bearer <clé API>",
+        "oauth": crate::oauth::challenge(&app, &headers),
+        "resource_metadata": format!("{}/.well-known/oauth-protected-resource", crate::site::external_base(&app, &headers))
     }))
 }
 
@@ -29,10 +31,18 @@ pub async fn handle(
     body: String,
 ) -> Response {
     let Some(auth) = auth_from(&app, &headers) else {
+        let challenge = crate::oauth::challenge(&app, &headers);
         return (
             StatusCode::UNAUTHORIZED,
-            [(header::WWW_AUTHENTICATE, "Bearer")],
-            Json(json!({ "error": "missing or invalid api key" })),
+            [(
+                header::WWW_AUTHENTICATE,
+                header::HeaderValue::from_str(&challenge)
+                    .unwrap_or_else(|_| header::HeaderValue::from_static("Bearer")),
+            )],
+            Json(json!({
+                "error": "unauthorized",
+                "error_description": "Authentification requise (OAuth ou clé API)."
+            })),
         )
             .into_response();
     };
@@ -83,7 +93,11 @@ fn auth_from(app: &App, headers: &HeaderMap) -> Option<KeyAuth> {
     let value = headers.get(header::AUTHORIZATION)?.to_str().ok()?;
     let key = value.strip_prefix("Bearer ").or_else(|| value.strip_prefix("bearer "))?;
     let store = app.store.lock().ok()?;
-    store.account_for_key(key.trim()).ok().flatten()
+    store
+        .account_for_key(key.trim())
+        .ok()
+        .flatten()
+        .or_else(|| store.oauth_access(key.trim()).ok().flatten())
 }
 
 fn rpc_error(id: Value, code: i64, message: &str) -> Response {
