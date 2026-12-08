@@ -13,6 +13,7 @@ pub mod mcp;
 pub mod oauth;
 pub mod paths;
 pub mod providers;
+pub mod ratelimit;
 pub mod service;
 pub mod stats;
 pub mod site;
@@ -260,6 +261,10 @@ pub fn router_with_app(app: App) -> Router {
         ))
         .layer(axum::middleware::from_fn(no_store))
         .layer(axum::middleware::from_fn(security_headers))
+        .layer(axum::middleware::from_fn_with_state(
+            Arc::new(ratelimit::RateLimiter::default()),
+            ratelimit::middleware,
+        ))
         .with_state(app)
 }
 
