@@ -975,6 +975,15 @@ pub fn sync_incremental_with(
     Ok(report)
 }
 
+/// Removes exactly one pair of surrounding double quotes (a JSON string when it parses), so a
+/// name that itself starts or ends with an apostrophe or a quote is kept whole.
+fn unquote_exact(value: &str) -> String {
+    if value.len() >= 2 && value.starts_with('"') && value.ends_with('"') {
+        return serde_json::from_str::<String>(value).unwrap_or_else(|_| value[1..value.len() - 1].to_string());
+    }
+    value.to_string()
+}
+
 struct FileCard {
     id: String,
     name: String,
@@ -994,11 +1003,11 @@ fn read_file_card(path: &Path) -> Option<FileCard> {
         let Some((key, raw)) = line.split_once(':') else { continue };
         let raw = raw.trim();
         match key.trim() {
-            "id" => id = Some(unquote(raw)),
-            "name" => name = Some(unquote(raw)),
-            "mime" => mime = Some(unquote(raw)),
+            "id" => id = Some(unquote_exact(raw)),
+            "name" => name = Some(unquote_exact(raw)),
+            "mime" => mime = Some(unquote_exact(raw)),
             "created" => created = raw.parse().unwrap_or(0),
-            "sha256" => sha256 = Some(unquote(raw)),
+            "sha256" => sha256 = Some(unquote_exact(raw)),
             _ => {}
         }
     }
@@ -1247,5 +1256,19 @@ mod sync_tests {
         let report = sync_incremental_with(&mut store, tmp.path(), "w", false, Some(blobs.path())).unwrap();
         assert_eq!(report.files_new, 0);
         assert_eq!(report.conflicts.len(), 1);
+    }
+
+    #[test]
+    fn a_file_name_starting_with_an_apostrophe_is_kept_whole() {
+        let tmp = tempfile::tempdir().unwrap();
+        let blobs = tempfile::tempdir().unwrap();
+        export_with(tmp.path());
+        let dir = tmp.path().join("health");
+        file_card(&dir, "f9", "'cours.pdf", Some(b"pdf"));
+        let mut store = Store::in_memory().unwrap();
+        let report = sync_incremental_with(&mut store, tmp.path(), "w", false, Some(blobs.path())).unwrap();
+        assert_eq!(report.files_new, 1, "{report:?}");
+        let state = store.state().unwrap();
+        assert_eq!(state.files.get(&("w".into(), "health".into(), "f9".into())).unwrap().name, "'cours.pdf");
     }
 }
