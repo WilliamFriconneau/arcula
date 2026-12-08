@@ -92,6 +92,16 @@ enum Command {
         #[arg(long)]
         account: String,
     },
+    /// Add what is new or changed in a source export (folder), by id, to an
+    /// account memory: never replaces, never deletes (use with --db of the account).
+    SyncImport {
+        path: PathBuf,
+        #[arg(long)]
+        account: String,
+        /// Report what would be appended without writing.
+        #[arg(long)]
+        dry_run: bool,
+    },
     /// Manage the temporary first-account installation window.
     Onboarding {
         #[command(subcommand)]
@@ -364,6 +374,33 @@ async fn run(cli: Cli) -> Result<(), Box<dyn std::error::Error>> {
                     "imported {} notes, {} bases, {} dashboards in {} spaces",
                     state.notes, state.bases, state.dashboards, state.spaces_done
                 ),
+            }
+        }
+        Command::SyncImport { path: export, account, dry_run } => {
+            let mut store = Store::open(path).map_err(|e| format!("base illisible : {e}"))?;
+            let mut last = None;
+            for attempt in 0..4 {
+                match arcula_server::import::sync_incremental(&mut store, &export, &account, dry_run) {
+                    Ok(report) => {
+                        last = Some(Ok(report));
+                        break;
+                    }
+                    Err(error) if attempt < 3 && error.contains("locked") => {
+                        std::thread::sleep(std::time::Duration::from_secs(2));
+                    }
+                    Err(error) => {
+                        last = Some(Err(error));
+                        break;
+                    }
+                }
+            }
+            match last {
+                Some(Ok(report)) => println!("{}", serde_json::to_string_pretty(&report)?),
+                Some(Err(error)) => {
+                    eprintln!("sync-import failed: {error}");
+                    std::process::exit(1);
+                }
+                None => std::process::exit(1),
             }
         }
         Command::Onboarding { cmd } => match cmd {

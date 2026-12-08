@@ -478,3 +478,583 @@ fn read_json<T: serde::de::DeserializeOwned>(path: &Path) -> Option<T> {
     let text = fs::read_to_string(path).ok()?;
     serde_json::from_str(&text).ok()
 }
+
+// ---------------------------------------------------------------------------
+// Incremental one-way synchronisation (source export -> Arcula).
+//
+// Unlike `run` / `run_replace` this never swaps or deletes anything: it only
+// appends events to the journal, by note id, for what is new or changed in the
+// export. Notes, bases and spaces that exist only in Arcula are never touched,
+// and an object last edited from Arcula itself (an actor other than
+// import/sync) is reported as a conflict instead of being overwritten.
+// ---------------------------------------------------------------------------
+
+/// Actor written on every event of the synchronisation.
+const SYNC_ACTOR: &str = "sync";
+
+/// Actors whose writes mean "came from the source": safe to refresh from it.
+fn pensine_owned(actor: Option<&String>) -> bool {
+    matches!(actor.map(String::as_str), None | Some("import") | Some(SYNC_ACTOR))
+}
+
+#[derive(Clone, Debug, Default, serde::Serialize)]
+pub struct SyncReport {
+    pub spaces_seen: usize,
+    pub spaces_new: usize,
+    pub spaces_relabeled: usize,
+    pub notes_seen: usize,
+    pub notes_created: usize,
+    pub notes_updated: usize,
+    pub notes_retracted: usize,
+    pub notes_unchanged: usize,
+    pub bases_new: usize,
+    pub bases_updated: usize,
+    pub dashboards_new: usize,
+    pub dashboards_updated: usize,
+    pub aliases_new: usize,
+    pub events_appended: usize,
+    pub conflicts: Vec<String>,
+}
+
+type Owners = std::collections::HashMap<(String, String), String>;
+
+fn tags_equal(left: &[String], right: &[String]) -> bool {
+    let mut a: Vec<&String> = left.iter().collect();
+    let mut b: Vec<&String> = right.iter().collect();
+    a.sort();
+    b.sort();
+    a == b
+}
+
+fn retract_payload(id: &str) -> std::result::Result<Value, String> {
+    serde_json::to_value(NotePayload {
+        note_id: Some(id.to_string()),
+        ..Default::default()
+    })
+    .map_err(|e| e.to_string())
+}
+
+/// Synchronise one export folder into the account of `store`. With `dry_run`
+/// the journal is not written; the report says what would be appended.
+pub fn sync_incremental(
+    store: &mut Store,
+    export: &Path,
+    account: &str,
+    dry_run: bool,
+) -> std::result::Result<SyncReport, String> {
+    let spaces: Vec<SpaceMeta> = read_json(&export.join("_spaces.json"))
+        .ok_or_else(|| "export illisible : _spaces.json absent ou invalide".to_string())?;
+    if spaces.is_empty() {
+        return Err("export vide : aucun espace, rien n'est synchronisé".to_string());
+    }
+    let aliases: Vec<AliasMeta> = read_json(&export.join("_aliases.json")).unwrap_or_default();
+
+    let events = store.events().map_err(|e| e.to_string())?;
+    let state = store.state().map_err(|e| e.to_string())?;
+    // Last writer of each note, base, dashboard and space label.
+    let mut note_owner: Owners = Owners::new();
+    let mut base_owner: Owners = Owners::new();
+    let mut dash_owner: Owners = Owners::new();
+    let mut label_owner: std::collections::HashMap<String, String> = Default::default();
+    for event in &events {
+        if event.account != account {
+            continue;
+        }
+        let id = event
+            .payload
+            .get("note_id")
+            .or_else(|| event.payload.get("id"))
+            .and_then(Value::as_str)
+            .map(str::to_string);
+        match event.kind {
+            EventKind::NoteCreated
+            | EventKind::NoteUpdated
+            | EventKind::NoteRetracted
+            | EventKind::NoteConfirmed => {
+                if let Some(id) = id {
+                    note_owner.insert((event.space.clone(), id), event.actor.clone());
+                }
+            }
+            EventKind::BaseImported => {
+                if let Some(id) = id {
+                    base_owner.insert((event.space.clone(), id), event.actor.clone());
+                }
+            }
+            EventKind::DashboardImported => {
+                if let Some(id) = id {
+                    dash_owner.insert((event.space.clone(), id), event.actor.clone());
+                }
+            }
+            EventKind::SpaceLabeled => {
+                label_owner.insert(event.space.clone(), event.actor.clone());
+            }
+            _ => {}
+        }
+    }
+
+    let mut report = SyncReport::default();
+    let mut batch: Vec<NewEvent> = Vec::new();
+    let new_event = |space: &str, kind: EventKind, at: i64, payload: Value| NewEvent {
+        account: account.to_string(),
+        space: space.to_string(),
+        kind,
+        at: if at > 0 { at } else { arcula_core::now() },
+        actor: SYNC_ACTOR.to_string(),
+        payload,
+    };
+
+    for alias in aliases {
+        if state.aliases.get(&alias.name) != Some(&alias.id) {
+            report.aliases_new += 1;
+            batch.push(new_event(
+                "_instance",
+                EventKind::AliasDefined,
+                0,
+                json!({ "name": alias.name, "id": alias.id }),
+            ));
+        }
+    }
+
+    for meta in &spaces {
+        let space_dir = export.join(&meta.name);
+        if !space_dir.is_dir() {
+            continue;
+        }
+        report.spaces_seen += 1;
+        let space_key = (account.to_string(), meta.name.clone());
+        let existing_space = state.spaces.get(&space_key);
+        let retired = state.retired_spaces.contains(&space_key);
+        match existing_space {
+            None => {
+                report.spaces_new += 1;
+                batch.push(new_event(
+                    &meta.name,
+                    EventKind::SpaceLabeled,
+                    0,
+                    json!({ "label": meta.label, "parent": meta.parent }),
+                ));
+            }
+            Some(space)
+                if (space.label != meta.label || space.parent != meta.parent)
+                    && !retired
+                    && pensine_owned(label_owner.get(&meta.name)) =>
+            {
+                report.spaces_relabeled += 1;
+                batch.push(new_event(
+                    &meta.name,
+                    EventKind::SpaceLabeled,
+                    0,
+                    json!({ "label": meta.label, "parent": meta.parent }),
+                ));
+            }
+            Some(_) => {}
+        }
+
+        let mut current: BTreeMap<String, Vec<(i64, NotePayload)>> = BTreeMap::new();
+        collect_notes(&space_dir, &mut current, true);
+        let mut earlier: BTreeMap<String, Vec<(i64, NotePayload)>> = BTreeMap::new();
+        collect_notes(&space_dir.join("_history"), &mut earlier, false);
+        let replaced_here: std::collections::BTreeSet<String> = current
+            .values()
+            .chain(earlier.values())
+            .flat_map(|items| items.iter().filter_map(|(_, p)| p.replaces.clone()))
+            .collect();
+
+        for (id, mut items) in current {
+            if items.is_empty() {
+                continue;
+            }
+            report.notes_seen += 1;
+            items.sort_by_key(|(at, _)| *at);
+            let key = (account.to_string(), meta.name.clone(), id.clone());
+            let owner_key = (meta.name.clone(), id.clone());
+            match state.notes.get(&key) {
+                None => {
+                    // New note: its versions in creation order.
+                    let mut first = true;
+                    for (at, payload) in items {
+                        batch.push(new_event(
+                            &meta.name,
+                            if first { EventKind::NoteCreated } else { EventKind::NoteUpdated },
+                            at,
+                            serde_json::to_value(payload).map_err(|e| e.to_string())?,
+                        ));
+                        first = false;
+                    }
+                    report.notes_created += 1;
+                }
+                Some(note) => {
+                    let (at, latest) = items.pop().expect("non-empty");
+                    let same = note.title == latest.title
+                        && note.body == latest.body
+                        && tags_equal(&note.tags, &latest.tags)
+                        && note.pinned == latest.pinned
+                        && note.replaces == latest.replaces
+                        && note.status != arcula_core::NoteStatus::Retracted;
+                    if same {
+                        report.notes_unchanged += 1;
+                    } else if !pensine_owned(note_owner.get(&owner_key)) {
+                        report.conflicts.push(format!(
+                            "note {}/{} modifiée dans Arcula, non écrasée",
+                            meta.name, id
+                        ));
+                    } else {
+                        let mut payload = latest;
+                        payload.links = note.links.clone();
+                        batch.push(new_event(
+                            &meta.name,
+                            EventKind::NoteUpdated,
+                            at.max(note.updated_at),
+                            serde_json::to_value(payload).map_err(|e| e.to_string())?,
+                        ));
+                        report.notes_updated += 1;
+                    }
+                }
+            }
+        }
+
+        // Notes the source no longer holds as current: retired or replaced there.
+        // Only ids named in _history are considered; an Arcula-only note is
+        // never in that list and is therefore left alone.
+        for (id, items) in earlier {
+            let key = (account.to_string(), meta.name.clone(), id.clone());
+            match state.notes.get(&key) {
+                None => {
+                    // Never seen here: import for history, retract unless replaced.
+                    let mut items: Vec<(i64, NotePayload)> = items
+                        .into_iter()
+                        .map(|(at, mut payload)| {
+                            payload.pinned = false;
+                            (at, payload)
+                        })
+                        .collect();
+                    if items.is_empty() {
+                        continue;
+                    }
+                    items.sort_by_key(|(at, _)| *at);
+                    let last_at = items.last().map(|(at, _)| *at).unwrap_or(0);
+                    let mut first = true;
+                    for (at, payload) in items {
+                        batch.push(new_event(
+                            &meta.name,
+                            if first { EventKind::NoteCreated } else { EventKind::NoteUpdated },
+                            at,
+                            serde_json::to_value(payload).map_err(|e| e.to_string())?,
+                        ));
+                        first = false;
+                    }
+                    if !replaced_here.contains(&id) {
+                        batch.push(new_event(
+                            &meta.name,
+                            EventKind::NoteRetracted,
+                            last_at,
+                            retract_payload(&id)?,
+                        ));
+                        report.notes_retracted += 1;
+                    }
+                    report.notes_created += 1;
+                }
+                Some(note) => {
+                    let live = matches!(
+                        note.status,
+                        arcula_core::NoteStatus::Active | arcula_core::NoteStatus::Confirmed
+                    );
+                    if live && !replaced_here.contains(&id) {
+                        if pensine_owned(note_owner.get(&(meta.name.clone(), id.clone()))) {
+                            batch.push(new_event(
+                                &meta.name,
+                                EventKind::NoteRetracted,
+                                0,
+                                retract_payload(&id)?,
+                            ));
+                            report.notes_retracted += 1;
+                        } else {
+                            report.conflicts.push(format!(
+                                "note {}/{} retirée dans la source mais modifiée dans Arcula, conservée",
+                                meta.name, id
+                            ));
+                        }
+                    }
+                }
+            }
+        }
+
+        // Bases: new, or rows/columns changed in the source.
+        if let Ok(entries) = fs::read_dir(space_dir.join("_bases")) {
+            let mut paths: Vec<PathBuf> = entries
+                .flatten()
+                .map(|e| e.path())
+                .filter(|p| p.extension().and_then(|e| e.to_str()) == Some("md"))
+                .collect();
+            paths.sort();
+            for path in paths {
+                let Some(payload) = read_base(&space_dir, &path) else { continue };
+                let id = payload.get("id").and_then(Value::as_str).unwrap_or("").to_string();
+                let key = (account.to_string(), meta.name.clone(), id.clone());
+                match state.bases.get(&key) {
+                    None => {
+                        report.bases_new += 1;
+                        batch.push(new_event(&meta.name, EventKind::BaseImported, 0, payload));
+                    }
+                    Some(base) => {
+                        let incoming: Option<arcula_core::Base> =
+                            serde_json::from_value(payload.clone()).ok();
+                        let same = incoming.as_ref().is_some_and(|b| {
+                            b.name == base.name && b.columns == base.columns && b.rows == base.rows
+                        });
+                        if same {
+                            continue;
+                        }
+                        if !pensine_owned(base_owner.get(&(meta.name.clone(), id.clone()))) {
+                            report.conflicts.push(format!(
+                                "base {}/{} modifiée dans Arcula, non écrasée",
+                                meta.name, id
+                            ));
+                        } else {
+                            report.bases_updated += 1;
+                            batch.push(new_event(&meta.name, EventKind::BaseImported, 0, payload));
+                        }
+                    }
+                }
+            }
+        }
+
+        // Dashboards stored as _files/<id>/*.dashboard.json.
+        if let Ok(entries) = fs::read_dir(space_dir.join("_files")) {
+            let mut dirs: Vec<PathBuf> =
+                entries.flatten().map(|e| e.path()).filter(|p| p.is_dir()).collect();
+            dirs.sort();
+            for dir in dirs {
+                let Some(id) = dir.file_name().and_then(|n| n.to_str()).map(str::to_string) else {
+                    continue;
+                };
+                let Ok(files) = fs::read_dir(&dir) else { continue };
+                let mut files: Vec<PathBuf> = files.flatten().map(|f| f.path()).collect();
+                files.sort();
+                for path in files {
+                    if !path.to_string_lossy().ends_with(".dashboard.json") {
+                        continue;
+                    }
+                    let Some(definition) = read_json::<Value>(&path) else { continue };
+                    let title = definition
+                        .get("title")
+                        .and_then(Value::as_str)
+                        .unwrap_or("Tableau de bord")
+                        .to_string();
+                    let key = (account.to_string(), meta.name.clone(), id.clone());
+                    let payload = json!({ "id": id, "title": title, "definition": definition });
+                    match state.dashboards.get(&key) {
+                        None => {
+                            report.dashboards_new += 1;
+                            batch.push(new_event(
+                                &meta.name,
+                                EventKind::DashboardImported,
+                                0,
+                                payload,
+                            ));
+                        }
+                        Some(dash) if dash.definition == definition && dash.title == title => {}
+                        Some(_) => {
+                            if pensine_owned(dash_owner.get(&(meta.name.clone(), id.clone()))) {
+                                report.dashboards_updated += 1;
+                                batch.push(new_event(
+                                    &meta.name,
+                                    EventKind::DashboardImported,
+                                    0,
+                                    payload,
+                                ));
+                            } else {
+                                report.conflicts.push(format!(
+                                    "tableau de bord {}/{} modifié dans Arcula, non écrasé",
+                                    meta.name, id
+                                ));
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    if report.notes_seen == 0 {
+        return Err("export sans aucune note : rien n'est synchronisé".to_string());
+    }
+    report.events_appended = batch.len();
+    if !dry_run && !batch.is_empty() {
+        store.append_batch(batch).map_err(|e| e.to_string())?;
+    }
+    Ok(report)
+}
+
+#[cfg(test)]
+mod sync_tests {
+    use super::*;
+
+    fn write(path: &Path, text: &str) {
+        fs::create_dir_all(path.parent().unwrap()).unwrap();
+        fs::write(path, text).unwrap();
+    }
+
+    fn note_file(id: &str, title: &str, body: &str, tags: &str, pinned: bool, replaces: &str, at: i64) -> String {
+        format!(
+            "---\nid: \"{id}\"\ntitle: \"{title}\"\nauthor: \"src\"\ncreated: {at}\npinned: {pinned}\nreplaces: {replaces}\ntags: {tags}\n---\n{body}\n"
+        )
+    }
+
+    fn base_files(dir: &Path, id: &str, rows: &str) {
+        write(
+            &dir.join("_bases").join(format!("{id}.md")),
+            &format!("---\nid: \"{id}\"\nname: \"Mesures\"\ncolumns: [{{\"kind\":\"text\",\"name\":\"a\",\"required\":true}}]\ncreated: 100\n---\n"),
+        );
+        write(&dir.join("_bases").join(format!("{id}.csv")), &format!("id,at,a\n{rows}"));
+    }
+
+    fn export_with(root: &Path) {
+        write(&root.join("_spaces.json"), r#"[{"name":"health","label":"Etiquette"}]"#);
+        write(&root.join("_aliases.json"), r#"[{"name":"sante","id":"health"}]"#);
+        let dir = root.join("health");
+        write(&dir.join("2026-12/n1.md"), &note_file("n1", "Un", "corps un", "[\"todo\"]", true, "null", 1000));
+        write(&dir.join("2026-12/n2.md"), &note_file("n2", "Deux", "corps deux", "[]", false, "null", 2000));
+        base_files(&dir, "b1", "r1,1,x\n");
+    }
+
+    fn account_state(store: &Store) -> arcula_core::State {
+        store.state().unwrap()
+    }
+
+    #[test]
+    fn first_run_creates_then_second_run_changes_nothing() {
+        let tmp = tempfile::tempdir().unwrap();
+        export_with(tmp.path());
+        let mut store = Store::in_memory().unwrap();
+        let first = sync_incremental(&mut store, tmp.path(), "w", false).unwrap();
+        assert_eq!(first.notes_created, 2);
+        assert_eq!(first.bases_new, 1);
+        assert_eq!(first.aliases_new, 1);
+        let count = store.events().unwrap().len();
+        let second = sync_incremental(&mut store, tmp.path(), "w", false).unwrap();
+        assert_eq!(second.events_appended, 0, "{second:?}");
+        assert_eq!(second.notes_unchanged, 2);
+        assert_eq!(store.events().unwrap().len(), count);
+        store.verify_chain().unwrap();
+    }
+
+    #[test]
+    fn leaves_arcula_only_notes_alone() {
+        let tmp = tempfile::tempdir().unwrap();
+        export_with(tmp.path());
+        let mut store = Store::in_memory().unwrap();
+        sync_incremental(&mut store, tmp.path(), "w", false).unwrap();
+        store
+            .append_batch(vec![NewEvent {
+                account: "w".into(),
+                space: "health".into(),
+                kind: EventKind::NoteCreated,
+                at: 5000,
+                actor: "chef".into(),
+                payload: json!({ "note_id": "arcula-only", "title": "Chef", "body": "ecrit ici", "tags": [] }),
+            }])
+            .unwrap();
+        let report = sync_incremental(&mut store, tmp.path(), "w", false).unwrap();
+        assert_eq!(report.events_appended, 0);
+        let state = account_state(&store);
+        let note = state.notes.get(&("w".into(), "health".into(), "arcula-only".into())).unwrap();
+        assert_eq!(note.status, arcula_core::NoteStatus::Active);
+        assert_eq!(note.body, "ecrit ici");
+    }
+
+    #[test]
+    fn new_version_pin_and_tags_are_applied() {
+        let tmp = tempfile::tempdir().unwrap();
+        export_with(tmp.path());
+        let mut store = Store::in_memory().unwrap();
+        sync_incremental(&mut store, tmp.path(), "w", false).unwrap();
+        let dir = tmp.path().join("health");
+        write(&dir.join("2026-12/n1.md"), &note_file("n1", "Un", "corps un modifié", "[\"todo\",\"etat\"]", false, "null", 3000));
+        let report = sync_incremental(&mut store, tmp.path(), "w", false).unwrap();
+        assert_eq!(report.notes_updated, 1);
+        let state = account_state(&store);
+        let note = state.notes.get(&("w".into(), "health".into(), "n1".into())).unwrap();
+        assert_eq!(note.body, "corps un modifié");
+        assert!(!note.pinned);
+        assert!(note.tags.contains(&"etat".to_string()));
+        assert_eq!(note.version, 2);
+        // And a third run is quiet again.
+        let again = sync_incremental(&mut store, tmp.path(), "w", false).unwrap();
+        assert_eq!(again.events_appended, 0, "{again:?}");
+    }
+
+    #[test]
+    fn note_retired_in_pensine_is_retracted_here() {
+        let tmp = tempfile::tempdir().unwrap();
+        export_with(tmp.path());
+        let mut store = Store::in_memory().unwrap();
+        sync_incremental(&mut store, tmp.path(), "w", false).unwrap();
+        let dir = tmp.path().join("health");
+        let text = fs::read_to_string(dir.join("2026-12/n2.md")).unwrap();
+        fs::remove_file(dir.join("2026-12/n2.md")).unwrap();
+        write(&dir.join("_history/n2.md"), &text);
+        let report = sync_incremental(&mut store, tmp.path(), "w", false).unwrap();
+        assert_eq!(report.notes_retracted, 1);
+        let state = account_state(&store);
+        let note = state.notes.get(&("w".into(), "health".into(), "n2".into())).unwrap();
+        assert_eq!(note.status, arcula_core::NoteStatus::Retracted);
+        let again = sync_incremental(&mut store, tmp.path(), "w", false).unwrap();
+        assert_eq!(again.events_appended, 0, "{again:?}");
+    }
+
+    #[test]
+    fn note_edited_in_arcula_is_a_conflict_not_overwritten() {
+        let tmp = tempfile::tempdir().unwrap();
+        export_with(tmp.path());
+        let mut store = Store::in_memory().unwrap();
+        sync_incremental(&mut store, tmp.path(), "w", false).unwrap();
+        store
+            .append_batch(vec![NewEvent {
+                account: "w".into(),
+                space: "health".into(),
+                kind: EventKind::NoteUpdated,
+                at: 9000,
+                actor: "chef".into(),
+                payload: json!({ "note_id": "n2", "title": "Deux", "body": "reecrit dans Arcula", "tags": [] }),
+            }])
+            .unwrap();
+        let report = sync_incremental(&mut store, tmp.path(), "w", false).unwrap();
+        assert_eq!(report.conflicts.len(), 1);
+        assert_eq!(report.events_appended, 0);
+        let state = account_state(&store);
+        let note = state.notes.get(&("w".into(), "health".into(), "n2".into())).unwrap();
+        assert_eq!(note.body, "reecrit dans Arcula");
+    }
+
+    #[test]
+    fn base_rows_added_in_pensine_are_synced_and_new_base_added() {
+        let tmp = tempfile::tempdir().unwrap();
+        export_with(tmp.path());
+        let mut store = Store::in_memory().unwrap();
+        sync_incremental(&mut store, tmp.path(), "w", false).unwrap();
+        let dir = tmp.path().join("health");
+        base_files(&dir, "b1", "r1,1,x\nr2,2,y\n");
+        base_files(&dir, "b2", "r1,1,z\n");
+        let report = sync_incremental(&mut store, tmp.path(), "w", false).unwrap();
+        assert_eq!(report.bases_updated, 1);
+        assert_eq!(report.bases_new, 1);
+        let state = account_state(&store);
+        assert_eq!(state.bases.get(&("w".into(), "health".into(), "b1".into())).unwrap().rows.len(), 2);
+        assert!(state.bases.contains_key(&("w".into(), "health".into(), "b2".into())));
+    }
+
+    #[test]
+    fn dry_run_writes_nothing_and_empty_export_is_refused() {
+        let tmp = tempfile::tempdir().unwrap();
+        export_with(tmp.path());
+        let mut store = Store::in_memory().unwrap();
+        let report = sync_incremental(&mut store, tmp.path(), "w", true).unwrap();
+        assert!(report.events_appended > 0);
+        assert_eq!(store.events().unwrap().len(), 0);
+        let empty = tempfile::tempdir().unwrap();
+        assert!(sync_incremental(&mut store, empty.path(), "w", false).is_err());
+        write(&empty.path().join("_spaces.json"), "[]");
+        assert!(sync_incremental(&mut store, empty.path(), "w", false).is_err());
+    }
+}
