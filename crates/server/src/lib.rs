@@ -178,8 +178,9 @@ pub fn router_with_app(app: App) -> Router {
             "/mcp",
             post(mcp::handle)
                 .layer(axum::extract::DefaultBodyLimit::max(100 * 1024 * 1024))
-                .get(mcp::describe),
+                .get(mcp::get_mcp),
         )
+        .route("/mcp/info", get(mcp::describe))
         .route(
             "/.well-known/oauth-protected-resource",
             get(oauth::protected_resource),
@@ -267,6 +268,7 @@ pub fn router_with_app(app: App) -> Router {
             ensure_csrf_cookie,
         ))
         .layer(axum::middleware::from_fn(no_store))
+        .layer(axum::middleware::from_fn(cors))
         .layer(axum::middleware::from_fn(security_headers))
         .layer(axum::middleware::from_fn_with_state(
             Arc::new(ratelimit::RateLimiter::default()),
@@ -280,6 +282,15 @@ impl App {
     /// account's events from the legacy single database on first use.
     pub fn memory(&self, account: &str) -> Option<MemoryStore> {
         if self.accounts_dir.as_os_str().is_empty() {
+            return None;
+        }
+        if account.is_empty()
+            || account == "."
+            || account == ".."
+            || account.contains('/')
+            || account.contains('\\')
+            || account.contains('\0')
+        {
             return None;
         }
         let dir = self.accounts_dir.join(account);
@@ -446,4 +457,55 @@ async fn security_headers(request: Request, next: Next) -> Response {
 
 async fn healthz() -> axum::Json<serde_json::Value> {
     axum::Json(serde_json::json!({ "status": "ok", "service": "arcula" }))
+}
+
+/// CORS pour les clients web des assistants (claude.ai) sur les points d'entree OAuth et MCP.
+/// L'origine est reprise telle quelle si elle est dans la liste, jamais `*` : les requetes portent Authorization.
+async fn cors(request: Request, next: Next) -> Response {
+    const ALLOWED: [&str; 1] = ["https://claude.ai"];
+    let path = request.uri().path().to_string();
+    let applies = path == "/mcp"
+        || path == "/token"
+        || path == "/register"
+        || path.starts_with("/.well-known/");
+    let origin = request
+        .headers()
+        .get(header::ORIGIN)
+        .and_then(|value| value.to_str().ok())
+        .filter(|origin| ALLOWED.contains(origin))
+        .map(str::to_string);
+    let preflight = request.method() == axum::http::Method::OPTIONS;
+    let mut response = if applies && preflight {
+        StatusCode::NO_CONTENT.into_response()
+    } else {
+        next.run(request).await
+    };
+    if applies {
+        if let Some(origin) = origin {
+            let headers = response.headers_mut();
+            if let Ok(value) = header::HeaderValue::from_str(&origin) {
+                headers.insert(header::ACCESS_CONTROL_ALLOW_ORIGIN, value);
+            }
+            headers.append(header::VARY, header::HeaderValue::from_static("Origin"));
+            headers.insert(
+                header::ACCESS_CONTROL_ALLOW_METHODS,
+                header::HeaderValue::from_static("GET, POST, OPTIONS"),
+            );
+            headers.insert(
+                header::ACCESS_CONTROL_ALLOW_HEADERS,
+                header::HeaderValue::from_static(
+                    "Authorization, Content-Type, Mcp-Protocol-Version, Mcp-Session-Id",
+                ),
+            );
+            headers.insert(
+                header::ACCESS_CONTROL_EXPOSE_HEADERS,
+                header::HeaderValue::from_static("WWW-Authenticate, Mcp-Session-Id"),
+            );
+            headers.insert(
+                header::ACCESS_CONTROL_MAX_AGE,
+                header::HeaderValue::from_static("600"),
+            );
+        }
+    }
+    response
 }

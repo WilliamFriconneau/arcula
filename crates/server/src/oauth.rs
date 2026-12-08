@@ -77,6 +77,7 @@ pub async fn authorization_server(State(app): State<App>, headers: HeaderMap) ->
 }
 
 fn json_error(status: StatusCode, error: &str, description: &str) -> Response {
+    eprintln!("oauth: refus {} {error} : {description}", status.as_u16());
     (
         status,
         Json(json!({ "error": error, "error_description": description })),
@@ -95,14 +96,43 @@ fn page_error(message: &str) -> Response {
     .into_response()
 }
 
+/// Autorite (hote[:port]) d'une adresse de retour, sans l'analyser davantage.
+fn redirect_authority(uri: &str) -> Option<&str> {
+    let rest = uri.strip_prefix("https://").or_else(|| uri.strip_prefix("http://"))?;
+    let end = rest.find(['/', '?']).unwrap_or(rest.len());
+    Some(&rest[..end])
+}
+
+/// Adresse de retour acceptee : https avec un nom d'hote, ou http uniquement vers la boucle locale
+/// (127.0.0.1, localhost, [::1] exacts). Pas d'identifiants dans l'adresse, pas de fragment.
 fn valid_redirect(uri: &str) -> bool {
-    if uri.len() > 2000 || uri.contains('#') || uri.chars().any(char::is_whitespace) {
+    if uri.len() > 2000 || uri.contains('#') || uri.chars().any(|c| c.is_whitespace() || c.is_control() || c == '\\') {
         return false;
     }
-    uri.starts_with("https://")
-        || uri.starts_with("http://127.0.0.1")
-        || uri.starts_with("http://localhost")
-        || uri.starts_with("http://[::1]")
+    let Some(authority) = redirect_authority(uri) else { return false };
+    if authority.is_empty() || authority.contains('@') {
+        return false;
+    }
+    let secure = uri.starts_with("https://");
+    let host = if authority.starts_with('[') {
+        match authority.find(']') {
+            Some(i) => &authority[..=i],
+            None => return false,
+        }
+    } else {
+        authority.split(':').next().unwrap_or("")
+    };
+    let port = &authority[host.len()..];
+    let port_ok = port.is_empty()
+        || (port.len() > 1 && port.starts_with(':') && port[1..].chars().all(|c| c.is_ascii_digit()));
+    if !port_ok || host.is_empty() {
+        return false;
+    }
+    if secure {
+        host.chars().all(|c| c.is_ascii_alphanumeric() || c == '.' || c == '-')
+    } else {
+        matches!(host, "127.0.0.1" | "localhost" | "[::1]")
+    }
 }
 
 pub async fn register(
@@ -149,6 +179,16 @@ pub async fn register(
         .chars()
         .take(80)
         .collect::<String>();
+    {
+        let store = match app.store.lock() {
+            Ok(store) => store,
+            Err(_) => return json_error(StatusCode::INTERNAL_SERVER_ERROR, "server_error", "Base indisponible."),
+        };
+        let _ = store.oauth_purge_unused_clients(arcula_core::now() - 7 * 86400);
+        if store.oauth_client_count().unwrap_or(0) >= 300 {
+            return json_error(StatusCode::TOO_MANY_REQUESTS, "temporarily_unavailable", "Trop de clients enregistres. Reessayez plus tard.");
+        }
+    }
     let method = body
         .get("token_endpoint_auth_method")
         .and_then(Value::as_str)
@@ -369,6 +409,7 @@ fn consent_page(account: &str, request: &Request, message: &str, csrf: &str) -> 
     let body = format!(
         r#"<h1>Autoriser l'accès</h1>
 <p><strong>{client}</strong> demande l'accès à la mémoire de <strong>{account}</strong>.</p>
+<p class="muted">Après votre choix, vous serez renvoyé vers <strong>{host}</strong>.</p>
 {error}
 <form method="post" action="/authorize/consent">
   {hidden}
@@ -382,6 +423,7 @@ fn consent_page(account: &str, request: &Request, message: &str, csrf: &str) -> 
 </form>
 <p class="muted">Vous pouvez retirer cet accès à tout moment depuis la page Compte.</p>"#,
         client = escape(&request.client_name),
+        host = escape(redirect_authority(&request.redirect_uri).unwrap_or("?")),
         account = escape(account),
         hidden = hidden_request(request),
         boxes = boxes,
@@ -639,8 +681,9 @@ fn percent_decode(value: &str) -> String {
     let mut index = 0;
     while index < bytes.len() {
         if bytes[index] == b'%' && index + 2 < bytes.len() {
-            if let Ok(byte) =
-                u8::from_str_radix(&value[index + 1..index + 3], 16)
+            if let Some(byte) = std::str::from_utf8(&bytes[index + 1..index + 3])
+                .ok()
+                .and_then(|hex| u8::from_str_radix(hex, 16).ok())
             {
                 out.push(byte);
                 index += 3;
@@ -657,7 +700,20 @@ fn percent_decode(value: &str) -> String {
     String::from_utf8_lossy(&out).to_string()
 }
 
+/// Point d'echange des jetons, avec un journal (jamais de code, verifier, secret ni jeton).
 pub async fn token(
+    State(app): State<App>,
+    headers: HeaderMap,
+    Form(form): Form<HashMap<String, String>>,
+) -> Response {
+    let grant = form.get("grant_type").cloned().unwrap_or_default();
+    let (client, _) = client_credentials(&headers, &form);
+    let response = token_inner(State(app), headers, Form(form)).await;
+    eprintln!("oauth: /token grant={grant} client={client} -> {}", response.status().as_u16());
+    response
+}
+
+async fn token_inner(
     State(app): State<App>,
     headers: HeaderMap,
     Form(form): Form<HashMap<String, String>>,
@@ -789,7 +845,7 @@ pub async fn token(
                         )
                     }
                 };
-                store.oauth_take_refresh(token).ok().flatten()
+                store.oauth_take_refresh(token, &client_id).ok().flatten()
             };
             let Some((token_client, account, scopes)) = taken else {
                 return json_error(
@@ -815,5 +871,51 @@ pub async fn token(
             "unsupported_grant_type",
             &format!("grant_type non pris en charge : {other}"),
         ),
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn redirect_uris_are_parsed_not_prefix_matched() {
+        for good in [
+            "https://claude.ai/api/mcp/auth_callback",
+            "https://app.example.com/cb?x=1",
+            "http://127.0.0.1:28417/mcp-auth",
+            "http://localhost/cb",
+            "http://localhost:8080/cb",
+            "http://[::1]:9/cb",
+        ] {
+            assert!(valid_redirect(good), "{good}");
+        }
+        for bad in [
+            "http://localhostevil.com/cb",
+            "http://127.0.0.1.evil.com/cb",
+            "http://127.0.0.1%40evil.example/cb",
+            "http://127.0.0.1:80@evil/cb",
+            "http://evil.com/cb",
+            "https://name:pw@evil/cb",
+            "https:///cb",
+            "https://evil.com/cb#frag",
+            "https://evil.com/c b",
+            "https://evil.com\\@x/cb",
+            "javascript:alert(1)",
+            "http://localhost:abc/cb",
+            "ftp://localhost/cb",
+            "",
+        ] {
+            assert!(!valid_redirect(bad), "{bad}");
+        }
+    }
+
+    #[test]
+    fn percent_decode_never_panics_on_multibyte_input() {
+        assert_eq!(percent_decode("a%41+b"), "aA b");
+        let _ = percent_decode("%é");
+        let _ = percent_decode("%é9");
+        let _ = percent_decode("é%");
+        let _ = percent_decode("%a");
     }
 }

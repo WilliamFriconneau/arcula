@@ -94,7 +94,11 @@ fn random() -> String {
 }
 
 fn safe_next(next: &str) -> String {
-    if next.starts_with('/') && !next.starts_with("//") && !next.contains('\\') && next.len() < 2000 {
+    let mut chars = next.chars();
+    let first_ok = chars.next() == Some('/');
+    let second_ok = !matches!(chars.next(), Some('/') | Some('\\'));
+    let clean = next.chars().all(|c| !c.is_control() && !c.is_whitespace() && c != '\\');
+    if first_ok && second_ok && clean && next.len() < 2000 {
         next.to_string()
     } else {
         "/app".to_string()
@@ -202,7 +206,7 @@ fn exchange(c: &Cfg, code: &str, verifier: &str, nonce: &str) -> Result<Identity
     if claims["nonce"].as_str() != Some(nonce) {
         return Err("réponse hors séquence".into());
     }
-    let sub = claims["sub"].as_str().ok_or("identifiant absent")?.to_string();
+    let sub = claims["sub"].as_str().filter(|s| !s.is_empty()).ok_or("identifiant absent")?.to_string();
     let email = claims["email"].as_str().unwrap_or("").to_string();
     Ok(Identity { sub, email })
 }
@@ -226,33 +230,24 @@ fn consume(c: &Cfg, id: i64) {
     let _ = ureq::post(&format!("{}/internal/entitlements/{}/consume", c.compte_url, id)).header("X-Internal-Key", &c.compte_key).send_empty();
 }
 
-fn valid_account(account: &str) -> bool {
-    let len = account.chars().count();
-    (2..=41).contains(&len) && account.chars().all(|c| c.is_ascii_lowercase() || c.is_ascii_digit() || c == '.' || c == '-' || c == '_')
+/// Nom neutre pour une memoire neuve : jamais tire de l'adresse e-mail (non verifiee par ce service).
+fn fresh_account_name(store: &arcula_core::Store) -> String {
+    loop {
+        let name = format!("membre-{}", &uuid::Uuid::new_v4().simple().to_string()[..8]);
+        if !store.account_exists(&name).unwrap_or(true) {
+            return name;
+        }
+    }
 }
 
-/// Nom de compte tire de l'adresse e-mail, rendu unique.
-fn fresh_account_name(store: &arcula_core::Store, email: &str) -> String {
-    let mut base: String = email
-        .split('@')
-        .next()
-        .unwrap_or("membre")
-        .to_lowercase()
-        .chars()
-        .map(|c| if c.is_ascii_lowercase() || c.is_ascii_digit() || c == '.' || c == '-' || c == '_' { c } else { '-' })
-        .collect();
-    base.truncate(30);
-    if base.chars().count() < 2 {
-        base = "membre".into();
+/// Une reprise est permise sauf si elle vise le compte proprietaire sans confirmation locale
+/// (`arcula account allow-claim <compte>`, valable une fois).
+pub(crate) fn claim_allowed(store: &arcula_core::Store, target: &str) -> bool {
+    let is_owner = store.owner().ok().flatten().as_deref() == Some(target);
+    if !is_owner {
+        return true;
     }
-    let mut name = base.clone();
-    let mut n = 1;
-    while store.account_exists(&name).unwrap_or(true) {
-        n += 1;
-        name = format!("{base}-{n}");
-    }
-    debug_assert!(valid_account(&name));
-    name
+    store.setting(&format!("loculus_claim_ok:{target}")).ok().flatten().as_deref() == Some("ok")
 }
 
 /// Trouve ou etablit la memoire liee a ce compte Loculus.
@@ -268,22 +263,29 @@ fn resolve_account(app: &App, c: &Cfg, who: &Identity) -> Result<String, String>
         let store = app.store.lock().map_err(|_| "base indisponible")?;
         let email = (!who.email.is_empty()).then_some(who.email.as_str());
         match kind.as_str() {
-            "claim" if valid_account(&target) => {
+            "claim" if crate::site::valid_account(&target) => {
                 // Reprise : la memoire existante ne peut etre liee qu'a un seul compte Loculus.
                 if store.account_identity(&target).map_err(|e| e.to_string())?.is_some() {
+                    continue;
+                }
+                if !claim_allowed(&store, &target) {
+                    eprintln!("loculus: reprise REFUSEE du compte proprietaire {target} (confirmation locale absente), sub={}", who.sub);
                     continue;
                 }
                 if !store.account_exists(&target).unwrap_or(false) {
                     store.create_account(&target, email).map_err(|e| e.to_string())?;
                 }
                 store.bind_identity(&who.sub, &target, email).map_err(|e| e.to_string())?;
+                let _ = store.set_setting(&format!("loculus_claim_ok:{target}"), "used");
+                eprintln!("loculus: liaison sub={} compte={target} droit=claim", who.sub);
                 chosen = Some((id, target));
                 break;
             }
             "new" => {
-                let name = fresh_account_name(&store, &who.email);
+                let name = fresh_account_name(&store);
                 store.create_account(&name, email).map_err(|e| e.to_string())?;
                 store.bind_identity(&who.sub, &name, email).map_err(|e| e.to_string())?;
+                eprintln!("loculus: liaison sub={} compte={name} droit=new", who.sub);
                 chosen = Some((id, name));
                 break;
             }
@@ -302,6 +304,7 @@ fn resolve_account(app: &App, c: &Cfg, who: &Identity) -> Result<String, String>
 pub async fn callback(State(app): State<App>, headers: HeaderMap, Query(q): Query<HashMap<String, String>>) -> Response {
     let Some(c) = cfg() else { return problem("La connexion par Loculus n'est pas activée.") };
     if q.contains_key("error") {
+        eprintln!("loculus: retour avec erreur : {}", q.get("error").map(String::as_str).unwrap_or(""));
         return problem("La connexion a été refusée ou annulée.");
     }
     let (Some(state), Some(code)) = (q.get("state"), q.get("code")) else { return problem("Réponse incomplète.") };
@@ -326,10 +329,17 @@ pub async fn callback(State(app): State<App>, headers: HeaderMap, Query(q): Quer
     .await;
     let outcome = match result {
         Ok(Ok(v)) => v,
-        Ok(Err(e)) => return problem(&format!("Connexion impossible : {e}.")),
-        Err(_) => return problem("Connexion impossible."),
+        Ok(Err(e)) => {
+            eprintln!("loculus: connexion refusee : {e}");
+            return problem(&format!("Connexion impossible : {e}."));
+        }
+        Err(_) => {
+            eprintln!("loculus: connexion en erreur interne");
+            return problem("Connexion impossible.");
+        }
     };
     let (token, next) = outcome.split_once('\n').unwrap_or((&outcome, "/app"));
+    eprintln!("loculus: connexion acceptee");
     let response = Redirect::to(next).into_response();
     let mut response = attach_session(&app, response, token);
     response.headers_mut().append(
@@ -348,4 +358,41 @@ pub fn create_invitation(email: Option<&str>, by: &str) -> Result<String, String
         .map_err(|e| format!("service de comptes injoignable ({e})"))?;
     let v: Value = r.body_mut().read_json().map_err(|_| "réponse illisible".to_string())?;
     v["url"].as_str().map(String::from).ok_or_else(|| "réponse inattendue".into())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn next_target_must_stay_on_this_site() {
+        assert_eq!(safe_next("/app"), "/app");
+        assert_eq!(safe_next("/app?x=1"), "/app?x=1");
+        for bad in ["//evil.example", "/\\evil.example", "/\t/evil.example", "/ /evil", "/a b", "https://evil.example", "", "evil", "/a\nb"] {
+            assert_eq!(safe_next(bad), "/app", "{bad:?}");
+        }
+    }
+
+    #[test]
+    fn owner_account_needs_local_confirmation_and_it_is_single_use() {
+        let dir = tempfile::tempdir().unwrap();
+        let store = arcula_core::Store::open(&dir.path().join("a.db")).unwrap();
+        store.create_account("alice", None).unwrap();
+        store.create_account("bob", None).unwrap();
+        assert!(!claim_allowed(&store, "alice"));
+        assert!(claim_allowed(&store, "bob"));
+        assert!(claim_allowed(&store, "inconnu"));
+        store.set_setting("loculus_claim_ok:alice", "ok").unwrap();
+        assert!(claim_allowed(&store, "alice"));
+        store.set_setting("loculus_claim_ok:alice", "used").unwrap();
+        assert!(!claim_allowed(&store, "alice"));
+    }
+
+    #[test]
+    fn new_accounts_get_a_neutral_name() {
+        let dir = tempfile::tempdir().unwrap();
+        let store = arcula_core::Store::open(&dir.path().join("a.db")).unwrap();
+        let name = fresh_account_name(&store);
+        assert!(name.starts_with("membre-") && crate::site::valid_account(&name), "{name}");
+    }
 }

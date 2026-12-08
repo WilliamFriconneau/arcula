@@ -1338,24 +1338,43 @@ impl Store {
 
     /// Redeem a refresh token: it is revoked and its client, account and scopes
     /// are returned so the caller can issue a fresh pair.
-    pub fn oauth_take_refresh(&self, token: &str) -> Result<Option<(String, String, String)>> {
+    pub fn oauth_take_refresh(
+        &self,
+        token: &str,
+        client_id: &str,
+    ) -> Result<Option<(String, String, String)>> {
         if !token.starts_with("arr_") {
             return Ok(None);
         }
         let hash = hash_key(token);
-        let row: Option<(String, String, String)> = self
+        let row: Option<(String, String, String, Option<i64>)> = self
             .conn
             .query_row(
-                "SELECT client_id, account, scopes FROM oauth_tokens
-                 WHERE token_hash = ?1 AND kind = 'refresh' AND revoked_at IS NULL
+                "SELECT client_id, account, scopes, revoked_at FROM oauth_tokens
+                 WHERE token_hash = ?1 AND kind = 'refresh'
                    AND (expires_at IS NULL OR expires_at > ?2)",
                 params![hash, now()],
-                |row| Ok((row.get(0)?, row.get(1)?, row.get(2)?)),
+                |row| Ok((row.get(0)?, row.get(1)?, row.get(2)?, row.get(3)?)),
             )
             .optional()?;
-        let Some((client_id, account, scopes)) = row else {
+        let Some((owner_client, account, scopes, revoked)) = row else {
             return Ok(None);
         };
+        // Le client est verifie avant de consommer le jeton.
+        if owner_client != client_id {
+            return Ok(None);
+        }
+        if revoked.is_some() {
+            // Jeton deja utilise ou revoque presente a nouveau : on suspecte un vol
+            // et on revoque toute la famille (meme client, meme compte).
+            self.conn.execute(
+                "UPDATE oauth_tokens SET revoked_at = ?3
+                 WHERE client_id = ?1 AND account = ?2 AND revoked_at IS NULL",
+                params![client_id, account, now()],
+            )?;
+            eprintln!("oauth: jeton de rafraichissement reutilise, famille revoquee (client {client_id})");
+            return Ok(None);
+        }
         let changed = self.conn.execute(
             "UPDATE oauth_tokens SET revoked_at = ?2 WHERE token_hash = ?1 AND revoked_at IS NULL",
             params![hash, now()],
@@ -1363,7 +1382,25 @@ impl Store {
         if changed == 0 {
             return Ok(None);
         }
-        Ok(Some((client_id, account, scopes)))
+        Ok(Some((owner_client, account, scopes)))
+    }
+
+    pub fn oauth_client_count(&self) -> Result<i64> {
+        self.conn
+            .query_row("SELECT COUNT(*) FROM oauth_clients", [], |row| row.get(0))
+            .map_err(Error::from)
+    }
+
+    /// Supprime les clients enregistres avant `older_than` qui n'ont jamais obtenu ni code ni jeton.
+    pub fn oauth_purge_unused_clients(&self, older_than: i64) -> Result<usize> {
+        self.conn
+            .execute(
+                "DELETE FROM oauth_clients WHERE created_at < ?1
+                   AND client_id NOT IN (SELECT client_id FROM oauth_tokens)
+                   AND client_id NOT IN (SELECT client_id FROM oauth_codes)",
+                params![older_than],
+            )
+            .map_err(Error::from)
     }
 
     /// Revoke every OAuth token of an account, used when its password changes.

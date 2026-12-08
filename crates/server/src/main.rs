@@ -157,6 +157,8 @@ enum AccountCmd {
         #[arg(long)]
         email: Option<String>,
     },
+    /// Autorise, une seule fois, la reprise d'un compte existant par un compte Loculus.
+    AllowClaim { id: String },
 }
 
 #[derive(Subcommand)]
@@ -222,6 +224,13 @@ async fn run(cli: Cli) -> Result<(), Box<dyn std::error::Error>> {
                 AccountCmd::Create { id, email } => {
                     store.create_account(&id, email.as_deref())?;
                     println!("account created: {id}");
+                }
+                AccountCmd::AllowClaim { id } => {
+                    if !store.account_exists(&id)? {
+                        return Err(format!("compte inconnu : {id}").into());
+                    }
+                    store.set_setting(&format!("loculus_claim_ok:{id}"), "ok")?;
+                    println!("reprise de {id} autorisee une fois");
                 }
             }
         }

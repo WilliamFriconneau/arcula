@@ -2462,6 +2462,9 @@ pub async fn import_page(State(app): State<App>, headers: HeaderMap) -> Response
     let Some(account) = current_account(&app, &headers) else {
         return Redirect::to("/").into_response();
     };
+    if !is_owner(&app, &account) {
+        return (StatusCode::FORBIDDEN, page("Import", "<h1>Réservé au propriétaire</h1>")).into_response();
+    }
     if ensure_storage(&app).is_none() {
         return Redirect::to("/setup").into_response();
     }
@@ -2569,6 +2572,9 @@ pub async fn import_server(
     let Some(account) = current_account(&app, &headers) else {
         return Redirect::to("/").into_response();
     };
+    if !is_owner(&app, &account) {
+        return (StatusCode::FORBIDDEN, page("Import", "<h1>Réservé au propriétaire</h1>")).into_response();
+    }
     if ensure_storage(&app).is_none() {
         return Redirect::to("/setup").into_response();
     }
@@ -2627,12 +2633,16 @@ pub async fn import_server(
     Redirect::to("/import").into_response()
 }
 
-pub async fn import_status(State(app): State<App>) -> Json<serde_json::Value> {
+pub async fn import_status(State(app): State<App>, headers: HeaderMap) -> Response {
+    match current_account(&app, &headers) {
+        Some(account) if is_owner(&app, &account) => {}
+        _ => return (StatusCode::UNAUTHORIZED, Json(json!({ "error": "session requise" }))).into_response(),
+    }
     let state = match app.import.lock() {
         Ok(state) => state.clone(),
-        Err(_) => return Json(json!({ "error": "locked" })),
+        Err(_) => return Json(json!({ "error": "locked" })).into_response(),
     };
-    Json(serde_json::to_value(state).unwrap_or_else(|_| json!({})))
+    Json(serde_json::to_value(state).unwrap_or_else(|_| json!({}))).into_response()
 }
 
 #[derive(Deserialize)]
@@ -4452,12 +4462,24 @@ fn human(bytes: u64) -> String {
     format!("{value:.1} {}", UNITS[unit])
 }
 
-fn valid_account(account: &str) -> bool {
+const RESERVED_ACCOUNTS: [&str; 18] = [
+    "admin", "root", "system", "arcula", "loculus", "api", "www", "mcp", "accounts", "config",
+    "null", "none", "owner", "support", "public", "static", "default", "anonymous",
+];
+
+/// Nom de compte accepte : minuscules, chiffres, point, tiret, tiret bas ; 2 a 41 caracteres ;
+/// commence et finit par une lettre ou un chiffre ; pas de `..` ; pas de nom reserve.
+pub(crate) fn valid_account(account: &str) -> bool {
     let len = account.chars().count();
+    let edge = |c: char| c.is_ascii_lowercase() || c.is_ascii_digit();
     (2..=41).contains(&len)
         && account
             .chars()
             .all(|c| c.is_ascii_lowercase() || c.is_ascii_digit() || c == '.' || c == '-' || c == '_')
+        && account.chars().next().is_some_and(edge)
+        && account.chars().last().is_some_and(edge)
+        && !account.contains("..")
+        && !RESERVED_ACCOUNTS.contains(&account)
 }
 
 pub(crate) fn bad_request(message: &str) -> Response {
@@ -4502,5 +4524,20 @@ mod totp_tests {
         let secret = "GEZDGNBVGY3TQOJQGEZDGNBVGY3TQOJQ";
         assert_eq!(totp_code(secret, 59).as_deref(), Some("287082"));
         assert_eq!(totp_code(secret, 1111111109).as_deref(), Some("081804"));
+    }
+}
+
+#[cfg(test)]
+mod account_name_tests {
+    use super::valid_account;
+
+    #[test]
+    fn account_names_are_hardened() {
+        for good in ["alice", "membre-1a2b3c4d", "jean.dupont", "a1", "x_y"] {
+            assert!(valid_account(good), "{good}");
+        }
+        for bad in ["", "a", ".hidden", "-x", "x-", "a..b", "..", ".", "admin", "root", "Arcula", "a/b", "a b", "é1", "mcp", "loculus"] {
+            assert!(!valid_account(bad), "{bad}");
+        }
     }
 }

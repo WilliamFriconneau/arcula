@@ -25,6 +25,30 @@ pub async fn describe(State(app): State<App>, headers: HeaderMap) -> Json<Value>
     }))
 }
 
+/// GET /mcp : sans jeton, 401 avec le defi OAuth (c'est ce qui lance la connexion chez le client) ;
+/// avec jeton, ce transport n'ouvre pas de flux serveur : 405.
+pub async fn get_mcp(State(app): State<App>, headers: HeaderMap) -> Response {
+    if auth_from(&app, &headers).is_none() {
+        let challenge = crate::oauth::challenge(&app, &headers);
+        return (
+            StatusCode::UNAUTHORIZED,
+            [(
+                header::WWW_AUTHENTICATE,
+                header::HeaderValue::from_str(&challenge)
+                    .unwrap_or_else(|_| header::HeaderValue::from_static("Bearer")),
+            )],
+            Json(json!({ "error": "unauthorized" })),
+        )
+            .into_response();
+    }
+    (
+        StatusCode::METHOD_NOT_ALLOWED,
+        [(header::ALLOW, header::HeaderValue::from_static("POST"))],
+        "Ce point d'entree n'accepte que POST.",
+    )
+        .into_response()
+}
+
 pub async fn handle(
     State(app): State<App>,
     headers: HeaderMap,
