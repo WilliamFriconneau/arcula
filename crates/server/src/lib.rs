@@ -2,6 +2,7 @@
 pub mod admin;
 pub mod cli;
 pub mod compat;
+pub mod guard;
 pub mod import;
 pub mod markdown;
 pub mod keyring;
@@ -55,6 +56,8 @@ pub struct App {
     /// TPM used by the storage page; replaced by a fake in tests.
     pub tpm: Arc<dyn Tpm + Send + Sync>,
     pub tpm_paths: TpmPaths,
+    /// Guarded spaces for personal data, from the ARCULA_GUARD environment.
+    pub guard: crate::guard::ContentGuard,
 }
 
 impl App {
@@ -77,6 +80,7 @@ impl App {
             passkey_auth: Arc::new(Mutex::new(HashMap::new())),
             tpm: Arc::new(SystemTpm),
             tpm_paths: TpmPaths::from_env(&data),
+            guard: crate::guard::ContentGuard::from_env(),
         }
     }
 }
@@ -137,6 +141,7 @@ pub fn app_full(
         passkey_auth: Arc::new(Mutex::new(HashMap::new())),
         tpm,
         tpm_paths,
+        guard: crate::guard::ContentGuard::from_env(),
     }
 }
 

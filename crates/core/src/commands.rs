@@ -151,6 +151,7 @@ pub const COMMANDS: &[CommandSpec] = &[
             param("source", ParamKind::Text, false, "Origine de la note."),
             param("pinned", ParamKind::Boolean, false, "Épingler la note."),
             param("replaces", ParamKind::NoteId, false, "Note remplacée par celle-ci."),
+            param("allow_personal", ParamKind::Boolean, false, "Écriture malgré la garde des données personnelles (clé admin)."),
         ],
         admin_only: false,
     },

@@ -80,6 +80,69 @@ pub const ERROR_SPECS: &[ErrorSpec] = &[
         ],
     },
     ErrorSpec {
+        code: "space_not_found",
+        message: "Espace introuvable. Voir /aide sur l'instance.",
+        guide: &[
+            "Vérifiez le nom de l'espace avec l'outil spaces.",
+            "Créez l'espace avec space_create s'il n'existe pas.",
+        ],
+    },
+    ErrorSpec {
+        code: "space_not_empty",
+        message: "L'espace contient encore des notes actives, des bases ou des sous-espaces. Voir /aide sur l'instance.",
+        guide: &[
+            "Retirez ou déplacez les notes actives (hors todo) de l'espace.",
+            "Retirez d'abord les sous-espaces actifs.",
+            "Relancez space_retire.",
+        ],
+    },
+    ErrorSpec {
+        code: "space_retired",
+        message: "L'espace est retiré. Voir /aide sur l'instance.",
+        guide: &[
+            "Créez l'espace à nouveau avec space_create pour le réactiver.",
+        ],
+    },
+    ErrorSpec {
+        code: "personal_data",
+        message: "Le texte ressemble à des données personnelles dans un espace qui n'en doit pas contenir. Voir /aide sur l'instance.",
+        guide: &[
+            "Anonymisez le texte (prénoms, coordonnées, numéros) et réessayez.",
+            "Une clé d'administration peut passer allow_personal pour écrire quand même.",
+        ],
+    },
+    ErrorSpec {
+        code: "note_not_active",
+        message: "La note n'est plus active (retirée ou remplacée). Voir /aide sur l'instance.",
+        guide: &[
+            "Consultez l'historique de la note avec history.",
+            "Restaurer-la avec restore si nécessaire.",
+        ],
+    },
+    ErrorSpec {
+        code: "note_not_retired",
+        message: "La note n'est pas retirée. Voir /aide sur l'instance.",
+        guide: &["Retirez d'abord la note avec retire."],
+    },
+    ErrorSpec {
+        code: "not_a_state_note",
+        message: "Cette note n'est pas une note d'état (tag etat). Voir /aide sur l'instance.",
+        guide: &["Vérifiez les étiquettes de la note avec read."],
+    },
+    ErrorSpec {
+        code: "alias_not_found",
+        message: "Alias introuvable. Voir /aide sur l'instance.",
+        guide: &["Créez l'alias avec alias_set."],
+    },
+    ErrorSpec {
+        code: "invalid_parent",
+        message: "Parent d'espace invalide. Voir /aide sur l'instance.",
+        guide: &[
+            "Vérifiez que le parent existe et ne crée pas de cycle.",
+            "Relancez space_move avec un parent valide.",
+        ],
+    },
+    ErrorSpec {
         code: "internal_error",
         message: "Erreur interne du serveur. Voir /aide sur l'instance.",
         guide: &[

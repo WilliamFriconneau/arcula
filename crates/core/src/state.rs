@@ -135,6 +135,9 @@ pub struct State {
     /// so one broken dashboard only affects its own page, not the whole memory.
     pub broken_dashboards: BTreeMap<(String, String, String), String>,
     pub aliases: BTreeMap<String, String>,
+    /// Retired spaces, hidden from listings but not erased: a `space_created` or
+    /// `space_labeled` event on the same name brings the space back.
+    pub retired_spaces: std::collections::BTreeSet<(String, String)>,
     /// Notes named by a `replaces` link before they exist: marked replaced on creation.
     pending_replaced: std::collections::BTreeSet<(String, String, String)>,
 }
@@ -151,6 +154,7 @@ impl State {
     pub fn apply(&mut self, event: &Event) -> Result<()> {
         match event.kind {
             EventKind::SpaceCreated => {
+                self.retired_spaces.remove(&(event.account.clone(), event.space.clone()));
                 self.spaces
                     .entry((event.account.clone(), event.space.clone()))
                     .or_insert(Space {
@@ -223,6 +227,7 @@ impl State {
             }
             EventKind::KeyRotated | EventKind::KeyCreated | EventKind::KeyRevoked => {}
             EventKind::SpaceLabeled => {
+                self.retired_spaces.remove(&(event.account.clone(), event.space.clone()));
                 let label = event
                     .payload
                     .get("label")
@@ -303,6 +308,9 @@ impl State {
                     }
                 }
             }
+            EventKind::SpaceRetired => {
+                self.retired_spaces.insert((event.account.clone(), event.space.clone()));
+            }
             EventKind::NoteConfirmed => {
                 let payload: NotePayload = serde_json::from_value(event.payload.clone())
                     .map_err(|error| Error::Invalid(format!("note payload: {error}")))?;
@@ -370,5 +378,9 @@ impl State {
 
     pub fn note_count(&self, account: &str, space: &str) -> usize {
         self.notes_in(account, space).len()
+    }
+
+    pub fn is_retired(&self, account: &str, space: &str) -> bool {
+        self.retired_spaces.contains(&(account.to_string(), space.to_string()))
     }
 }

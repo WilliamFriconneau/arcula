@@ -155,6 +155,17 @@ fn require_space(auth: &KeyAuth, space: &str) -> Result<(), Failure> {
     }
 }
 
+fn require_write_space(auth: &KeyAuth, space: &str) -> Result<(), Failure> {
+    if auth.writes_space(space) {
+        Ok(())
+    } else {
+        Err(Failure::new(
+            "space_not_allowed",
+            format!("espace « {space} » (écriture)"),
+        ))
+    }
+}
+
 fn call_tool(app: &App, auth: &KeyAuth, params: &Value) -> Value {
     let name = params.get("name").and_then(Value::as_str).unwrap_or("");
     let args = params.get("arguments").cloned().unwrap_or(json!({}));
@@ -268,7 +279,7 @@ fn base_write(
     index: Option<usize>,
 ) -> Result<Value, Failure> {
     let space = arg(args, "space")?.to_string();
-    require_space(auth, &space)?;
+    require_write_space(auth, &space)?;
     let base_id = arg(args, "base_id")?.to_string();
     let row: Vec<String> = args
         .get("row")
@@ -345,7 +356,7 @@ fn strings(args: &Value, field: &str) -> Vec<String> {
 
 fn memory_write(app: &App, auth: &KeyAuth, args: &Value) -> Result<Value, Failure> {
     let space = arg(args, "space")?.to_string();
-    require_space(auth, &space)?;
+    require_write_space(auth, &space)?;
     let title = arg(args, "title")?.to_string();
     let requested_id = args
         .get("note_id")
@@ -365,14 +376,19 @@ fn memory_write(app: &App, auth: &KeyAuth, args: &Value) -> Result<Value, Failur
     } else {
         EventKind::NoteCreated
     };
+    let body = args
+        .get("body")
+        .and_then(Value::as_str)
+        .unwrap_or_default()
+        .to_string();
+    let allow = args.get("allow_personal").and_then(Value::as_bool).unwrap_or(false);
+    let warnings =
+        crate::compat::guard_text(app, &state, auth, &[space.as_str()], &format!("{title}\n{body}"), allow)
+            .map_err(|(code, detail)| Failure::new(code, detail))?;
     let payload = NotePayload {
         note_id: Some(note_id.clone()),
         title,
-        body: args
-            .get("body")
-            .and_then(Value::as_str)
-            .unwrap_or_default()
-            .to_string(),
+        body,
         tags: strings(args, "tags"),
         links: strings(args, "links"),
         source: args.get("source").and_then(Value::as_str).map(str::to_string),
@@ -390,10 +406,14 @@ fn memory_write(app: &App, auth: &KeyAuth, args: &Value) -> Result<Value, Failur
     let note = state
         .note(&auth.account, &space, &note_id)
         .ok_or_else(|| Failure::new("internal_error", "note absente après écriture"))?;
-    Ok(json!({
+    let mut result = json!({
         "note": note,
         "event": { "seq": event.seq, "id": event.id, "kind": event.kind },
-    }))
+    });
+    if !warnings.is_empty() {
+        result["warnings"] = json!(warnings);
+    }
+    Ok(result)
 }
 
 fn memory_read(app: &App, auth: &KeyAuth, args: &Value) -> Result<Value, Failure> {
@@ -518,7 +538,7 @@ fn todo(app: &App, auth: &KeyAuth, args: &Value) -> Result<Value, Failure> {
 
 fn memory_retract(app: &App, auth: &KeyAuth, args: &Value) -> Result<Value, Failure> {
     let space = arg(args, "space")?;
-    require_space(auth, space)?;
+    require_write_space(auth, space)?;
     let note_id = arg(args, "note_id")?;
     let mut store = app
         .memory(&auth.account)

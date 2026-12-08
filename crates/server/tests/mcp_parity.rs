@@ -55,7 +55,7 @@ async fn memory_surface_end_to_end() {
     })).await;
     let id = first["fact"]["id"].as_str().unwrap().to_string();
     assert_eq!(first["outcome"], "created");
-    assert_eq!(first["linked"].as_array().unwrap().len(), 1);
+    assert_eq!(first["links"].as_array().unwrap().len(), 2);
     let (_, again) = tool(&app, &key, "remember", json!({
         "space": "proj", "text": "Première version\nsuite", "origin": ["test", "n1"]
     })).await;
@@ -76,10 +76,10 @@ async fn memory_surface_end_to_end() {
 
     // active notes only in list and recall; pinned filter finds the todo
     let (_, listed) = tool(&app, &key, "list", json!({ "space": "proj", "pinned": true })).await;
-    assert_eq!(listed.as_array().unwrap().len(), 1);
-    assert_eq!(listed[0]["id"], new_id);
+    assert_eq!(listed["items"].as_array().unwrap().len(), 1);
+    assert_eq!(listed["items"][0]["id"], new_id);
     let (_, hits) = tool(&app, &key, "recall", json!({ "query": "version", "tags": ["todo"] })).await;
-    assert!(hits.as_array().unwrap().iter().all(|n| n["status"] == "active"));
+    assert!(hits.as_array().unwrap().iter().all(|n| n["fact"]["status"] == "active"));
     let (_, hist) = tool(&app, &key, "history", json!({ "id": new_id })).await;
     assert_eq!(hist["versions"].as_array().unwrap().len(), 2);
 
@@ -97,7 +97,7 @@ async fn memory_surface_end_to_end() {
     let (_, moved) = tool(&app, &key, "move", json!({ "ids": [new_id], "to_space": "autre" })).await;
     assert_eq!(moved["moved"].as_array().unwrap().len(), 1);
     let (_, in_target) = tool(&app, &key, "list", json!({ "space": "autre" })).await;
-    assert!(in_target.as_array().unwrap().iter().any(|n| n["id"] == new_id));
+    assert!(in_target["items"].as_array().unwrap().iter().any(|n| n["id"] == new_id));
     let (err, _) = tool(&app, &key, "retire", json!({ "id": new_id, "reason": "test" })).await;
     assert!(!err);
     let (err, _) = tool(&app, &key, "restore", json!({ "id": new_id })).await;
@@ -107,9 +107,32 @@ async fn memory_surface_end_to_end() {
     let (_, many) = tool(&app, &key, "remember_many", json!({
         "space": "proj", "notes": [{ "text": "a" }, { "text": "b", "tags": ["x"] }]
     })).await;
-    assert_eq!(many["results"].as_array().unwrap().len(), 2);
+    assert_eq!(many.as_array().unwrap().len(), 2);
     let (_, spaces) = tool(&app, &key, "spaces", json!({})).await;
     assert!(spaces.as_array().unwrap().iter().any(|s| s["name"] == "proj" && s["notes"] == 2));
+
+    // recall: full text, compact mode above ten hits, cursor bound to its search
+    for i in 0..12 {
+        let (err, _) = tool(&app, &key, "remember", json!({
+            "space": "proj", "text": format!("lot de test numero {i} avec le mot clef")
+        })).await;
+        assert!(!err);
+    }
+    let (_, compact) = tool(&app, &key, "recall", json!({ "query": "lot test" })).await;
+    let items = compact.as_array().unwrap();
+    assert_eq!(items.len(), 12);
+    assert!(items.iter().all(|n| n["fact"]["excerpt"].is_string()));
+    let (_, full) = tool(&app, &key, "recall", json!({ "query": "lot test", "full": true })).await;
+    assert!(full.as_array().unwrap().iter().all(|n| n["fact"]["text"].is_string()));
+    let (_, page1) = tool(&app, &key, "list", json!({ "space": "proj", "limit": 5 })).await;
+    assert_eq!(page1["items"].as_array().unwrap().len(), 5);
+    let cursor = page1["next_cursor"].as_str().unwrap().to_string();
+    let (_, page2) = tool(&app, &key, "list", json!({ "space": "proj", "limit": 5, "cursor": &cursor })).await;
+    assert_eq!(page2["items"].as_array().unwrap().len(), 5);
+    assert_ne!(page1["items"][0]["id"], page2["items"][0]["id"]);
+    // a cursor from another search is refused
+    let (err, _) = tool(&app, &key, "list", json!({ "space": "autre", "limit": 5, "cursor": &cursor })).await;
+    assert!(err);
     let (err, _) = tool(&app, &key, "read", json!({ "id": "zzzzzzzz" })).await;
     assert!(err);
     let (_, rm) = tool(&app, &key, "alias_remove", json!({ "name": "ma-note" })).await;

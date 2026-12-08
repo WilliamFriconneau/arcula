@@ -145,6 +145,46 @@ impl KeyScope {
     }
 }
 
+/// One space a key may touch. `write` true is read and write; `deposit` true with
+/// `write` false is deposit only: the key may add notes in the space but read nothing
+/// from it; both false is read.
+#[derive(Clone, Debug, serde::Serialize)]
+pub struct SpaceGrant {
+    pub name: String,
+    pub write: bool,
+    pub deposit: bool,
+}
+
+impl SpaceGrant {
+    /// `name` (read + write), `name:deposit` (write without read), `name:read` (read only).
+    pub fn parse(entry: &str) -> Option<Self> {
+        match entry.rsplit_once(':') {
+            Some((name, "deposit")) if !name.trim().is_empty() => Some(Self {
+                name: name.trim().to_string(),
+                write: false,
+                deposit: true,
+            }),
+            Some((name, "read")) if !name.trim().is_empty() => Some(Self {
+                name: name.trim().to_string(),
+                write: false,
+                deposit: false,
+            }),
+            Some((name, "write")) if !name.trim().is_empty() => Some(Self {
+                name: name.trim().to_string(),
+                write: true,
+                deposit: false,
+            }),
+            Some(_) => None,
+            None if !entry.trim().is_empty() => Some(Self {
+                name: entry.trim().to_string(),
+                write: true,
+                deposit: false,
+            }),
+            None => None,
+        }
+    }
+}
+
 /// What a valid key may do: its account, its scope and its allowed spaces.
 #[derive(Clone, Debug, serde::Serialize)]
 pub struct KeyAuth {
@@ -154,7 +194,7 @@ pub struct KeyAuth {
     pub scope: KeyScope,
     pub expires_at: Option<i64>,
     /// `None` means every space of the account.
-    pub spaces: Option<Vec<String>>,
+    pub spaces: Option<Vec<SpaceGrant>>,
 }
 
 impl KeyAuth {
@@ -174,10 +214,32 @@ impl KeyAuth {
         self.scope == KeyScope::Admin
     }
 
+    /// Read access to a space. A deposit-only grant gives none.
     pub fn allows_space(&self, space: &str) -> bool {
         match &self.spaces {
             None => true,
-            Some(spaces) => spaces.iter().any(|allowed| allowed == space),
+            Some(spaces) => spaces
+                .iter()
+                .any(|grant| grant.name == space && (grant.write || !grant.deposit)),
+        }
+    }
+
+    /// Write access to a space. A deposit-only grant gives it.
+    pub fn writes_space(&self, space: &str) -> bool {
+        match &self.spaces {
+            None => true,
+            Some(spaces) => spaces
+                .iter()
+                .any(|grant| grant.name == space && (grant.write || grant.deposit)),
+        }
+    }
+
+    /// Whether the key has a genuine write grant on the space (a deposit grant does not
+    /// count): the check used to pick the default space of `start`.
+    pub fn write_grant(&self, space: &str) -> bool {
+        match &self.spaces {
+            None => true,
+            Some(spaces) => spaces.iter().any(|grant| grant.name == space && grant.write),
         }
     }
 }
@@ -835,11 +897,9 @@ impl Store {
             scope: KeyScope::parse(scope.as_str()),
             expires_at,
             spaces: spaces.and_then(|list| {
-                let parsed: Vec<String> = list
+                let parsed: Vec<SpaceGrant> = list
                     .split(',')
-                    .map(str::trim)
-                    .filter(|item| !item.is_empty())
-                    .map(str::to_string)
+                    .filter_map(SpaceGrant::parse)
                     .collect();
                 if parsed.is_empty() {
                     None
