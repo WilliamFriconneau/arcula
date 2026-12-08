@@ -3,6 +3,7 @@ pub mod admin;
 pub mod cli;
 pub mod compat;
 pub mod guard;
+pub mod health;
 pub mod import;
 pub mod markdown;
 pub mod keyring;

@@ -1983,3 +1983,566 @@ async fn key_form_creates_a_memory_key_limited_to_given_spaces() {
         assert_eq!(login.status(), StatusCode::BAD_REQUEST, "{route}");
     }
 }
+
+// ---------------------------------------------------------------------------
+// health_ingest, health_ingest_notes and anomalies: parity with the reference server.
+// Every value is fictitious.
+// ---------------------------------------------------------------------------
+
+const DAILY_BASE: &str = "Sant\u{e9} quotidienne";
+const VIEW_BASE: &str = "Sant\u{e9} quotidienne (priorit\u{e9})";
+const ACTIVITIES_BASE: &str = "Activit\u{e9}s";
+
+struct Health {
+    app: axum::Router,
+    dir: std::path::PathBuf,
+    admin: String,
+    store: arcula_core::Store,
+}
+
+async fn tool(app: &axum::Router, key: &str, name: &str, args: Value) -> (bool, Value) {
+    let (_, reply) = call(
+        app.clone(),
+        key,
+        json!({
+            "jsonrpc": "2.0", "id": 1, "method": "tools/call",
+            "params": { "name": name, "arguments": args }
+        }),
+    )
+    .await;
+    let text = reply["result"]["content"][0]["text"].as_str().expect("réponse d'outil");
+    (
+        reply["result"]["isError"] == json!(true),
+        serde_json::from_str(text).unwrap_or(Value::Null),
+    )
+}
+
+/// An instance with two accounts, a space "health" and a space "other" for alice.
+async fn health_setup() -> Health {
+    let dir = std::env::temp_dir().join(format!("arcula-health-{}", uuid::Uuid::new_v4().simple()));
+    std::fs::create_dir_all(&dir).unwrap();
+    let path = dir.join("arcula.db");
+    let store = arcula_core::Store::open(&path).unwrap();
+    store.create_account("alice", None).unwrap();
+    store.create_account("bob", None).unwrap();
+    let (admin, _) = store.create_key_full("alice", "poste", "admin", None, None).unwrap();
+    let (bob, _) = store.create_key_full("bob", "autre", "admin", None, None).unwrap();
+    let app = arcula_server::router_at(store, false, path);
+    for space in ["health", "other"] {
+        let (error, _) = tool(&app, &admin, "space_create", json!({ "name": space })).await;
+        assert!(!error);
+    }
+    let (error, _) = tool(&app, &bob, "space_create", json!({ "name": "health" })).await;
+    assert!(!error);
+    let memory = arcula_core::Store::open(dir.join("accounts/alice/arcula.db")).unwrap();
+    Health { app, dir, admin, store: memory }
+}
+
+impl Health {
+    /// A key of alice limited to the given space grants.
+    fn key(&self, spaces: &str) -> String {
+        let meta = arcula_core::Store::open(self.dir.join("arcula.db")).unwrap();
+        meta.create_key_full("alice", "limitee", "memory", None, Some(spaces)).unwrap().0
+    }
+
+    async fn ingest(&self, source: &str, records: Value) -> Value {
+        let (error, reply) = tool(
+            &self.app,
+            &self.admin,
+            "health_ingest",
+            json!({ "space": "health", "source": source, "records": records }),
+        )
+        .await;
+        assert!(!error, "{reply}");
+        reply
+    }
+
+    /// The rows of a base of alice in the space "health", as column name to cell.
+    fn rows(&self, name: &str) -> Vec<std::collections::BTreeMap<String, String>> {
+        let memory = arcula_core::Store::open(self.dir.join("accounts/alice/arcula.db")).unwrap();
+        let state = memory.state().unwrap();
+        let Some(base) = state
+            .bases
+            .values()
+            .find(|base| base.space == "health" && base.name == name)
+        else {
+            return Vec::new();
+        };
+        base.rows
+            .iter()
+            .map(|row| {
+                base.columns
+                    .iter()
+                    .map(|column| column.name.clone())
+                    .zip(row.iter().cloned())
+                    .collect()
+            })
+            .collect()
+    }
+
+    fn events(&self) -> usize {
+        self.store.events().unwrap().len()
+    }
+}
+
+fn vitals(date: &str, steps: Value) -> Value {
+    json!({ "kind": "vitals_day", "id": date, "data": {
+        "date": date, "steps": steps, "resting_heart_rate_bpm": 54, "sleep_total_h": 7.25,
+        "mood_note": "calme"
+    }})
+}
+
+fn workout(id: &str) -> Value {
+    json!({ "kind": "workout", "id": id, "data": {
+        "start": "2026-01-06T12:14:09+01:00", "end": "2026-01-06T12:44:47+01:00",
+        "type": "Marche", "duration_min": 30.6, "distance_km": 2.5
+    }})
+}
+
+#[tokio::test]
+async fn health_tools_are_listed_with_strict_schemas() {
+    let h = health_setup().await;
+    let (_, listed) = call(
+        h.app.clone(),
+        &h.admin,
+        json!({ "jsonrpc": "2.0", "id": 2, "method": "tools/list" }),
+    )
+    .await;
+    let tools = listed["result"]["tools"].as_array().unwrap();
+    let find = |name: &str| tools.iter().find(|tool| tool["name"] == name).unwrap().clone();
+    let ingest = find("health_ingest");
+    assert_eq!(ingest["inputSchema"]["required"], json!(["space", "source", "records"]));
+    assert_eq!(ingest["inputSchema"]["additionalProperties"], false);
+    assert_eq!(ingest["inputSchema"]["properties"]["records"]["maxItems"], 500);
+    assert_eq!(
+        ingest["inputSchema"]["properties"]["records"]["items"]["required"],
+        json!(["kind", "id", "data"])
+    );
+    let notes = find("health_ingest_notes");
+    assert_eq!(notes["inputSchema"]["required"], json!(["from_space", "source"]));
+    assert_eq!(notes["inputSchema"]["properties"]["dry_run"]["type"], "boolean");
+    let anomalies = find("anomalies");
+    assert_eq!(anomalies["inputSchema"]["required"], json!([]));
+    assert_eq!(anomalies["inputSchema"]["properties"]["limit"]["maximum"], 200);
+    assert_eq!(anomalies["inputSchema"]["properties"]["limit"]["minimum"], 1);
+}
+
+#[tokio::test]
+async fn health_ingest_stores_days_and_workouts_in_three_bases() {
+    let h = health_setup().await;
+    let reply = h
+        .ingest(
+            "kalios",
+            json!([
+                vitals("2026-01-05", json!(7212.4)),
+                workout("00000000-0000-0000-0000-000000000001"),
+                { "kind": "body", "id": "weigh-1", "data": { "date": "2026-01-05", "weight_kg": 70.5 } },
+                { "kind": "meal", "id": "x", "data": {} }
+            ]),
+        )
+        .await;
+    assert_eq!(reply["records_ok"], 3);
+    assert_eq!(reply["rounded"], 1);
+    assert_eq!(reply["created"], 2);
+    assert_eq!(reply["view"]["created"], 1);
+    assert_eq!(reply["errors_total"], 1);
+    assert_eq!(reply["errors_by_kind"], json!({ "unknown_type": 1 }));
+    assert_eq!(reply["unknown_types"], json!([{ "type": "meal", "count": 1 }]));
+    assert_eq!(reply["unknown_keys"], json!([{ "key": "mood_note", "count": 1 }]));
+
+    let daily = h.rows(DAILY_BASE);
+    assert_eq!(daily.len(), 1, "a day and a body share the row of the source");
+    assert_eq!(daily[0]["date"], "2026-01-05");
+    assert_eq!(daily[0]["pas"], "7212");
+    assert_eq!(daily[0]["fc_repos"], "54");
+    assert_eq!(daily[0]["sommeil_total_h"], "7.25");
+    assert_eq!(daily[0]["poids_kg"], "70.5");
+    assert_eq!(daily[0]["source"], "kalios");
+    assert_eq!(daily[0]["origine"], "kalios:body,vitals_day");
+    assert_eq!(daily[0]["extra"], r#"{"mood_note":"calme"}"#);
+    let activities = h.rows(ACTIVITIES_BASE);
+    assert_eq!(activities.len(), 1);
+    assert_eq!(activities[0]["date"], "2026-01-06");
+    assert_eq!(activities[0]["id_seance"], "00000000-0000-0000-0000-000000000001");
+    assert_eq!(activities[0]["duree_min"], "30.6");
+    assert_eq!(h.rows(VIEW_BASE).len(), 1);
+}
+
+#[tokio::test]
+async fn health_ingest_replay_changes_nothing() {
+    let h = health_setup().await;
+    let records = json!([
+        vitals("2026-01-05", json!(7000)),
+        workout("00000000-0000-0000-0000-000000000002")
+    ]);
+    h.ingest("kalios", records.clone()).await;
+    let events = h.events();
+    let before = (h.rows(DAILY_BASE), h.rows(ACTIVITIES_BASE), h.rows(VIEW_BASE));
+
+    let again = h.ingest("kalios", records).await;
+    assert_eq!((again["created"].as_u64(), again["updated"].as_u64()), (Some(0), Some(0)));
+    assert_eq!(again["unchanged"], 2);
+    assert_eq!(again["view"], json!({ "created": 0, "updated": 0, "unchanged": 1 }));
+    assert_eq!(again["duplicates"], 2);
+    assert_eq!(again["identical"], 2);
+    assert_eq!(again["overwritten"], 0);
+    assert_eq!(h.events(), events, "a replay journals nothing");
+    assert_eq!(before, (h.rows(DAILY_BASE), h.rows(ACTIVITIES_BASE), h.rows(VIEW_BASE)));
+}
+
+#[tokio::test]
+async fn health_ingest_a_changed_value_supersedes_the_row() {
+    let h = health_setup().await;
+    h.ingest("kalios", json!([vitals("2026-01-05", json!(7000))])).await;
+    let reply = h.ingest("kalios", json!([vitals("2026-01-05", json!(7100))])).await;
+    assert_eq!(reply["updated"], 1);
+    assert_eq!(reply["view"]["updated"], 1);
+    assert_eq!(reply["duplicates"], 1);
+    assert_eq!(reply["identical"], 0);
+    assert_eq!(reply["overwritten"], 1);
+    assert_eq!(reply["overwrites"][0]["field"], "pas");
+    assert_eq!(reply["overwrites"][0]["old"], 7000);
+    assert_eq!(reply["overwrites"][0]["new"], 7100);
+    assert_eq!(reply["overwrites"][0]["type"], "vitals_day");
+    assert_eq!(reply["overwrites"][0]["key"], "2026-01-05");
+    assert_eq!(reply["overwrites"][0]["index"], 0);
+    let rows = h.rows(DAILY_BASE);
+    assert_eq!(rows.len(), 1);
+    assert_eq!(rows[0]["pas"], "7100");
+
+    // Twice in one batch: the last record wins.
+    let batch = h
+        .ingest(
+            "kalios",
+            json!([vitals("2026-01-06", json!(1)), vitals("2026-01-06", json!(2))]),
+        )
+        .await;
+    assert_eq!(batch["duplicates"], 1);
+    assert_eq!(batch["overwritten"], 1);
+    assert_eq!(h.rows(DAILY_BASE).len(), 2);
+}
+
+#[tokio::test]
+async fn health_ingest_view_keeps_the_strongest_source_per_date() {
+    let h = health_setup().await;
+    h.ingest("kalios", json!([vitals("2026-01-05", json!(100))])).await;
+    h.ingest("apple-sante", json!([vitals("2026-01-05", json!(200))])).await;
+    h.ingest("autre-source", json!([vitals("2026-01-05", json!(300))])).await;
+    assert_eq!(h.rows(DAILY_BASE).len(), 3, "one row per source and date");
+    let view = h.rows(VIEW_BASE);
+    assert_eq!(view.len(), 1);
+    assert_eq!(view[0]["source"], "apple-sante");
+    assert_eq!(view[0]["pas"], "200");
+}
+
+#[tokio::test]
+async fn health_ingest_refuses_bad_records_one_by_one() {
+    let h = health_setup().await;
+    let reply = h
+        .ingest(
+            "kalios",
+            json!([
+                vitals("2026-01-05", json!(-1)),
+                vitals("2026-01-06", json!("beaucoup")),
+                { "kind": "vitals_day", "id": "2026-13-40", "data": {} },
+                { "kind": "vitals_day", "id": "2026-01-07", "data": { "date": "2026-01-08" } },
+                { "kind": "workout", "id": "w", "data": { "start": "bientot" } },
+                { "kind": "workout", "id": "w", "data": { "date": "2026-01-05", "type": 3 } },
+                { "kind": "workout", "id": "w", "data": { "id": "autre", "date": "2026-01-05" } },
+                { "kind": "body", "id": "", "data": { "date": "2026-01-05" } },
+                vitals("2026-01-09", json!(5))
+            ]),
+        )
+        .await;
+    assert_eq!(reply["records_ok"], 1);
+    assert_eq!(reply["errors_total"], 8);
+    assert_eq!(
+        reply["errors_by_kind"],
+        json!({
+            "negative_number": 1, "not_a_number": 1, "bad_date": 1, "id_mismatch": 2,
+            "bad_timestamp": 1, "bad_field_type": 1, "bad_id": 1
+        })
+    );
+    assert_eq!(reply["errors"][0]["index"], 0);
+    assert_eq!(reply["errors"][0]["reason"], "negative_number");
+    assert_eq!(h.rows(DAILY_BASE).len(), 1);
+}
+
+async fn refused(h: &Health, args: Value, detail: &str) {
+    let (error, reply) = tool(&h.app, &h.admin, "health_ingest", args).await;
+    assert!(error, "{reply}");
+    assert_eq!(reply["error"]["code"], "invalid_argument");
+    assert_eq!(reply["error"]["detail"], detail);
+}
+
+#[tokio::test]
+async fn health_ingest_parameter_errors() {
+    let h = health_setup().await;
+    let one = json!([vitals("2026-01-05", json!(1))]);
+    refused(&h,
+        json!({ "space": "health", "source": "kalios" }),
+        "Invalid tool arguments: missing field `records`",
+    )
+    .await;
+    refused(&h,
+        json!({ "space": "health", "source": "kalios", "records": [] }),
+        "Invalid tool arguments: `records` must not be empty",
+    )
+    .await;
+    refused(&h,
+        json!({ "space": "health", "source": "kalios", "records": one, "extra": 1 }),
+        "Invalid tool arguments: unknown field `extra`",
+    )
+    .await;
+    refused(&h,
+        json!({ "space": "health", "source": "kalios", "records": [{ "kind": "body", "id": "a" }] }),
+        "Invalid tool arguments: missing field `records[0].data`",
+    )
+    .await;
+    refused(&h,
+        json!({ "space": "health", "source": "kalios", "records": [{ "kind": "body", "id": "a", "data": [] }] }),
+        "Invalid tool arguments: `records[0].data` must be an object",
+    )
+    .await;
+    let many: Vec<Value> = (0..501).map(|n| json!({ "kind": "body", "id": n.to_string(), "data": {} })).collect();
+    refused(&h,
+        json!({ "space": "health", "source": "kalios", "records": many }),
+        "Invalid tool arguments: `records` must be an array of 1 to 500 records",
+    )
+    .await;
+    for source in ["", "Kalios", "-kalios", "kalios!", &"a".repeat(41)] {
+        let (error, reply) = tool(
+            &h.app,
+            &h.admin,
+            "health_ingest",
+            json!({ "space": "health", "source": source, "records": one }),
+        )
+        .await;
+        assert!(error, "{source}");
+        assert_eq!(
+            reply["error"]["detail"],
+            "source must be 1 to 40 characters of a-z, 0-9, - or _"
+        );
+    }
+    assert!(h.rows(DAILY_BASE).is_empty());
+}
+
+#[tokio::test]
+async fn health_ingest_respects_space_rights_and_logs_refusals() {
+    let h = health_setup().await;
+    let one = json!([vitals("2026-01-05", json!(1))]);
+    let events = h.events();
+    let attempt = |key: String, space: &'static str| {
+        let (app, one) = (h.app.clone(), one.clone());
+        async move {
+            tool(&app, &key, "health_ingest", json!({ "space": space, "source": "kalios", "records": one })).await
+        }
+    };
+    // A key limited to another space, a deposit-only key and an unknown space: not found.
+    for (key, space) in [(h.key("other"), "health"), (h.key("health:deposit"), "health"), (h.admin.clone(), "absent")] {
+        let (error, reply) = attempt(key, space).await;
+        assert!(error);
+        assert_eq!(reply["error"]["code"], "space_not_allowed");
+        assert_eq!(reply["error"]["detail"], "not found");
+    }
+    // A read-only grant sees the space but may not write.
+    let (error, reply) = attempt(h.key("health:read"), "health").await;
+    assert!(error);
+    assert_eq!(reply["error"]["detail"], "Write access required");
+    // A write grant works.
+    let (error, reply) = attempt(h.key("health"), "health").await;
+    assert!(!error, "{reply}");
+    assert_eq!(reply["records_ok"], 1);
+    assert!(h.events() > events);
+
+    // Nothing was written by the refusals: one row only.
+    assert_eq!(h.rows(DAILY_BASE).len(), 1);
+
+    // The refusals reached the anomaly journal.
+    let (error, reply) = tool(&h.app, &h.admin, "anomalies", json!({})).await;
+    assert!(!error);
+    assert_eq!(reply["chain"], "ok");
+    let items = reply["items"].as_array().unwrap();
+    // The refusals made with the admin key (unknown space) are logged too.
+    assert_eq!(items.len(), 4);
+    assert_eq!(items[0]["kind"], "forbidden_write");
+    assert_eq!(items[0]["tool"], "health_ingest");
+    assert_eq!(items[0]["space"], "health");
+    assert_eq!(items[0]["reason"], "Write access required");
+    assert_eq!(items[0]["client"], "limitee");
+    assert_eq!(items[1]["kind"], "forbidden_space");
+    assert_eq!(items[1]["space"], "absent");
+}
+
+#[tokio::test]
+async fn health_ingest_notes_dry_run_then_write_is_idempotent() {
+    let h = health_setup().await;
+    let day = r#"{"date":"2026-01-05","steps":7212.5,"naps":[]}"#;
+    let notes = [
+        format!("[Kalios] vitals_day 2026-01-05: {day}"),
+        format!("[kalios] vitals_day 2026-01-06: {}", r#"{"steps":10}}"#),
+        "[Kalios] vitals_day 2026-01-07: {\"steps\":".to_string(),
+        "[Kalios] workout 00000000-0000-0000-0000-000000000003: {\"date\":\"2026-01-05\",\"type\":\"Marche\"}".to_string(),
+        "[Kalios] mood 2026-01-05: {}".to_string(),
+        "[Autre] vitals_day 2026-01-08: {\"steps\":1}".to_string(),
+        "Une note ordinaire".to_string(),
+    ];
+    for (n, body) in notes.iter().enumerate() {
+        let (error, _) = tool(
+            &h.app,
+            &h.admin,
+            "memory_write",
+            json!({ "space": "health", "title": format!("note {n}"), "body": body }),
+        )
+        .await;
+        assert!(!error);
+    }
+    let events = h.events();
+
+    // Dry run by default: reports, writes nothing, creates no base.
+    let (error, dry) = tool(
+        &h.app,
+        &h.admin,
+        "health_ingest_notes",
+        json!({ "from_space": "health", "source": "kalios" }),
+    )
+    .await;
+    assert!(!error, "{dry}");
+    assert_eq!(dry["dry_run"], true);
+    assert!(dry.get("ingest").is_none());
+    assert_eq!(dry["notes"]["notes_scanned"], 7);
+    assert_eq!(dry["notes"]["ignored"], 2);
+    assert_eq!(dry["notes"]["by_kind"], json!({ "vitals_day": 2, "workout": 1 }));
+    assert_eq!(dry["notes"]["records_ok"], 3);
+    assert_eq!(dry["notes"]["repaired"], 1);
+    assert_eq!(dry["notes"]["rounded"], 1);
+    assert_eq!(dry["notes"]["errors_by_kind"], json!({ "invalid_json": 1, "unknown_type": 1 }));
+    assert_eq!(dry["notes"]["unknown_keys"], json!([{ "key": "naps", "count": 1 }]));
+    assert_eq!(dry["notes"]["errors"][0]["note"].as_str().map(str::len), Some(36));
+    assert_eq!(h.events(), events);
+    assert!(h.rows(DAILY_BASE).is_empty());
+
+    let write = json!({ "from_space": "health", "source": "kalios", "dry_run": false });
+    let (error, first) = tool(&h.app, &h.admin, "health_ingest_notes", write.clone()).await;
+    assert!(!error, "{first}");
+    assert_eq!(first["dry_run"], false);
+    assert_eq!(first["ingest"]["created"], 3);
+    assert_eq!(first["notes"]["records_ok"], dry["notes"]["records_ok"]);
+    assert_eq!(h.rows(DAILY_BASE).len(), 2);
+    assert_eq!(h.rows(ACTIVITIES_BASE).len(), 1);
+    let rows = h.rows(DAILY_BASE);
+    let day = rows.iter().find(|row| row["date"] == "2026-01-05").unwrap();
+    assert_eq!(day["pas"], "7213");
+
+    // The notes are untouched and a replay writes nothing.
+    let events = h.events();
+    let (_, second) = tool(&h.app, &h.admin, "health_ingest_notes", write).await;
+    assert_eq!(second["ingest"]["created"], 0);
+    assert_eq!(second["ingest"]["updated"], 0);
+    assert_eq!(second["ingest"]["unchanged"], 3);
+    assert_eq!(second["notes"]["duplicates"], 3);
+    assert_eq!(second["notes"]["identical"], 3);
+    assert_eq!(h.events(), events);
+}
+
+#[tokio::test]
+async fn health_ingest_notes_rights_and_parameters() {
+    let h = health_setup().await;
+    let args = |space: &str, extra: Value| {
+        let mut base = json!({ "from_space": space, "source": "kalios" });
+        base.as_object_mut().unwrap().extend(extra.as_object().unwrap().clone());
+        base
+    };
+    // Reading is enough for a dry run, writing needs a write grant.
+    let read = h.key("health:read");
+    let (error, reply) = tool(&h.app, &read, "health_ingest_notes", args("health", json!({}))).await;
+    assert!(!error, "{reply}");
+    assert_eq!(reply["dry_run"], true);
+    let (error, reply) = tool(&h.app, &read, "health_ingest_notes", args("health", json!({ "dry_run": false }))).await;
+    assert!(error);
+    assert_eq!(reply["error"]["detail"], "Write access required");
+    // Another space and a deposit-only key see nothing.
+    for key in [h.key("other"), h.key("health:deposit")] {
+        let (error, reply) = tool(&h.app, &key, "health_ingest_notes", args("health", json!({}))).await;
+        assert!(error);
+        assert_eq!(reply["error"]["detail"], "not found");
+    }
+    let (_, reply) = tool(&h.app, &h.admin, "health_ingest_notes", args("absent", json!({}))).await;
+    assert_eq!(reply["error"]["detail"], "not found");
+    // Parameters.
+    let (_, reply) = tool(&h.app, &h.admin, "health_ingest_notes", json!({ "source": "kalios" })).await;
+    assert_eq!(reply["error"]["detail"], "Invalid tool arguments: missing field `from_space`");
+    let (_, reply) = tool(&h.app, &h.admin, "health_ingest_notes", args("health", json!({ "dry_run": "non" }))).await;
+    assert_eq!(reply["error"]["detail"], "Invalid tool arguments: `dry_run` must be a boolean");
+    let (_, reply) = tool(&h.app, &h.admin, "health_ingest_notes", args("health", json!({ "autre": 1 }))).await;
+    assert_eq!(reply["error"]["detail"], "Invalid tool arguments: unknown field `autre`");
+    let (_, reply) = tool(
+        &h.app,
+        &h.admin,
+        "health_ingest_notes",
+        json!({ "from_space": "health", "source": "Kalios" }),
+    )
+    .await;
+    assert_eq!(reply["error"]["detail"], "source must be 1 to 40 characters of a-z, 0-9, - or _");
+}
+
+#[tokio::test]
+async fn anomalies_lists_the_callers_account_only_with_since_and_limit() {
+    let h = health_setup().await;
+    let bob = arcula_core::Store::open(h.dir.join("arcula.db"))
+        .unwrap()
+        .create_key_full("bob", "limitee", "memory", None, Some("health:read"))
+        .unwrap()
+        .0;
+    let narrow = h.key("health:read");
+    for _ in 0..3 {
+        let (error, _) = tool(&h.app, &narrow, "memory_write", json!({ "space": "health", "title": "t", "body": "b" })).await;
+        assert!(error);
+    }
+    let (error, _) = tool(&h.app, &bob, "memory_write", json!({ "space": "health", "title": "t", "body": "b" })).await;
+    assert!(error);
+
+    let (error, all) = tool(&h.app, &h.admin, "anomalies", json!({})).await;
+    assert!(!error);
+    assert_eq!(all["chain"], "ok");
+    assert_eq!(all["kind"], Value::Null);
+    assert_eq!(all["torn"], false);
+    let items = all["items"].as_array().unwrap();
+    assert_eq!(items.len(), 3, "bob's refusal is not alice's");
+    assert_eq!(items[0]["seq"], 3);
+    assert_eq!(items[2]["seq"], 1);
+    assert_eq!(items[0]["prev"], items[1]["hash"]);
+    assert_eq!(items[0]["account"], "alice");
+    assert_eq!(items[0]["kind"], "forbidden_write");
+    assert_eq!(items[0]["tool"], "memory_write");
+
+    let (_, one) = tool(&h.app, &h.admin, "anomalies", json!({ "limit": 1 })).await;
+    assert_eq!(one["items"].as_array().unwrap().len(), 1);
+    assert_eq!(one["items"][0]["seq"], 3);
+    let at = items[0]["at"].as_i64().unwrap();
+    let (_, later) = tool(&h.app, &h.admin, "anomalies", json!({ "since": at + 1 })).await;
+    assert_eq!(later["items"], json!([]));
+    let (_, now) = tool(&h.app, &h.admin, "anomalies", json!({ "since": at })).await;
+    assert!(!now["items"].as_array().unwrap().is_empty());
+    let (_, theirs) = tool(&h.app, &bob, "anomalies", json!({})).await;
+    assert_eq!(theirs["items"].as_array().unwrap().len(), 1);
+    assert_eq!(theirs["items"][0]["account"], "bob");
+}
+
+#[tokio::test]
+async fn anomalies_parameter_errors() {
+    let h = health_setup().await;
+    for (args, detail) in [
+        (json!({ "limit": 0 }), "Invalid tool arguments: `limit` must be an integer within the allowed range"),
+        (json!({ "limit": 201 }), "Invalid tool arguments: `limit` must be an integer within the allowed range"),
+        (json!({ "since": "hier" }), "Invalid tool arguments: `since` must be an integer"),
+        (json!({ "autre": 1 }), "Invalid tool arguments: unknown field `autre`"),
+    ] {
+        let (error, reply) = tool(&h.app, &h.admin, "anomalies", args).await;
+        assert!(error);
+        assert_eq!(reply["error"]["code"], "invalid_argument");
+        assert_eq!(reply["error"]["detail"], detail);
+    }
+    let (error, _) = tool(&h.app, &h.admin, "anomalies", json!({ "limit": 200, "since": 0 })).await;
+    assert!(!error);
+}

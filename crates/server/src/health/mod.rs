@@ -1,0 +1,298 @@
+// SPDX-License-Identifier: AGPL-3.0-only
+//! Health tools: `health_ingest`, `health_ingest_notes` and `anomalies`.
+//!
+//! They answer like the same tools of the reference memory server: same parameters, same
+//! counters, same refusals. Rows live in ordinary bases of the space, created when missing.
+
+mod ingest;
+mod model;
+mod normalize;
+mod notes;
+mod table;
+
+use arcula_core::{KeyAuth, State};
+use ingest::{run, Context, Record};
+use serde::Deserialize;
+use serde_json::{json, Value};
+use table::WriteError;
+
+use crate::App;
+
+type Fail = (&'static str, String);
+
+pub fn handles(name: &str) -> bool {
+    matches!(name, "health_ingest" | "health_ingest_notes" | "anomalies")
+}
+
+/// The same texts as the reference server.
+const INVALID_ARGUMENTS: &str = "Invalid tool arguments";
+const NOT_FOUND: &str = "not found";
+const WRITE_REQUIRED: &str = "Write access required";
+
+fn invalid(detail: &str) -> Fail {
+    let detail: String = detail.chars().take(300).collect();
+    ("invalid_argument", format!("{INVALID_ARGUMENTS}: {detail}"))
+}
+
+#[derive(Clone, Copy)]
+enum Kind {
+    Text,
+    Boolean,
+    Integer,
+    Object,
+    Records,
+    Limit(u64),
+}
+
+type Field = (&'static str, Kind, bool);
+
+const RECORD: &[Field] = &[
+    ("kind", Kind::Text, true),
+    ("id", Kind::Text, true),
+    ("data", Kind::Object, true),
+];
+
+fn fields(name: &str) -> &'static [Field] {
+    match name {
+        "health_ingest" => &[
+            ("space", Kind::Text, true),
+            ("source", Kind::Text, true),
+            ("records", Kind::Records, true),
+        ],
+        "health_ingest_notes" => &[
+            ("from_space", Kind::Text, true),
+            ("source", Kind::Text, true),
+            ("dry_run", Kind::Boolean, false),
+        ],
+        _ => &[
+            ("since", Kind::Integer, false),
+            ("limit", Kind::Limit(200), false),
+        ],
+    }
+}
+
+fn join(path: &str, name: &str) -> String {
+    if path.is_empty() {
+        name.to_owned()
+    } else {
+        format!("{path}.{name}")
+    }
+}
+
+/// Says why `value` is not an object of `fields`, naming the first faulty field.
+fn check_object(fields: &[Field], value: &Value, path: &str) -> Result<(), String> {
+    let Some(object) = value.as_object() else {
+        let what = if path.is_empty() { "arguments" } else { path };
+        return Err(format!("{what} must be an object"));
+    };
+    if let Some(key) = object
+        .keys()
+        .find(|key| !fields.iter().any(|(name, _, _)| key == name))
+    {
+        return Err(format!("unknown field `{}`", join(path, key)));
+    }
+    for (name, kind, required) in fields {
+        let here = join(path, name);
+        match object.get(*name) {
+            Some(value) => check_value(*kind, value, &here)?,
+            None if *required => return Err(format!("missing field `{here}`")),
+            None => {}
+        }
+    }
+    Ok(())
+}
+
+fn check_value(kind: Kind, value: &Value, path: &str) -> Result<(), String> {
+    if let Kind::Records = kind {
+        let Some(array) = value.as_array() else {
+            return Err(format!("`{path}` must be an array"));
+        };
+        if array.is_empty() {
+            return Err(format!("`{path}` must not be empty"));
+        }
+        for (index, item) in array.iter().enumerate() {
+            check_object(RECORD, item, &format!("{path}[{index}]"))?;
+        }
+    }
+    if valid_value(kind, value) {
+        Ok(())
+    } else {
+        Err(format!("`{path}` must be {}", expected(kind)))
+    }
+}
+
+fn expected(kind: Kind) -> &'static str {
+    match kind {
+        Kind::Text => "a string",
+        Kind::Boolean => "a boolean",
+        Kind::Integer => "an integer",
+        Kind::Object => "an object",
+        Kind::Records => "an array of 1 to 500 records",
+        Kind::Limit(_) => "an integer within the allowed range",
+    }
+}
+
+fn valid_value(kind: Kind, value: &Value) -> bool {
+    match kind {
+        Kind::Text => value.is_string(),
+        Kind::Boolean => value.is_boolean(),
+        Kind::Integer => value.is_i64(),
+        Kind::Object => value.is_object(),
+        Kind::Records => value.as_array().is_some_and(|items| {
+            (1..=500).contains(&items.len())
+                && items.iter().all(|item| {
+                    item.as_object().is_some_and(|object| {
+                        object
+                            .keys()
+                            .all(|key| RECORD.iter().any(|(name, _, _)| key == name))
+                            && RECORD.iter().all(|(name, kind, required)| {
+                                match object.get(*name) {
+                                    Some(value) => valid_value(*kind, value),
+                                    None => !required,
+                                }
+                            })
+                    })
+                })
+        }),
+        Kind::Limit(maximum) => value.as_u64().is_some_and(|n| (1..=maximum).contains(&n)),
+    }
+}
+
+#[derive(Deserialize)]
+struct Ingest {
+    space: String,
+    source: String,
+    records: Vec<Record>,
+}
+
+#[derive(Deserialize)]
+struct IngestNotes {
+    from_space: String,
+    source: String,
+    dry_run: Option<bool>,
+}
+
+fn parse<T: serde::de::DeserializeOwned>(args: &Value) -> Result<T, Fail> {
+    serde_json::from_value(args.clone()).map_err(|error| invalid(&error.to_string()))
+}
+
+/// A source is a short lowercase label such as `kalios` or `apple-sante`.
+fn check_source(source: &str) -> Result<(), Fail> {
+    let valid = (1..=40).contains(&source.len())
+        && source.bytes().all(|byte| {
+            byte.is_ascii_lowercase() || byte.is_ascii_digit() || b"-_".contains(&byte)
+        })
+        && source.as_bytes()[0].is_ascii_alphanumeric();
+    if valid {
+        Ok(())
+    } else {
+        Err((
+            "invalid_argument",
+            "source must be 1 to 40 characters of a-z, 0-9, - or _".into(),
+        ))
+    }
+}
+
+/// Whether the space is visible to the key; a space the key cannot read, a deposit-only
+/// space, a retired space and an unknown space all answer "not found".
+fn visible(auth: &KeyAuth, state: &State, space: &str) -> Result<(), Fail> {
+    let known = state
+        .spaces
+        .contains_key(&(auth.account.clone(), space.to_owned()))
+        && !state.is_retired(&auth.account, space);
+    if known && auth.allows_space(space) {
+        Ok(())
+    } else {
+        Err(("space_not_allowed", NOT_FOUND.into()))
+    }
+}
+
+fn writable(auth: &KeyAuth, state: &State, space: &str) -> Result<(), Fail> {
+    visible(auth, state, space)?;
+    if auth.write_grant(space) {
+        Ok(())
+    } else {
+        Err(("space_not_allowed", WRITE_REQUIRED.into()))
+    }
+}
+
+fn written(error: WriteError) -> Fail {
+    match error {
+        WriteError::Invalid(message) => ("invalid_argument", message),
+        WriteError::Internal => ("internal_error", "Internal error".into()),
+    }
+}
+
+pub fn call(app: &App, auth: &KeyAuth, name: &str, args: &Value) -> Result<Value, Fail> {
+    check_object(fields(name), args, "").map_err(|detail| invalid(&detail))?;
+    if name == "anomalies" {
+        return anomalies(app, auth, args);
+    }
+    let (space, source, dry_run, records) = if name == "health_ingest" {
+        let input: Ingest = parse(args)?;
+        check_source(&input.source)?;
+        (input.space, input.source, false, Some(input.records))
+    } else {
+        let input: IngestNotes = parse(args)?;
+        check_source(&input.source)?;
+        (input.from_space, input.source, input.dry_run.unwrap_or(true), None)
+    };
+    let mut store = app
+        .memory(&auth.account)
+        .ok_or(("store_unavailable", "magasin occupé".to_string()))?;
+    let state = store
+        .state()
+        .map_err(|_| ("internal_error", "Internal error".to_string()))?;
+    if dry_run {
+        visible(auth, &state, &space)?;
+    } else {
+        writable(auth, &state, &space)?;
+    }
+    let mut ctx = Context {
+        store: &mut store,
+        state: &state,
+        account: &auth.account,
+        space: &space,
+        source: &source,
+        author: &auth.name,
+    };
+    let out = |value: Result<Value, serde_json::Error>| {
+        value.map_err(|_| ("internal_error", "Internal error".to_string()))
+    };
+    match records {
+        Some(records) => out(serde_json::to_value(
+            run(&mut ctx, &records).map_err(written)?,
+        )),
+        None => {
+            let found = notes::run_notes(&mut ctx, dry_run).map_err(written)?;
+            let mut result = json!({"dry_run": dry_run, "notes": out(serde_json::to_value(found.scan))?});
+            if let Some(done) = found.written {
+                result["ingest"] = out(serde_json::to_value(done))?;
+            }
+            Ok(result)
+        }
+    }
+}
+
+#[derive(Deserialize, Default)]
+struct Anomalies {
+    since: Option<i64>,
+    limit: Option<u64>,
+}
+
+fn anomalies(app: &App, auth: &KeyAuth, args: &Value) -> Result<Value, Fail> {
+    let query: Anomalies = parse(args)?;
+    let store = app
+        .store
+        .lock()
+        .map_err(|_| ("store_unavailable", "magasin occupé".to_string()))?;
+    let report = store
+        .anomalies(&auth.account, query.since, query.limit.unwrap_or(50) as usize)
+        .map_err(|_| ("internal_error", "Internal error".to_string()))?;
+    Ok(json!({
+        "chain": if report.broken_at.is_some() { "broken" } else { "ok" },
+        "kind": report.truncated.then_some("truncated"),
+        "torn": false,
+        "items": report.items,
+    }))
+}
