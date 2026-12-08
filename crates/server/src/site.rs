@@ -355,6 +355,30 @@ const SHELL_CSS: &str = r#"
   .stat { background: var(--surface); border: 1px solid var(--line); border-radius: var(--radius); padding: .75rem 1rem; }
   .stat strong { display: block; font-size: 1.4rem; line-height: 1.2; }
   .history li { margin: .3rem 0; }
+  /* Formulaires, tableaux, états */
+  textarea, input[type=date] { width: 100%; padding: .6rem .7rem; min-height: 44px; font: inherit; color: var(--ink); background: var(--surface); border: 1px solid var(--line); border-radius: 8px; }
+  input[type=checkbox], input[type=radio] { width: 1.15rem; height: 1.15rem; margin: .3rem .5rem 0 0; accent-color: var(--accent); flex: none; }
+  label:has(> input[type=checkbox]), label:has(> input[type=radio]) { display: flex; align-items: flex-start; font-weight: 400; margin: .5rem 0; }
+  table { width: 100%; }
+  table[border] { border: 0; }
+  th, td { text-align: left; vertical-align: top; padding: .55rem .6rem; border: 0; border-bottom: 1px solid var(--line); }
+  th { font-size: .85em; font-weight: 600; color: var(--muted); border-bottom: 2px solid var(--line); }
+  td form { margin: 0; }
+  td button, td .btn, .btn.small, button.small { margin-top: 0; min-height: 36px; padding: .3rem .75rem; font-size: .9em; }
+  td input[type=date] { min-height: 36px; width: auto; }
+  button.danger, .btn.danger { background: var(--bad); color: #fff; }
+  button.secondary { background: transparent; color: var(--ink); border: 1px solid var(--line); font-weight: 500; }
+  .actions { display: flex; flex-wrap: wrap; gap: .5rem; align-items: center; }
+  .actions form { margin: 0; display: inline-flex; gap: .4rem; align-items: center; }
+  .alert { border: 1px solid var(--line); border-left-width: 4px; border-radius: 8px; padding: .6rem .9rem; background: var(--surface); margin: 1rem 0; }
+  .alert.ok { border-left-color: var(--ok); }
+  .alert.warn { border-left-color: var(--warn); }
+  .alert.bad { border-left-color: var(--bad); }
+  h3 { font-size: 1rem; margin: 1.25rem 0 .4rem; }
+  hr { border: 0; border-top: 1px solid var(--line); margin: 1.5rem 0; }
+  ::placeholder { color: var(--muted); opacity: .8; }
+  .tree-box > summary, .tree summary { min-height: 40px; }
+  @media (prefers-reduced-motion: no-preference) { a, button, .chip { transition: background-color .12s, border-color .12s, color .12s; } }
   @media (max-width: 60rem) {
     .mem { grid-template-columns: 1fr; gap: 1rem; }
     .tree-wrap { position: static; }
@@ -366,7 +390,11 @@ const SHELL_CSS: &str = r#"
 "#;
 
 fn shell(title: &str, body: &str, nav: bool) -> Html<String> {
-    let tabs = if nav { crate::ui::NAV_MARKER } else { "" };
+    let tabs = if nav {
+        crate::ui::NAV_MARKER
+    } else {
+        "<header class=\"top\"><div class=\"bar\"><span class=\"brand\">Arcula</span></div></header>"
+    };
     const TEMPLATE: &str = r#"<!doctype html>
 <html lang="fr">
 <head>
@@ -437,7 +465,7 @@ pub async fn index(State(app): State<App>, peer: Peer, headers: HeaderMap) -> Re
   <h2>Avant de commencer</h2>
   <p>Arcula installe un <strong>serveur</strong> : cet ordinateur doit rester allumé pour que votre mémoire et votre assistant soient disponibles.</p>
   <p>La base reste sur cette machine. Rien n'est envoyé ailleurs.</p>
-  <p class="warn"><strong>Stockage :</strong> SQLite, en clair sur le disque. Le stockage chiffré SQLCipher arrive au jalon suivant ; il demandera de déverrouiller la mémoire après chaque redémarrage.</p>
+  <p class="warn"><strong>Stockage :</strong> SQLite, en clair sur le disque. Le stockage chiffré (SQLCipher) arrivera dans une prochaine version ; il demandera de déverrouiller la mémoire après chaque redémarrage.</p>
 </div>
 
 <form method="post" action="/onboarding">
@@ -603,10 +631,7 @@ pub async fn onboarding(
 
 <div class="card">
   <h2>Brancher un assistant</h2>
-  <p><strong>Recommandé.</strong> Ajoutez l'adresse <code>{address}/mcp</code> dans votre application : la page de connexion d'Arcula s'ouvre, vous vous connectez et vous autorisez l'accès.</p>
-  <p>Avec la clé API ci-dessus, en-tête <code>Authorization: Bearer &lt;votre clé&gt;</code>.</p>
-  <p>En STDIO, si l'assistant tourne sur cette machine :</p>
-  <pre>arcula mcp --account {account}</pre>
+  <p>Pour relier Claude, ChatGPT ou un autre assistant à votre mémoire, suivez les étapes de la page <a href="/connexions">Connexions</a>.</p>
 </div>
 
 <p><a href="/app">Ouvrir ma mémoire</a></p>"#,
@@ -1232,7 +1257,6 @@ pub async fn account_page(
             })
         })
         .filter(|value| !value.is_empty());
-    let address = external_base(&app, &headers);
     let (email, created_at) = app
         .store
         .lock()
@@ -1256,7 +1280,7 @@ pub async fn account_page(
     let saved_line = match flash.as_deref() {
         Some("email") => "<p><strong>Adresse e-mail enregistrée.</strong></p>",
         Some("password") => "<p><strong>Mot de passe changé. Les autres sessions ont été déconnectées.</strong></p>",
-        Some("oauth") => "<p><strong>Accès OAuth retiré.</strong></p>",
+        Some("oauth") => "<p><strong>Accès retiré.</strong> L'application ne peut plus lire ni écrire votre mémoire.</p>",
         _ => "",
     };
     let keys = app
@@ -1286,7 +1310,7 @@ pub async fn account_page(
             r#"<tr>
 <td>{name}</td><td>{scope}</td><td>{created}</td><td>{used}</td><td>{expires}</td><td>{state}</td>
 <td>
-<form method="post" action="/account/keys/revoke" style="display:inline"><input type="hidden" name="key_id" value="{id}"><button type="submit">Révoquer</button></form>
+<form method="post" action="/account/keys/revoke" style="display:inline"><input type="hidden" name="key_id" value="{id}"><button type="submit" class="danger small">Révoquer</button></form>
 <form method="post" action="/account/keys/expiry" style="display:inline"><input type="hidden" name="key_id" value="{id}"><input type="date" name="date" aria-label="Date de fin de la clé"><button type="submit">Date de fin</button></form>
 <form method="post" action="/account/keys/rotate" style="display:inline"><input type="hidden" name="key_id" value="{id}"><button type="submit">Renouveler</button></form>
 </td></tr>"#,
@@ -1334,7 +1358,7 @@ pub async fn account_page(
         };
         grants.push_str(&format!(
             r#"<tr><td>{name}</td><td>{scopes}</td><td>{created}</td><td>{used}</td><td>
-<form method="post" action="/account/oauth/revoke" style="display:inline"><input type="hidden" name="client_id" value="{id}"><button type="submit">Retirer l'accès</button></form>
+<form method="post" action="/account/oauth/revoke" style="display:inline"><input type="hidden" name="client_id" value="{id}"><button type="submit" class="danger small">Retirer l'accès</button></form>
 </td></tr>"#,
             name = escape(client_name),
             scopes = escape(scopes),
@@ -1344,7 +1368,7 @@ pub async fn account_page(
         ));
     }
     let grants_table = if oauth_rows.is_empty() {
-        "<p class=\"muted\">Aucune application connectée par OAuth.</p>".to_string()
+        "<p class=\"muted\">Aucune application connectée pour l'instant. Pour en ajouter une, ouvrez Connexions.</p>".to_string()
     } else {
         format!(
             r#"<div class="table-wrap" tabindex="0" role="region" aria-label="Applications OAuth"><table cellpadding="6" border="1">
@@ -1393,8 +1417,8 @@ pub async fn account_page(
 </div>
 
 <div class="card" id="cles-api">
-  <h2>Clés API (agents et MCP)</h2>
-  <p>Une clé API est un mot de passe long, réservé aux applications : assistants MCP, applications de bureau, scripts. Elle donne accès à la mémoire sans passer par cette page.</p>
+  <h2>Clés API pour vos assistants</h2>
+  <p>Une clé API est un mot de passe long, réservé aux applications : assistants (Claude, ChatGPT…), applications de bureau, scripts. Elle donne accès à votre mémoire sans passer par cette page. Elle n'est affichée qu'une fois, à sa création.</p>
   <div class="table-wrap" tabindex="0" role="region" aria-label="Clés API"><table cellpadding="6" border="1">
     <tr><th>Nom</th><th>Portée</th><th>Créée</th><th>Dernière utilisation</th><th>Fin</th><th>État</th><th>Actions</th></tr>
     {rows}
@@ -1414,7 +1438,7 @@ pub async fn account_page(
 </div>
 
 <div class="card" id="applications">
-  <h2>Applications connectées (OAuth)</h2>
+  <h2>Applications connectées</h2>
   <p>Les applications qui utilisent la page de connexion d'Arcula apparaissent ici avec les droits que vous leur avez accordés.</p>
   {grants_table}
 </div>
@@ -1429,9 +1453,7 @@ pub async fn account_page(
 
 <div class="card">
   <h2>Brancher un assistant</h2>
-  <p><strong>Recommandé.</strong> Ajoutez l'adresse <code>{address}/mcp</code> dans votre application : la page de connexion d'Arcula s'ouvre, vous vous connectez et vous autorisez l'accès. Aucune clé à copier.</p>
-  <p>Autre possibilité, avec une clé API : en-tête <code>Authorization: Bearer &lt;votre clé&gt;</code>.</p>
-  <p>En STDIO : <code>arcula mcp --account {account}</code></p>
+  <p>Pour relier Claude, ChatGPT ou un autre assistant à votre mémoire, suivez les étapes de la page <a href="/connexions">Connexions</a>.</p>
 </div>
 
 <p style="margin-top:2rem"><a href="/app">Retour à ma mémoire</a></p>
@@ -1482,7 +1504,6 @@ pub async fn account_page(
 }})();
 </script>"#,
         account = escape(&account),
-        address = escape(&address),
         rows = rows,
         passkey_list = passkey_list,
         email = escape(&email),
@@ -2959,9 +2980,9 @@ pub async fn bases_page(State(app): State<App>, headers: HeaderMap) -> Response 
         ));
     }
     if bases.is_empty() {
-        body.push_str("<li class=\"muted\">Aucune base.</li>");
+        body.push_str("<li class=\"muted\">Aucune base pour l'instant. Une base range des données en lignes et en colonnes ; elle se crée depuis votre assistant (voir Connexions pour le brancher).</li>");
     }
-    body.push_str("</ul><p><a href=\"/app\">Retour</a></p>");
+    body.push_str("</ul><p><a href=\"/app\">Retour à ma mémoire</a></p>");
     page("Bases", &body).into_response()
 }
 
@@ -3054,9 +3075,9 @@ pub async fn dashboards_page(State(app): State<App>, headers: HeaderMap) -> Resp
         ));
     }
     if dashboards.is_empty() && broken.is_empty() {
-        body.push_str("<li class=\"muted\">Aucun tableau de bord.</li>");
+        body.push_str("<li class=\"muted\">Aucun tableau de bord pour l'instant. Ils se créent depuis votre assistant (voir Connexions pour le brancher).</li>");
     }
-    body.push_str("</ul><p><a href=\"/app\">Retour</a></p>");
+    body.push_str("</ul><p><a href=\"/app\">Retour à ma mémoire</a></p>");
     page("Tableaux de bord", &body).into_response()
 }
 
@@ -3154,7 +3175,8 @@ pub async fn dashboard_page(
     page(&dashboard.title, &body).into_response()
 }
 
-pub async fn help_page(State(app): State<App>) -> Response {
+pub async fn help_page(State(app): State<App>, headers: HeaderMap) -> Response {
+    let admin = current_account(&app, &headers).is_some_and(|account| is_owner(&app, &account));
     let version = env!("CARGO_PKG_VERSION");
     let (storage, available) = match app.store.lock() {
         Ok(store) => (crate::admin::storage_name(&store), store.state().is_ok()),
@@ -3163,6 +3185,9 @@ pub async fn help_page(State(app): State<App>) -> Response {
     let state = if available { "disponible" } else { "verrouillée" };
     let mut guides = String::new();
     for guide in arcula_core::HELP_GUIDES {
+        if !admin && guide.title != "Brancher un nouvel appareil" {
+            continue;
+        }
         guides.push_str(&format!(
             "<div class=\"card\"><h2>{title}</h2><ol>{steps}</ol></div>",
             title = escape(guide.title),
@@ -3177,17 +3202,13 @@ pub async fn help_page(State(app): State<App>) -> Response {
         r#"<h1>Aide</h1>
 <p>Version {version} · stockage <strong>{storage}</strong> · état <strong>{state}</strong></p>
 <div class="card">
-  <h2>Brancher une application (MCP)</h2>
-  <ol>
-    <li>Dans l'application, ajoutez un serveur MCP par son adresse : <code>/mcp</code> de cette instance.</li>
-    <li>L'application ouvre la page de connexion d'Arcula : connectez-vous, puis choisissez les droits (lire, écrire, déposer).</li>
-    <li>L'application apparaît ensuite dans <a href="/account">Compte</a>, section « Applications connectées », où vous pouvez retirer son accès.</li>
-  </ol>
-  <p>Une clé API reste possible pour les applications qui ne savent pas passer par la page de connexion. Les outils d'administration demandent une clé de portée « Administration », créée depuis la section « Clés API (agents et MCP) ». Une clé mémoire reçoit un refus explicite.</p>
+  <h2>Brancher un assistant</h2>
+  <p>Les étapes pour relier Claude, ChatGPT ou un autre assistant à votre mémoire sont sur la page <a href="/connexions">Connexions</a>.</p>
 </div>
 {guides}
-<p class="muted">Tout reste sur cette instance. Aucun secret n'apparaît sur cette page.</p>"#,
+<p class="muted">Tout reste sur cette instance. Aucun secret n'apparaît sur cette page.{admin_note}</p>"#,
         storage = escape(&storage),
+        admin_note = if admin { "" } else { " Les guides d'administration (sauvegarde, mise à jour, migration) sont réservés aux administrateurs." },
     );
     page("Aide", &body).into_response()
 }
@@ -3726,7 +3747,7 @@ pub async fn providers_page(State(app): State<App>, headers: HeaderMap) -> Respo
             r#"<tr><td>{name}</td><td>{model}</td><td>{base_url}</td><td>{state}</td><td>{error}</td>
 <td>
 <form method="post" action="/providers/test" style="display:inline"><input type="hidden" name="id" value="{id}"><button type="submit">Tester</button></form>
-<form method="post" action="/providers/delete" style="display:inline"><input type="hidden" name="id" value="{id}"><button type="submit">Supprimer</button></form>
+<form method="post" action="/providers/delete" style="display:inline"><input type="hidden" name="id" value="{id}"><button type="submit" class="danger small">Supprimer</button></form>
 </td></tr>"#,
             name = escape(name),
             model = escape(model),
@@ -3738,7 +3759,7 @@ pub async fn providers_page(State(app): State<App>, headers: HeaderMap) -> Respo
     }
     let body = format!(
         r#"<h1>Fournisseurs d'IA</h1>
-<p>Utilisés par le janitor et, plus tard, par les autres fonctions. La clé est chiffrée sur l'instance et n'est jamais réaffichée.</p>
+<p>Utilisés par le ménage automatique et, plus tard, par d'autres fonctions. La clé est chiffrée sur l'instance et n'est jamais réaffichée.</p>
 <div class="card">
   <h2>Ajouter un fournisseur</h2>
   <form method="post" action="/providers/add">
@@ -3874,7 +3895,7 @@ pub async fn janitor_page(State(app): State<App>, headers: HeaderMap) -> Respons
         return Redirect::to("/").into_response();
     };
     if !is_owner(&app, &account) {
-        return crate::ui::forbidden("Janitor");
+        return crate::ui::forbidden("Ménage");
     }
     let summary = {
         let store = app.store.lock().ok();
@@ -3932,7 +3953,7 @@ pub async fn janitor_page(State(app): State<App>, headers: HeaderMap) -> Respons
         .and_then(|store| store.setting("janitor_inactivity_minutes").ok().flatten())
         .unwrap_or_else(|| "30".to_string());
     let body = format!(
-        r#"<h1>Janitor</h1>
+        r#"<h1>Ménage</h1>
 <p>Quand la mémoire est inactive, un modèle choisi relit les notes pour les relier, les taguer et repérer les doublons. Tout est proposé, rien n'est appliqué sans validation.</p>
 <div class="card">
   <h2>Dernier passage</h2>
@@ -3962,7 +3983,7 @@ pub async fn janitor_page(State(app): State<App>, headers: HeaderMap) -> Respons
             pending
         }
     );
-    page("Janitor", &body).into_response()
+    page("Ménage", &body).into_response()
 }
 
 #[derive(Deserialize)]
@@ -4192,7 +4213,7 @@ pub async fn storage_page(State(app): State<App>, headers: HeaderMap) -> Respons
         r#"<h1>Stockage</h1>
 <div class="card">
   <h2>SQLite</h2>
-  <p>Base : {db} · journal WAL : {wal} · texte indexé : {text} · espace libre sur le volume : {free}</p>
+  <p>Base : {db} · journal en cours d'écriture : {wal} · texte stocké : {text} · espace libre sur le disque : {free}</p>
 </div>
 <div class="bento">
   {sqlite}
@@ -4456,7 +4477,7 @@ pub async fn settings_page(State(app): State<App>, headers: HeaderMap) -> Respon
 
 <div class="card">
   <h2>Stockage et mémoire</h2>
-  <p><a href="/storage">Stockage</a> · <a href="/providers">Fournisseurs</a> · <a href="/janitor">Janitor</a> · <a href="/users">Utilisateurs</a></p>
+  <p><a href="/storage">Stockage</a> · <a href="/providers">Fournisseurs</a> · <a href="/janitor">Ménage</a> · <a href="/users">Utilisateurs</a></p>
 </div>
 
 <div class="card">

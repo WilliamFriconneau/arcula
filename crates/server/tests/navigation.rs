@@ -165,3 +165,31 @@ async fn the_header_search_keeps_the_query_and_empty_states_say_what_to_do() {
     assert!(home.contains("Votre mémoire est vide"));
     assert!(home.contains("href=\"/connexions\""));
 }
+
+#[tokio::test]
+async fn texts_are_plain_and_admin_guides_stay_with_admins() {
+    let f = fixture();
+    let (_, aide) = get(&f, "/aide", &f.member).await;
+    assert!(aide.contains("Brancher un nouvel appareil"));
+    assert!(!aide.contains("Restauration d'une sauvegarde"), "guide d'administration visible d'un membre");
+    assert!(aide.contains("href=\"/connexions\""));
+    let (_, aide) = get(&f, "/aide", &f.admin).await;
+    assert!(aide.contains("Restauration d'une sauvegarde"));
+    let (_, compte) = get(&f, "/account", &f.member).await;
+    assert!(!compte.contains("OAuth"), "jargon dans la page Compte");
+    assert!(compte.contains("Clés API pour vos assistants"));
+    assert!(compte.contains("Pour en ajouter une, ouvrez Connexions"));
+    assert!(compte.contains("class=\"danger small\"") || compte.contains("Aucune clé"), "boutons de retrait");
+    let (_, tableaux) = get(&f, "/app/dashboards", &f.member).await;
+    assert!(tableaux.contains("Aucun tableau de bord pour l'instant"));
+    let (_, janitor) = get(&f, "/janitor", &f.admin).await;
+    assert!(janitor.contains("<h1>Ménage</h1>") && !janitor.contains("Janitor"));
+}
+
+#[tokio::test]
+async fn public_pages_have_a_brand_header_and_no_menu() {
+    let f = fixture();
+    let (_, home) = get(&f, "/", "").await;
+    assert!(home.contains("class=\"brand\""));
+    assert!(!home.contains("nav class=\"tabs\""));
+}
