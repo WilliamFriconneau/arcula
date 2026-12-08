@@ -18,7 +18,7 @@ pub const ERROR_SPECS: &[ErrorSpec] = &[
         message: "Outil réservé aux clés d'administration. Voir /aide sur l'instance.",
         guide: &[
             "Ouvrez /account sur votre instance Arcula.",
-            "Créez une clé avec la portée « Administration ».",
+            "Créez une clé d'administration (case réservée aux administrateurs).",
             "Reconnectez l'assistant avec cette clé : arcula login <adresse> --key <clé>.",
         ],
     },
@@ -161,47 +161,47 @@ pub struct HelpGuide {
 pub const HELP_GUIDES: &[HelpGuide] = &[
     HelpGuide {
         id: "recuperation",
-        title: "Récupération d'une instance",
+        title: "Le serveur ne répond plus",
         steps: &[
-            "Vérifiez que le service Arcula tourne et répond sur /healthz.",
-            "Ouvrez /aide et lisez l'état du stockage.",
-            "Si la mémoire est verrouillée, saisissez la phrase de passe depuis le service.",
+            "Vérifiez que le service Arcula est démarré : l'adresse /healthz de votre instance doit répondre.",
+            "Ouvrez la page Aide : elle indique si la mémoire est disponible ou verrouillée.",
+            "Si elle est verrouillée (stockage chiffré), saisissez votre phrase de passe sur la page de déverrouillage.",
         ],
     },
     HelpGuide {
         id: "migration",
-        title: "Migration vers une autre machine",
+        title: "Changer de machine",
         steps: &[
-            "Exportez vos espaces depuis l'application.",
+            "Sur l'ancienne machine, exportez vos espaces depuis l'application.",
             "Installez Arcula sur la nouvelle machine et créez le premier compte.",
-            "Importez l'export depuis /import, puis vérifiez les compteurs avec stats.",
+            "Dans Administration, page Import, importez l'export, puis comparez le nombre de notes avec l'ancienne machine.",
         ],
     },
     HelpGuide {
         id: "nouvel-appareil",
         title: "Brancher un nouvel appareil",
         steps: &[
-            "Ouvrez /account et créez une clé pour cet appareil.",
-            "Choisissez la portée adaptée : mémoire, ou administration pour les outils d'état.",
-            "Lancez arcula login <adresse> --key <clé> depuis l'appareil.",
+            "Ouvrez la page Compte et créez une clé pour cet appareil.",
+            "Choisissez ce que la clé peut voir (toute la mémoire ou certains espaces) et faire (lire et écrire, ou lecture seule).",
+            "Sur l'appareil, lancez : arcula login <adresse> --key <clé>.",
         ],
     },
     HelpGuide {
         id: "mise-a-jour",
-        title: "Mise à jour",
+        title: "Mettre à jour Arcula",
         steps: &[
-            "Sauvegardez la base avant toute mise à jour.",
-            "Remplacez le binaire puis redémarrez le service.",
-            "Vérifiez version et état avec l'outil status.",
+            "Faites une copie de la base avant toute mise à jour.",
+            "Remplacez le programme Arcula, puis redémarrez le service.",
+            "Ouvrez la page Aide : la version et l'état de la mémoire s'affichent.",
         ],
     },
     HelpGuide {
         id: "restauration",
-        title: "Restauration d'une sauvegarde",
+        title: "Restaurer une sauvegarde",
         steps: &[
             "Arrêtez le service Arcula.",
-            "Replacez le fichier de sauvegarde à la place de la base courante.",
-            "Redémarrez le service et vérifiez le journal avec l'outil status.",
+            "Remplacez le fichier de la base par votre copie de sauvegarde.",
+            "Redémarrez le service, puis ouvrez la page Aide pour vérifier que la mémoire est de nouveau disponible.",
         ],
     },
 ];

@@ -50,6 +50,23 @@ fn cfg() -> Option<&'static Cfg> {
     .as_ref()
 }
 
+/// Adresse de gestion du compte Loculus (réglable, sinon déduite de l'adresse du moteur d'identité).
+pub fn account_url() -> Option<String> {
+    if let Ok(url) = std::env::var("ARCULA_LOCULUS_ACCOUNT_URL") {
+        if url.starts_with("https://") {
+            return Some(url);
+        }
+    }
+    derive_account_url(&cfg()?.issuer)
+}
+
+/// Exemple : l adresse du moteur d identité https://id.exemple.test donne https://exemple.test/compte/.
+pub(crate) fn derive_account_url(issuer: &str) -> Option<String> {
+    let rest = issuer.strip_prefix("https://id.")?;
+    let host = rest.split('/').next().filter(|h| !h.is_empty())?;
+    Some(format!("https://{host}/compte/"))
+}
+
 pub fn enabled() -> bool {
     cfg().is_some()
 }
@@ -386,6 +403,15 @@ mod tests {
         assert!(claim_allowed(&store, "alice"));
         store.set_setting("loculus_claim_ok:alice", "used").unwrap();
         assert!(!claim_allowed(&store, "alice"));
+    }
+
+    #[test]
+    fn account_management_link_is_derived_from_the_issuer() {
+        assert_eq!(derive_account_url("https://id.exemple.test").as_deref(), Some("https://exemple.test/compte/"));
+        assert_eq!(derive_account_url("https://id.exemple.test/").as_deref(), Some("https://exemple.test/compte/"));
+        assert_eq!(derive_account_url("https://auth.exemple.test"), None);
+        assert_eq!(derive_account_url("http://id.exemple.test"), None);
+        assert_eq!(derive_account_url("https://id."), None);
     }
 
     #[test]

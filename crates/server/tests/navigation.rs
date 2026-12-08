@@ -86,7 +86,7 @@ async fn an_admin_gets_the_administration_section_and_its_sub_menu() {
     let f = fixture();
     let (_, html) = get(&f, "/app", &f.admin).await;
     assert!(html.contains("href=\"/admin\""));
-    assert!(!html.contains("class=\"subtabs\""), "le sous-menu n'apparaît que dans l'administration");
+    assert!(!html.contains("class=\"side\""), "la colonne de gauche n'apparaît que dans les réglages");
     let (status, html) = get(&f, "/admin", &f.admin).await;
     assert_eq!(status, StatusCode::OK);
     for page in ["/users", "/import", "/storage", "/providers", "/janitor", "/settings"] {
@@ -94,8 +94,9 @@ async fn an_admin_gets_the_administration_section_and_its_sub_menu() {
     }
     let (status, html) = get(&f, "/users", &f.admin).await;
     assert_eq!(status, StatusCode::OK);
-    assert!(html.contains("class=\"subtabs\""));
-    assert!(html.contains("aria-current=\"page\">Utilisateurs"));
+    assert!(html.contains("class=\"side\""));
+    assert!(html.contains("aria-current=\"page\"><svg"));
+    assert!(html.contains("<span>Utilisateurs</span>"));
 }
 
 #[tokio::test]
@@ -171,13 +172,13 @@ async fn texts_are_plain_and_admin_guides_stay_with_admins() {
     let f = fixture();
     let (_, aide) = get(&f, "/aide", &f.member).await;
     assert!(aide.contains("Brancher un nouvel appareil"));
-    assert!(!aide.contains("Restauration d'une sauvegarde"), "guide d'administration visible d'un membre");
+    assert!(!aide.contains("Restaurer une sauvegarde"), "guide d'administration visible d'un membre");
     assert!(aide.contains("href=\"/connexions\""));
     let (_, aide) = get(&f, "/aide", &f.admin).await;
-    assert!(aide.contains("Restauration d'une sauvegarde"));
+    assert!(aide.contains("Restaurer une sauvegarde"));
     let (_, compte) = get(&f, "/account", &f.member).await;
     assert!(!compte.contains("OAuth"), "jargon dans la page Compte");
-    assert!(compte.contains("Clés API pour vos assistants"));
+    assert!(compte.contains("Clés pour vos assistants"));
     assert!(compte.contains("Pour en ajouter une, ouvrez Connexions"));
     assert!(compte.contains("class=\"danger small\"") || compte.contains("Aucune clé"), "boutons de retrait");
     let (_, tableaux) = get(&f, "/app/dashboards", &f.member).await;
@@ -192,4 +193,158 @@ async fn public_pages_have_a_brand_header_and_no_menu() {
     let (_, home) = get(&f, "/", "").await;
     assert!(home.contains("class=\"brand\""));
     assert!(!home.contains("nav class=\"tabs\""));
+}
+
+// ---------------------------------------------------------------------------
+// Page Compte, clés en clair, dates françaises
+// ---------------------------------------------------------------------------
+
+struct AccountFixture {
+    app: axum::Router,
+    path: std::path::PathBuf,
+    admin: String,
+    member: String,
+    linked: String,
+    key: String,
+    _dir: tempfile::TempDir,
+}
+
+fn account_fixture() -> AccountFixture {
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("arcula.db");
+    let store = arcula_core::Store::open(&path).unwrap();
+    store.create_account("alice", None).unwrap();
+    store.create_account("bob", None).unwrap();
+    store.create_account("carol", None).unwrap();
+    store.bind_identity("sub-carol", "carol", None).unwrap();
+    store.set_setting("storage", "sqlite").unwrap();
+    let cookie = |account: &str| format!("arcula_session={}; arcula_csrf=c", store.create_session(account, 3600).unwrap());
+    let (admin, member, linked) = (cookie("alice"), cookie("bob"), cookie("carol"));
+    let key = store.create_key("alice", None).unwrap();
+    AccountFixture { app: arcula_server::router_at(store, true, path.clone()), path, admin, member, linked, key, _dir: dir }
+}
+
+async fn page(f: &AccountFixture, route: &str, cookie: &str) -> (StatusCode, String) {
+    let response = f.app.clone().oneshot(Request::get(route).header("cookie", cookie).body(Body::empty()).unwrap()).await.unwrap();
+    let status = response.status();
+    let bytes = response.into_body().collect().await.unwrap().to_bytes();
+    (status, String::from_utf8_lossy(&bytes).to_string())
+}
+
+async fn post(f: &AccountFixture, route: &str, cookie: &str, body: &str) -> StatusCode {
+    f.app
+        .clone()
+        .oneshot(
+            Request::post(route)
+                .header("cookie", cookie)
+                .header("content-type", "application/x-www-form-urlencoded")
+                .body(Body::from(body.to_string()))
+                .unwrap(),
+        )
+        .await
+        .unwrap()
+        .status()
+}
+
+async fn mcp_tool(f: &AccountFixture, name: &str, arguments: Value) {
+    let response = f
+        .app
+        .clone()
+        .oneshot(
+            Request::post("/mcp")
+                .header("authorization", format!("Bearer {}", f.key))
+                .header("content-type", "application/json")
+                .body(Body::from(json!({"jsonrpc":"2.0","id":1,"method":"tools/call","params":{"name":name,"arguments":arguments}}).to_string()))
+                .unwrap(),
+        )
+        .await
+        .unwrap();
+    let bytes = response.into_body().collect().await.unwrap().to_bytes();
+    let value: Value = serde_json::from_slice(&bytes).unwrap();
+    assert_eq!(value["result"]["isError"], false, "{name}: {value}");
+}
+
+#[tokio::test]
+async fn a_loculus_account_sees_no_local_password_or_passkey_block() {
+    std::env::set_var("ARCULA_LOCULUS_ACCOUNT_URL", "https://example.test/compte/");
+    let f = account_fixture();
+    let (_, linked) = page(&f, "/account", &f.linked).await;
+    assert!(linked.contains("Connecté avec votre compte Loculus"));
+    assert!(linked.contains("href=\"https://example.test/compte/\""));
+    for hidden in ["Changer le mot de passe", "Ajouter une clé d'accès", "Codes de récupération", "Enregistrer l'adresse"] {
+        assert!(!linked.contains(hidden), "un compte Loculus voit « {hidden} »");
+    }
+    assert!(linked.contains("Clés pour vos assistants"), "les clés restent utiles");
+    let (_, local) = page(&f, "/account", &f.member).await;
+    assert!(!local.contains("Connecté avec votre compte Loculus"));
+    for shown in ["Changer le mot de passe", "Ajouter une clé d'accès", "Codes de récupération"] {
+        assert!(local.contains(shown), "{shown}");
+    }
+    assert!(!local.contains("Ils ne chiffrent rien"), "phrase technique retirée");
+    assert!(local.contains("class=\"side\""), "colonne de navigation à gauche");
+}
+
+#[tokio::test]
+async fn new_keys_are_chosen_in_plain_words() {
+    let f = account_fixture();
+    for (name, label, parent) in [("pro", "Travail", None), ("pro-clients", "Clients", Some("pro")), ("pro-clients-a", "Client A", Some("pro-clients")), ("foyer", "Foyer", None)] {
+        let mut args = json!({"name": name, "label": label});
+        if let Some(parent) = parent {
+            args["parent"] = json!(parent);
+        }
+        mcp_tool(&f, "space_create", args).await;
+    }
+    let (_, html) = page(&f, "/account", &f.admin).await;
+    for expected in ["Toute ma mémoire", "Seulement certains espaces", "Lecture seule", "Lire et écrire", "name=\"space\" value=\"pro-clients\"", "Clé d'administration"] {
+        assert!(html.contains(expected), "{expected}");
+    }
+    assert!(!html.contains("reunions:read") && !html.contains("Portée"), "jargon retiré du formulaire");
+    let (_, member) = page(&f, "/account", &f.member).await;
+    assert!(!member.contains("Clé d'administration"), "case réservée aux administrateurs");
+
+    let keys = || arcula_core::Store::open(&f.path).unwrap().list_keys("alice").unwrap();
+    // Certains espaces, avec leurs sous-espaces.
+    assert_eq!(post(&f, "/account/keys", &f.admin, "csrf=c&name=a&access=some&space=pro&subs=1&rights=rw&expiry=never").await, StatusCode::OK);
+    assert_eq!(keys().last().unwrap().spaces.as_deref(), Some("pro,pro-clients,pro-clients-a"));
+    // Sans les sous-espaces, en lecture seule.
+    assert_eq!(post(&f, "/account/keys", &f.admin, "csrf=c&name=b&access=some&space=pro&rights=ro&expiry=never").await, StatusCode::OK);
+    assert_eq!(keys().last().unwrap().spaces.as_deref(), Some("pro:read"));
+    // Toute la mémoire en lecture seule : chaque espace connu, en lecture.
+    assert_eq!(post(&f, "/account/keys", &f.admin, "csrf=c&name=c&access=all&rights=ro&expiry=never").await, StatusCode::OK);
+    assert_eq!(keys().last().unwrap().spaces.as_deref(), Some("foyer:read,pro:read,pro-clients:read,pro-clients-a:read"));
+    // Toute la mémoire, lecture et écriture : aucune limite.
+    assert_eq!(post(&f, "/account/keys", &f.admin, "csrf=c&name=d&access=all&rights=rw&expiry=never").await, StatusCode::OK);
+    assert_eq!(keys().last().unwrap().spaces, None);
+    // Refus qui disent quoi faire.
+    assert_eq!(post(&f, "/account/keys", &f.admin, "csrf=c&name=e&access=some&rights=rw&expiry=never").await, StatusCode::BAD_REQUEST);
+    assert_eq!(post(&f, "/account/keys", &f.admin, "csrf=c&name=e&access=some&space=inconnu&rights=rw&expiry=never").await, StatusCode::BAD_REQUEST);
+    assert_eq!(post(&f, "/account/keys", &f.member, "csrf=c&name=e&access=all&admin=yes&expiry=never").await, StatusCode::BAD_REQUEST);
+    // Clé d'administration par un administrateur.
+    assert_eq!(post(&f, "/account/keys", &f.admin, "csrf=c&name=f&admin=yes&expiry=never").await, StatusCode::OK);
+    assert_eq!(keys().last().unwrap().scope, "admin");
+    // Le tableau parle en clair.
+    let (_, html) = page(&f, "/account", &f.admin).await;
+    assert!(html.contains("Lecture seule · 1 espace") && html.contains("Administration") && html.contains("Toute la mémoire"));
+}
+
+#[tokio::test]
+async fn key_end_dates_use_the_french_format_and_stay_behind_a_click() {
+    let f = account_fixture();
+    let (_, before) = page(&f, "/account", &f.member).await;
+    assert!(!before.contains("<summary>Modifier</summary>"), "rien à modifier sans clé");
+    assert_eq!(post(&f, "/account/keys", &f.admin, "csrf=c&name=k&access=all&rights=rw&expiry=never").await, StatusCode::OK);
+    let (_, html) = page(&f, "/account", &f.admin).await;
+    assert!(html.contains("<details><summary>Modifier</summary>"));
+    assert!(html.contains("placeholder=\"jj/mm/aaaa\""));
+    assert!(!html.contains("type=\"date\""));
+    let key_id = arcula_core::Store::open(&f.path).unwrap().list_keys("alice").unwrap().last().unwrap().key_id.clone();
+    let status = post(&f, "/account/keys/expiry", &f.admin, &format!("csrf=c&key_id={key_id}&date=31%2F12%2F2031")).await;
+    assert!(status.is_redirection(), "{status}");
+    let end = arcula_core::Store::open(&f.path).unwrap().list_keys("alice").unwrap().last().unwrap().expires_at;
+    assert!(end.is_some_and(|at| at > 1_900_000_000), "{end:?}");
+    // L'ancien format reste accepté.
+    let status = post(&f, "/account/keys/expiry", &f.admin, &format!("csrf=c&key_id={key_id}&date=2032-01-31")).await;
+    assert!(status.is_redirection());
+    let (_, html) = page(&f, "/account", &f.admin).await;
+    assert!(html.contains("31/01/2032"), "date affichée en français");
 }

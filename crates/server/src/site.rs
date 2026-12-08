@@ -268,75 +268,106 @@ pub(crate) fn page_public(title: &str, body: &str) -> Html<String> {
 }
 
 const SHELL_CSS: &str = r#"
-  :root { color-scheme: light dark; --bg:#f7f6f3; --surface:#fff; --ink:#1c1b1a; --muted:#66625c; --line:#e3e0da; --soft:#f0eeea; --accent:#0b5cad; --btn:#1c1b1a; --btn-ink:#fff; --ok:#15803d; --bad:#b91c1c; --warn:#b45309; --radius:12px; }
-  @media (prefers-color-scheme: dark) { :root { --bg:#111214; --surface:#1a1c20; --ink:#ececee; --muted:#a8a8b0; --line:#2f333a; --soft:#16181b; --accent:#7fb6e8; --btn:#ececee; --btn-ink:#111214; --ok:#4ade80; --bad:#f87171; --warn:#fbbf24; } }
+  :root { color-scheme: light dark; --bg:#f9f7f1; --surface:#fffdf8; --ink:#2a261f; --muted:#6b665b; --line:#e7e2d6; --soft:#f2eee3; --accent:#7a4b00; --hl:#f8e08e; --hl-ink:#2a261f; --btn:#2e2a22; --btn-ink:#fffdf8; --ok:#15803d; --bad:#b42318; --warn:#b45309; --radius:16px; --shadow:0 1px 2px rgba(60,45,10,.05), 0 6px 18px -10px rgba(60,45,10,.12); }
+  @media (prefers-color-scheme: dark) { :root { --bg:#151412; --surface:#1e1c19; --ink:#f1ede4; --muted:#aaa595; --line:#34312a; --soft:#191816; --accent:#e9c46a; --hl:#4a3d14; --hl-ink:#f6e7b0; --btn:#f1ede4; --btn-ink:#151412; --ok:#4ade80; --bad:#f87171; --warn:#fbbf24; --shadow:none; } }
   * { box-sizing: border-box; }
-  body { margin: 0; font: 16px/1.6 system-ui, -apple-system, Segoe UI, sans-serif; background: var(--bg); color: var(--ink); }
-  main { max-width: 44rem; margin: 0 auto; padding: 2rem 1.25rem 4rem; }
-  main:has(.mem) { max-width: 76rem; }
-  h1 { font-size: 1.6rem; line-height: 1.25; margin: 0 0 .5rem; }
-  h2 { font-size: 1.1rem; margin: 2rem 0 .5rem; }
-  .card > h2:first-child, .card > :first-child { margin-top: 0; }
-  p { margin: .6rem 0; }
-  a { color: var(--accent); }
+  body { margin: 0; font: 16px/1.6 system-ui, -apple-system, "Segoe UI", sans-serif; background: var(--bg); color: var(--ink); -webkit-font-smoothing: antialiased; }
+  main { max-width: 46rem; margin: 0 auto; padding: 2.5rem 1.25rem 5rem; }
+  main:has(.mem), main:has(.settings) { max-width: 76rem; }
+  h1 { font-size: 2rem; line-height: 1.15; letter-spacing: -.02em; font-weight: 650; margin: 0 0 .6rem; }
+  h2 { font-size: 1.15rem; letter-spacing: -.01em; font-weight: 650; margin: 2.25rem 0 .6rem; }
+  h3 { font-size: 1rem; font-weight: 650; margin: 1.5rem 0 .4rem; }
+  p { margin: .65rem 0; }
+  a { color: var(--accent); text-underline-offset: .18em; }
+  hr { border: 0; border-top: 1px solid var(--line); margin: 1.5rem 0; }
   .muted { color: var(--muted); }
-  .card { background: var(--surface); border: 1px solid var(--line); border-radius: var(--radius); padding: 1.25rem; margin: 1rem 0; }
-  label { display: block; font-weight: 600; margin: .9rem 0 .3rem; }
-  input[type=text], input[type=email], input[type=password], input[type=search], input[type=number], select { width: 100%; padding: .6rem .7rem; min-height: 44px; font: inherit; color: var(--ink); background: var(--surface); border: 1px solid var(--line); border-radius: 8px; }
-  button, .btn { display: inline-flex; align-items: center; justify-content: center; margin-top: 1.1rem; padding: .65rem 1.1rem; min-height: 44px; font: inherit; font-weight: 600; color: var(--btn-ink); background: var(--btn); border: 0; border-radius: 8px; cursor: pointer; text-decoration: none; }
+  .lead { font-size: 1.05rem; color: var(--muted); max-width: 40rem; }
+  .card { background: var(--surface); border: 1px solid var(--line); border-radius: var(--radius); padding: 1.5rem; margin: 1rem 0; box-shadow: var(--shadow); }
+  .card > :first-child { margin-top: 0; }
+  .card > :last-child { margin-bottom: 0; }
+  label { display: block; font-weight: 600; font-size: .95rem; margin: 1rem 0 .3rem; }
+  input[type=text], input[type=email], input[type=password], input[type=search], input[type=number], select, textarea { width: 100%; padding: .65rem .8rem; min-height: 46px; font: inherit; color: var(--ink); background: var(--bg); border: 1px solid var(--line); border-radius: 12px; }
+  input:focus, select:focus, textarea:focus { border-color: var(--accent); }
+  input[type=checkbox], input[type=radio] { width: 1.15rem; height: 1.15rem; margin: .32rem .6rem 0 0; accent-color: var(--btn); flex: none; }
+  label:has(> input[type=checkbox]), label:has(> input[type=radio]) { display: flex; align-items: flex-start; font-weight: 400; margin: .45rem 0; }
+  button, .btn { display: inline-flex; align-items: center; justify-content: center; gap: .5rem; margin-top: 1.1rem; padding: .65rem 1.35rem; min-height: 46px; font: inherit; font-weight: 600; color: var(--btn-ink); background: var(--btn); border: 1px solid transparent; border-radius: 999px; cursor: pointer; text-decoration: none; }
+  button:hover, .btn:hover { opacity: .88; }
+  button.secondary, .btn.quiet, .who .quiet { background: transparent; color: var(--ink); border-color: var(--line); font-weight: 500; }
+  button.secondary:hover, .btn.quiet:hover { background: var(--soft); opacity: 1; }
+  button.danger, .btn.danger { background: var(--bad); color: #fff; }
+  td button, td .btn, .btn.small, button.small { margin-top: 0; min-height: 36px; padding: .3rem .9rem; font-size: .9em; }
   code, pre { font-family: ui-monospace, SFMono-Regular, Menlo, monospace; font-size: .9em; }
-  pre { background: var(--soft); padding: .8rem; border-radius: 8px; overflow-x: auto; }
+  code { background: var(--soft); border-radius: 6px; padding: .1em .35em; overflow-wrap: anywhere; }
+  pre { background: var(--soft); padding: .9rem 1rem; border-radius: 12px; overflow-x: auto; }
+  pre code { background: none; padding: 0; }
   .warn { border-left: 4px solid var(--warn); padding: .2rem 0 .2rem .9rem; }
   ul { padding-left: 1.2rem; }
-  :focus-visible { outline: 3px solid var(--accent); outline-offset: 2px; border-radius: 4px; }
+  :focus-visible { outline: 3px solid var(--accent); outline-offset: 2px; border-radius: 6px; }
   .skip { position: absolute; left: -999px; top: 0; }
-  .skip:focus { left: 1rem; top: 1rem; z-index: 10; background: var(--surface); color: var(--ink); padding: .5rem .75rem; border-radius: 8px; box-shadow: 0 2px 8px rgba(0,0,0,.2); }
-  .chips { display: flex; flex-wrap: wrap; gap: .4rem; margin: .5rem 0; }
-  .chip { display: inline-flex; align-items: center; min-height: 32px; padding: .1rem .7rem; border: 1px solid var(--line); border-radius: 999px; text-decoration: none; background: var(--surface); color: inherit; }
-  a.chip[aria-current="true"] { background: var(--btn); color: var(--btn-ink); }
+  .skip:focus { left: 1rem; top: 1rem; z-index: 10; background: var(--surface); color: var(--ink); padding: .5rem .75rem; border-radius: 12px; box-shadow: 0 2px 8px rgba(0,0,0,.2); }
+  .chips { display: flex; flex-wrap: wrap; gap: .4rem; margin: .6rem 0; }
+  .chip { display: inline-flex; align-items: center; min-height: 34px; padding: .1rem .8rem; border: 1px solid var(--line); border-radius: 999px; text-decoration: none; background: var(--surface); color: inherit; }
+  a.chip:hover { background: var(--soft); }
+  a.chip[aria-current="true"] { background: var(--hl); color: var(--hl-ink); border-color: transparent; font-weight: 600; }
   ul.notes { list-style: none; padding: 0; margin: .5rem 0; }
-  ul.notes li { padding: .6rem 0; border-bottom: 1px solid var(--line); }
-  ul.notes a { font-weight: 600; text-decoration: none; }
+  ul.notes li { padding: .75rem 0; border-bottom: 1px solid var(--line); }
+  ul.notes a { font-weight: 600; text-decoration: none; color: var(--ink); }
+  ul.notes a:hover { text-decoration: underline; }
   ul.notes .excerpt { display: block; color: var(--muted); font-size: .92em; }
   a.touch { display: inline-flex; align-items: center; min-height: 44px; }
   .bento { display: grid; grid-template-columns: repeat(auto-fit, minmax(16rem, 1fr)); gap: 1rem; }
-  .bento-card { display: block; border: 1px solid var(--line); border-radius: var(--radius); padding: 1rem; background: var(--surface); }
+  .bento-card { display: block; border: 1px solid var(--line); border-radius: var(--radius); padding: 1.25rem; background: var(--surface); box-shadow: var(--shadow); }
   a.tile { text-decoration: none; color: inherit; }
   a.tile:hover { border-color: var(--accent); }
-  .bento-card.disabled { background: var(--soft); border-style: dashed; }
+  a.tile strong { display: flex; align-items: center; gap: .6rem; }
+  .bento-card.disabled { background: var(--soft); border-style: dashed; box-shadow: none; }
   .bento-card.disabled strong, .bento-card.disabled p, .bento-card.disabled li, .bento-card.disabled .soon { color: var(--muted); }
   .bento-card.chosen { outline: 2px solid var(--ink); }
   .bento-wide { grid-column: 1 / -1; }
-  .badge { font-size: .75rem; background: var(--btn); color: var(--btn-ink); border-radius: 999px; padding: .1rem .55rem; }
+  .badge { font-size: .72rem; font-weight: 600; background: var(--hl); color: var(--hl-ink); border-radius: 999px; padding: .1rem .6rem; }
   .soon { font-size: .8rem; color: var(--muted); font-style: italic; }
   .pros li::marker { content: "✓ "; color: var(--ok); }
   .cons li::marker { content: "✗ "; color: var(--bad); }
   .table-wrap { max-width: 100%; overflow-x: auto; }
-  table { border-collapse: collapse; font-size: .92em; }
+  table { width: 100%; border-collapse: collapse; font-size: .92em; }
+  table[border] { border: 0; }
+  th, td { text-align: left; vertical-align: top; padding: .65rem .6rem; border: 0; border-bottom: 1px solid var(--line); }
+  th { font-size: .8rem; font-weight: 600; color: var(--muted); text-transform: none; border-bottom: 2px solid var(--line); }
+  td form { margin: 0; }
+  td details > summary { cursor: pointer; color: var(--accent); font-size: .9em; list-style: none; }
+  td details > summary::-webkit-details-marker { display: none; }
+  td details[open] > summary { margin-bottom: .5rem; }
+  td details form { display: flex; flex-wrap: wrap; gap: .4rem; align-items: center; margin: .4rem 0; }
+  td input[type=text] { min-height: 36px; width: 9rem; }
   img, input, select, textarea, button { max-width: 100%; }
-  code { overflow-wrap: anywhere; }
-  pre.note { white-space: pre-wrap; overflow-wrap: anywhere; word-break: break-word; background: var(--surface); border: 1px solid var(--line); padding: 1rem; font-family: inherit; font-size: 1rem; }
-  .empty { background: var(--surface); border: 1px dashed var(--line); border-radius: var(--radius); padding: 1.25rem; color: var(--muted); }
+  pre.note { white-space: pre-wrap; overflow-wrap: anywhere; word-break: break-word; background: var(--surface); border: 1px solid var(--line); padding: 1.25rem 1.5rem; font-family: inherit; font-size: 1.02rem; line-height: 1.7; border-radius: var(--radius); }
+  .empty { background: var(--surface); border: 1px dashed var(--line); border-radius: var(--radius); padding: 1.5rem; color: var(--muted); }
+  .empty strong { color: var(--ink); }
+  .alert { border: 1px solid var(--line); border-left-width: 4px; border-radius: 12px; padding: .7rem 1rem; background: var(--surface); margin: 1rem 0; }
+  .alert.ok { border-left-color: var(--ok); }
+  .alert.warn { border-left-color: var(--warn); }
+  .alert.bad { border-left-color: var(--bad); }
+  ::placeholder { color: var(--muted); opacity: .8; }
+  .ic { width: 1.15rem; height: 1.15rem; flex: none; fill: none; stroke: currentColor; stroke-width: 1.8; stroke-linecap: round; stroke-linejoin: round; }
   /* En-tête et menu */
   .top { background: var(--surface); border-bottom: 1px solid var(--line); }
-  .top .bar { display: flex; align-items: center; gap: 1rem; flex-wrap: wrap; max-width: 76rem; margin: 0 auto; padding: .6rem 1.25rem; }
-  .brand { font-weight: 700; font-size: 1.15rem; text-decoration: none; color: var(--ink); }
-  .find { flex: 1 1 14rem; display: flex; gap: .5rem; margin: 0; }
-  .find input { min-height: 40px; }
-  .find button, .who button { margin-top: 0; min-height: 40px; }
-  .who { display: flex; align-items: center; gap: .6rem; margin-left: auto; }
+  .top .bar { display: flex; align-items: center; gap: 1rem; flex-wrap: wrap; max-width: 76rem; margin: 0 auto; padding: .7rem 1.25rem .3rem; }
+  .brand { display: inline-flex; align-items: center; gap: .55rem; font-weight: 700; font-size: 1.2rem; letter-spacing: -.01em; text-decoration: none; color: var(--ink); }
+  .brand .ic { width: 1.5rem; height: 1.5rem; stroke-width: 2.2; color: var(--accent); }
+  .find { flex: 1 1 14rem; display: flex; gap: .5rem; margin: 0; max-width: 32rem; margin-left: auto; }
+  .find input { min-height: 42px; border-radius: 999px; padding-left: 1.1rem; }
+  .find button, .who button { margin-top: 0; min-height: 42px; }
+  .who { display: flex; align-items: center; gap: .6rem; }
   .who form { margin: 0; }
-  .btn.quiet, .who .quiet { background: transparent; color: var(--ink); border: 1px solid var(--line); font-weight: 500; }
-  nav.tabs, nav.subtabs { display: flex; gap: .25rem 1.25rem; flex-wrap: wrap; max-width: 76rem; margin: 0 auto; padding: 0 1.25rem; }
-  nav.tabs a, nav.subtabs a { display: inline-flex; align-items: center; min-height: 44px; text-decoration: none; font-weight: 600; color: var(--ink); border-bottom: 3px solid transparent; }
-  nav.tabs a[aria-current="page"], nav.subtabs a[aria-current="page"] { border-bottom-color: var(--accent); }
-  nav.subtabs { background: var(--soft); max-width: none; border-top: 1px solid var(--line); padding: 0 max(1.25rem, calc((100% - 76rem) / 2 + 1.25rem)); }
-  nav.subtabs a { font-weight: 500; min-height: 40px; }
+  nav.tabs { display: flex; gap: .25rem; flex-wrap: wrap; max-width: 76rem; margin: 0 auto; padding: .2rem 1.25rem .7rem; }
+  nav.tabs a { display: inline-flex; align-items: center; gap: .5rem; min-height: 40px; padding: 0 1rem; text-decoration: none; font-weight: 600; color: var(--ink); border-radius: 999px; }
+  nav.tabs a:hover { background: var(--soft); }
+  nav.tabs a[aria-current="page"] { background: var(--hl); color: var(--hl-ink); }
   /* Mémoire : arbre + contenu */
-  .mem { display: grid; grid-template-columns: 19rem minmax(0, 1fr); gap: 2rem; align-items: start; }
+  .mem { display: grid; grid-template-columns: 19rem minmax(0, 1fr); gap: 2.5rem; align-items: start; }
   .tree-wrap { position: sticky; top: 1rem; }
-  .tree-box { background: var(--surface); border: 1px solid var(--line); border-radius: var(--radius); padding: .5rem .75rem; }
-  .tree-box > summary { font-weight: 700; cursor: pointer; min-height: 40px; display: flex; align-items: center; gap: .5rem; }
+  .tree-box { background: var(--surface); border: 1px solid var(--line); border-radius: var(--radius); padding: .6rem .8rem; box-shadow: var(--shadow); }
+  .tree-box > summary { font-weight: 650; cursor: pointer; min-height: 40px; display: flex; align-items: center; gap: .55rem; }
   .tree { position: relative; max-height: 70vh; overflow-y: auto; padding-bottom: .5rem; }
   .tree ul { list-style: none; padding-left: 0; margin: 0; }
   .tree ul ul { padding-left: .9rem; border-left: 1px solid var(--line); margin-left: .45rem; }
@@ -346,55 +377,55 @@ const SHELL_CSS: &str = r#"
   .tree summary::before { content: "▸"; width: 1.1rem; flex: none; color: var(--muted); font-size: .8rem; }
   .tree details[open] > summary::before { content: "▾"; }
   .tree li > a { margin-left: 1.1rem; }
-  .tree a { text-decoration: none; color: var(--ink); display: inline-flex; align-items: center; min-height: 32px; overflow-wrap: anywhere; }
-  .tree a[aria-current="page"] { font-weight: 700; color: var(--accent); }
-  .count { font-size: .75rem; color: var(--muted); background: var(--soft); border-radius: 999px; padding: 0 .45rem; margin-left: .35rem; }
-  .crumbs { font-size: .9rem; color: var(--muted); margin: 0 0 .4rem; }
+  .tree a { text-decoration: none; color: var(--ink); display: inline-flex; align-items: center; min-height: 32px; overflow-wrap: anywhere; border-radius: 8px; padding: 0 .3rem; }
+  .tree a:hover { background: var(--soft); }
+  .tree a[aria-current="page"] { font-weight: 650; background: var(--hl); color: var(--hl-ink); }
+  .count { font-size: .72rem; color: var(--muted); background: var(--soft); border-radius: 999px; padding: 0 .5rem; margin-left: .35rem; }
+  .crumbs { font-size: .9rem; color: var(--muted); margin: 0 0 .5rem; }
   .crumbs a { color: var(--muted); }
-  .stats { display: grid; grid-template-columns: repeat(auto-fit, minmax(8rem, 1fr)); gap: .75rem; margin: 1rem 0; }
-  .stat { background: var(--surface); border: 1px solid var(--line); border-radius: var(--radius); padding: .75rem 1rem; }
-  .stat strong { display: block; font-size: 1.4rem; line-height: 1.2; }
+  .stats { display: grid; grid-template-columns: repeat(auto-fit, minmax(8rem, 1fr)); gap: .75rem; margin: 1.25rem 0; }
+  .stat { background: var(--surface); border: 1px solid var(--line); border-radius: var(--radius); padding: .9rem 1.1rem; box-shadow: var(--shadow); color: var(--muted); }
+  .stat strong { display: block; font-size: 1.6rem; line-height: 1.2; color: var(--ink); letter-spacing: -.02em; }
   .history li { margin: .3rem 0; }
-  /* Formulaires, tableaux, états */
-  textarea, input[type=date] { width: 100%; padding: .6rem .7rem; min-height: 44px; font: inherit; color: var(--ink); background: var(--surface); border: 1px solid var(--line); border-radius: 8px; }
-  input[type=checkbox], input[type=radio] { width: 1.15rem; height: 1.15rem; margin: .3rem .5rem 0 0; accent-color: var(--accent); flex: none; }
-  label:has(> input[type=checkbox]), label:has(> input[type=radio]) { display: flex; align-items: flex-start; font-weight: 400; margin: .5rem 0; }
-  table { width: 100%; }
-  table[border] { border: 0; }
-  th, td { text-align: left; vertical-align: top; padding: .55rem .6rem; border: 0; border-bottom: 1px solid var(--line); }
-  th { font-size: .85em; font-weight: 600; color: var(--muted); border-bottom: 2px solid var(--line); }
-  td form { margin: 0; }
-  td button, td .btn, .btn.small, button.small { margin-top: 0; min-height: 36px; padding: .3rem .75rem; font-size: .9em; }
-  td input[type=date] { min-height: 36px; width: auto; }
-  button.danger, .btn.danger { background: var(--bad); color: #fff; }
-  button.secondary { background: transparent; color: var(--ink); border: 1px solid var(--line); font-weight: 500; }
-  .actions { display: flex; flex-wrap: wrap; gap: .5rem; align-items: center; }
-  .actions form { margin: 0; display: inline-flex; gap: .4rem; align-items: center; }
-  .alert { border: 1px solid var(--line); border-left-width: 4px; border-radius: 8px; padding: .6rem .9rem; background: var(--surface); margin: 1rem 0; }
-  .alert.ok { border-left-color: var(--ok); }
-  .alert.warn { border-left-color: var(--warn); }
-  .alert.bad { border-left-color: var(--bad); }
-  h3 { font-size: 1rem; margin: 1.25rem 0 .4rem; }
-  hr { border: 0; border-top: 1px solid var(--line); margin: 1.5rem 0; }
-  ::placeholder { color: var(--muted); opacity: .8; }
-  .tree-box > summary, .tree summary { min-height: 40px; }
-  @media (prefers-reduced-motion: no-preference) { a, button, .chip { transition: background-color .12s, border-color .12s, color .12s; } }
+  /* Réglages : colonne de navigation à gauche */
+  .settings { display: grid; grid-template-columns: 15.5rem minmax(0, 1fr); gap: 2.5rem; align-items: start; }
+  .side { position: sticky; top: 1rem; display: flex; flex-direction: column; gap: .15rem; }
+  .side .group { font-size: .75rem; font-weight: 650; letter-spacing: .06em; text-transform: uppercase; color: var(--muted); padding: 0 .9rem; margin: 0 0 .4rem; }
+  .side a { display: flex; align-items: center; gap: .65rem; min-height: 42px; padding: 0 .9rem; border-radius: 999px; text-decoration: none; color: var(--ink); font-weight: 500; }
+  .side a:hover { background: var(--soft); }
+  .side a[aria-current="page"] { background: var(--hl); color: var(--hl-ink); font-weight: 650; }
+  .side-main { min-width: 0; }
+  .side-main > h1:first-child { margin-top: 0; }
+  fieldset { border: 0; padding: 0; margin: 1.1rem 0 .4rem; }
+  legend { font-weight: 600; font-size: .95rem; padding: 0; margin-bottom: .3rem; }
+  .scope-box { margin: .25rem 0 .75rem; }
+  .picker { display: none; max-height: 18rem; overflow-y: auto; border: 1px solid var(--line); border-radius: 12px; padding: .5rem .8rem; background: var(--bg); margin: .4rem 0 .8rem; }
+  .picker ul { list-style: none; padding-left: 1.1rem; margin: 0; }
+  .picker > ul { padding-left: 0; }
+  form:has(#access-some:checked) .picker { display: block; }
   @media (max-width: 60rem) {
-    .mem { grid-template-columns: 1fr; gap: 1rem; }
-    .tree-wrap { position: static; }
+    main { padding-top: 1.5rem; }
+    h1 { font-size: 1.65rem; }
+    .mem, .settings { grid-template-columns: 1fr; gap: 1rem; }
+    .tree-wrap, .side { position: static; }
+    .side { flex-direction: row; overflow-x: auto; padding-bottom: .4rem; }
+    .side .group { display: none; }
+    .side a { white-space: nowrap; border: 1px solid var(--line); }
     .tree { max-height: 50vh; }
-    .find { order: 3; flex: 1 1 100%; }
+    .find { order: 3; flex: 1 1 100%; max-width: none; margin-left: 0; }
     .who { margin-left: auto; }
     nav.tabs { flex-wrap: nowrap; overflow-x: auto; }
-    nav.tabs a { white-space: nowrap; }  }
+    nav.tabs a { white-space: nowrap; }
+  }
+  @media (prefers-reduced-motion: no-preference) { a, button, .chip { transition: background-color .12s, border-color .12s, color .12s, opacity .12s; } }
 "#;
 
 fn shell(title: &str, body: &str, nav: bool) -> Html<String> {
-    let tabs = if nav {
-        crate::ui::NAV_MARKER
-    } else {
-        "<header class=\"top\"><div class=\"bar\"><span class=\"brand\">Arcula</span></div></header>"
-    };
+    let public_header = format!(
+        "<header class=\"top\"><div class=\"bar\"><span class=\"brand\">{}Arcula</span></div></header>",
+        crate::ui::icon("arch")
+    );
+    let tabs = if nav { crate::ui::NAV_MARKER } else { public_header.as_str() };
     const TEMPLATE: &str = r#"<!doctype html>
 <html lang="fr">
 <head>
@@ -403,7 +434,7 @@ fn shell(title: &str, body: &str, nav: bool) -> Html<String> {
 <title>@@TITLE@@ — Arcula</title>
 <style>@@CSS@@</style>
 </head>
-<body>@@TABS@@<main id="contenu">@@BODY@@</main><script>
+<body>@@TABS@@<main id="contenu"><!--arcula-side-open-->@@BODY@@<!--arcula-side-close--></main><script>
 document.querySelectorAll("form").forEach(function (form) {
   if (form.querySelector("input[name=csrf]")) { return; }
   var match = document.cookie.match(/(?:^|; )arcula_csrf=([^;]+)/);
@@ -1059,7 +1090,7 @@ pub async fn account_recovery_codes(
         .collect();
     let body = format!(
         r#"<h1>Codes de récupération</h1>
-<p>Dix codes à usage unique. Chacun remplace votre mot de passe une seule fois. Ils ne chiffrent rien : sans chiffrement SQLCipher, la base reste lisible sur le disque par qui y a accès.</p>
+<p>Dix codes à usage unique. Chacun remplace votre mot de passe une seule fois.</p>
 <ul>{codes_html}</ul>
 <form method="post" action="/account/keys/revoke" hidden></form>
 <p><a id="download-again" href="/account">Télécharger à nouveau</a> · <a href="/account">Retour au compte</a></p>
@@ -1306,21 +1337,28 @@ pub async fn account_page(
                 .map(|at| at.with_timezone(&chrono::Local).format("%d/%m/%Y").to_string())
                 .unwrap_or_else(|| "—".to_string())
         };
+        let revoked = key.revoked_at.is_some();
+        let actions = if revoked {
+            String::new()
+        } else {
+            format!(
+                r#"<div class="actions"><form method="post" action="/account/keys/revoke"><input type="hidden" name="key_id" value="{id}"><button type="submit" class="danger small">Révoquer</button></form>
+<details><summary>Modifier</summary>
+<form method="post" action="/account/keys/expiry"><input type="hidden" name="key_id" value="{id}"><input type="text" name="date" inputmode="numeric" pattern="[0-9]{{2}}/[0-9]{{2}}/[0-9]{{4}}" placeholder="jj/mm/aaaa" lang="fr" aria-label="Date de fin de la clé (jj/mm/aaaa)"><button type="submit" class="secondary small">Fixer la fin</button></form>
+<form method="post" action="/account/keys/rotate"><input type="hidden" name="key_id" value="{id}"><button type="submit" class="secondary small">Renouveler la clé</button></form>
+</details></div>"#,
+                id = escape(&key.key_id)
+            )
+        };
         rows.push_str(&format!(
-            r#"<tr>
-<td>{name}</td><td>{scope}</td><td>{created}</td><td>{used}</td><td>{expires}</td><td>{state}</td>
-<td>
-<form method="post" action="/account/keys/revoke" style="display:inline"><input type="hidden" name="key_id" value="{id}"><button type="submit" class="danger small">Révoquer</button></form>
-<form method="post" action="/account/keys/expiry" style="display:inline"><input type="hidden" name="key_id" value="{id}"><input type="date" name="date" aria-label="Date de fin de la clé"><button type="submit">Date de fin</button></form>
-<form method="post" action="/account/keys/rotate" style="display:inline"><input type="hidden" name="key_id" value="{id}"><button type="submit">Renouveler</button></form>
-</td></tr>"#,
+            "<tr><td>{name}</td><td>{access}</td><td>{created}</td><td>{used}</td><td>{expires}</td><td>{state}</td><td>{actions}</td></tr>",
             name = escape(if key.name.is_empty() { "clé" } else { &key.name }),
-            scope = escape(&key.scope),
+            access = escape(&key_access_label(&key.scope, key.spaces.as_deref())),
             created = format(Some(key.created_at)),
             used = format(key.last_used_at),
             expires = format(key.expires_at),
             state = state,
-            id = escape(&key.key_id),
+            actions = actions,
         ));
     }
 
@@ -1371,18 +1409,38 @@ pub async fn account_page(
         "<p class=\"muted\">Aucune application connectée pour l'instant. Pour en ajouter une, ouvrez Connexions.</p>".to_string()
     } else {
         format!(
-            r#"<div class="table-wrap" tabindex="0" role="region" aria-label="Applications OAuth"><table cellpadding="6" border="1">
+            r#"<div class="table-wrap" tabindex="0" role="region" aria-label="Applications OAuth"><table>
 <tr><th>Application</th><th>Droits</th><th>Autorisée le</th><th>Dernier appel</th><th>Actions</th></tr>
 {grants}
 </table></div>"#
         )
     };
 
-    let body = format!(
-        r#"<h1>Compte</h1>
-<p class="muted">Connexion, clés et sessions de {account}.</p>
-
-<div class="card" id="identite">
+    let linked = app
+        .store
+        .lock()
+        .ok()
+        .and_then(|store| store.account_identity(&account).ok().flatten())
+        .is_some();
+    let admin_user = is_owner(&app, &account);
+    let tree = app
+        .memory(&account)
+        .and_then(|store| store.state().ok())
+        .map(|state| crate::ui::TreeData::build(&state, &account));
+    let identity_card = if linked {
+        let manage = crate::loculus::account_url()
+            .map(|url| format!("<p><a class=\"btn\" href=\"{}\">Gérer mon compte Loculus</a></p>", escape(&url)))
+            .unwrap_or_default();
+        format!(
+            "<div class=\"card\" id=\"identite\"><h2>Connecté avec votre compte Loculus</h2>{saved_line}<p>Vous vous connectez à Arcula avec votre compte Loculus. Votre mot de passe et vos moyens de connexion se gèrent chez Loculus, pas ici.</p>{manage}<p class=\"muted\">Identifiant de votre mémoire : <code>{account}</code>{created_line}</p></div>",
+            saved_line = saved_line,
+            manage = manage,
+            account = escape(&account),
+            created_line = created_line,
+        )
+    } else {
+        format!(
+            r#"<div class="card" id="identite">
   <h2>Identité et mot de passe</h2>
   {saved_line}
   <p>Identifiant : <code>{account}</code>{created_line}</p>
@@ -1407,34 +1465,51 @@ pub async fn account_page(
     <button type="submit">Changer le mot de passe</button>
   </form>
 </div>
-
-<div class="card">
+"#,
+            account = escape(&account),
+            email = escape(&email),
+            created_line = created_line,
+            saved_line = saved_line
+        )
+    };
+    let passkey_card = if linked {
+        String::new()
+    } else {
+        format!(
+            r#"<div class="card" id="passkey">
   <h2>Clé d'accès (passkey)</h2>
   <p>Une clé d'accès remplace le mot de passe sur ce site : empreinte, visage ou code de l'appareil. Elle ne sert qu'à vous connecter ici.</p>
   {passkey_list}
   <button type="button" id="passkey-add">Ajouter une clé d'accès</button>
   <p id="passkey-msg" class="muted"></p>
 </div>
+"#,
+            passkey_list = passkey_list
+        )
+    };
+    let recovery_card = if linked {
+        String::new()
+    } else {
+        "<div class=\"card\" id=\"recuperation\"><h2>Codes de récupération</h2><p>Dix codes à usage unique pour vous reconnecter si vous oubliez votre mot de passe. Gardez-les en lieu sûr : chaque code ne fonctionne qu'une fois.</p><form method=\"post\" action=\"/account/recovery-codes\"><button type=\"submit\">Générer de nouveaux codes</button></form></div>".to_string()
+    };
+    let new_key_form = new_key_form(tree.as_ref(), admin_user);
+
+    let body = format!(
+        r#"<h1>Compte</h1>
+<p class="lead">Votre connexion, les clés de vos assistants et les applications autorisées.</p>
+
+{identity_card}
+
+{passkey_card}
 
 <div class="card" id="cles-api">
-  <h2>Clés API pour vos assistants</h2>
-  <p>Une clé API est un mot de passe long, réservé aux applications : assistants (Claude, ChatGPT…), applications de bureau, scripts. Elle donne accès à votre mémoire sans passer par cette page. Elle n'est affichée qu'une fois, à sa création.</p>
-  <div class="table-wrap" tabindex="0" role="region" aria-label="Clés API"><table cellpadding="6" border="1">
-    <tr><th>Nom</th><th>Portée</th><th>Créée</th><th>Dernière utilisation</th><th>Fin</th><th>État</th><th>Actions</th></tr>
+  <h2>Clés pour vos assistants</h2>
+  <p>Une clé est un mot de passe long, réservé aux applications : assistants (Claude, ChatGPT…), applications de bureau, scripts. Elle donne accès à votre mémoire sans passer par cette page, et elle n'est affichée qu'une fois, à sa création. Pour la plupart des assistants, la connexion par autorisation (page <a href="/connexions">Connexions</a>) est plus simple.</p>
+  <div class="table-wrap" tabindex="0" role="region" aria-label="Clés API"><table>
+    <tr><th>Nom</th><th>Accès</th><th>Créée</th><th>Dernière utilisation</th><th>Fin</th><th>État</th><th></th></tr>
     {rows}
   </table></div>
-  <h3>Nouvelle clé API</h3>
-  <form method="post" action="/account/keys">
-    <label for="name">Nom (par exemple « Assistant du bureau », « Téléphone »)</label>
-    <input type="text" id="name" name="name" required>
-    <label for="scope">Portée</label>
-    <select id="scope" name="scope"><option value="memory">Mémoire seulement</option><option value="admin">Administration</option></select>
-    <label for="key-spaces">Espaces autorisés (facultatif, séparés par des virgules ; vide = tous)</label>
-    <input type="text" id="key-spaces" name="spaces" placeholder="reunions ou reunions:read">
-    <label for="expiry">Date de fin</label>
-    <select id="expiry" name="expiry"><option value="never">Jamais</option><option value="30">30 jours</option><option value="90">90 jours</option><option value="365">1 an</option></select>
-    <button type="submit">Créer la clé API</button>
-  </form>
+  {new_key_form}
 </div>
 
 <div class="card" id="applications">
@@ -1443,13 +1518,7 @@ pub async fn account_page(
   {grants_table}
 </div>
 
-<div class="card" id="recuperation">
-  <h2>Codes de récupération (facultatif)</h2>
-  <p>Dix codes à usage unique qui remplacent une fois votre mot de passe si vous l'oubliez. Ils ne chiffrent rien : la base reste un fichier SQLite lisible par qui a accès au disque.</p>
-  <form method="post" action="/account/recovery-codes">
-    <button type="submit">Générer de nouveaux codes</button>
-  </form>
-</div>
+{recovery_card}
 
 <div class="card">
   <h2>Brancher un assistant</h2>
@@ -1470,7 +1539,7 @@ pub async fn account_page(
   }}
   var button = document.getElementById("passkey-add");
   var message = document.getElementById("passkey-msg");
-  button.addEventListener("click", async function () {{
+  if (button) button.addEventListener("click", async function () {{
     message.textContent = "Préparation…";
     var started = await fetch("/account/passkey/start", {{ method: "POST", headers: {{ "x-csrf": csrf() }} }});
     if (!started.ok) {{ message.textContent = await started.text(); return; }}
@@ -1503,12 +1572,12 @@ pub async fn account_page(
   }});
 }})();
 </script>"#,
-        account = escape(&account),
+        identity_card = identity_card,
+        passkey_card = passkey_card,
+        recovery_card = recovery_card,
+        new_key_form = new_key_form,
         rows = rows,
-        passkey_list = passkey_list,
-        email = escape(&email),
-        created_line = created_line,
-        saved_line = saved_line
+        grants_table = grants_table
     );
     let mut response = page("Compte", &body).into_response();
     if flash.is_some() {
@@ -1522,6 +1591,53 @@ pub async fn account_page(
     response
 }
 
+
+fn key_access_label(scope: &str, spaces: Option<&str>) -> String {
+    if scope == "admin" {
+        return "Administration".to_string();
+    }
+    match spaces {
+        None => "Toute la mémoire".to_string(),
+        Some(list) => {
+            let entries: Vec<&str> = list.split(',').filter(|e| !e.is_empty()).collect();
+            let read_only = !entries.is_empty() && entries.iter().all(|e| e.ends_with(":read"));
+            let count = plural(entries.len(), "espace", "espaces");
+            if read_only { format!("Lecture seule · {count}") } else { count }
+        }
+    }
+}
+
+fn new_key_form(tree: Option<&crate::ui::TreeData>, admin: bool) -> String {
+    let picker = tree.map(|t| t.checklist()).unwrap_or_default();
+    let admin_option = if admin {
+        "<label><input type=\"checkbox\" name=\"admin\" value=\"yes\"> Clé d'administration (pour les outils d'exploitation du serveur, sans accès aux notes)</label>"
+    } else {
+        ""
+    };
+    format!(
+        r#"<h3>Nouvelle clé</h3>
+  <form method="post" action="/account/keys">
+    <label for="name">Nom de la clé <span class="muted">(par exemple « Assistant du bureau », « Téléphone »)</span></label>
+    <input type="text" id="name" name="name" required>
+    <fieldset><legend>Ce que la clé peut voir</legend>
+      <label><input type="radio" name="access" id="access-all" value="all" checked> Toute ma mémoire</label>
+      <label><input type="radio" name="access" id="access-some" value="some"> Seulement certains espaces</label>
+      <div class="picker">
+        <label><input type="checkbox" name="subs" value="1" checked> Inclure aussi les sous-espaces</label>
+        {picker}
+      </div>
+    </fieldset>
+    <fieldset><legend>Ce que la clé peut faire</legend>
+      <label><input type="radio" name="rights" value="rw" checked> Lire et écrire</label>
+      <label><input type="radio" name="rights" value="ro"> Lecture seule</label>
+    </fieldset>
+    {admin_option}
+    <label for="expiry">Durée de validité</label>
+    <select id="expiry" name="expiry"><option value="never">Illimitée</option><option value="30">30 jours</option><option value="90">90 jours</option><option value="365">1 an</option></select>
+    <button type="submit">Créer la clé</button>
+  </form>"#
+    )
+}
 
 fn valid_email(value: &str) -> bool {
     if value.len() > 254 || value.contains(char::is_whitespace) {
@@ -1649,31 +1765,84 @@ pub struct NewKeyForm {
     pub spaces: String,
 }
 
-pub async fn create_key(
-    State(app): State<App>,
-    headers: HeaderMap,
-    Form(form): Form<NewKeyForm>,
-) -> Response {
-    if !csrf_ok(&headers, &form.csrf) {
+pub async fn create_key(State(app): State<App>, headers: HeaderMap, body: String) -> Response {
+    let pairs = crate::ui::form_pairs(&body);
+    let one = |name: &str| -> &str {
+        pairs.iter().find(|(key, _)| key == name).map(|(_, value)| value.as_str()).unwrap_or("")
+    };
+    if !csrf_ok(&headers, one("csrf")) {
         return (StatusCode::FORBIDDEN, page("Sécurité", "<h1>Session expirée</h1><p>Votre session est ancienne. <a href=\"/\">Reconnectez-vous</a>, puis réessayez.</p>")).into_response();
     }
 
     let Some(account) = current_account(&app, &headers) else {
         return Redirect::to("/").into_response();
     };
-    let name = form.name.trim();
+    let name = one("name").trim();
     if name.is_empty() {
         return bad_request("Donnez un nom à la clé.");
     }
-    let scope = if form.scope == "admin" { "admin" } else { "memory" };
-    let spaces = match arcula_core::normalize_space_grants(&form.spaces) {
-        Ok(spaces) => spaces,
-        Err(message) => return bad_request(&message),
-    };
-    if scope == "admin" && spaces.is_some() {
-        return bad_request("Une clé d'administration ne se limite pas à des espaces : choisissez « Mémoire seulement ».");
+    let admin_key = one("admin") == "yes" || one("scope") == "admin";
+    if admin_key && !is_owner(&app, &account) {
+        return bad_request("Seuls les administrateurs peuvent créer une clé d'administration.");
     }
-    let expires_at = match form.expiry.as_str() {
+    let scope = if admin_key { "admin" } else { "memory" };
+    let read_only = one("rights") == "ro";
+    let spaces = if admin_key {
+        if !one("spaces").trim().is_empty() {
+            return bad_request("Une clé d'administration ne se limite pas à des espaces : choisissez « Toute ma mémoire ».");
+        }
+        None
+    } else if !one("spaces").trim().is_empty() {
+        // Ancien format : liste d'espaces séparés par des virgules.
+        match arcula_core::normalize_space_grants(one("spaces")) {
+            Ok(spaces) => spaces,
+            Err(message) => return bad_request(&message),
+        }
+    } else {
+        let tree = app
+            .memory(&account)
+            .and_then(|store| store.state().ok())
+            .map(|state| crate::ui::TreeData::build(&state, &account));
+        let mut chosen: Vec<String> = Vec::new();
+        if one("access") == "some" {
+            let picked: Vec<&str> = pairs.iter().filter(|(key, _)| key == "space").map(|(_, value)| value.as_str()).collect();
+            if picked.is_empty() {
+                return bad_request("Cochez au moins un espace, ou choisissez « Toute ma mémoire ».");
+            }
+            for space in picked {
+                if let Some(tree) = &tree {
+                    if !tree.all().iter().any(|known| known == space) {
+                        return bad_request("Un des espaces choisis n'existe plus. Rechargez la page et recommencez.");
+                    }
+                    if one("subs") == "1" {
+                        chosen.extend(tree.descendants(space));
+                    }
+                }
+                chosen.push(space.to_string());
+            }
+        } else if read_only {
+            chosen = tree.as_ref().map(|tree| tree.all()).unwrap_or_default();
+            if chosen.is_empty() {
+                return bad_request("Votre mémoire n'a pas encore d'espace : une clé en lecture seule n'aurait rien à lire.");
+            }
+        }
+        chosen.sort();
+        chosen.dedup();
+        if chosen.is_empty() {
+            None
+        } else {
+            let list = chosen
+                .iter()
+                .map(|space| if read_only { format!("{space}:read") } else { space.clone() })
+                .collect::<Vec<_>>()
+                .join(",");
+            match arcula_core::normalize_space_grants(&list) {
+                Ok(spaces) => spaces,
+                Err(message) => return bad_request(&message),
+            }
+        }
+    };
+    let expires_at = match one("expiry") {
         "30" => Some(arcula_core::now() + 30 * 86400),
         "90" => Some(arcula_core::now() + 90 * 86400),
         "365" => Some(arcula_core::now() + 365 * 86400),
@@ -1705,7 +1874,7 @@ pub async fn create_key(
     let address = external_base(&app, &headers);
     let key_html = key_block(&account, &key, &address, "clé API");
     let body = format!(
-        r#"<h1>Clé créée</h1><p>{name}</p>{key_html}<p><a href="/account">Connexions</a></p>"#,
+        r#"<h1>Clé créée</h1><p>{name}</p>{key_html}<p><a href="/account#cles-api">Retour à mes clés</a></p>"#,
         name = escape(name)
     );
     page("Clé créée", &body).into_response()
@@ -1780,7 +1949,9 @@ pub async fn key_expiry(
     let expires_at = if form.date.is_empty() {
         None
     } else {
-        match chrono::NaiveDate::parse_from_str(&form.date, "%Y-%m-%d") {
+        let typed = form.date.trim();
+        let parsed = chrono::NaiveDate::parse_from_str(typed, "%d/%m/%Y").or_else(|_| chrono::NaiveDate::parse_from_str(typed, "%Y-%m-%d"));
+        match parsed {
             Ok(date) => date
                 .and_hms_opt(23, 59, 59)
                 .and_then(|naive| naive.and_local_timezone(chrono::Local).single())
@@ -3185,7 +3356,7 @@ pub async fn help_page(State(app): State<App>, headers: HeaderMap) -> Response {
     let state = if available { "disponible" } else { "verrouillée" };
     let mut guides = String::new();
     for guide in arcula_core::HELP_GUIDES {
-        if !admin && guide.title != "Brancher un nouvel appareil" {
+        if !admin && guide.id != "nouvel-appareil" {
             continue;
         }
         guides.push_str(&format!(

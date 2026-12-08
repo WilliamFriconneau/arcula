@@ -588,10 +588,10 @@ async fn dark_mode_has_its_own_palette() {
     // The page must not claim a dark scheme while only the native widgets
     // follow it: the palette itself switches.
     assert!(text.contains("@media (prefers-color-scheme: dark) {"));
-    assert!(text.contains("--bg:#111214; --surface:#1a1c20; --ink:#ececee;"));
+    assert!(text.contains("--bg:#151412; --surface:#1e1c19; --ink:#f1ede4;"));
         // Disabled cards used to fade their text to 2.2:1 with opacity .55.
     assert!(!text.contains("opacity: .55"));
-    assert!(text.contains(".bento-card.disabled { background: var(--soft); border-style: dashed; }"));
+    assert!(text.contains(".bento-card.disabled { background: var(--soft); border-style: dashed;"));
 }
 
 #[tokio::test]

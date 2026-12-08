@@ -1,8 +1,9 @@
 // SPDX-License-Identifier: AGPL-3.0-only
-//! Navigation du site selon le rôle, arbre des espaces et pages de synthèse
-//! (Connexions, Administration). Le menu est inséré après coup par un
-//! intergiciel : les pages posent un repère, il met le menu qui correspond à
-//! la personne connectée.
+//! Navigation du site selon le rôle, colonnes de réglages, arbre des espaces et pages de synthèse
+//! (Connexions, Administration). Le menu est inséré après coup par un intergiciel : les pages posent
+//! des repères, il met le menu qui correspond à la personne connectée.
+//!
+//! Les icônes sont des tracés SVG simples dessinés pour Arcula (aucune bibliothèque d'icônes).
 
 use std::collections::{HashMap, HashSet};
 
@@ -16,16 +17,43 @@ use crate::site::{current_account, escape, external_base, page};
 use crate::App;
 
 pub const NAV_MARKER: &str = "<!--arcula-nav-->";
+const SIDE_OPEN: &str = "<!--arcula-side-open-->";
+const SIDE_CLOSE: &str = "<!--arcula-side-close-->";
 
-/// Pages d'administration : adresse, nom, ce qu'elles permettent.
-pub const ADMIN_PAGES: [(&str, &str, &str); 6] = [
-    ("/users", "Utilisateurs", "Inviter des proches et suivre les invitations."),
-    ("/import", "Import", "Reprendre une mémoire depuis un export."),
-    ("/storage", "Stockage", "Où la mémoire est conservée, chiffrement et sauvegardes."),
-    ("/providers", "Fournisseurs", "Services d'IA que l'instance peut appeler (clé chiffrée)."),
-    ("/janitor", "Ménage", "Relecture automatique des notes : liens, tags, doublons à valider."),
-    ("/settings", "Paramètres", "Adresse du serveur, fenêtre d'installation, service."),
+/// Pages d'administration : adresse, nom, icône, ce qu'elles permettent.
+pub const ADMIN_PAGES: [(&str, &str, &str, &str); 6] = [
+    ("/users", "Utilisateurs", "users", "Inviter des proches et suivre les invitations."),
+    ("/import", "Import", "download", "Reprendre une mémoire depuis un export."),
+    ("/storage", "Stockage", "disk", "Où la mémoire est conservée, chiffrement et sauvegardes."),
+    ("/providers", "Fournisseurs", "sparkle", "Services d'IA que l'instance peut appeler (clé chiffrée)."),
+    ("/janitor", "Ménage", "wand", "Relecture automatique des notes : liens, tags, doublons à valider."),
+    ("/settings", "Paramètres", "sliders", "Adresse du serveur, fenêtre d'installation, service."),
 ];
+
+/// Icône SVG en ligne (24 × 24, trait). Inconnue : chaîne vide.
+pub fn icon(name: &str) -> String {
+    let inner = match name {
+        "arch" => "<path d=\"M5 20v-8a7 7 0 0 1 14 0v8\"/><path d=\"M9 20v-7a3 3 0 0 1 6 0v7\"/>",
+        "home" => "<path d=\"M4 11l8-7 8 7\"/><path d=\"M6 10v9h12v-9\"/>",
+        "grid" => "<rect x=\"4\" y=\"4\" width=\"7\" height=\"7\" rx=\"1.5\"/><rect x=\"13\" y=\"4\" width=\"7\" height=\"7\" rx=\"1.5\"/><rect x=\"4\" y=\"13\" width=\"7\" height=\"7\" rx=\"1.5\"/><rect x=\"13\" y=\"13\" width=\"7\" height=\"7\" rx=\"1.5\"/>",
+        "plug" => "<path d=\"M9 3v5M15 3v5\"/><path d=\"M6 8h12v3a6 6 0 0 1-12 0z\"/><path d=\"M12 17v4\"/>",
+        "user" => "<circle cx=\"12\" cy=\"8\" r=\"4\"/><path d=\"M4 20c1-4 4-6 8-6s7 2 8 6\"/>",
+        "shield" => "<path d=\"M12 3l7 3v5c0 5-3 8-7 10-4-2-7-5-7-10V6z\"/>",
+        "users" => "<circle cx=\"9\" cy=\"8\" r=\"3.5\"/><path d=\"M2.5 20c.7-3.5 3.2-5.5 6.5-5.5s5.8 2 6.5 5.5\"/><path d=\"M16.5 5a3 3 0 0 1 0 6\"/><path d=\"M18 14.7c1.7.7 2.9 2.3 3.3 4.8\"/>",
+        "download" => "<path d=\"M12 4v10\"/><path d=\"M8 10l4 4 4-4\"/><path d=\"M5 19h14\"/>",
+        "disk" => "<ellipse cx=\"12\" cy=\"6\" rx=\"7\" ry=\"3\"/><path d=\"M5 6v12c0 1.7 3.1 3 7 3s7-1.3 7-3V6\"/><path d=\"M5 12c0 1.7 3.1 3 7 3s7-1.3 7-3\"/>",
+        "sparkle" => "<path d=\"M12 3l2 5 5 2-5 2-2 5-2-5-5-2 5-2z\"/>",
+        "wand" => "<path d=\"M5 19L17 7\"/><path d=\"M15 5l4 4\"/><path d=\"M6 4v3M4.5 5.5h3\"/>",
+        "sliders" => "<path d=\"M5 8h14M5 16h14\"/><circle cx=\"9\" cy=\"8\" r=\"2\"/><circle cx=\"15\" cy=\"16\" r=\"2\"/>",
+        "key" => "<circle cx=\"8\" cy=\"14\" r=\"4\"/><path d=\"M11 11l8-8\"/><path d=\"M16 6l3 3\"/>",
+        "code" => "<path d=\"M8 8l-4 4 4 4M16 8l4 4-4 4\"/>",
+        "lifebuoy" => "<circle cx=\"12\" cy=\"12\" r=\"8\"/><circle cx=\"12\" cy=\"12\" r=\"3\"/><path d=\"M6.3 6.3l3.4 3.4M14.3 14.3l3.4 3.4M17.7 6.3l-3.4 3.4M9.7 14.3l-3.4 3.4\"/>",
+        "dash" => "<path d=\"M4 20V10M10 20V4M16 20v-7M22 20H2\"/>",
+        "folder" => "<path d=\"M3 7a2 2 0 0 1 2-2h4l2 2h8a2 2 0 0 1 2 2v8a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2z\"/>",
+        _ => return String::new(),
+    };
+    format!("<svg class=\"ic\" viewBox=\"0 0 24 24\" aria-hidden=\"true\" focusable=\"false\">{inner}</svg>")
+}
 
 /// Encode un morceau d'adresse (nom d'espace, identifiant de note).
 pub fn enc(value: &str) -> String {
@@ -38,23 +66,54 @@ pub fn enc(value: &str) -> String {
         .collect()
 }
 
+/// Lit un corps de formulaire (champs répétés compris).
+pub fn form_pairs(body: &str) -> Vec<(String, String)> {
+    fn decode(value: &str) -> String {
+        let bytes = value.as_bytes();
+        let mut out: Vec<u8> = Vec::new();
+        let mut index = 0;
+        while index < bytes.len() {
+            if bytes[index] == b'%' && index + 2 < bytes.len() {
+                if let Some(byte) = std::str::from_utf8(&bytes[index + 1..index + 3])
+                    .ok()
+                    .and_then(|hex| u8::from_str_radix(hex, 16).ok())
+                {
+                    out.push(byte);
+                    index += 3;
+                    continue;
+                }
+            }
+            out.push(if bytes[index] == b'+' { b' ' } else { bytes[index] });
+            index += 1;
+        }
+        String::from_utf8_lossy(&out).to_string()
+    }
+    body.split('&')
+        .filter(|part| !part.is_empty())
+        .map(|part| {
+            let (name, value) = part.split_once('=').unwrap_or((part, ""));
+            (decode(name), decode(value))
+        })
+        .collect()
+}
+
 fn is_admin_path(path: &str) -> bool {
     path == "/admin"
         || ADMIN_PAGES
             .iter()
-            .any(|(href, _, _)| path == *href || path.starts_with(&format!("{href}/")))
+            .any(|(href, _, _, _)| path == *href || path.starts_with(&format!("{href}/")))
 }
 
 fn nav_html(account: &str, admin: bool, path: &str, query: &str) -> String {
-    let links: Vec<(&str, &str)> = {
+    let links: Vec<(&str, &str, &str)> = {
         let mut list = vec![
-            ("/app", "Mémoire"),
-            ("/app/dashboards", "Tableaux de bord"),
-            ("/connexions", "Connexions"),
-            ("/account", "Compte"),
+            ("/app", "Mémoire", "home"),
+            ("/app/dashboards", "Tableaux de bord", "dash"),
+            ("/connexions", "Connexions", "plug"),
+            ("/account", "Compte", "user"),
         ];
         if admin {
-            list.push(("/admin", "Administration"));
+            list.push(("/admin", "Administration", "shield"));
         }
         list
     };
@@ -65,21 +124,21 @@ fn nav_html(account: &str, admin: bool, path: &str, query: &str) -> String {
     } else {
         links
             .iter()
-            .filter(|(href, _)| path == *href || path.starts_with(&format!("{href}/")))
-            .max_by_key(|(href, _)| href.len())
-            .map(|(href, _)| *href)
+            .filter(|(href, _, _)| path == *href || path.starts_with(&format!("{href}/")))
+            .max_by_key(|(href, _, _)| href.len())
+            .map(|(href, _, _)| *href)
     };
     let mut tabs = String::new();
-    for (href, label) in &links {
+    for (href, label, ic) in &links {
         let mark = if Some(*href) == current { " aria-current=\"page\"" } else { "" };
-        tabs.push_str(&format!("<a href=\"{href}\"{mark}>{label}</a>"));
+        tabs.push_str(&format!("<a href=\"{href}\"{mark}>{}{label}</a>", icon(ic)));
     }
     let role = if admin { "<span class=\"badge\">Admin</span>" } else { "" };
-    let mut html = format!(
+    format!(
         r##"<a class="skip" href="#contenu">Aller au contenu</a>
 <header class="top">
   <div class="bar">
-    <a class="brand" href="/app">Arcula</a>
+    <a class="brand" href="/app">{arch}Arcula</a>
     <form class="find" role="search" method="get" action="/app/search">
       <input type="search" name="q" value="{query}" placeholder="Rechercher dans ma mémoire" aria-label="Rechercher dans ma mémoire">
       <button type="submit" class="btn">Chercher</button>
@@ -88,29 +147,47 @@ fn nav_html(account: &str, admin: bool, path: &str, query: &str) -> String {
       <form method="post" action="/logout"><button type="submit" class="btn quiet">Se déconnecter</button></form>
     </div>
   </div>
-  <nav class="tabs" aria-label="Menu principal">{tabs}</nav>"##,
+  <nav class="tabs" aria-label="Menu principal">{tabs}</nav>
+</header>"##,
+        arch = icon("arch"),
         account = escape(account),
         query = escape(query),
-    );
-    if admin && is_admin_path(path) {
-        html.push_str("<nav class=\"subtabs\" aria-label=\"Administration\">");
-        let mark = if path == "/admin" { " aria-current=\"page\"" } else { "" };
-        html.push_str(&format!("<a href=\"/admin\"{mark}>Vue d'ensemble</a>"));
-        for (href, label, _) in ADMIN_PAGES {
-            let mark = if path == href || path.starts_with(&format!("{href}/")) {
-                " aria-current=\"page\""
-            } else {
-                ""
-            };
-            html.push_str(&format!("<a href=\"{href}\"{mark}>{label}</a>"));
-        }
-        html.push_str("</nav>");
-    }
-    html.push_str("</header>");
-    html
+    )
 }
 
-/// Remplace le repère de menu par le menu de la personne connectée (ou par rien).
+/// Colonne de navigation à gauche des pages de réglages (ouverture, fermeture), ou rien.
+fn side_nav(path: &str, admin: bool, linked: bool) -> Option<(String, String)> {
+    let mut html = String::from("<div class=\"settings\"><nav class=\"side\" aria-label=\"Sections\">");
+    if is_admin_path(path) && admin {
+        html.push_str("<p class=\"group\">Administration</p>");
+        let mark = if path == "/admin" { " aria-current=\"page\"" } else { "" };
+        html.push_str(&format!("<a href=\"/admin\"{mark}>{}<span>Vue d'ensemble</span></a>", icon("shield")));
+        for (href, label, ic, _) in ADMIN_PAGES {
+            let mark = if path == href || path.starts_with(&format!("{href}/")) { " aria-current=\"page\"" } else { "" };
+            html.push_str(&format!("<a href=\"{href}\"{mark}>{}<span>{label}</span></a>", icon(ic)));
+        }
+    } else if path == "/account" {
+        html.push_str("<p class=\"group\">Mon compte</p>");
+        let mut items: Vec<(&str, &str, &str)> = vec![("#identite", "Connexion", "user")];
+        if !linked {
+            items.push(("#passkey", "Clé d'accès", "key"));
+        }
+        items.push(("#cles-api", "Clés pour assistants", "code"));
+        items.push(("#applications", "Applications connectées", "plug"));
+        if !linked {
+            items.push(("#recuperation", "Codes de récupération", "lifebuoy"));
+        }
+        for (href, label, ic) in items {
+            html.push_str(&format!("<a href=\"{href}\">{}<span>{label}</span></a>", icon(ic)));
+        }
+    } else {
+        return None;
+    }
+    html.push_str("</nav><div class=\"side-main\">");
+    Some((html, "</div></div>".to_string()))
+}
+
+/// Remplace les repères de menu par ceux de la personne connectée (ou par rien).
 pub async fn nav_middleware(State(app): State<App>, request: Request, next: Next) -> Response {
     let path = request.uri().path().to_string();
     let headers: HeaderMap = request.headers().clone();
@@ -139,20 +216,29 @@ pub async fn nav_middleware(State(app): State<App>, request: Request, next: Next
     if !text.contains(NAV_MARKER) {
         return Response::from_parts(parts, Body::from(raw));
     }
-    let menu = match current_account(&app, &headers) {
+    let (menu, side) = match current_account(&app, &headers) {
         Some(account) => {
-            let admin = app
+            let (admin, linked) = app
                 .store
                 .lock()
                 .ok()
-                .and_then(|store| store.account_is_admin(&account).ok())
-                .unwrap_or(false);
-            nav_html(&account, admin, &path, &query)
+                .map(|store| {
+                    (
+                        store.account_is_admin(&account).unwrap_or(false),
+                        store.account_identity(&account).ok().flatten().is_some(),
+                    )
+                })
+                .unwrap_or((false, false));
+            (nav_html(&account, admin, &path, &query), side_nav(&path, admin, linked))
         }
-        None => String::new(),
+        None => (String::new(), None),
     };
+    let (open, close) = side.unwrap_or_default();
     parts.headers.remove(header::CONTENT_LENGTH);
-    Response::from_parts(parts, Body::from(text.replace(NAV_MARKER, &menu)))
+    Response::from_parts(
+        parts,
+        Body::from(text.replace(NAV_MARKER, &menu).replace(SIDE_OPEN, &open).replace(SIDE_CLOSE, &close)),
+    )
 }
 
 /// Page d'accès refusé qui dit quoi faire (pas d'impasse).
@@ -185,9 +271,10 @@ pub async fn admin_page(State(app): State<App>, headers: HeaderMap) -> Response 
         return forbidden("Administration");
     }
     let mut cards = String::new();
-    for (href, label, text) in ADMIN_PAGES {
+    for (href, label, ic, text) in ADMIN_PAGES {
         cards.push_str(&format!(
-            "<a class=\"bento-card tile\" href=\"{href}\"><strong>{label}</strong><p class=\"muted\">{text}</p></a>"
+            "<a class=\"bento-card tile\" href=\"{href}\"><strong>{}{label}</strong><p class=\"muted\">{text}</p></a>",
+            icon(ic)
         ));
     }
     let body = format!(
@@ -312,6 +399,59 @@ impl TreeData {
         chain
     }
 
+    /// Tous les espaces situés sous celui-ci (sans lui-même), sans cycle.
+    pub fn descendants(&self, space: &str) -> Vec<String> {
+        let mut out = Vec::new();
+        let mut seen: HashSet<String> = HashSet::new();
+        seen.insert(space.to_string());
+        let mut stack: Vec<String> = self.children_of(space).to_vec();
+        while let Some(next) = stack.pop() {
+            if !seen.insert(next.clone()) {
+                continue;
+            }
+            stack.extend(self.children_of(&next).iter().cloned());
+            out.push(next);
+        }
+        out
+    }
+
+    /// Tous les espaces connus.
+    pub fn all(&self) -> Vec<String> {
+        let mut names: Vec<String> = self.labels.keys().cloned().collect();
+        names.sort();
+        names
+    }
+
+    fn checklist_node(&self, name: &str, depth: usize, out: &mut String) {
+        out.push_str(&format!(
+            "<li><label><input type=\"checkbox\" name=\"space\" value=\"{}\"> {}</label>",
+            escape(name),
+            escape(self.label(name))
+        ));
+        let kids = self.children_of(name);
+        if !kids.is_empty() && depth < 16 {
+            out.push_str("<ul>");
+            for kid in kids {
+                self.checklist_node(kid, depth + 1, out);
+            }
+            out.push_str("</ul>");
+        }
+        out.push_str("</li>");
+    }
+
+    /// Liste de cases à cocher, imbriquée comme l'arbre (pour choisir des espaces).
+    pub fn checklist(&self) -> String {
+        if self.roots.is_empty() {
+            return "<p class=\"muted\">Aucun espace pour l'instant.</p>".to_string();
+        }
+        let mut out = String::from("<ul>");
+        for root in &self.roots {
+            self.checklist_node(root, 0, &mut out);
+        }
+        out.push_str("</ul>");
+        out
+    }
+
     pub fn children_of(&self, space: &str) -> &[String] {
         self.children.get(space).map(Vec::as_slice).unwrap_or(&[])
     }
@@ -362,11 +502,12 @@ pub fn memory_layout(tree: &TreeData, current: Option<&str>, content: &str) -> S
         tree.render(current)
     };
     format!(
-        "<div class=\"mem\"><aside class=\"tree-wrap\"><details class=\"tree-box\" id=\"tree-box\"><summary>Espaces <span class=\"count\">{total}</span></summary><nav class=\"tree\" aria-label=\"Espaces\">{body}</nav></details></aside><section class=\"mem-main\">{content}</section></div>\
+        "<div class=\"mem\"><aside class=\"tree-wrap\"><details class=\"tree-box\" id=\"tree-box\"><summary>{folder}Espaces <span class=\"count\">{total}</span></summary><nav class=\"tree\" aria-label=\"Espaces\">{body}</nav></details></aside><section class=\"mem-main\">{content}</section></div>\
 <script>\
 (function(){{var b=document.getElementById('tree-box');if(b&&window.matchMedia('(min-width: 60rem)').matches){{b.open=true;}}\
 var c=document.querySelector('.tree a[aria-current]'),n=document.querySelector('.tree');if(c&&n){{n.scrollTop=Math.max(0,c.offsetTop-n.clientHeight/2);}}}})();\
 </script>",
-        total = tree.total()
+        total = tree.total(),
+        folder = icon("folder")
     )
 }
