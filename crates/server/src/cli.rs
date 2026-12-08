@@ -193,6 +193,37 @@ pub enum ApiCommand {
     /// List the notes the janitor proposes to retract (admin key).
     #[command(name = "janitor_review")]
     JanitorReview,
+    /// List account anomalies (refused accesses), newest first.
+    #[command(name = "anomalies")]
+    Anomalies {
+        /// Only anomalies at or after this Unix time.
+        #[arg(long)]
+        since: Option<i64>,
+        /// Most anomalies returned (1 to 200).
+        #[arg(long)]
+        limit: Option<u32>,
+    },
+    /// Store raw health records read from a JSON file (or - for stdin).
+    #[command(name = "health_ingest")]
+    HealthIngest {
+        #[arg(long)]
+        space: String,
+        #[arg(long)]
+        source: String,
+        /// JSON array of {kind, id, data}.
+        #[arg(long)]
+        records: String,
+    },
+    /// Ingest health notes of a space; dry run unless --dry-run false.
+    #[command(name = "health_ingest_notes")]
+    HealthIngestNotes {
+        #[arg(long)]
+        from_space: String,
+        #[arg(long)]
+        source: String,
+        #[arg(long)]
+        dry_run: Option<bool>,
+    },
     /// Add a row to a typed table.
     #[command(name = "base_add")]
     BaseAdd {
@@ -412,6 +443,44 @@ pub fn run_api(api: ApiCommand) -> Result<(), String> {
                 json!({ "space": space, "base_id": base_id, "index": index, "row": row }),
             )?;
             print_json(&result);
+        }
+        ApiCommand::Anomalies { since, limit } => {
+            let mut arguments = json!({});
+            if let Some(since) = since {
+                arguments["since"] = json!(since);
+            }
+            if let Some(limit) = limit {
+                arguments["limit"] = json!(limit);
+            }
+            print_json(&call_connected("anomalies", arguments)?);
+        }
+        ApiCommand::HealthIngest {
+            space,
+            source,
+            records,
+        } => {
+            let raw = if records == "-" {
+                std::io::read_to_string(std::io::stdin()).map_err(|error| error.to_string())?
+            } else {
+                std::fs::read_to_string(&records).map_err(|error| error.to_string())?
+            };
+            let records: Value = serde_json::from_str(&raw)
+                .map_err(|error| format!("JSON invalide : {error}"))?;
+            print_json(&call_connected(
+                "health_ingest",
+                json!({ "space": space, "source": source, "records": records }),
+            )?);
+        }
+        ApiCommand::HealthIngestNotes {
+            from_space,
+            source,
+            dry_run,
+        } => {
+            let mut arguments = json!({ "from_space": from_space, "source": source });
+            if let Some(dry_run) = dry_run {
+                arguments["dry_run"] = json!(dry_run);
+            }
+            print_json(&call_connected("health_ingest_notes", arguments)?);
         }
         ApiCommand::Status => print_json(&call_connected("status", json!({}))?),
         ApiCommand::SpacesList => print_json(&call_connected("spaces_list", json!({}))?),

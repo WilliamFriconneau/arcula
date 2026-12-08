@@ -13,14 +13,19 @@ pub enum ParamKind {
     NoteId,
     Integer,
     Boolean,
+    /// Integer from 1 to the given maximum.
+    Limit(u16),
+    /// Array of 1 to 500 `{kind, id, data}` health records.
+    Records,
 }
 
 impl ParamKind {
     pub fn json_type(self) -> &'static str {
         match self {
             ParamKind::Text | ParamKind::Space | ParamKind::NoteId => "string",
-            ParamKind::Integer => "integer",
+            ParamKind::Integer | ParamKind::Limit(_) => "integer",
             ParamKind::Boolean => "boolean",
+            ParamKind::Records => "array",
         }
     }
 }
@@ -58,6 +63,39 @@ const fn param(
         summary,
     }
 }
+
+/// Tools whose schema is strict (no unknown field) and carries no per-field text.
+pub const STRICT_TOOLS: &[&str] = &["anomalies", "health_ingest", "health_ingest_notes"];
+
+const HEALTH_INGEST_SUMMARY: &str = "Store raw health records in the bases \"Sant\u{e9} quotidienne\" (one row per source and \
+date), \"Sant\u{e9} quotidienne (priorit\u{e9})\" (one row per date, apple-sante before \
+kalios) and \"Activit\u{e9}s\", created when missing. records holds 1 to 500 of \
+{kind, id, data}; kinds: vitals_day, sleep_night, body, workout. Replays are \
+idempotent; a changed record supersedes its row. Unknown keys go to the extra column. \
+A decimal in a whole-number field (steps) is rounded to the nearest integer and \
+counted in rounded; text, a negative or a non-finite number is an error. Returns \
+{created, updated, unchanged, view, records_ok, duplicates, identical, overwritten, \
+overwrites, rounded, repaired, errors_total, errors_by_kind, errors, unknown_keys, \
+unknown_types}. duplicates counts records whose kind and row key (date, or workout \
+id) are already stored for the source or earlier in the batch; identical are the \
+duplicates changing no value, overwritten the records replacing a different value \
+(the last record wins); overwrites samples 50 of them as {type, key, field, old, \
+new, note|index}. errors_by_kind is {reason: count} over all \
+errors; errors lists at most 50 of them. unknown_keys is [{key, count}] and \
+unknown_types [{type, count}], most frequent first, at most 50.";
+
+const HEALTH_INGEST_NOTES_SUMMARY: &str = "Read the notes of a space shaped \"[Kalios] <kind> <id>: <json>\" and ingest them like \
+health_ingest. dry_run (default true) writes nothing and creates no base. Returns \
+{dry_run, notes, ingest}: notes holds notes_scanned, ignored, by_kind and the summary \
+of health_ingest (records_ok, duplicates, identical, overwritten, overwrites, rounded, \
+repaired, errors_total, errors_by_kind, errors with the note id (at most 50), unknown_keys, unknown_types), \
+the same for a dry run and a write, over parse and validation errors alike; ingest \
+({created, updated, unchanged, view}) only when written. A note whose JSON object is \
+followed by stray characters (no letter, digit, brace, bracket or quote) is accepted \
+and counted in repaired; truncated or otherwise invalid JSON stays an error. Notes \
+are never changed or retired. Rows are written by slices of 500 at most, not in one \
+transaction: an error in the middle leaves the earlier slices written; replays are \
+idempotent.";
 
 pub const COMMANDS: &[CommandSpec] = &[
     CommandSpec {
@@ -99,6 +137,38 @@ pub const COMMANDS: &[CommandSpec] = &[
             param("space", ParamKind::Space, true, "Espace de la table."),
             param("base_id", ParamKind::Text, true, "Identifiant de la table."),
             param("index", ParamKind::Integer, true, "Index de la ligne à remplacer."),
+        ],
+        admin_only: false,
+    },
+    CommandSpec {
+        name: "anomalies",
+        aliases: &[],
+        summary: "List account anomalies",
+        params: &[
+            param("since", ParamKind::Integer, false, ""),
+            param("limit", ParamKind::Limit(200), false, ""),
+        ],
+        admin_only: false,
+    },
+    CommandSpec {
+        name: "health_ingest",
+        aliases: &[],
+        summary: HEALTH_INGEST_SUMMARY,
+        params: &[
+            param("space", ParamKind::Space, true, ""),
+            param("source", ParamKind::Text, true, ""),
+            param("records", ParamKind::Records, true, ""),
+        ],
+        admin_only: false,
+    },
+    CommandSpec {
+        name: "health_ingest_notes",
+        aliases: &[],
+        summary: HEALTH_INGEST_NOTES_SUMMARY,
+        params: &[
+            param("from_space", ParamKind::Space, true, ""),
+            param("source", ParamKind::Text, true, ""),
+            param("dry_run", ParamKind::Boolean, false, ""),
         ],
         admin_only: false,
     },
@@ -233,10 +303,37 @@ pub fn names() -> Vec<&'static str> {
 pub fn tool_json(spec: &CommandSpec) -> Value {
     let mut properties = Map::new();
     let mut required = Vec::new();
+    let strict = STRICT_TOOLS.contains(&spec.name);
     for param in spec.params {
         let mut schema = Map::new();
         schema.insert("type".into(), json!(param.kind.json_type()));
-        schema.insert("description".into(), json!(param.summary));
+        if !param.summary.is_empty() {
+            schema.insert("description".into(), json!(param.summary));
+        }
+        match param.kind {
+            ParamKind::Limit(maximum) => {
+                schema.insert("minimum".into(), json!(1));
+                schema.insert("maximum".into(), json!(maximum));
+            }
+            ParamKind::Records => {
+                schema.insert("minItems".into(), json!(1));
+                schema.insert("maxItems".into(), json!(500));
+                schema.insert(
+                    "items".into(),
+                    json!({
+                        "type": "object",
+                        "properties": {
+                            "kind": { "type": "string" },
+                            "id": { "type": "string" },
+                            "data": { "type": "object" }
+                        },
+                        "required": ["kind", "id", "data"],
+                        "additionalProperties": false
+                    }),
+                );
+            }
+            _ => {}
+        }
         if param.name == "tags" || param.name == "links" {
             schema.insert("items".into(), json!({ "type": "string" }));
             schema.insert("type".into(), json!("array"));
@@ -246,14 +343,18 @@ pub fn tool_json(spec: &CommandSpec) -> Value {
             required.push(json!(param.name));
         }
     }
+    let mut input = json!({
+        "type": "object",
+        "properties": properties,
+        "required": required
+    });
+    if strict {
+        input["additionalProperties"] = json!(false);
+    }
     json!({
         "name": spec.name,
         "description": spec.summary,
-        "inputSchema": {
-            "type": "object",
-            "properties": properties,
-            "required": required
-        },
+        "inputSchema": input,
         "annotations": { "admin_only": spec.admin_only }
     })
 }

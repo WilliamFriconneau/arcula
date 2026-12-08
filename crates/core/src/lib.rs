@@ -1,4 +1,5 @@
 // SPDX-License-Identifier: AGPL-3.0-only
+pub mod anomaly;
 pub mod commands;
 pub mod error;
 pub mod event;
@@ -6,7 +7,8 @@ pub mod guides;
 pub mod state;
 pub mod store;
 
-pub use commands::{CommandSpec, ParamKind, ParamSpec, COMMANDS};
+pub use anomaly::{Anomaly, AnomalyKind, AnomalyReport};
+pub use commands::{CommandSpec, ParamKind, ParamSpec, COMMANDS, STRICT_TOOLS};
 pub use error::{Error, Result};
 pub use event::{Event, EventKind, NotePayload};
 pub use guides::{ErrorSpec, HelpGuide, ERROR_SPECS, HELP_GUIDES};
