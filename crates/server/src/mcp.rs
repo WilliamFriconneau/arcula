@@ -117,6 +117,8 @@ pub fn tools_for(auth: &KeyAuth) -> Vec<Value> {
         .map(commands::tool_json)
         .chain(crate::compat::tools())
         .chain(crate::files::tools())
+        .chain(crate::bases::tools())
+        .chain(crate::dashboards::tools())
         .collect()
 }
 
@@ -192,6 +194,14 @@ fn record_refusal(app: &App, auth: &KeyAuth, params: &Value, result: &Value) {
     if result["isError"] != json!(true) {
         return;
     }
+    // The table and dashboard tools journal their own refusals, with the space of the object.
+    if params
+        .get("name")
+        .and_then(Value::as_str)
+        .is_some_and(|tool| crate::bases::knows(tool) || crate::dashboards::knows(tool))
+    {
+        return;
+    }
     let Some(error) = result["content"][0]["text"]
         .as_str()
         .and_then(|text| serde_json::from_str::<Value>(text).ok())
@@ -226,8 +236,6 @@ fn call_tool_inner(app: &App, auth: &KeyAuth, params: &Value) -> Value {
         name,
         "memory_write"
             | "memory_retract"
-            | "base_add"
-            | "base_update"
             | "health_ingest"
             | "health_ingest_notes"
     ) {
@@ -235,12 +243,14 @@ fn call_tool_inner(app: &App, auth: &KeyAuth, params: &Value) -> Value {
             let _ = meta.set_setting("janitor_last_activity", &arcula_core::now().to_string());
         }
     }
-    if crate::compat::is_write(name) || crate::files::is_write(name) {
+    if crate::compat::is_write(name) || crate::files::is_write(name) || crate::bases::is_write(name) {
         if let Ok(meta) = app.store.lock() {
             let _ = meta.set_setting("janitor_last_activity", &arcula_core::now().to_string());
         }
     }
     if let Some(outcome) = crate::files::call(app, auth, name, &args)
+        .or_else(|| crate::bases::call(app, auth, name, &args))
+        .or_else(|| crate::dashboards::call(app, auth, name, &args))
         .or_else(|| crate::compat::call(app, auth, name, &args))
     {
         return match outcome {
@@ -300,17 +310,6 @@ fn call_tool_inner(app: &App, auth: &KeyAuth, params: &Value) -> Value {
             crate::health::call(app, auth, name, &args)
                 .map_err(|(code, detail)| Failure::new(code, detail))
         }
-        "base_add" => base_write(app, auth, &args, None),
-        "base_update" => {
-            let index = args
-                .get("index")
-                .and_then(Value::as_u64)
-                .map(|value| value as usize);
-            match index {
-                Some(index) => base_write(app, auth, &args, Some(index)),
-                None => Err(Failure::new("bad_request", "index requis")),
-            }
-        }
         _ => Err(Failure::new("unknown_tool", name)),
     };
 
@@ -333,75 +332,6 @@ fn stats(app: &App, auth: &KeyAuth, args: &Value) -> Result<Value, Failure> {
         .ok_or_else(|| Failure::new("store_unavailable", "magasin indisponible"))?;
     let state = store.state().map_err(Failure::internal)?;
     Ok(json!(crate::stats::compute(&state, &auth.account, space)))
-}
-
-fn base_write(
-    app: &App,
-    auth: &KeyAuth,
-    args: &Value,
-    index: Option<usize>,
-) -> Result<Value, Failure> {
-    let space = arg(args, "space")?.to_string();
-    require_write_space(auth, &space)?;
-    let base_id = arg(args, "base_id")?.to_string();
-    let row: Vec<String> = args
-        .get("row")
-        .and_then(Value::as_array)
-        .map(|values| {
-            values
-                .iter()
-                .filter_map(|value| value.as_str().map(str::to_string))
-                .collect()
-        })
-        .unwrap_or_default();
-    if row.is_empty() {
-        return Ok(text(json!({ "error": "row is empty" }), true));
-    }
-    let mut store = app
-        .memory(&auth.account)
-        .ok_or_else(|| Failure::new("store_unavailable", "magasin occupé"))?;
-    let state = store.state().map_err(Failure::internal)?;
-    let Some(base) = state.bases.get(&(auth.account.clone(), space.clone(), base_id.clone())) else {
-        return Ok(text(json!({ "error": "base introuvable", "help_url": "/aide" }), true));
-    };
-    let mut rows = base.rows.clone();
-    match index {
-        Some(index) => {
-            if index >= rows.len() {
-                return Ok(text(json!({ "error": "index hors de la table" }), true));
-            }
-            rows[index] = row;
-        }
-        None => {
-            if rows.iter().any(|existing| existing == &row) {
-                return Ok(text(
-                    json!({ "unchanged": true, "rows": rows.len() }),
-                    false,
-                ));
-            }
-            rows.push(row);
-        }
-    }
-    let payload = json!({
-        "id": base.id,
-        "name": base.name,
-        "columns": base.columns,
-        "rows": rows,
-        "created_at": base.created_at,
-    });
-    let event = store
-        .append(
-            &auth.account,
-            &space,
-            EventKind::BaseImported,
-            "mcp",
-            payload,
-        )
-        .map_err(Failure::internal)?;
-    Ok(text(
-        json!({ "rows": rows.len(), "event": event.seq }),
-        false,
-    ))
 }
 
 fn strings(args: &Value, field: &str) -> Vec<String> {

@@ -1,6 +1,9 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 pub mod admin;
+pub mod bases;
+pub mod civil;
 pub mod cli;
+pub mod dashboards;
 pub mod compat;
 pub mod guard;
 pub mod health;

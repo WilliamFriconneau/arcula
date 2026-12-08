@@ -901,7 +901,7 @@ fn run(app: &App, auth: &KeyAuth, name: &str, args: &Value) -> Result<Value, Fai
                         .filter(|n| n.pinned && n.tags.iter().any(|t| t == "todo"))
                         .map(|n| n.id.clone())
                         .next();
-                    let bases = state.bases.keys().filter(|(a, s, _)| a == &account && s == space).count();
+                    let bases = state.live_bases(&account).filter(|b| b.space == *space).count();
                     json!({
                         "name": space, "label": info.label, "parent": info.parent,
                         "notes": notes.len(), "files": 0, "bases": bases, "pinned": pinned, "todo": todo, "writable": writable
@@ -1392,9 +1392,8 @@ fn run(app: &App, auth: &KeyAuth, name: &str, args: &Value) -> Result<Value, Fai
                 .filter(|n| !n.tags.iter().any(|t| t == "todo"))
                 .count();
             let bases = state
-                .bases
-                .keys()
-                .filter(|(owner, base_space, _)| owner == &account && base_space == &space)
+                .live_bases(&account)
+                .filter(|base| base.space == space)
                 .count();
             let children = state
                 .spaces

@@ -132,7 +132,7 @@ pub fn compute(state: &State, account: &str, space: Option<&str>) -> Stats {
     }
 
     for base in state.bases.values() {
-        if base.account != account {
+        if base.account != account || base.is_dropped() {
             continue;
         }
         if space.is_some_and(|wanted| base.space != wanted) {
