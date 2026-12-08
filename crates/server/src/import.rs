@@ -645,7 +645,17 @@ pub fn sync_incremental_with(
     };
 
     for alias in aliases {
-        if state.aliases.get(&alias.name) != Some(&alias.id) {
+        if let Some(existing) = state.aliases.get(&alias.name) {
+            if existing != &alias.id {
+                // An alias already set on the Arcula side is never overwritten.
+                report.conflicts.push(format!(
+                    "alias {} : Arcula le garde sur {}, la source le donne a {}",
+                    alias.name, existing, alias.id
+                ));
+            }
+            continue;
+        }
+        {
             report.aliases_new += 1;
             batch.push(new_event(
                 "_instance",
@@ -1163,6 +1173,19 @@ mod sync_tests {
         assert_eq!(second.notes_unchanged, 2);
         assert_eq!(store.events().unwrap().len(), count);
         store.verify_chain().unwrap();
+    }
+
+    #[test]
+    fn an_alias_already_set_in_arcula_is_not_overwritten() {
+        let tmp = tempfile::tempdir().unwrap();
+        export_with(tmp.path());
+        let mut store = Store::in_memory().unwrap();
+        sync_incremental(&mut store, tmp.path(), "w", false).unwrap();
+        write(&tmp.path().join("_aliases.json"), r#"[{"name":"sante","id":"autre"}]"#);
+        let again = sync_incremental(&mut store, tmp.path(), "w", false).unwrap();
+        assert_eq!(again.aliases_new, 0);
+        assert_eq!(again.conflicts.len(), 1, "{again:?}");
+        assert_eq!(account_state(&store).aliases.get("sante").map(String::as_str), Some("health"));
     }
 
     #[test]

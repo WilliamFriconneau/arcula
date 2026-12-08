@@ -158,3 +158,18 @@ async fn retire_after_move_hits_the_live_copy() {
         assert!(!listed["items"].as_array().unwrap().iter().any(|n| n["id"] == id), "round {round}");
     }
 }
+
+#[tokio::test]
+async fn writing_into_an_unknown_space_is_refused() {
+    let (app, key) = setup().await;
+    let (err, out) = tool(&app, &key, "remember", json!({ "space": "inconnu", "text": "x" })).await;
+    assert!(err, "{out}");
+    assert_eq!(out["error"]["code"], "space_not_found");
+    let (_, spaces) = tool(&app, &key, "spaces", json!({})).await;
+    assert!(!spaces.as_array().unwrap().iter().any(|s| s["name"] == "inconnu"));
+    let (_, _) = tool(&app, &key, "space_create", json!({ "name": "reel", "label": "Reel" })).await;
+    let (err, _) = tool(&app, &key, "remember", json!({ "space": "reel", "text": "x", "also_in": ["inconnu"] })).await;
+    assert!(err);
+    let (err, _) = tool(&app, &key, "remember", json!({ "space": "reel", "text": "x" })).await;
+    assert!(!err);
+}

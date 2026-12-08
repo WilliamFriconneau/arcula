@@ -232,6 +232,16 @@ fn require_write_space(auth: &KeyAuth, space: &str) -> Result<(), Fail> {
     }
 }
 
+/// The reference server refuses to write into a space that does not exist: a mistyped name must not create
+/// a stray space. Spaces are created with space_create.
+fn require_known_space(state: &State, account: &str, space: &str) -> Result<(), Fail> {
+    if state.spaces.contains_key(&(account.to_string(), space.to_string())) && !state.is_retired(account, space) {
+        Ok(())
+    } else {
+        fail("space_not_found", format!("espace « {space} » inconnu ou retiré : le créer avec space_create"))
+    }
+}
+
 /// The chain of a space: the space and its ancestors, for the content guard.
 fn space_chain(state: &State, account: &str, space: &str) -> Vec<String> {
     let mut chain = vec![space.to_string()];
@@ -1060,6 +1070,7 @@ fn run(app: &App, auth: &KeyAuth, name: &str, args: &Value) -> Result<Value, Fai
         "remember" | "remember_many" => {
             let space = str_arg(args, "space")?.to_string();
             require_write_space(auth, &space)?;
+            require_known_space(&state, &account, &space)?;
             let allow = args.get("allow_personal").and_then(Value::as_bool).unwrap_or(false);
             let items: Vec<Value> = if name == "remember" {
                 vec![args.clone()]
@@ -1097,6 +1108,7 @@ fn run(app: &App, auth: &KeyAuth, name: &str, args: &Value) -> Result<Value, Fai
                 if let Some(extra) = item.get("also_in").and_then(Value::as_array) {
                     for other in extra.iter().filter_map(Value::as_str) {
                         require_write_space(auth, other)?;
+                        require_known_space(&state, &account, other)?;
                         spaces.push(other.to_string());
                     }
                 }
@@ -1246,6 +1258,7 @@ fn run(app: &App, auth: &KeyAuth, name: &str, args: &Value) -> Result<Value, Fai
         "move" => {
             let target = str_arg(args, "to_space")?.to_string();
             require_write_space(auth, &target)?;
+            require_known_space(&state, &account, &target)?;
             if state.is_retired(&account, &target) {
                 return fail("space_retired", format!("l'espace « {target} » est retiré"));
             }
