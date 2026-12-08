@@ -9,7 +9,7 @@ use std::collections::HashMap;
 use axum::{
     extract::{rejection::JsonRejection, Form, Query, State},
     http::{header, HeaderMap, StatusCode},
-    response::{IntoResponse, Redirect, Response},
+    response::{IntoResponse, Response},
     Json,
 };
 use base64::Engine;
@@ -494,7 +494,7 @@ pub async fn consent(
                 url_encode(&request.state)
             ));
         }
-        return Redirect::to(&redirect).into_response();
+        return back_to_client(&redirect);
     }
     let mut scopes: Vec<String> = Vec::new();
     for scope in SCOPES {
@@ -527,7 +527,34 @@ pub async fn consent(
     if !request.state.is_empty() {
         redirect.push_str(&format!("&state={}", url_encode(&request.state)));
     }
-    Redirect::to(&redirect).into_response()
+    back_to_client(&redirect)
+}
+
+/// Sends the browser back to the client after the consent form. A plain HTTP
+/// redirect would follow the form submission and be blocked by the
+/// `form-action 'self'` policy when the client listens on another origin
+/// (loopback callback of a desktop or server MCP client), so the return goes
+/// through a page that navigates on its own.
+fn back_to_client(target: &str) -> Response {
+    let url = escape(target);
+    let body = format!(
+        "<!doctype html><html lang=\"fr\"><head><meta charset=\"utf-8\">\
+         <meta http-equiv=\"refresh\" content=\"0;url={url}\">\
+         <meta name=\"viewport\" content=\"width=device-width, initial-scale=1\">\
+         <title>Retour à l’application</title></head><body>\
+         <p>Autorisation enregistrée. Retour à l’application…</p>\
+         <p><a href=\"{url}\">Continuer</a></p></body></html>"
+    );
+    let mut response = (
+        [(axum::http::header::CACHE_CONTROL, "no-store")],
+        axum::response::Html(body),
+    )
+        .into_response();
+    // Kept for non-browser clients and tests; browsers ignore it on a 200.
+    if let Ok(value) = axum::http::HeaderValue::from_str(target) {
+        response.headers_mut().insert(axum::http::header::LOCATION, value);
+    }
+    response
 }
 
 fn url_encode(value: &str) -> String {

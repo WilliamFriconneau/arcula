@@ -180,7 +180,7 @@ async fn full_flow(app: &axum::Router) -> (String, String, String) {
         .concat(),
     )
     .await;
-    assert_eq!(response.status(), StatusCode::SEE_OTHER);
+    assert_eq!(response.status(), StatusCode::OK);
     let location = response.headers().get("location").unwrap().to_str().unwrap();
     assert!(location.starts_with(REDIRECT), "{location}");
     assert!(location.contains("state=state-1"));
