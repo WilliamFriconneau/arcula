@@ -1,9 +1,10 @@
 // SPDX-License-Identifier: AGPL-3.0-only
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, HashMap, HashSet};
 
 use serde::{Deserialize, Serialize};
+use sha2::{Digest, Sha256};
 
-use serde_json::Value;
+use serde_json::{Map, Value};
 
 use crate::error::{Error, Result};
 use crate::event::{Event, EventKind, NotePayload};
@@ -91,7 +92,7 @@ pub struct Space {
     pub parent: Option<String>,
 }
 
-#[derive(Clone, Debug, Serialize, Deserialize, PartialEq)]
+#[derive(Clone, Debug, Default, Serialize, Deserialize, PartialEq)]
 pub struct BaseColumn {
     pub name: String,
     #[serde(default)]
@@ -100,7 +101,44 @@ pub struct BaseColumn {
     pub required: bool,
 }
 
+#[derive(Clone, Copy, Debug, Serialize, Deserialize, PartialEq, Eq)]
+#[serde(rename_all = "snake_case")]
+pub enum RowStatus {
+    Active,
+    Superseded,
+    Retired,
+}
+
+impl RowStatus {
+    pub fn as_str(self) -> &'static str {
+        match self {
+            RowStatus::Active => "active",
+            RowStatus::Superseded => "superseded",
+            RowStatus::Retired => "retired",
+        }
+    }
+}
+
+/// One row of a base with its history: it is never erased, only superseded or retired.
 #[derive(Clone, Debug, Serialize, Deserialize, PartialEq)]
+pub struct BaseRow {
+    /// 32 hexadecimal characters.
+    pub id: String,
+    pub base: String,
+    /// Typed values keyed by column name; an empty value is absent.
+    pub values: Map<String, Value>,
+    pub at: i64,
+    pub author: String,
+    pub source: String,
+    /// `[app, id]` of the writer that first sent the row, to make replays idempotent.
+    pub origin: Option<(String, String)>,
+    pub created_at: i64,
+    pub replaces: Option<String>,
+    pub status: RowStatus,
+    pub reason: Option<String>,
+}
+
+#[derive(Clone, Debug, Default, Serialize, Deserialize, PartialEq)]
 pub struct Base {
     pub id: String,
     #[serde(default)]
@@ -109,8 +147,238 @@ pub struct Base {
     pub space: String,
     pub name: String,
     pub columns: Vec<BaseColumn>,
+    /// Values (as text, in column order) of the ACTIVE rows, in order.
     pub rows: Vec<Vec<String>>,
     pub created_at: i64,
+    /// Every row ever written, in journal order, whatever its status.
+    #[serde(skip)]
+    pub row_log: Vec<BaseRow>,
+    /// Reason of the drop when the base is hidden by `base_dropped`.
+    #[serde(skip)]
+    pub dropped: Option<String>,
+    // Indexes of the active rows in `row_log`, in the order of `rows`.
+    #[serde(skip)]
+    active: Vec<usize>,
+    #[serde(skip)]
+    by_id: HashMap<String, usize>,
+    #[serde(skip)]
+    origins: HashMap<(String, String), usize>,
+    #[serde(skip)]
+    successor: HashMap<usize, usize>,
+}
+
+/// The text of a value as kept in `Base::rows`.
+pub fn cell_text(value: &Value) -> String {
+    match value {
+        Value::Null => String::new(),
+        Value::String(text) => text.clone(),
+        Value::Number(number) => match number.as_i64() {
+            Some(whole) => whole.to_string(),
+            None => match number.as_f64() {
+                Some(float) if float.fract() == 0.0 && float.abs() < 1e15 => (float as i64).to_string(),
+                _ => number.to_string(),
+            },
+        },
+        other => other.to_string(),
+    }
+}
+
+/// Typed values of a row kept as text: numbers, integers and bools come back typed.
+pub fn typed_values(columns: &[BaseColumn], cells: &[String]) -> Map<String, Value> {
+    let mut values = Map::new();
+    for (column, text) in columns.iter().zip(cells) {
+        if text.is_empty() {
+            continue;
+        }
+        let value = match column.kind.as_str() {
+            "integer" => text.parse::<i64>().map(Value::from).ok(),
+            "number" => text
+                .parse::<f64>()
+                .ok()
+                .and_then(serde_json::Number::from_f64)
+                .map(Value::Number),
+            "bool" => match text.as_str() {
+                "true" => Some(Value::Bool(true)),
+                "false" => Some(Value::Bool(false)),
+                _ => None,
+            },
+            _ => None,
+        };
+        values.insert(column.name.clone(), value.unwrap_or_else(|| Value::String(text.clone())));
+    }
+    values
+}
+
+/// Deterministic id of a row of an imported snapshot: the same row keeps the same id from
+/// one snapshot to the next. `occurrence` tells identical rows of one snapshot apart.
+fn imported_row_id(account: &str, space: &str, base: &str, occurrence: usize, cells: &[String]) -> String {
+    let mut hasher = Sha256::new();
+    for part in ["arcula-imported-row", account, space, base] {
+        hasher.update(part.as_bytes());
+        hasher.update(b"\x1f");
+    }
+    hasher.update(occurrence.to_be_bytes());
+    for cell in cells {
+        hasher.update(b"\x1e");
+        hasher.update(cell.as_bytes());
+    }
+    let digest = hasher.finalize();
+    crate::event::hex(&digest[..16])
+}
+
+impl Base {
+    /// Whether `base_dropped` hid the base.
+    pub fn is_dropped(&self) -> bool {
+        self.dropped.is_some()
+    }
+
+    pub fn active_count(&self) -> usize {
+        self.active.len()
+    }
+
+    /// The active rows, in the order of `rows`.
+    pub fn active_rows(&self) -> impl Iterator<Item = &BaseRow> + '_ {
+        self.active.iter().map(|index| &self.row_log[*index])
+    }
+
+    pub fn row_by_id(&self, id: &str) -> Option<&BaseRow> {
+        self.by_id.get(id).map(|index| &self.row_log[*index])
+    }
+
+    /// Position of a row in the journal order, to tell rows of the same `at` apart.
+    pub fn row_position(&self, id: &str) -> Option<usize> {
+        self.by_id.get(id).copied()
+    }
+
+    /// The current version of the row first written with this origin: the end of its
+    /// chain of replacements.
+    pub fn origin_row(&self, app: &str, id: &str) -> Option<&BaseRow> {
+        let mut index = *self.origins.get(&(app.to_string(), id.to_string()))?;
+        while let Some(next) = self.successor.get(&index) {
+            index = *next;
+        }
+        Some(&self.row_log[index])
+    }
+
+    fn cells_of(&self, values: &Map<String, Value>) -> Vec<String> {
+        self.columns
+            .iter()
+            .map(|column| values.get(&column.name).map(cell_text).unwrap_or_default())
+            .collect()
+    }
+
+    fn insert_log(&mut self, row: BaseRow) -> usize {
+        let index = self.row_log.len();
+        self.by_id.insert(row.id.clone(), index);
+        if let Some(origin) = &row.origin {
+            self.origins.entry(origin.clone()).or_insert(index);
+        }
+        self.row_log.push(row);
+        index
+    }
+
+    fn add_row(&mut self, row: BaseRow) {
+        if self.by_id.contains_key(&row.id) {
+            return;
+        }
+        let cells = self.cells_of(&row.values);
+        let index = self.insert_log(row);
+        self.active.push(index);
+        self.rows.push(cells);
+    }
+
+    fn supersede_row(&mut self, old: &str, reason: Option<String>, new: BaseRow) {
+        let Some(&old_index) = self.by_id.get(old) else { return };
+        let Some(position) = self.active.iter().position(|index| *index == old_index) else {
+            return;
+        };
+        if self.by_id.contains_key(&new.id) {
+            return;
+        }
+        self.row_log[old_index].status = RowStatus::Superseded;
+        self.row_log[old_index].reason = reason;
+        let cells = self.cells_of(&new.values);
+        let new_index = self.insert_log(new);
+        self.successor.insert(old_index, new_index);
+        self.active[position] = new_index;
+        self.rows[position] = cells;
+    }
+
+    fn retire_row(&mut self, id: &str, reason: Option<String>) {
+        let Some(&index) = self.by_id.get(id) else { return };
+        let Some(position) = self.active.iter().position(|held| *held == index) else {
+            return;
+        };
+        self.row_log[index].status = RowStatus::Retired;
+        self.row_log[index].reason = reason;
+        self.active.remove(position);
+        self.rows.remove(position);
+    }
+
+    /// Replaces the active rows by a snapshot. Rows that stay keep their id and history;
+    /// rows that are gone are retired, not erased.
+    fn import_rows(
+        &mut self,
+        rows: Vec<Vec<String>>,
+        ids: Option<Vec<String>>,
+        ats: Option<Vec<i64>>,
+        event: &Event,
+    ) {
+        let previous = std::mem::take(&mut self.active);
+        let mut occurrences: HashMap<String, usize> = HashMap::new();
+        let mut kept: HashSet<usize> = HashSet::new();
+        for (position, cells) in rows.iter().enumerate() {
+            let given = ids
+                .as_ref()
+                .and_then(|ids| ids.get(position))
+                .filter(|id| !id.is_empty())
+                .filter(|id| self.by_id.get(*id).is_none_or(|index| !kept.contains(index)));
+            let id = match given {
+                Some(id) => id.clone(),
+                None => {
+                    let counter = occurrences.entry(cells.join("\x1e")).or_insert(0);
+                    let id = imported_row_id(&event.account, &event.space, &self.id, *counter, cells);
+                    *counter += 1;
+                    id
+                }
+            };
+            let values = typed_values(&self.columns, cells);
+            let at = ats.as_ref().and_then(|ats| ats.get(position)).copied().unwrap_or(event.at);
+            let index = match self.by_id.get(&id).copied() {
+                Some(index) if !kept.contains(&index) => {
+                    let row = &mut self.row_log[index];
+                    row.status = RowStatus::Active;
+                    row.reason = None;
+                    row.values = values;
+                    index
+                }
+                Some(_) => continue,
+                None => self.insert_log(BaseRow {
+                    id,
+                    base: self.id.clone(),
+                    values,
+                    at,
+                    author: event.actor.clone(),
+                    source: "import".into(),
+                    origin: None,
+                    created_at: event.at,
+                    replaces: None,
+                    status: RowStatus::Active,
+                    reason: None,
+                }),
+            };
+            kept.insert(index);
+            self.active.push(index);
+        }
+        for index in previous {
+            if !kept.contains(&index) {
+                let row = &mut self.row_log[index];
+                row.status = RowStatus::Retired;
+                row.reason = Some("Absent from the import".into());
+            }
+        }
+        self.rows = rows;
+    }
 }
 
 #[derive(Clone, Debug, Serialize, Deserialize, PartialEq)]
@@ -122,6 +390,12 @@ pub struct Dashboard {
     pub space: String,
     pub title: String,
     pub definition: Value,
+    /// File name of the manifest when the import kept it.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub name: Option<String>,
+    /// Time of the journal event that wrote it.
+    #[serde(default)]
+    pub updated_at: i64,
 }
 
 #[derive(Clone, Copy, Debug, Serialize, Deserialize, PartialEq, Eq)]
@@ -293,14 +567,113 @@ impl State {
             EventKind::BaseImported => {
                 let base: Base = serde_json::from_value(event.payload.clone())
                     .map_err(|error| Error::Invalid(format!("base payload: {error}")))?;
-                self.bases.insert(
-                    (event.account.clone(), event.space.clone(), base.id.clone()),
-                    Base {
+                let ids: Option<Vec<String>> = event
+                    .payload
+                    .get("row_ids")
+                    .and_then(Value::as_array)
+                    .map(|items| items.iter().map(|id| id.as_str().unwrap_or("").to_string()).collect())
+                    .filter(|ids: &Vec<String>| ids.len() == base.rows.len());
+                let ats: Option<Vec<i64>> = event
+                    .payload
+                    .get("row_at")
+                    .and_then(Value::as_array)
+                    .map(|items| items.iter().map(|at| at.as_i64().unwrap_or(event.at)).collect())
+                    .filter(|ats: &Vec<i64>| ats.len() == base.rows.len());
+                let key = (event.account.clone(), event.space.clone(), base.id.clone());
+                let rows = base.rows.clone();
+                let mut next = Base {
+                    account: event.account.clone(),
+                    space: event.space.clone(),
+                    rows: Vec::new(),
+                    ..base
+                };
+                if let Some(old) = self.bases.remove(&key) {
+                    next.row_log = old.row_log;
+                    next.by_id = old.by_id;
+                    next.origins = old.origins;
+                    next.successor = old.successor;
+                    next.active = old.active;
+                }
+                next.import_rows(rows, ids, ats, event);
+                self.bases.insert(key, next);
+            }
+            EventKind::BaseCreated => {
+                let text = |name: &str| event.payload.get(name).and_then(Value::as_str).map(str::to_string);
+                let (Some(id), Some(name)) = (text("id"), text("name")) else {
+                    return Err(Error::Invalid("base payload".into()));
+                };
+                let columns: Vec<BaseColumn> = serde_json::from_value(
+                    event.payload.get("columns").cloned().unwrap_or(Value::Null),
+                )
+                .map_err(|error| Error::Invalid(format!("base payload: {error}")))?;
+                let key = (event.account.clone(), event.space.clone(), id.clone());
+                match self.bases.get_mut(&key) {
+                    // The same base again after a drop brings it back.
+                    Some(base) => base.dropped = None,
+                    None => {
+                        self.bases.insert(
+                            key,
+                            Base {
+                                id,
+                                account: event.account.clone(),
+                                space: event.space.clone(),
+                                name,
+                                columns,
+                                rows: Vec::new(),
+                                created_at: event.payload.get("created_at").and_then(Value::as_i64).unwrap_or(event.at),
+                                row_log: Vec::new(),
+                                dropped: None,
+                                active: Vec::new(),
+                                by_id: HashMap::new(),
+                                origins: HashMap::new(),
+                                successor: HashMap::new(),
+                            },
+                        );
+                    }
+                }
+                self.spaces
+                    .entry((event.account.clone(), event.space.clone()))
+                    .or_insert(Space {
                         account: event.account.clone(),
                         space: event.space.clone(),
-                        ..base
-                    },
-                );
+                        created_at: event.at,
+                        label: None,
+                        parent: None,
+                    });
+            }
+            EventKind::RowsAdded => {
+                let Some(base) = self.base_for_event(event) else { return Ok(()) };
+                let rows = event.payload.get("rows").and_then(Value::as_array).cloned().unwrap_or_default();
+                for item in &rows {
+                    if let Some(row) = row_from_payload(&base.id, item, event, None) {
+                        base.add_row(row);
+                    }
+                }
+            }
+            EventKind::RowSuperseded => {
+                let Some(base) = self.base_for_event(event) else { return Ok(()) };
+                let old = event.payload.get("row").and_then(Value::as_str).unwrap_or("").to_string();
+                let reason = event.payload.get("reason").and_then(Value::as_str).map(str::to_string);
+                if let Some(new) = event
+                    .payload
+                    .get("new")
+                    .and_then(|item| row_from_payload(&base.id, item, event, Some(old.clone())))
+                {
+                    base.supersede_row(&old, reason, new);
+                }
+            }
+            EventKind::RowRetired => {
+                let Some(base) = self.base_for_event(event) else { return Ok(()) };
+                let id = event.payload.get("row").and_then(Value::as_str).unwrap_or("").to_string();
+                let reason = event.payload.get("reason").and_then(Value::as_str).map(str::to_string);
+                base.retire_row(&id, reason);
+            }
+            EventKind::BaseDropped => {
+                if let Some(base) = self.base_for_event(event) {
+                    base.dropped = Some(
+                        event.payload.get("reason").and_then(Value::as_str).unwrap_or("").to_string(),
+                    );
+                }
             }
             EventKind::DashboardImported => {
                 let key = |id: String| (event.account.clone(), event.space.clone(), id);
@@ -312,6 +685,7 @@ impl State {
                             Dashboard {
                                 account: event.account.clone(),
                                 space: event.space.clone(),
+                                updated_at: event.at,
                                 ..dashboard
                             },
                         );
@@ -458,6 +832,19 @@ impl State {
         }
     }
 
+    fn base_for_event(&mut self, event: &Event) -> Option<&mut Base> {
+        let id = event.payload.get("base").and_then(Value::as_str)?;
+        self.bases
+            .get_mut(&(event.account.clone(), event.space.clone(), id.to_string()))
+    }
+
+    /// The bases of an account that `base_dropped` did not hide.
+    pub fn live_bases<'a>(&'a self, account: &'a str) -> impl Iterator<Item = &'a Base> + 'a {
+        self.bases
+            .values()
+            .filter(move |base| base.account == account && !base.is_dropped())
+    }
+
     pub fn notes_in(&self, account: &str, space: &str) -> Vec<&Note> {
         self.notes
             .values()
@@ -477,4 +864,24 @@ impl State {
     pub fn is_retired(&self, account: &str, space: &str) -> bool {
         self.retired_spaces.contains(&(account.to_string(), space.to_string()))
     }
+}
+
+fn row_from_payload(base: &str, item: &Value, event: &Event, replaces: Option<String>) -> Option<BaseRow> {
+    let text = |name: &str| item.get(name).and_then(Value::as_str).map(str::to_string);
+    let origin = item.get("origin").and_then(Value::as_array).and_then(|pair| {
+        Some((pair.first()?.as_str()?.to_string(), pair.get(1)?.as_str()?.to_string()))
+    });
+    Some(BaseRow {
+        id: text("id")?,
+        base: base.to_string(),
+        values: item.get("values").and_then(Value::as_object).cloned().unwrap_or_default(),
+        at: item.get("at").and_then(Value::as_i64).unwrap_or(event.at),
+        author: text("author").unwrap_or_else(|| event.actor.clone()),
+        source: text("source").unwrap_or_else(|| "mcp".into()),
+        origin,
+        created_at: event.at,
+        replaces,
+        status: RowStatus::Active,
+        reason: None,
+    })
 }

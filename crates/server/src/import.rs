@@ -256,7 +256,7 @@ fn import_inner(
                                 kind: EventKind::DashboardImported,
                                 at: arcula_core::now(),
                                 actor: "import".to_string(),
-                                payload: json!({ "id": id, "title": title, "definition": definition }),
+                                payload: json!({ "id": id, "title": title, "definition": definition, "name": path.file_name().and_then(|n| n.to_str()) }),
                             });
                             space_dashboards += 1;
                         }
@@ -440,38 +440,55 @@ fn read_base(space_dir: &Path, path: &Path) -> Option<Value> {
             .map(str::to_string)
     })?;
     let name = name.unwrap_or_else(|| id.clone());
-    let rows = read_base_rows(space_dir, &id, columns.len());
+    let (rows, row_ids, row_at) = read_base_rows(space_dir, &id, columns.len());
 
-    Some(json!({
+    let mut payload = json!({
         "id": id,
         "name": name,
         "columns": columns,
         "rows": rows,
         "created_at": created,
-    }))
+    });
+    // The source ids and times of the rows are kept: the rows keep their identity here.
+    if !row_ids.is_empty() {
+        payload["row_ids"] = json!(row_ids);
+        payload["row_at"] = json!(row_at);
+    }
+    Some(payload)
 }
 
-fn read_base_rows(space_dir: &Path, id: &str, column_count: usize) -> Vec<Vec<String>> {
+/// The rows of the CSV export, with the id and the time it gives each of them when it has
+/// those two leading columns.
+fn read_base_rows(space_dir: &Path, id: &str, column_count: usize) -> (Vec<Vec<String>>, Vec<String>, Vec<i64>) {
     let path = space_dir.join("_bases").join(format!("{id}.csv"));
     let Ok(mut reader) = csv::ReaderBuilder::new()
         .has_headers(true)
         .flexible(true)
         .from_path(&path)
     else {
-        return Vec::new();
+        return (Vec::new(), Vec::new(), Vec::new());
     };
     let mut rows = Vec::new();
+    let mut ids = Vec::new();
+    let mut ats = Vec::new();
     for record in reader.records().flatten() {
         let values: Vec<String> = record.iter().map(str::to_string).collect();
         // The export prefixes each row with its id and timestamp.
         let row = if values.len() >= column_count + 2 {
+            ids.push(values[0].clone());
+            ats.push(values[1].parse::<i64>().unwrap_or(0));
             values[2..2 + column_count].to_vec()
         } else {
             values
         };
         rows.push(row);
     }
-    rows
+    // Ids are kept only when every row has one.
+    if ids.len() != rows.len() {
+        ids.clear();
+        ats.clear();
+    }
+    (rows, ids, ats)
 }
 
 fn read_json<T: serde::de::DeserializeOwned>(path: &Path) -> Option<T> {
@@ -864,7 +881,7 @@ pub fn sync_incremental_with(
                         .unwrap_or("Tableau de bord")
                         .to_string();
                     let key = (account.to_string(), meta.name.clone(), id.clone());
-                    let payload = json!({ "id": id, "title": title, "definition": definition });
+                    let payload = json!({ "id": id, "title": title, "definition": definition, "name": path.file_name().and_then(|n| n.to_str()) });
                     match state.dashboards.get(&key) {
                         None => {
                             report.dashboards_new += 1;

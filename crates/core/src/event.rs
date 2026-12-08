@@ -21,6 +21,11 @@ pub enum EventKind {
     SpaceRetired,
     FileStored,
     FileRetired,
+    BaseCreated,
+    RowsAdded,
+    RowSuperseded,
+    RowRetired,
+    BaseDropped,
 }
 
 impl EventKind {
@@ -41,6 +46,11 @@ impl EventKind {
             EventKind::SpaceRetired => "space_retired",
             EventKind::FileStored => "file_stored",
             EventKind::FileRetired => "file_retired",
+            EventKind::BaseCreated => "base_created",
+            EventKind::RowsAdded => "rows_added",
+            EventKind::RowSuperseded => "row_superseded",
+            EventKind::RowRetired => "row_retired",
+            EventKind::BaseDropped => "base_dropped",
         }
     }
 
@@ -61,6 +71,11 @@ impl EventKind {
             "space_retired" => EventKind::SpaceRetired,
             "file_stored" => EventKind::FileStored,
             "file_retired" => EventKind::FileRetired,
+            "base_created" => EventKind::BaseCreated,
+            "rows_added" => EventKind::RowsAdded,
+            "row_superseded" => EventKind::RowSuperseded,
+            "row_retired" => EventKind::RowRetired,
+            "base_dropped" => EventKind::BaseDropped,
             _ => return None,
         })
     }

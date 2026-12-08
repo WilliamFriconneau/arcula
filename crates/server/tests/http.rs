@@ -996,6 +996,7 @@ async fn base_add_is_idempotent() {
         .unwrap();
     let app = arcula_server::router_at(store, false, path.clone());
 
+    // A base written by an old journal (a whole snapshot) takes rows through base_add.
     let add = |id: i64| {
         let app = app.clone();
         let key = key.clone();
@@ -1006,8 +1007,11 @@ async fn base_add_is_idempotent() {
                 json!({
                     "jsonrpc": "2.0", "id": id, "method": "tools/call",
                     "params": { "name": "base_add", "arguments": {
-                        "space": "sante", "base_id": "b1",
-                        "row": ["2026-12-05", "toux", "3"]
+                        "base": "b1",
+                        "rows": [{
+                            "values": { "date": "2026-12-05", "signe": "toux", "intensite": 3 },
+                            "origin": ["essai", "1"]
+                        }]
                     }}
                 }),
             )
@@ -1017,8 +1021,9 @@ async fn base_add_is_idempotent() {
 
     let (_, first) = add(1).await;
     assert_eq!(first["result"]["isError"], false, "{first}");
+    assert!(first.to_string().contains("created"));
     let (_, second) = add(2).await;
-    assert!(second.to_string().contains("unchanged"));
+    assert!(second.to_string().contains("replayed"));
 
     let account_db = dir.path().join("accounts/alice/arcula.db");
     let store = arcula_core::Store::open(&account_db).unwrap();

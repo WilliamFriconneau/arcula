@@ -2861,7 +2861,7 @@ pub async fn bases_page(State(app): State<App>, headers: HeaderMap) -> Response 
         Err(_) => return unavailable(),
     };
     let mut body = String::from("<h1>Bases</h1><ul>");
-    let mut bases: Vec<_> = state.bases.values().filter(|b| b.account == account).collect();
+    let mut bases: Vec<_> = state.live_bases(&account).collect();
     bases.sort_by(|a, b| a.name.cmp(&b.name));
     for base in &bases {
         body.push_str(&format!(
@@ -2895,7 +2895,7 @@ pub async fn base_page(
         Ok(state) => state,
         Err(_) => return unavailable(),
     };
-    let Some(base) = state.bases.get(&(account, space.clone(), id.clone())) else {
+    let Some(base) = state.bases.get(&(account, space.clone(), id.clone())).filter(|base| !base.is_dropped()) else {
         return (
             StatusCode::NOT_FOUND,
             page(
@@ -3018,7 +3018,7 @@ pub async fn dashboard_page(
         body.push_str(&format!("<h2>{}</h2>", escape(title)));
         if card.get("kind").and_then(|v| v.as_str()) == Some("table") {
             if let Some(base_id) = card.get("base").and_then(|v| v.as_str()) {
-                if let Some(base) = state.bases.get(&(account.clone(), space.clone(), base_id.to_string())) {
+                if let Some(base) = state.bases.get(&(account.clone(), space.clone(), base_id.to_string())).filter(|base| !base.is_dropped()) {
                     let columns: Vec<String> = card
                         .get("columns")
                         .and_then(|v| v.as_array())
