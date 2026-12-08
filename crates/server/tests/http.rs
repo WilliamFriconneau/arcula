@@ -561,10 +561,10 @@ async fn pages_offer_a_skip_link_and_a_visible_focus_ring() {
     assert!(text.contains(r##"<main id="contenu">"##));
     // The focus ring is drawn by the stylesheet instead of the browser default,
     // which had a 1.13:1 contrast on the dark buttons.
-    assert!(text.contains(":focus-visible { outline: 3px solid #0b5cad;"));
+    assert!(text.contains(":focus-visible { outline: 3px solid var(--accent);"));
     assert!(text.contains("nav.tabs a[aria-current=\"page\"]"));
     // Inline links in lists keep a usable touch target on a phone.
-    assert!(text.contains("min-height: 28px"));
+    assert!(text.contains("min-height: 44px"));
 }
 
 #[tokio::test]
@@ -588,11 +588,10 @@ async fn dark_mode_has_its_own_palette() {
     // The page must not claim a dark scheme while only the native widgets
     // follow it: the palette itself switches.
     assert!(text.contains("@media (prefers-color-scheme: dark) {"));
-    assert!(text.contains("body { background: #111214; color: #ececee; }"));
-    assert!(text.contains(".card, .bento-card, nav.tabs { background: #1a1c20;"));
-    // Disabled cards used to fade their text to 2.2:1 with opacity .55.
+    assert!(text.contains("--bg:#111214; --surface:#1a1c20; --ink:#ececee;"));
+        // Disabled cards used to fade their text to 2.2:1 with opacity .55.
     assert!(!text.contains("opacity: .55"));
-    assert!(text.contains(".bento-card.disabled { background: #f7f6f4; border-style: dashed; }"));
+    assert!(text.contains(".bento-card.disabled { background: var(--soft); border-style: dashed; }"));
 }
 
 #[tokio::test]
@@ -638,10 +637,10 @@ async fn counts_use_french_plurals() {
         }
     };
     let space = text("/app/space/inbox").await;
-    assert!(space.contains("1 élément ·"), "{space}");
-    assert!(!space.contains("1 éléments"), "{space}");
+    assert!(space.contains("1 note active"), "{space}");
+    assert!(!space.contains("1 notes actives"), "{space}");
     let home = text("/app").await;
-    assert!(home.contains("— 1 note</li>"), "{home}");
+    assert!(home.contains("<strong>1</strong>note<"), "{home}");
     assert!(!home.contains("note(s)"), "{home}");
 }
 
@@ -1242,7 +1241,7 @@ async fn missing_dashboard_base_and_note_render_the_shared_error_page() {
         let bytes = response.into_body().collect().await.unwrap().to_bytes();
         let html = String::from_utf8(bytes.to_vec()).unwrap();
         assert!(html.contains("<html"), "route {route}: raw body {html}");
-        assert!(html.contains("<nav class=\"tabs\">"), "route {route}: no navigation");
+        assert!(html.contains("<nav class=\"tabs\" aria-label=\"Menu principal\">"), "route {route}: no navigation");
         assert!(html.contains(heading), "route {route}: missing heading");
         assert!(html.contains(backlink), "route {route}: missing back link");
     }

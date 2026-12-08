@@ -23,6 +23,7 @@ pub mod stats;
 pub mod site;
 pub mod stdio;
 pub mod tpm;
+pub mod ui;
 
 use std::collections::HashMap;
 use std::path::PathBuf;
@@ -261,8 +262,11 @@ pub fn router_with_app(app: App) -> Router {
         .route("/app/bases", get(site::bases_page))
         .route("/app/base/{space}/{id}", get(site::base_page))
         .route("/app/dashboards", get(site::dashboards_page))
+        .route("/connexions", get(ui::connections_page))
+        .route("/admin", get(ui::admin_page))
         .route("/app/dashboard/{space}/{id}", get(site::dashboard_page))
         .fallback(site::not_found)
+        .layer(axum::middleware::from_fn_with_state(app.clone(), ui::nav_middleware))
         .layer(axum::middleware::from_fn_with_state(
             app.clone(),
             ensure_csrf_cookie,

@@ -267,109 +267,132 @@ pub(crate) fn page_public(title: &str, body: &str) -> Html<String> {
     shell(title, body, false)
 }
 
+const SHELL_CSS: &str = r#"
+  :root { color-scheme: light dark; --bg:#f7f6f3; --surface:#fff; --ink:#1c1b1a; --muted:#66625c; --line:#e3e0da; --soft:#f0eeea; --accent:#0b5cad; --btn:#1c1b1a; --btn-ink:#fff; --ok:#15803d; --bad:#b91c1c; --warn:#b45309; --radius:12px; }
+  @media (prefers-color-scheme: dark) { :root { --bg:#111214; --surface:#1a1c20; --ink:#ececee; --muted:#a8a8b0; --line:#2f333a; --soft:#16181b; --accent:#7fb6e8; --btn:#ececee; --btn-ink:#111214; --ok:#4ade80; --bad:#f87171; --warn:#fbbf24; } }
+  * { box-sizing: border-box; }
+  body { margin: 0; font: 16px/1.6 system-ui, -apple-system, Segoe UI, sans-serif; background: var(--bg); color: var(--ink); }
+  main { max-width: 44rem; margin: 0 auto; padding: 2rem 1.25rem 4rem; }
+  main:has(.mem) { max-width: 76rem; }
+  h1 { font-size: 1.6rem; line-height: 1.25; margin: 0 0 .5rem; }
+  h2 { font-size: 1.1rem; margin: 2rem 0 .5rem; }
+  .card > h2:first-child, .card > :first-child { margin-top: 0; }
+  p { margin: .6rem 0; }
+  a { color: var(--accent); }
+  .muted { color: var(--muted); }
+  .card { background: var(--surface); border: 1px solid var(--line); border-radius: var(--radius); padding: 1.25rem; margin: 1rem 0; }
+  label { display: block; font-weight: 600; margin: .9rem 0 .3rem; }
+  input[type=text], input[type=email], input[type=password], input[type=search], input[type=number], select { width: 100%; padding: .6rem .7rem; min-height: 44px; font: inherit; color: var(--ink); background: var(--surface); border: 1px solid var(--line); border-radius: 8px; }
+  button, .btn { display: inline-flex; align-items: center; justify-content: center; margin-top: 1.1rem; padding: .65rem 1.1rem; min-height: 44px; font: inherit; font-weight: 600; color: var(--btn-ink); background: var(--btn); border: 0; border-radius: 8px; cursor: pointer; text-decoration: none; }
+  code, pre { font-family: ui-monospace, SFMono-Regular, Menlo, monospace; font-size: .9em; }
+  pre { background: var(--soft); padding: .8rem; border-radius: 8px; overflow-x: auto; }
+  .warn { border-left: 4px solid var(--warn); padding: .2rem 0 .2rem .9rem; }
+  ul { padding-left: 1.2rem; }
+  :focus-visible { outline: 3px solid var(--accent); outline-offset: 2px; border-radius: 4px; }
+  .skip { position: absolute; left: -999px; top: 0; }
+  .skip:focus { left: 1rem; top: 1rem; z-index: 10; background: var(--surface); color: var(--ink); padding: .5rem .75rem; border-radius: 8px; box-shadow: 0 2px 8px rgba(0,0,0,.2); }
+  .chips { display: flex; flex-wrap: wrap; gap: .4rem; margin: .5rem 0; }
+  .chip { display: inline-flex; align-items: center; min-height: 32px; padding: .1rem .7rem; border: 1px solid var(--line); border-radius: 999px; text-decoration: none; background: var(--surface); color: inherit; }
+  a.chip[aria-current="true"] { background: var(--btn); color: var(--btn-ink); }
+  ul.notes { list-style: none; padding: 0; margin: .5rem 0; }
+  ul.notes li { padding: .6rem 0; border-bottom: 1px solid var(--line); }
+  ul.notes a { font-weight: 600; text-decoration: none; }
+  ul.notes .excerpt { display: block; color: var(--muted); font-size: .92em; }
+  a.touch { display: inline-flex; align-items: center; min-height: 44px; }
+  .bento { display: grid; grid-template-columns: repeat(auto-fit, minmax(16rem, 1fr)); gap: 1rem; }
+  .bento-card { display: block; border: 1px solid var(--line); border-radius: var(--radius); padding: 1rem; background: var(--surface); }
+  a.tile { text-decoration: none; color: inherit; }
+  a.tile:hover { border-color: var(--accent); }
+  .bento-card.disabled { background: var(--soft); border-style: dashed; }
+  .bento-card.disabled strong, .bento-card.disabled p, .bento-card.disabled li, .bento-card.disabled .soon { color: var(--muted); }
+  .bento-card.chosen { outline: 2px solid var(--ink); }
+  .bento-wide { grid-column: 1 / -1; }
+  .badge { font-size: .75rem; background: var(--btn); color: var(--btn-ink); border-radius: 999px; padding: .1rem .55rem; }
+  .soon { font-size: .8rem; color: var(--muted); font-style: italic; }
+  .pros li::marker { content: "✓ "; color: var(--ok); }
+  .cons li::marker { content: "✗ "; color: var(--bad); }
+  .table-wrap { max-width: 100%; overflow-x: auto; }
+  table { border-collapse: collapse; font-size: .92em; }
+  img, input, select, textarea, button { max-width: 100%; }
+  code { overflow-wrap: anywhere; }
+  pre.note { white-space: pre-wrap; overflow-wrap: anywhere; word-break: break-word; background: var(--surface); border: 1px solid var(--line); padding: 1rem; font-family: inherit; font-size: 1rem; }
+  .empty { background: var(--surface); border: 1px dashed var(--line); border-radius: var(--radius); padding: 1.25rem; color: var(--muted); }
+  /* En-tête et menu */
+  .top { background: var(--surface); border-bottom: 1px solid var(--line); }
+  .top .bar { display: flex; align-items: center; gap: 1rem; flex-wrap: wrap; max-width: 76rem; margin: 0 auto; padding: .6rem 1.25rem; }
+  .brand { font-weight: 700; font-size: 1.15rem; text-decoration: none; color: var(--ink); }
+  .find { flex: 1 1 14rem; display: flex; gap: .5rem; margin: 0; }
+  .find input { min-height: 40px; }
+  .find button, .who button { margin-top: 0; min-height: 40px; }
+  .who { display: flex; align-items: center; gap: .6rem; margin-left: auto; }
+  .who form { margin: 0; }
+  .btn.quiet, .who .quiet { background: transparent; color: var(--ink); border: 1px solid var(--line); font-weight: 500; }
+  nav.tabs, nav.subtabs { display: flex; gap: .25rem 1.25rem; flex-wrap: wrap; max-width: 76rem; margin: 0 auto; padding: 0 1.25rem; }
+  nav.tabs a, nav.subtabs a { display: inline-flex; align-items: center; min-height: 44px; text-decoration: none; font-weight: 600; color: var(--ink); border-bottom: 3px solid transparent; }
+  nav.tabs a[aria-current="page"], nav.subtabs a[aria-current="page"] { border-bottom-color: var(--accent); }
+  nav.subtabs { background: var(--soft); max-width: none; border-top: 1px solid var(--line); padding: 0 max(1.25rem, calc((100% - 76rem) / 2 + 1.25rem)); }
+  nav.subtabs a { font-weight: 500; min-height: 40px; }
+  /* Mémoire : arbre + contenu */
+  .mem { display: grid; grid-template-columns: 19rem minmax(0, 1fr); gap: 2rem; align-items: start; }
+  .tree-wrap { position: sticky; top: 1rem; }
+  .tree-box { background: var(--surface); border: 1px solid var(--line); border-radius: var(--radius); padding: .5rem .75rem; }
+  .tree-box > summary { font-weight: 700; cursor: pointer; min-height: 40px; display: flex; align-items: center; gap: .5rem; }
+  .tree { position: relative; max-height: 70vh; overflow-y: auto; padding-bottom: .5rem; }
+  .tree ul { list-style: none; padding-left: 0; margin: 0; }
+  .tree ul ul { padding-left: .9rem; border-left: 1px solid var(--line); margin-left: .45rem; }
+  .tree li { margin: 0; }
+  .tree summary { cursor: pointer; display: flex; align-items: center; list-style: none; }
+  .tree summary::-webkit-details-marker { display: none; }
+  .tree summary::before { content: "▸"; width: 1.1rem; flex: none; color: var(--muted); font-size: .8rem; }
+  .tree details[open] > summary::before { content: "▾"; }
+  .tree li > a { margin-left: 1.1rem; }
+  .tree a { text-decoration: none; color: var(--ink); display: inline-flex; align-items: center; min-height: 32px; overflow-wrap: anywhere; }
+  .tree a[aria-current="page"] { font-weight: 700; color: var(--accent); }
+  .count { font-size: .75rem; color: var(--muted); background: var(--soft); border-radius: 999px; padding: 0 .45rem; margin-left: .35rem; }
+  .crumbs { font-size: .9rem; color: var(--muted); margin: 0 0 .4rem; }
+  .crumbs a { color: var(--muted); }
+  .stats { display: grid; grid-template-columns: repeat(auto-fit, minmax(8rem, 1fr)); gap: .75rem; margin: 1rem 0; }
+  .stat { background: var(--surface); border: 1px solid var(--line); border-radius: var(--radius); padding: .75rem 1rem; }
+  .stat strong { display: block; font-size: 1.4rem; line-height: 1.2; }
+  .history li { margin: .3rem 0; }
+  @media (max-width: 60rem) {
+    .mem { grid-template-columns: 1fr; gap: 1rem; }
+    .tree-wrap { position: static; }
+    .tree { max-height: 50vh; }
+    .find { order: 3; flex: 1 1 100%; }
+    .who { margin-left: auto; }
+    nav.tabs { flex-wrap: nowrap; overflow-x: auto; }
+    nav.tabs a { white-space: nowrap; }  }
+"#;
+
 fn shell(title: &str, body: &str, nav: bool) -> Html<String> {
-    let tabs = if nav {
-        r##"<a class="skip" href="#contenu">Aller au contenu</a>
-<nav class="tabs">
-  <a href="/app">Mémoire</a>
-  <a href="/app/dashboards">Tableaux de bord</a>
-  <a href="/account">Compte</a>
-  <a href="/storage">Stockage</a>
-  <a href="/settings">Paramètres</a>
-  <a href="/aide">Aide</a>
-</nav>"##
-    } else {
-        ""
-    };
-    Html(format!(
-        r#"<!doctype html>
+    let tabs = if nav { crate::ui::NAV_MARKER } else { "" };
+    const TEMPLATE: &str = r#"<!doctype html>
 <html lang="fr">
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
-<title>{title} — Arcula</title>
-<style>
-  :root {{ color-scheme: light dark; }}
-  body {{ margin: 0; font: 16px/1.6 system-ui, -apple-system, Segoe UI, sans-serif; background: #faf9f7; color: #1d1d1f; }}
-  main {{ max-width: 44rem; margin: 0 auto; padding: 2.5rem 1.25rem 4rem; }}
-  h1 {{ font-size: 1.6rem; margin: 0 0 .5rem; }}
-  h2 {{ font-size: 1.1rem; margin: 2rem 0 .5rem; }}
-  p {{ margin: .6rem 0; }}
-  .muted {{ color: #6b6b70; }}
-  .card {{ background: #fff; border: 1px solid #e5e3df; border-radius: 12px; padding: 1.25rem; margin: 1rem 0; }}
-  label {{ display: block; font-weight: 600; margin: .9rem 0 .3rem; }}
-  input[type=text], input[type=email], input[type=password], select {{ width: 100%; box-sizing: border-box; padding: .6rem .7rem; min-height: 44px; font: inherit; border: 1px solid #cfccc6; border-radius: 8px; }}
-  button {{ margin-top: 1.1rem; padding: .65rem 1.1rem; min-height: 44px; font: inherit; font-weight: 600; color: #fff; background: #1d1d1f; border: 0; border-radius: 8px; cursor: pointer; }}
-  code, pre {{ font-family: ui-monospace, SFMono-Regular, Menlo, monospace; font-size: .9em; }}
-  pre {{ background: #f2f0ec; padding: .8rem; border-radius: 8px; overflow-x: auto; }}
-  .warn {{ border-left: 4px solid #b45309; padding: .2rem 0 .2rem .9rem; }}
-  ul {{ padding-left: 1.2rem; }}
-  a {{ color: #0b5cad; }}
-  :focus-visible {{ outline: 3px solid #0b5cad; outline-offset: 2px; box-shadow: 0 0 0 2px #faf9f7; border-radius: 4px; }}
-  .skip {{ position: absolute; left: -999px; top: 0; }}
-  .skip:focus {{ left: 1rem; top: 1rem; z-index: 10; background: #fff; color: #1d1d1f; padding: .5rem .75rem; border-radius: 8px; box-shadow: 0 2px 8px rgba(0,0,0,.2); }}
-  .chips {{ display: flex; flex-wrap: wrap; gap: .25rem .75rem; }}
-  .chip {{ display: inline-flex; align-items: center; min-height: 28px; padding: .1rem .6rem; border: 1px solid #cfccc6; border-radius: 999px; text-decoration: none; }}
-  .chips a, ul.notes a, main > p > a {{ display: inline-flex; align-items: center; min-height: 28px; }}
-  nav.tabs {{ display: flex; gap: 1rem; flex-wrap: wrap; padding: .8rem 1.25rem; border-bottom: 1px solid #e5e3df; background: #fff; }}
-  nav.tabs a {{ display: inline-flex; align-items: center; min-height: 44px; text-decoration: none; font-weight: 600; }}
-  nav.tabs a[aria-current="page"] {{ text-decoration: underline; text-underline-offset: .3em; }}
-  a.touch {{ display: inline-flex; align-items: center; min-height: 44px; }}
-  .bento {{ display: grid; grid-template-columns: repeat(auto-fit, minmax(16rem, 1fr)); gap: 1rem; }}
-  .bento-card {{ display: block; border: 1px solid #e5e3df; border-radius: 12px; padding: 1rem; background: #fff; }}
-  .bento-card.disabled {{ background: #f7f6f4; border-style: dashed; }}
-  .bento-card.disabled strong, .bento-card.disabled p, .bento-card.disabled li, .bento-card.disabled .soon {{ color: #6b6b70; }}
-  .bento-card.chosen {{ outline: 2px solid #1d1d1f; }}
-  .bento-wide {{ grid-column: 1 / -1; }}
-  .badge {{ font-size: .75rem; background: #1d1d1f; color: #fff; border-radius: 999px; padding: .1rem .5rem; }}
-  .soon {{ font-size: .8rem; color: #6b6b70; font-style: italic; }}
-  .pros li::marker {{ content: "✓ "; color: #15803d; }}
-  .cons li::marker {{ content: "✗ "; color: #b91c1c; }}
-  .table-wrap {{ max-width: 100%; overflow-x: auto; }}
-  table {{ border-collapse: collapse; font-size: .92em; }}
-  img, input, select, textarea, button {{ max-width: 100%; }}
-  code {{ overflow-wrap: anywhere; }}
-  pre.note {{ white-space: pre-wrap; overflow-wrap: anywhere; word-break: break-word; }}
-  @media (prefers-color-scheme: dark) {{
-    body {{ background: #111214; color: #ececee; }}
-    .muted, .soon {{ color: #a8a8b0; }}
-    .card, .bento-card, nav.tabs {{ background: #1a1c20; border-color: #2f333a; }}
-    .bento-card.disabled {{ background: #16181b; }}
-    .bento-card.disabled strong, .bento-card.disabled p, .bento-card.disabled li, .bento-card.disabled .soon {{ color: #a8a8b0; }}
-    pre {{ background: #1a1c20; }}
-    input[type=text], input[type=email], input[type=password], select {{ background: #14161a; color: #ececee; border-color: #3c414a; }}
-    button {{ background: #ececee; color: #111214; }}
-    .bento-card.chosen {{ outline-color: #ececee; }}
-    .chip {{ border-color: #3c414a; }}
-    .badge {{ background: #ececee; color: #111214; }}
-    a {{ color: #7fb6e8; }}
-  }}
-</style>
+<title>@@TITLE@@ — Arcula</title>
+<style>@@CSS@@</style>
 </head>
-<body>{tabs}<main id="contenu">{body}</main><script>
-document.querySelectorAll("form").forEach(function (form) {{
-  if (form.querySelector("input[name=csrf]")) {{ return; }}
+<body>@@TABS@@<main id="contenu">@@BODY@@</main><script>
+document.querySelectorAll("form").forEach(function (form) {
+  if (form.querySelector("input[name=csrf]")) { return; }
   var match = document.cookie.match(/(?:^|; )arcula_csrf=([^;]+)/);
-  if (!match) {{ return; }}
+  if (!match) { return; }
   var input = document.createElement("input");
   input.type = "hidden"; input.name = "csrf"; input.value = decodeURIComponent(match[1]);
   form.appendChild(input);
-}});
-(function () {{
-  var path = location.pathname;
-  var best = null;
-  document.querySelectorAll("nav.tabs a").forEach(function (link) {{
-    var href = link.getAttribute("href");
-    if (path === href || path.indexOf(href + "/") === 0) {{
-      if (!best || href.length > best.getAttribute("href").length) {{ best = link; }}
-    }}
-  }});
-  if (best) {{ best.setAttribute("aria-current", "page"); }}
-}})();
+});
 </script></body>
-</html>"#,
-        tabs = tabs
-    ))
+</html>"#;
+    Html(
+        TEMPLATE
+            .replace("@@TITLE@@", &escape(title))
+            .replace("@@CSS@@", SHELL_CSS)
+            .replace("@@TABS@@", tabs)
+            .replace("@@BODY@@", body),
+    )
 }
 
 pub async fn not_found(State(app): State<App>, headers: HeaderMap) -> Response {
@@ -1099,6 +1122,42 @@ pub async fn logout(State(app): State<App>, headers: HeaderMap) -> Response {
     response
 }
 
+fn when(timestamp: i64) -> String {
+    chrono::DateTime::from_timestamp(timestamp, 0)
+        .map(|at| at.with_timezone(&chrono::Local).format("%d/%m/%Y %H:%M").to_string())
+        .unwrap_or_default()
+}
+
+fn is_live(note: &arcula_core::Note) -> bool {
+    matches!(note.status, arcula_core::NoteStatus::Active | arcula_core::NoteStatus::Confirmed)
+}
+
+fn excerpt(text: &str) -> String {
+    let flat: String = text.split_whitespace().collect::<Vec<_>>().join(" ");
+    let mut short: String = flat.chars().take(140).collect();
+    if flat.chars().count() > 140 {
+        short.push('…');
+    }
+    short
+}
+
+fn note_item(tree: &crate::ui::TreeData, note: &arcula_core::Note, with_space: bool) -> String {
+    let mut line = when(note.updated_at);
+    if with_space {
+        line = format!("{} · {}", tree.label(&note.space), line);
+    }
+    if !note.tags.is_empty() {
+        line = format!("{} · {}", line, note.tags.join(" · "));
+    }
+    format!(
+        "<li><a href=\"/app/note/{}/{}\">{}</a><span class=\"excerpt\">{}</span></li>",
+        crate::ui::enc(&note.space),
+        crate::ui::enc(&note.id),
+        escape(&note.title),
+        escape(&line)
+    )
+}
+
 pub async fn app_home(State(app): State<App>, headers: HeaderMap) -> Response {
     let Some(account) = current_account(&app, &headers) else {
         return Redirect::to("/").into_response();
@@ -1111,85 +1170,48 @@ pub async fn app_home(State(app): State<App>, headers: HeaderMap) -> Response {
     {
         return Redirect::to("/unlock").into_response();
     }
-
-    let (spaces, recent, stats) = {
-        let store = match app.memory(&account) {
-            Some(store) => store,
-            None => return unavailable(),
-        };
-        let state = match store.state() {
-            Ok(state) => state,
-            Err(_) => return unavailable(),
-        };
-        let mut spaces: Vec<(String, usize)> = state
-            .spaces
-            .keys()
-            .filter(|(owner, _)| owner == &account)
-            .map(|(_, space)| (space.clone(), state.note_count(&account, space)))
-            .collect();
-        spaces.sort();
-        let mut notes: Vec<_> = state
-            .notes
-            .values()
-            .filter(|note| note.account == account && note.status != arcula_core::NoteStatus::Retracted)
-            .collect();
-        notes.sort_by(|a, b| b.updated_at.cmp(&a.updated_at));
-        let recent: Vec<(String, String, String)> = notes
-            .iter()
-            .take(20)
-            .map(|note| (note.space.clone(), note.title.clone(), note.id.clone()))
-            .collect();
-        let stats = crate::stats::compute(&state, &account, None);
-        (spaces, recent, stats)
+    let store = match app.memory(&account) {
+        Some(store) => store,
+        None => return unavailable(),
     };
+    let state = match store.state() {
+        Ok(state) => state,
+        Err(_) => return unavailable(),
+    };
+    let tree = crate::ui::TreeData::build(&state, &account);
+    let stats = crate::stats::compute(&state, &account, None);
+    let mut notes: Vec<&arcula_core::Note> = state
+        .notes
+        .values()
+        .filter(|note| note.account == account && is_live(note))
+        .collect();
+    notes.sort_by(|a, b| b.updated_at.cmp(&a.updated_at));
 
-    let mut body = format!("<h1>{}</h1>", escape(&account));
-    body.push_str(r#"<p class="muted">Cette page est une première version : lecture seule. Le site complet arrive au jalon suivant.</p>"#);
-
-    body.push_str(&format!(
-        r#"<div class="chips">
-<span class="chip">{} notes</span><span class="chip">{} todo</span>
-<span class="chip">{} instructions</span><span class="chip">{} états</span>
-<span class="chip">{} rêvées</span><span class="chip">{} santé</span>
-<span class="chip">{} bases · {} lignes</span><span class="chip">{} tableaux</span>
-<span class="chip">{} octets de texte</span>
-</div>"#,
-        plural(stats.notes, "note", "notes"), stats.todo, stats.instructions, stats.etat, stats.reve,
-        stats.sante, stats.bases, stats.base_rows, stats.dashboards, stats.text_bytes
-    ));
-    body.push_str("<h2>Espaces</h2>");
-    if spaces.is_empty() {
-        body.push_str("<p class=\"muted\">Aucun espace pour l'instant. Écrivez une première note depuis votre assistant.</p>");
+    let mut content = String::from("<h1>Ma mémoire</h1>");
+    if notes.is_empty() && tree.total() == 0 {
+        content.push_str(
+            "<div class=\"empty\"><strong>Votre mémoire est vide.</strong><p>Elle se remplit quand votre assistant y écrit des notes. Commencez par le brancher.</p><p><a class=\"btn\" href=\"/connexions\">Brancher un assistant</a></p></div>",
+        );
     } else {
-        body.push_str("<ul>");
-        for (space, count) in &spaces {
-            body.push_str(&format!(
-                "<li><strong>{}</strong> — {}</li>",
-                escape(space),
-                plural(*count, "note", "notes")
-            ));
+        content.push_str(&format!(
+            "<div class=\"stats\"><div class=\"stat\"><strong>{}</strong>{}</div><div class=\"stat\"><strong>{}</strong>{}</div><div class=\"stat\"><strong>{}</strong>{}</div><div class=\"stat\"><strong>{}</strong>{}</div></div>",
+            notes.len(), if notes.len() == 1 { "note" } else { "notes" },
+            tree.total(), if tree.total() == 1 { "espace" } else { "espaces" },
+            stats.dashboards, if stats.dashboards == 1 { "tableau de bord" } else { "tableaux de bord" },
+            stats.bases, if stats.bases == 1 { "base" } else { "bases" }
+        ));
+        content.push_str("<h2>Dernières notes</h2>");
+        if notes.is_empty() {
+            content.push_str("<div class=\"empty\">Aucune note pour l'instant. Choisissez un espace dans l'arbre pour voir son contenu.</div>");
+        } else {
+            content.push_str("<ul class=\"notes\">");
+            for note in notes.iter().take(15) {
+                content.push_str(&note_item(&tree, note, true));
+            }
+            content.push_str("</ul>");
         }
-        body.push_str("</ul>");
     }
-
-    body.push_str("<h2>Notes récentes</h2>");
-    if recent.is_empty() {
-        body.push_str("<p class=\"muted\">Rien encore.</p>");
-    } else {
-        body.push_str("<ul>");
-        for (space, title, id) in &recent {
-            body.push_str(&format!(
-                "<li><strong>{}</strong> <span class=\"muted\">({})</span></li>",
-                escape(title),
-                escape(space)
-            ));
-            let _ = id;
-        }
-        body.push_str("</ul>");
-    }
-
-    body.push_str(r#"<p style="margin-top:2.5rem"><form method="post" action="/logout"><button type="submit">Se déconnecter</button></form></p>"#);
-    page("Ma mémoire", &body).into_response()
+    page("Ma mémoire", &crate::ui::memory_layout(&tree, None, &content)).into_response()
 }
 
 pub async fn account_page(
@@ -2463,7 +2485,7 @@ pub async fn import_page(State(app): State<App>, headers: HeaderMap) -> Response
         return Redirect::to("/").into_response();
     };
     if !is_owner(&app, &account) {
-        return (StatusCode::FORBIDDEN, page("Import", "<h1>Réservé au propriétaire</h1>")).into_response();
+        return crate::ui::forbidden("Import");
     }
     if ensure_storage(&app).is_none() {
         return Redirect::to("/setup").into_response();
@@ -2573,7 +2595,7 @@ pub async fn import_server(
         return Redirect::to("/").into_response();
     };
     if !is_owner(&app, &account) {
-        return (StatusCode::FORBIDDEN, page("Import", "<h1>Réservé au propriétaire</h1>")).into_response();
+        return crate::ui::forbidden("Import");
     }
     if ensure_storage(&app).is_none() {
         return Redirect::to("/setup").into_response();
@@ -2668,18 +2690,17 @@ pub async fn space_page(
         Ok(state) => state,
         Err(_) => return unavailable(),
     };
+    let tree = crate::ui::TreeData::build(&state, &account);
     let known = state.spaces.contains_key(&(account.clone(), space.clone()))
         || state
             .notes
             .values()
             .any(|note| note.account == account && note.space == space);
     if !known {
+        let content = "<h1>Espace introuvable</h1><div class=\"empty\">Cet espace n'existe pas ou a été retiré. Choisissez un autre espace dans l'arbre.</div><p><a class=\"btn\" href=\"/app\">Retour à la mémoire</a></p>";
         return (
             StatusCode::NOT_FOUND,
-            page(
-                "Espace introuvable",
-                "<h1>Espace introuvable</h1><p>Cet espace n'existe pas ou a été retiré.</p><p><a href=\"/app\">Retour à la mémoire</a></p>",
-            ),
+            page("Espace introuvable", &crate::ui::memory_layout(&tree, None, content)),
         )
             .into_response();
     }
@@ -2688,46 +2709,78 @@ pub async fn space_page(
     let mut notes: Vec<_> = state
         .notes_in(&account, &space)
         .into_iter()
+        .filter(|note| is_live(note))
         .filter(|note| wanted.is_empty() || crate::stats::kind_of(note) == wanted)
         .collect();
-    notes.sort_by(|a, b| {
-        b.pinned
-            .cmp(&a.pinned)
-            .then_with(|| b.updated_at.cmp(&a.updated_at))
-    });
-    let mut body = format!("<h1>{}</h1>", escape(&space));
-    body.push_str(&format!(
-        r#"<p class="muted">{} · {} · {} · {} · {}</p>
-<div class="chips">
-<a class="chip" href="/app/space/{space}">Tout</a>
-<a class="chip" href="/app/space/{space}?type=todo">Todo {}</a>
-<a class="chip" href="/app/space/{space}?type=instructions">Instructions {}</a>
-<a class="chip" href="/app/space/{space}?type=etat">États {}</a>
-<a class="chip" href="/app/space/{space}?type=reve">Rêvées {}</a>
-<a class="chip" href="/app/space/{space}?type=sante">Santé {}</a>
-<a class="chip" href="/app/space/{space}?type=note">Notes {}</a>
-</div>"#,
-        plural(stats.total, "élément", "éléments"),
-        plural(stats.text_bytes, "octet de texte", "octets de texte"),
-        plural(stats.active, "active", "actives"),
-        plural(stats.replaced, "remplacée", "remplacées"),
-        plural(stats.retracted, "retirée", "retirées"),
-        stats.todo, stats.instructions, stats.etat, stats.reve, stats.sante, stats.notes,
-        space = escape(&space)
-    ));
-    body.push_str("<ul class=\"notes\">");
-    for note in notes.iter().take(500) {
-        body.push_str(&format!(
-            r#"<li><a href="/app/note/{space}/{id}">{title}</a> <span class="muted">{tags}</span></li>"#,
-            space = escape(&space),
-            id = escape(&note.id),
-            title = escape(&note.title),
-            tags = escape(&note.tags.join(" · "))
+    notes.sort_by(|a, b| b.pinned.cmp(&a.pinned).then_with(|| b.updated_at.cmp(&a.updated_at)));
+
+    let mut content = String::from("<p class=\"crumbs\"><a href=\"/app\">Mémoire</a>");
+    for ancestor in tree.ancestors(&space) {
+        content.push_str(&format!(
+            " › <a href=\"/app/space/{}\">{}</a>",
+            crate::ui::enc(&ancestor),
+            escape(tree.label(&ancestor))
         ));
     }
-    body.push_str("</ul>");
-    body.push_str("<p><a href=\"/app\">Tous les espaces</a></p>");
-    page(&space, &body).into_response()
+    content.push_str("</p>");
+    content.push_str(&format!("<h1>{}</h1>", escape(tree.label(&space))));
+    let mut facts = vec![plural(stats.active, "note active", "notes actives")];
+    if stats.replaced > 0 {
+        facts.push(plural(stats.replaced, "version remplacée", "versions remplacées"));
+    }
+    if stats.retracted > 0 {
+        facts.push(plural(stats.retracted, "note retirée", "notes retirées"));
+    }
+    content.push_str(&format!("<p class=\"muted\">{}</p>", facts.join(" · ")));
+
+    let kids = tree.children_of(&space);
+    if !kids.is_empty() {
+        content.push_str("<h2>Sous-espaces</h2><div class=\"chips\">");
+        for kid in kids {
+            content.push_str(&format!(
+                "<a class=\"chip\" href=\"/app/space/{}\">{} <span class=\"count\">{}</span></a>",
+                crate::ui::enc(kid),
+                escape(tree.label(kid)),
+                tree.count(kid)
+            ));
+        }
+        content.push_str("</div>");
+    }
+
+    let base = format!("/app/space/{}", crate::ui::enc(&space));
+    let filters = [
+        ("", "Tout".to_string()),
+        ("note", format!("Notes {}", stats.notes)),
+        ("todo", format!("À faire {}", stats.todo)),
+        ("instructions", format!("Instructions {}", stats.instructions)),
+        ("etat", format!("États {}", stats.etat)),
+        ("reve", format!("Rêves {}", stats.reve)),
+        ("sante", format!("Données de santé {}", stats.sante)),
+    ];
+    content.push_str("<h2>Notes</h2><div class=\"chips\">");
+    for (kind, label) in filters {
+        let href = if kind.is_empty() { base.clone() } else { format!("{base}?type={kind}") };
+        let current = if kind == wanted { " aria-current=\"true\"" } else { "" };
+        content.push_str(&format!("<a class=\"chip\" href=\"{href}\"{current}>{label}</a>"));
+    }
+    content.push_str("</div>");
+    if notes.is_empty() {
+        content.push_str(if wanted.is_empty() {
+            "<div class=\"empty\">Aucune note dans cet espace pour l'instant. Elles apparaîtront ici dès que votre assistant en écrira.</div>"
+        } else {
+            "<div class=\"empty\">Aucune note de ce type dans cet espace. Choisissez « Tout » pour tout voir.</div>"
+        });
+    } else {
+        content.push_str("<ul class=\"notes\">");
+        for note in notes.iter().take(500) {
+            content.push_str(&note_item(&tree, note, false));
+        }
+        content.push_str("</ul>");
+        if notes.len() > 500 {
+            content.push_str("<p class=\"muted\">Les 500 notes les plus récentes sont affichées. Utilisez la recherche pour trouver les autres.</p>");
+        }
+    }
+    page(tree.label(&space), &crate::ui::memory_layout(&tree, Some(&space), &content)).into_response()
 }
 
 pub async fn note_page(
@@ -2746,55 +2799,69 @@ pub async fn note_page(
         Ok(state) => state,
         Err(_) => return unavailable(),
     };
+    let tree = crate::ui::TreeData::build(&state, &account);
     let Some(note) = state.note(&account, &space, &id) else {
+        let content = "<h1>Note introuvable</h1><div class=\"empty\">Cette note n'existe pas ou a été retirée. Retrouvez-la avec la recherche ou depuis l'arbre des espaces.</div><p><a class=\"btn\" href=\"/app\">Retour à la mémoire</a></p>";
         return (
             StatusCode::NOT_FOUND,
-            page(
-                "Note introuvable",
-                "<h1>Note introuvable</h1><p>Cette note n'existe pas ou a été retirée.</p><p><a href=\"/app\">Retour à la mémoire</a></p>",
-            ),
+            page("Note introuvable", &crate::ui::memory_layout(&tree, None, content)),
         )
             .into_response();
     };
-    let mut body = format!(
-        r#"<h1>{title}</h1>
-<p class="muted">{space} · {status} · version {version} · modifiée le {date}</p>
-<p>{tags}</p>
-<pre class="note">{body}</pre>"#,
-        title = escape(&note.title),
-        space = escape(&space),
-        status = match note.status {
-            arcula_core::NoteStatus::Active => "active",
-            arcula_core::NoteStatus::Replaced => "remplacée",
-            arcula_core::NoteStatus::Retracted => "retirée",
-            arcula_core::NoteStatus::Confirmed => "état confirmé",
-        },
-        version = note.version,
-        date = chrono::DateTime::from_timestamp(note.updated_at, 0)
-            .map(|at| at.with_timezone(&chrono::Local).format("%d/%m/%Y %H:%M").to_string())
-            .unwrap_or_default(),
-        tags = escape(&note.tags.join(" · ")),
-        body = escape(&note.body),
-    );
-    if !note.history.is_empty() {
-        body.push_str("<h2>Historique</h2><ul>");
+    let mut content = String::from("<p class=\"crumbs\"><a href=\"/app\">Mémoire</a>");
+    for ancestor in tree.ancestors(&space) {
+        content.push_str(&format!(
+            " › <a href=\"/app/space/{}\">{}</a>",
+            crate::ui::enc(&ancestor),
+            escape(tree.label(&ancestor))
+        ));
+    }
+    content.push_str(&format!(
+        " › <a href=\"/app/space/{}\">{}</a></p>",
+        crate::ui::enc(&space),
+        escape(tree.label(&space))
+    ));
+    let status = match note.status {
+        arcula_core::NoteStatus::Active => "active",
+        arcula_core::NoteStatus::Replaced => "remplacée par une version plus récente",
+        arcula_core::NoteStatus::Retracted => "retirée",
+        arcula_core::NoteStatus::Confirmed => "état confirmé",
+    };
+    content.push_str(&format!(
+        "<h1>{}</h1><p class=\"muted\">Version {} · {} · modifiée le {}</p>",
+        escape(&note.title),
+        note.version,
+        status,
+        when(note.updated_at)
+    ));
+    if !note.tags.is_empty() {
+        content.push_str("<div class=\"chips\">");
+        for tag in &note.tags {
+            content.push_str(&format!("<span class=\"chip\">{}</span>", escape(tag)));
+        }
+        content.push_str("</div>");
+    }
+    content.push_str(&format!("<pre class=\"note\">{}</pre>", escape(&note.body)));
+    content.push_str("<h2>Historique</h2>");
+    if note.history.is_empty() {
+        content.push_str("<p class=\"muted\">Cette note n'a pas été modifiée depuis sa création.</p>");
+    } else {
+        content.push_str("<ul class=\"history\">");
         for version in note.history.iter().rev().take(50) {
-            body.push_str(&format!(
-                "<li>version {} — {} — {}</li>",
+            content.push_str(&format!(
+                "<li>Version {} — {} — {}</li>",
                 version.version,
-                chrono::DateTime::from_timestamp(version.at, 0)
-                    .map(|at| at.with_timezone(&chrono::Local).format("%d/%m/%Y %H:%M").to_string())
-                    .unwrap_or_default(),
+                when(version.at),
                 escape(&version.title)
             ));
         }
-        body.push_str("</ul>");
+        content.push_str("</ul>");
     }
-    body.push_str(&format!(
-        "<p><a href=\"/app/space/{}\">Retour</a></p>",
-        escape(&space)
+    content.push_str(&format!(
+        "<p><a class=\"btn quiet\" href=\"/app/space/{}\">Retour à l'espace</a></p>",
+        crate::ui::enc(&space)
     ));
-    page(&note.title, &body).into_response()
+    page(&note.title, &crate::ui::memory_layout(&tree, Some(&space), &content)).into_response()
 }
 
 #[derive(Deserialize)]
@@ -2811,55 +2878,60 @@ pub async fn search_page(
     let Some(account) = current_account(&app, &headers) else {
         return Redirect::to("/").into_response();
     };
+    let store = match app.memory(&account) {
+        Some(store) => store,
+        None => return unavailable(),
+    };
+    let state = match store.state() {
+        Ok(state) => state,
+        Err(_) => return unavailable(),
+    };
+    let tree = crate::ui::TreeData::build(&state, &account);
     let needle = query.q.trim().to_lowercase();
-    let mut hits: Vec<(String, String, String, i64)> = Vec::new();
+    let mut hits: Vec<&arcula_core::Note> = Vec::new();
     if !needle.is_empty() {
-        if let Some(store) = app.memory(&account) {
-            if let Ok(state) = store.state() {
-                for note in state.notes.values() {
-                    if note.account != account || note.status == arcula_core::NoteStatus::Retracted {
-                        continue;
-                    }
-                    let haystack = format!(
-                        "{} {} {}",
-                        note.title,
-                        note.body,
-                        note.tags.join(" ")
-                    )
-                    .to_lowercase();
-                    if haystack.contains(&needle) {
-                        hits.push((
-                            note.space.clone(),
-                            note.id.clone(),
-                            note.title.clone(),
-                            note.updated_at,
-                        ));
-                    }
-                }
+        for note in state.notes.values() {
+            if note.account != account || note.status == arcula_core::NoteStatus::Retracted {
+                continue;
+            }
+            let haystack = format!("{} {} {}", note.title, note.body, note.tags.join(" ")).to_lowercase();
+            if haystack.contains(&needle) {
+                hits.push(note);
             }
         }
     }
-    hits.sort_by(|a, b| b.3.cmp(&a.3));
-    let mut body = format!(
-        r#"<h1>Recherche</h1>
-<form method="get" action="/app/search"><input type="text" name="q" value="{q}" placeholder="Chercher dans ma mémoire" aria-label="Rechercher dans ma mémoire"> <button type="submit">Chercher</button></form>"#,
-        q = escape(&query.q)
-    );
-    body.push_str(&format!(
-        "<p class=\"muted\">{}</p><ul>",
-        plural(hits.len(), "résultat", "résultats")
-    ));
-    for (space, id, title, _) in hits.iter().take(200) {
-        body.push_str(&format!(
-            "<li><a href=\"/app/note/{}/{}\">{}</a> <span class=\"muted\">{}</span></li>",
-            escape(space),
-            escape(id),
-            escape(title),
-            escape(space)
+    hits.sort_by(|a, b| b.updated_at.cmp(&a.updated_at));
+    let mut content = String::from("<h1>Recherche</h1>");
+    if needle.is_empty() {
+        content.push_str("<div class=\"empty\">Tapez un mot dans la barre de recherche en haut de la page : titres, textes et tags sont fouillés.</div>");
+    } else {
+        content.push_str(&format!(
+            "<p class=\"muted\">{} pour « {} »</p>",
+            plural(hits.len(), "résultat", "résultats"),
+            escape(query.q.trim())
         ));
+        if hits.is_empty() {
+            content.push_str("<div class=\"empty\">Aucune note ne correspond. Essayez un mot plus court ou une autre orthographe.</div>");
+        } else {
+            content.push_str("<ul class=\"notes\">");
+            for note in hits.iter().take(200) {
+                content.push_str(&format!(
+                    "<li><a href=\"/app/note/{}/{}\">{}</a><span class=\"excerpt\">{} · {}</span><span class=\"excerpt\">{}</span></li>",
+                    crate::ui::enc(&note.space),
+                    crate::ui::enc(&note.id),
+                    escape(&note.title),
+                    escape(tree.label(&note.space)),
+                    when(note.updated_at),
+                    escape(&excerpt(&note.body))
+                ));
+            }
+            content.push_str("</ul>");
+            if hits.len() > 200 {
+                content.push_str("<p class=\"muted\">Les 200 résultats les plus récents sont affichés : précisez votre recherche.</p>");
+            }
+        }
     }
-    body.push_str("</ul>");
-    page("Recherche", &body).into_response()
+    page("Recherche", &crate::ui::memory_layout(&tree, None, &content)).into_response()
 }
 
 pub async fn bases_page(State(app): State<App>, headers: HeaderMap) -> Response {
@@ -3423,7 +3495,7 @@ pub async fn users_page(State(app): State<App>, headers: HeaderMap) -> Response 
         return Redirect::to("/").into_response();
     };
     if !is_owner(&app, &account) {
-        return (StatusCode::FORBIDDEN, page("Utilisateurs", "<h1>Réservé au propriétaire</h1>")).into_response();
+        return crate::ui::forbidden("Utilisateurs");
     }
     let (accounts, invites) = {
         let store = match app.store.lock() {
@@ -3640,7 +3712,7 @@ pub async fn providers_page(State(app): State<App>, headers: HeaderMap) -> Respo
         return Redirect::to("/").into_response();
     };
     if !is_owner(&app, &account) {
-        return (StatusCode::FORBIDDEN, page("Fournisseurs", "<h1>Réservé au propriétaire</h1>")).into_response();
+        return crate::ui::forbidden("Fournisseurs");
     }
     let providers = app
         .store
@@ -3802,8 +3874,7 @@ pub async fn janitor_page(State(app): State<App>, headers: HeaderMap) -> Respons
         return Redirect::to("/").into_response();
     };
     if !is_owner(&app, &account) {
-        return (StatusCode::FORBIDDEN, page("Janitor", "<h1>Réservé au propriétaire</h1>"))
-            .into_response();
+        return crate::ui::forbidden("Janitor");
     }
     let summary = {
         let store = app.store.lock().ok();
@@ -3988,6 +4059,9 @@ pub async fn storage_page(State(app): State<App>, headers: HeaderMap) -> Respons
     let Some(account) = current_account(&app, &headers) else {
         return Redirect::to("/").into_response();
     };
+    if !is_owner(&app, &account) {
+        return crate::ui::forbidden("Stockage");
+    }
     let Some(storage) = ensure_storage(&app) else {
         return Redirect::to("/setup").into_response();
     };
@@ -4232,14 +4306,7 @@ pub async fn storage_tpm(
     };
     let is_owner = is_owner(&app, &account);
     if !is_owner {
-        return (
-            StatusCode::FORBIDDEN,
-            page(
-                "Stockage",
-                "<h1>Stockage</h1><p>Réservé au propriétaire de l'instance.</p>",
-            ),
-        )
-            .into_response();
+        return crate::ui::forbidden("Stockage");
     }
     let account_db = app.accounts_dir.join(&account).join("arcula.db");
     let encrypted = Store::is_encrypted(if account_db.exists() {
@@ -4356,11 +4423,7 @@ pub async fn settings_page(State(app): State<App>, headers: HeaderMap) -> Respon
         return Redirect::to("/").into_response();
     };
     if !is_owner(&app, &account) {
-        return (
-            StatusCode::FORBIDDEN,
-            page("Paramètres", "<h1>Paramètres</h1><p>Réservé au propriétaire de l'instance.</p>"),
-        )
-            .into_response();
+        return crate::ui::forbidden("Paramètres");
     }
     let address = external_base(&app, &headers);
     let version = env!("CARGO_PKG_VERSION");
