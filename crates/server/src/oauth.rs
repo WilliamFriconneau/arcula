@@ -295,6 +295,23 @@ fn hidden_request(request: &Request) -> String {
     ])
 }
 
+/// Adresse a rouvrir apres la connexion Loculus : la meme demande d'autorisation.
+fn authorize_next(request: &Request) -> String {
+    let enc = |v: &str| -> String {
+        v.bytes()
+            .map(|b| if b.is_ascii_alphanumeric() || b"-._~".contains(&b) { (b as char).to_string() } else { format!("%{b:02X}") })
+            .collect()
+    };
+    format!(
+        "/authorize?response_type=code&client_id={}&redirect_uri={}&code_challenge={}&code_challenge_method=S256&state={}&scope={}",
+        enc(&request.client_id),
+        enc(&request.redirect_uri),
+        enc(&request.challenge),
+        enc(&request.state),
+        enc(&request.scopes.join(" "))
+    )
+}
+
 fn login_page(request: &Request, message: &str, csrf: &str) -> Response {
     let error = if message.is_empty() {
         String::new()
@@ -305,6 +322,7 @@ fn login_page(request: &Request, message: &str, csrf: &str) -> Response {
         r#"<h1>Connexion à Arcula</h1>
 <p class="muted"><strong>{client}</strong> demande l'accès à votre mémoire.</p>
 {error}
+{loculus}
 <form method="post" action="/authorize">
   {hidden}
   <input type="hidden" name="_csrf" value="{csrf}">
@@ -321,7 +339,8 @@ fn login_page(request: &Request, message: &str, csrf: &str) -> Response {
         client = escape(&request.client_name),
         hidden = hidden_request(request),
         error = error,
-        csrf = csrf
+        csrf = csrf,
+        loculus = crate::loculus::button_html(&authorize_next(request))
     );
     site::page_public("Connexion", &body).into_response()
 }

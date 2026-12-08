@@ -11,6 +11,7 @@ pub mod import;
 pub mod markdown;
 pub mod keyring;
 pub mod janitor;
+pub mod loculus;
 pub mod files;
 pub mod mcp;
 pub mod oauth;
@@ -171,6 +172,8 @@ pub fn router_full(
 pub fn router_with_app(app: App) -> Router {
     Router::new()
         .route("/healthz", get(healthz))
+        .route("/auth/loculus/start", get(loculus::start))
+        .route("/auth/loculus/callback", get(loculus::callback))
         .route(
             "/mcp",
             post(mcp::handle)

@@ -1,0 +1,340 @@
+// SPDX-License-Identifier: AGPL-3.0-only
+//! Connexion par un compte Loculus (OpenID Connect, PKCE).
+//!
+//! Le compte Loculus ne remplace pas l'acces local (mot de passe, passkey, cle) : il s'y ajoute.
+//! Un compte Loculus n'ouvre une memoire que s'il y est lie : par une reprise (la memoire existante
+//! d'un compte, autorisee par une invitation) ou par la creation d'une memoire neuve.
+
+use std::collections::HashMap;
+use std::sync::{Mutex, OnceLock};
+
+use axum::{
+    extract::{Query, State},
+    http::{header, HeaderMap, HeaderValue},
+    response::{IntoResponse, Redirect, Response},
+};
+use base64::Engine;
+use serde_json::Value;
+use sha2::{Digest, Sha256};
+
+use crate::site::{attach_session, page_public, SESSION_TTL};
+use crate::App;
+
+struct Cfg {
+    issuer: String,
+    /// Adresse interne du moteur d'identite (boucle locale) : evite le DNS et le NAT.
+    backend: String,
+    client_id: String,
+    client_secret: String,
+    redirect_uri: String,
+    compte_url: String,
+    compte_key: String,
+}
+
+fn cfg() -> Option<&'static Cfg> {
+    static CFG: OnceLock<Option<Cfg>> = OnceLock::new();
+    CFG.get_or_init(|| {
+        let issuer = std::env::var("ARCULA_LOCULUS_ISSUER").ok()?;
+        let read = |var: &str| std::fs::read_to_string(std::env::var(var).ok()?).ok().map(|s| s.trim().to_string());
+        let public = std::env::var("ARCULA_PUBLIC_URL").ok()?;
+        Some(Cfg {
+            backend: std::env::var("ARCULA_LOCULUS_BACKEND").unwrap_or_else(|_| issuer.clone()),
+            redirect_uri: format!("{}/auth/loculus/callback", public.trim_end_matches('/')),
+            client_id: read("ARCULA_LOCULUS_CLIENT_ID_FILE")?,
+            client_secret: read("ARCULA_LOCULUS_CLIENT_SECRET_FILE")?,
+            compte_url: std::env::var("ARCULA_LOCULUS_COMPTE_URL").ok()?,
+            compte_key: read("ARCULA_LOCULUS_COMPTE_KEY_FILE")?,
+            issuer,
+        })
+    })
+    .as_ref()
+}
+
+pub fn enabled() -> bool {
+    cfg().is_some()
+}
+
+/// Bouton de connexion, vide si Loculus n'est pas configure.
+pub fn button_html(next: &str) -> String {
+    if !enabled() {
+        return String::new();
+    }
+    format!(
+        r#"<div class="card"><h2>Compte Loculus</h2><p><a class="button" href="/auth/loculus/start?next={}">Se connecter avec Loculus</a></p></div>"#,
+        encode(next)
+    )
+}
+
+struct Pending {
+    nonce: String,
+    verifier: String,
+    next: String,
+    expires: i64,
+}
+
+fn pending() -> &'static Mutex<HashMap<String, Pending>> {
+    static P: OnceLock<Mutex<HashMap<String, Pending>>> = OnceLock::new();
+    P.get_or_init(|| Mutex::new(HashMap::new()))
+}
+
+fn encode(value: &str) -> String {
+    let mut out = String::new();
+    for b in value.bytes() {
+        if b.is_ascii_alphanumeric() || b"-._~".contains(&b) {
+            out.push(b as char);
+        } else {
+            out.push_str(&format!("%{b:02X}"));
+        }
+    }
+    out
+}
+
+fn random() -> String {
+    format!("{}{}", uuid::Uuid::new_v4().simple(), uuid::Uuid::new_v4().simple())
+}
+
+fn safe_next(next: &str) -> String {
+    if next.starts_with('/') && !next.starts_with("//") && !next.contains('\\') && next.len() < 2000 {
+        next.to_string()
+    } else {
+        "/app".to_string()
+    }
+}
+
+fn cookie_state(headers: &HeaderMap) -> String {
+    headers
+        .get(header::COOKIE)
+        .and_then(|v| v.to_str().ok())
+        .unwrap_or("")
+        .split(';')
+        .filter_map(|p| p.trim().strip_prefix("arcula_lstate="))
+        .next()
+        .unwrap_or("")
+        .to_string()
+}
+
+fn problem(message: &str) -> Response {
+    (
+        axum::http::StatusCode::BAD_REQUEST,
+        page_public(
+            "Connexion Loculus",
+            &format!(r#"<h1>Connexion impossible</h1><p class="warn"><strong>{}</strong></p><p><a href="/">Revenir à la connexion</a></p>"#, crate::site::escape(message)),
+        ),
+    )
+        .into_response()
+}
+
+pub async fn start(State(app): State<App>, Query(q): Query<HashMap<String, String>>) -> Response {
+    let Some(c) = cfg() else { return problem("La connexion par Loculus n'est pas activée.") };
+    let state = random();
+    let nonce = random();
+    let verifier = random();
+    let challenge = base64::engine::general_purpose::URL_SAFE_NO_PAD.encode(Sha256::digest(verifier.as_bytes()));
+    {
+        let mut p = pending().lock().unwrap();
+        let t = arcula_core::now();
+        p.retain(|_, v| v.expires > t);
+        if p.len() > 500 {
+            return problem("Trop de connexions en cours. Réessayez dans un instant.");
+        }
+        p.insert(
+            state.clone(),
+            Pending { nonce: nonce.clone(), verifier, next: safe_next(q.get("next").map(String::as_str).unwrap_or("/app")), expires: t + 600 },
+        );
+    }
+    let url = format!(
+        "{}/oauth/v2/authorize?client_id={}&redirect_uri={}&response_type=code&scope={}&state={}&nonce={}&code_challenge={}&code_challenge_method=S256",
+        c.issuer,
+        encode(&c.client_id),
+        encode(&c.redirect_uri),
+        encode("openid profile email"),
+        state,
+        nonce,
+        challenge
+    );
+    let secure = if app.public { "; Secure" } else { "" };
+    let mut response = Redirect::to(&url).into_response();
+    response.headers_mut().append(
+        header::SET_COOKIE,
+        HeaderValue::from_str(&format!("arcula_lstate={state}; HttpOnly; SameSite=Lax; Path=/auth/loculus; Max-Age=600{secure}")).unwrap(),
+    );
+    response
+}
+
+struct Identity {
+    sub: String,
+    email: String,
+}
+
+fn exchange(c: &Cfg, code: &str, verifier: &str, nonce: &str) -> Result<Identity, String> {
+    let basic = base64::engine::general_purpose::STANDARD.encode(format!("{}:{}", encode(&c.client_id), encode(&c.client_secret)));
+    let host = c.issuer.trim_start_matches("https://").trim_start_matches("http://").to_string();
+    let mut response = ureq::post(&format!("{}/oauth/v2/token", c.backend))
+        .header("Host", &host)
+        .header("Authorization", &format!("Basic {basic}"))
+        .send_form([
+            ("grant_type", "authorization_code"),
+            ("code", code),
+            ("redirect_uri", &c.redirect_uri),
+            ("code_verifier", verifier),
+        ])
+        .map_err(|e| format!("jeton refusé ({e})"))?;
+    let body: Value = response.body_mut().read_json().map_err(|e| format!("réponse illisible ({e})"))?;
+    let id_token = body["id_token"].as_str().ok_or("jeton d'identité absent")?;
+    let payload = id_token.split('.').nth(1).ok_or("jeton d'identité invalide")?;
+    let raw = base64::engine::general_purpose::URL_SAFE_NO_PAD.decode(payload.trim_end_matches('=')).map_err(|_| "jeton d'identité invalide")?;
+    let claims: Value = serde_json::from_slice(&raw).map_err(|_| "jeton d'identité invalide")?;
+    // Le jeton vient directement du point d'echange, en TLS ou en boucle locale : on controle son contenu.
+    if claims["iss"].as_str() != Some(c.issuer.as_str()) {
+        return Err("émetteur inattendu".into());
+    }
+    let aud_ok = match &claims["aud"] {
+        Value::String(a) => a == &c.client_id,
+        Value::Array(list) => list.iter().any(|a| a.as_str() == Some(c.client_id.as_str())),
+        _ => false,
+    };
+    if !aud_ok {
+        return Err("destinataire inattendu".into());
+    }
+    if claims["exp"].as_i64().unwrap_or(0) < arcula_core::now() {
+        return Err("jeton expiré".into());
+    }
+    if claims["nonce"].as_str() != Some(nonce) {
+        return Err("réponse hors séquence".into());
+    }
+    let sub = claims["sub"].as_str().ok_or("identifiant absent")?.to_string();
+    let email = claims["email"].as_str().unwrap_or("").to_string();
+    Ok(Identity { sub, email })
+}
+
+fn entitlements(c: &Cfg, sub: &str) -> Vec<(i64, String, String)> {
+    let url = format!("{}/internal/entitlements/{}", c.compte_url, encode(sub));
+    let Ok(mut r) = ureq::get(&url).header("X-Internal-Key", &c.compte_key).call() else { return Vec::new() };
+    let Ok(v) = r.body_mut().read_json::<Value>() else { return Vec::new() };
+    v["entitlements"]
+        .as_array()
+        .map(|list| {
+            list.iter()
+                .filter(|e| e["service"] == "arcula" && e["consumed"] == false)
+                .filter_map(|e| Some((e["id"].as_i64()?, e["kind"].as_str()?.to_string(), e["target"].as_str()?.to_string())))
+                .collect()
+        })
+        .unwrap_or_default()
+}
+
+fn consume(c: &Cfg, id: i64) {
+    let _ = ureq::post(&format!("{}/internal/entitlements/{}/consume", c.compte_url, id)).header("X-Internal-Key", &c.compte_key).send_empty();
+}
+
+fn valid_account(account: &str) -> bool {
+    let len = account.chars().count();
+    (2..=41).contains(&len) && account.chars().all(|c| c.is_ascii_lowercase() || c.is_ascii_digit() || c == '.' || c == '-' || c == '_')
+}
+
+/// Nom de compte tire de l'adresse e-mail, rendu unique.
+fn fresh_account_name(store: &arcula_core::Store, email: &str) -> String {
+    let mut base: String = email
+        .split('@')
+        .next()
+        .unwrap_or("membre")
+        .to_lowercase()
+        .chars()
+        .map(|c| if c.is_ascii_lowercase() || c.is_ascii_digit() || c == '.' || c == '-' || c == '_' { c } else { '-' })
+        .collect();
+    base.truncate(30);
+    if base.chars().count() < 2 {
+        base = "membre".into();
+    }
+    let mut name = base.clone();
+    let mut n = 1;
+    while store.account_exists(&name).unwrap_or(true) {
+        n += 1;
+        name = format!("{base}-{n}");
+    }
+    debug_assert!(valid_account(&name));
+    name
+}
+
+/// Trouve ou etablit la memoire liee a ce compte Loculus.
+fn resolve_account(app: &App, c: &Cfg, who: &Identity) -> Result<String, String> {
+    {
+        let store = app.store.lock().map_err(|_| "base indisponible")?;
+        if let Some(account) = store.identity_account(&who.sub).map_err(|e| e.to_string())? {
+            return Ok(account);
+        }
+    }
+    let mut chosen: Option<(i64, String)> = None;
+    for (id, kind, target) in entitlements(c, &who.sub) {
+        let store = app.store.lock().map_err(|_| "base indisponible")?;
+        let email = (!who.email.is_empty()).then_some(who.email.as_str());
+        match kind.as_str() {
+            "claim" if valid_account(&target) => {
+                // Reprise : la memoire existante ne peut etre liee qu'a un seul compte Loculus.
+                if store.account_identity(&target).map_err(|e| e.to_string())?.is_some() {
+                    continue;
+                }
+                if !store.account_exists(&target).unwrap_or(false) {
+                    store.create_account(&target, email).map_err(|e| e.to_string())?;
+                }
+                store.bind_identity(&who.sub, &target, email).map_err(|e| e.to_string())?;
+                chosen = Some((id, target));
+                break;
+            }
+            "new" => {
+                let name = fresh_account_name(&store, &who.email);
+                store.create_account(&name, email).map_err(|e| e.to_string())?;
+                store.bind_identity(&who.sub, &name, email).map_err(|e| e.to_string())?;
+                chosen = Some((id, name));
+                break;
+            }
+            _ => {}
+        }
+    }
+    match chosen {
+        Some((id, account)) => {
+            consume(c, id);
+            Ok(account)
+        }
+        None => Err("aucune mémoire Arcula n'est associée à ce compte Loculus".into()),
+    }
+}
+
+pub async fn callback(State(app): State<App>, headers: HeaderMap, Query(q): Query<HashMap<String, String>>) -> Response {
+    let Some(c) = cfg() else { return problem("La connexion par Loculus n'est pas activée.") };
+    if q.contains_key("error") {
+        return problem("La connexion a été refusée ou annulée.");
+    }
+    let (Some(state), Some(code)) = (q.get("state"), q.get("code")) else { return problem("Réponse incomplète.") };
+    if state.is_empty() || cookie_state(&headers) != *state {
+        return problem("Session de connexion introuvable. Recommencez.");
+    }
+    let Some(p) = pending().lock().unwrap().remove(state) else { return problem("Session de connexion expirée. Recommencez.") };
+    if p.expires < arcula_core::now() {
+        return problem("Session de connexion expirée. Recommencez.");
+    }
+    let code = code.clone();
+    let app2 = app.clone();
+    let result = tokio::task::spawn_blocking(move || -> Result<String, String> {
+        let who = exchange(c, &code, &p.verifier, &p.nonce)?;
+        let account = resolve_account(&app2, c, &who)?;
+        let token = {
+            let store = app2.store.lock().map_err(|_| "base indisponible".to_string())?;
+            store.create_session(&account, SESSION_TTL).map_err(|e| e.to_string())?
+        };
+        Ok(format!("{token}\n{}", p.next))
+    })
+    .await;
+    let outcome = match result {
+        Ok(Ok(v)) => v,
+        Ok(Err(e)) => return problem(&format!("Connexion impossible : {e}.")),
+        Err(_) => return problem("Connexion impossible."),
+    };
+    let (token, next) = outcome.split_once('\n').unwrap_or((&outcome, "/app"));
+    let response = Redirect::to(next).into_response();
+    let mut response = attach_session(&app, response, token);
+    response.headers_mut().append(
+        header::SET_COOKIE,
+        HeaderValue::from_static("arcula_lstate=; HttpOnly; SameSite=Lax; Path=/auth/loculus; Max-Age=0"),
+    );
+    response
+}

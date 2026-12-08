@@ -140,6 +140,12 @@ CREATE TABLE IF NOT EXISTS anomalies (
     hash TEXT NOT NULL,
     PRIMARY KEY (account, seq)
 );
+CREATE TABLE IF NOT EXISTS identities (
+    sub TEXT PRIMARY KEY,
+    account TEXT NOT NULL REFERENCES accounts(id),
+    email TEXT,
+    created_at INTEGER NOT NULL
+);
 CREATE TABLE IF NOT EXISTS anomaly_tips (
     account TEXT PRIMARY KEY,
     seq INTEGER NOT NULL,
@@ -933,6 +939,34 @@ impl Store {
     pub fn delete_session(&self, token: &str) -> Result<()> {
         self.conn
             .execute("DELETE FROM sessions WHERE token = ?1", params![token])?;
+        Ok(())
+    }
+
+    /// Compte Arcula lie a un identifiant Loculus (le `sub` du jeton d'identite).
+    pub fn identity_account(&self, sub: &str) -> Result<Option<String>> {
+        self.conn
+            .query_row("SELECT account FROM identities WHERE sub = ?1", params![sub], |row| row.get(0))
+            .optional()
+            .map_err(Error::from)
+    }
+
+    /// Identifiant Loculus lie a un compte, s'il y en a un.
+    pub fn account_identity(&self, account: &str) -> Result<Option<String>> {
+        self.conn
+            .query_row("SELECT sub FROM identities WHERE account = ?1", params![account], |row| row.get(0))
+            .optional()
+            .map_err(Error::from)
+    }
+
+    /// Lie un identifiant Loculus a un compte. Refuse si l'un ou l'autre est deja lie.
+    pub fn bind_identity(&self, sub: &str, account: &str, email: Option<&str>) -> Result<()> {
+        if self.account_identity(account)?.is_some() {
+            return Err(Error::Invalid("account already linked".into()));
+        }
+        self.conn.execute(
+            "INSERT INTO identities (sub, account, email, created_at) VALUES (?1, ?2, ?3, ?4)",
+            params![sub, account, email, now()],
+        )?;
         Ok(())
     }
 

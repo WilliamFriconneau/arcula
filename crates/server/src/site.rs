@@ -397,9 +397,11 @@ pub async fn index(State(app): State<App>, peer: Peer, headers: HeaderMap) -> Re
         if !onboarding_allowed(&app, &peer, &headers) {
             return page_public(
                 "Installation",
-                r#"<h1>Arcula</h1>
+                &(r#"<h1>Arcula</h1>
 <p>Cette instance est joignable depuis l'extérieur.</p>
-<p class="warn"><strong>Terminez l'installation depuis votre réseau local.</strong> Le premier compte ne peut être créé que depuis la machine elle-même, votre réseau local ou votre tailnet.</p>"#,
+<p class="warn"><strong>Terminez l'installation depuis votre réseau local.</strong> Le premier compte ne peut être créé que depuis la machine elle-même, votre réseau local ou votre tailnet.</p>"#
+                    .to_string()
+                    + &crate::loculus::button_html("/app")),
             )
             .into_response();
         }
@@ -429,10 +431,12 @@ pub async fn index(State(app): State<App>, peer: Peer, headers: HeaderMap) -> Re
         )
         .into_response();
     }
+    let loculus = crate::loculus::button_html("/app");
     page_public(
         "Connexion",
-        r#"<h1>Arcula</h1>
+        &r#"<h1>Arcula</h1>
 <p class="muted">Cette instance est déjà configurée.</p>
+LOCULUS_BUTTON
 <form method="post" action="/login">
   <div class="card">
     <label for="account">Identifiant</label>
@@ -505,7 +509,7 @@ pub async fn index(State(app): State<App>, peer: Peer, headers: HeaderMap) -> Re
     }
   });
 })();
-</script>"#,
+</script>"#.replace("LOCULUS_BUTTON", &loculus),
     )
     .into_response()
 }
