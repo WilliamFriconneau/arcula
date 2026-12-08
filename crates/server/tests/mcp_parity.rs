@@ -138,3 +138,23 @@ async fn memory_surface_end_to_end() {
     let (_, rm) = tool(&app, &key, "alias_remove", json!({ "name": "ma-note" })).await;
     assert_eq!(rm["removed"], "ma-note");
 }
+
+#[tokio::test]
+async fn retire_after_move_hits_the_live_copy() {
+    let (app, key) = setup().await;
+    for name in ["a", "b"] {
+        let (err, _) = tool(&app, &key, "space_create", json!({ "name": name, "label": name })).await;
+        assert!(!err);
+    }
+    for round in 0..8 {
+        let (_, made) = tool(&app, &key, "remember", json!({ "space": "a", "text": format!("note {round}") })).await;
+        let id = made["fact"]["id"].as_str().unwrap().to_string();
+        let (err, _) = tool(&app, &key, "move", json!({ "ids": [id], "to_space": "b" })).await;
+        assert!(!err);
+        let (err, out) = tool(&app, &key, "retire", json!({ "id": id, "reason": "test" })).await;
+        assert!(!err, "{out}");
+        assert_eq!(out["outcome"], "ok", "round {round}: {out}");
+        let (_, listed) = tool(&app, &key, "list", json!({ "space": "b", "status": "active" })).await;
+        assert!(!listed["items"].as_array().unwrap().iter().any(|n| n["id"] == id), "round {round}");
+    }
+}

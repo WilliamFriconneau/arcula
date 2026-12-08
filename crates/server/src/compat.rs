@@ -539,6 +539,12 @@ fn latest<'a>(state: &'a State, account: &str, note: &'a Note) -> &'a Note {
     current
 }
 
+/// A moved note has the same id in two spaces (the old copy is retracted). Take the live copy,
+/// else the most recently changed one, so the answer does not depend on iteration order.
+fn best_copy<'a>(copies: impl Iterator<Item = &'a Note>) -> Option<&'a Note> {
+    copies.max_by_key(|n| (n.status != NoteStatus::Retracted, n.updated_at, n.last_seq))
+}
+
 fn resolve<'a>(state: &'a State, auth: &KeyAuth, wanted: &str) -> Result<&'a Note, Fail> {
     let visible = |note: &&Note| note.account == auth.account && auth.allows_space(&note.space);
     if let Some(alias) = wanted.strip_prefix('@') {
@@ -550,14 +556,13 @@ fn resolve<'a>(state: &'a State, auth: &KeyAuth, wanted: &str) -> Result<&'a Not
         let Some(target) = target else {
             return fail("alias_not_found", wanted);
         };
-        let note = state.notes.values().filter(visible).find(|note| note.id == target);
+        let note = best_copy(state.notes.values().filter(visible).filter(|note| note.id == target));
         return match note {
             Some(note) => Ok(latest(state, &auth.account, note)),
             None => fail("note_not_found", wanted),
         };
     }
-    let exact: Vec<&Note> = state.notes.values().filter(visible).filter(|n| n.id == wanted).collect();
-    if let Some(note) = exact.first() {
+    if let Some(note) = best_copy(state.notes.values().filter(visible).filter(|n| n.id == wanted)) {
         return Ok(note);
     }
     if wanted.len() >= 8 {
@@ -567,9 +572,12 @@ fn resolve<'a>(state: &'a State, auth: &KeyAuth, wanted: &str) -> Result<&'a Not
             .filter(visible)
             .filter(|n| n.id.starts_with(wanted))
             .collect();
-        return match found.len() {
+        let mut ids: Vec<&str> = found.iter().map(|n| n.id.as_str()).collect();
+        ids.sort_unstable();
+        ids.dedup();
+        return match ids.len() {
             0 => fail("note_not_found", wanted),
-            1 => Ok(found[0]),
+            1 => Ok(best_copy(found.iter().copied()).unwrap_or(found[0])),
             _ => fail(
                 "ambiguous_id",
                 found.iter().take(5).map(|n| n.id.clone()).collect::<Vec<_>>().join(", "),

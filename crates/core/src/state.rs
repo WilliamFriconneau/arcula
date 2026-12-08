@@ -44,6 +44,8 @@ pub struct Note {
     pub version: u32,
     pub created_at: i64,
     pub updated_at: i64,
+    /// Journal position of the last event that touched this copy (tie-break between the copies of a moved note).
+    pub last_seq: i64,
     pub pinned: bool,
     pub replaces: Option<String>,
     pub history: Vec<NoteVersion>,
@@ -465,6 +467,16 @@ impl State {
     }
 
     pub fn apply(&mut self, event: &Event) -> Result<()> {
+        self.apply_inner(event)?;
+        if let Some(note_id) = event.payload.get("note_id").and_then(Value::as_str) {
+            if let Some(note) = self.notes.get_mut(&(event.account.clone(), event.space.clone(), note_id.to_string())) {
+                note.last_seq = event.seq;
+            }
+        }
+        Ok(())
+    }
+
+    fn apply_inner(&mut self, event: &Event) -> Result<()> {
         match event.kind {
             EventKind::SpaceCreated => {
                 self.retired_spaces.remove(&(event.account.clone(), event.space.clone()));
@@ -506,6 +518,7 @@ impl State {
                             version: 1,
                             created_at: event.at,
                             updated_at: event.at,
+                            last_seq: event.seq,
                             pinned: payload.pinned,
                             replaces: payload.replaces.clone(),
                             history: Vec::new(),
