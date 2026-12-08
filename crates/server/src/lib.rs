@@ -27,9 +27,14 @@ use crate::tpm::{SystemTpm, Tpm, TpmPaths};
 
 use arcula_core::Store;
 use axum::{
-    http::header,
+    body::Body,
+    extract::{
+        connect_info::ConnectInfo,
+        Request, State,
+    },
+    http::{header, HeaderMap, StatusCode},
     middleware::Next,
-    response::Response,
+    response::{IntoResponse, Response},
     routing::{get, post},
     Router,
 };
@@ -241,9 +246,13 @@ pub fn router_with_app(app: App) -> Router {
         .route("/app/base/{space}/{id}", get(site::base_page))
         .route("/app/dashboards", get(site::dashboards_page))
         .route("/app/dashboard/{space}/{id}", get(site::dashboard_page))
-        .layer(axum::middleware::from_fn(ensure_csrf_cookie))
         .fallback(site::not_found)
+        .layer(axum::middleware::from_fn_with_state(
+            app.clone(),
+            ensure_csrf_cookie,
+        ))
         .layer(axum::middleware::from_fn(no_store))
+        .layer(axum::middleware::from_fn(security_headers))
         .with_state(app)
 }
 
@@ -294,8 +303,12 @@ impl App {
 }
 
 /// Give an older session its CSRF cookie on the next page load, so forms
-/// rendered by that response can work.
-async fn ensure_csrf_cookie(request: axum::extract::Request, next: Next) -> Response {
+/// rendered by that response can work. Secure follows the instance: a public
+/// route is https only, a local instance keeps its plain-http cookies
+/// usable. The cookie stays readable from JavaScript on purpose: the pages
+/// read it to fill the double-submit CSRF field, so HttpOnly would break
+/// them.
+async fn ensure_csrf_cookie(State(app): State<App>, request: Request, next: Next) -> Response {
     let cookies = request
         .headers()
         .get(header::COOKIE)
@@ -306,7 +319,11 @@ async fn ensure_csrf_cookie(request: axum::extract::Request, next: Next) -> Resp
     let mut response = next.run(request).await;
     if !has_csrf {
         let token = uuid::Uuid::new_v4().simple().to_string();
-        let cookie = format!("arcula_csrf={token}; SameSite=Strict; Path=/");
+        let secure = if app.public { "; Secure" } else { "" };
+        let cookie = format!(
+            "arcula_csrf={token}; SameSite=Strict; Path=/; Max-Age={}{secure}",
+            crate::site::SESSION_TTL
+        );
         if let Ok(value) = header::HeaderValue::from_str(&cookie) {
             response.headers_mut().append(header::SET_COOKIE, value);
         }
@@ -320,6 +337,91 @@ async fn no_store(request: axum::extract::Request, next: Next) -> Response {
         header::CACHE_CONTROL,
         header::HeaderValue::from_static("no-store"),
     );
+    response
+}
+
+/// True when the request reached the origin through the public https route.
+/// Cloudflare announces it in `CF-Visitor`, other proxies in
+/// `X-Forwarded-Proto`. Plain http from a local or private address stays
+/// plain: the site still serves the local network, only the public path is
+/// https.
+fn request_is_public_https(headers: &HeaderMap) -> bool {
+    headers
+        .get("cf-visitor")
+        .and_then(|value| value.to_str().ok())
+        .is_some_and(|value| value.contains("\"https\""))
+        || headers
+            .get("x-forwarded-proto")
+            .and_then(|value| value.to_str().ok())
+            .is_some_and(|value| value.split(',').next().map(str::trim) == Some("https"))
+}
+
+/// Hardening applied to every response:
+/// - mandatory security headers (HSTS, frame denial, nosniff, referrer
+///   policy, and a Content-Security-Policy with a fresh nonce per request);
+/// - a plain-http connection from an address that is neither local nor on a
+///   private network is refused instead of served;
+/// - the site's own inline scripts get the CSP nonce so they keep working
+///   while arbitrary inline scripts stay blocked. User content is always
+///   escaped before it reaches the page, so only the server's own script
+///   blocks can carry the nonce.
+async fn security_headers(request: Request, next: Next) -> Response {
+    let nonce = uuid::Uuid::new_v4().simple().to_string();
+    let peer = request
+        .extensions()
+        .get::<ConnectInfo<std::net::SocketAddr>>()
+        .map(|info| info.0);
+    if !request_is_public_https(request.headers()) {
+        if let Some(peer) = peer {
+            if !crate::site::is_private(peer.ip()) {
+                return (
+                    StatusCode::FORBIDDEN,
+                    "Requête http non locale refusée : utilisez https.",
+                )
+                    .into_response();
+            }
+        }
+    }
+    let mut response = next.run(request).await;
+    let headers = response.headers_mut();
+    headers.insert(
+        header::STRICT_TRANSPORT_SECURITY,
+        header::HeaderValue::from_static("max-age=31536000; includeSubDomains"),
+    );
+    if let Ok(value) = header::HeaderValue::from_str(&format!(
+        "default-src 'none'; script-src 'nonce-{nonce}'; style-src 'unsafe-inline'; \
+         img-src 'self' data:; connect-src 'self'; form-action 'self'; \
+         base-uri 'none'; frame-ancestors 'none'; object-src 'none'"
+    )) {
+        headers.insert(header::CONTENT_SECURITY_POLICY, value);
+    }
+    headers.insert(
+        header::X_CONTENT_TYPE_OPTIONS,
+        header::HeaderValue::from_static("nosniff"),
+    );
+    headers.insert(
+        header::REFERRER_POLICY,
+        header::HeaderValue::from_static("strict-origin-when-cross-origin"),
+    );
+    headers.insert(
+        header::X_FRAME_OPTIONS,
+        header::HeaderValue::from_static("DENY"),
+    );
+    if response
+        .headers()
+        .get(header::CONTENT_TYPE)
+        .and_then(|value| value.to_str().ok())
+        .is_some_and(|value| value.starts_with("text/html"))
+    {
+        let (parts, body) = response.into_parts();
+        let rewritten = match axum::body::to_bytes(body, 16 * 1024 * 1024).await {
+            Ok(raw) => String::from_utf8_lossy(&raw)
+                .replace("<script>", &format!("<script nonce=\"{nonce}\">")),
+            // The pages are far smaller than the limit; this cannot happen.
+            Err(_) => String::from("<html lang=\"fr\"><body></body></html>"),
+        };
+        response = Response::from_parts(parts, Body::from(rewritten));
+    }
     response
 }
 

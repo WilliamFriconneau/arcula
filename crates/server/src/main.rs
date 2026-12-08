@@ -35,7 +35,7 @@ enum Command {
     },
     /// Run the HTTP server: site and /mcp.
     Serve {
-        /// Address to listen on.
+        /// Address(es) to listen on, comma-separated.
         #[arg(long, env = "ARCULA_BIND", default_value = "127.0.0.1:8791")]
         bind: String,
         /// Mark this instance as reachable through a public route.
@@ -109,7 +109,7 @@ enum Command {
     },
     /// Rescue: open the encrypted database with its passphrase and serve it.
     Unlock {
-        /// Address to listen on.
+        /// Address(es) to listen on, comma-separated.
         #[arg(long, env = "ARCULA_BIND", default_value = "127.0.0.1:8791")]
         bind: String,
         /// Mark this instance as reachable through a public route.
@@ -439,8 +439,14 @@ async fn serve(
             EnvFilter::try_from_default_env().unwrap_or_else(|_| EnvFilter::new("info")),
         )
         .init();
-    let listener = tokio::net::TcpListener::bind(&bind).await?;
-    println!("Arcula listening on http://{bind}");
+    let mut addresses: Vec<String> = bind
+        .split(',')
+        .map(|item| item.trim().to_string())
+        .filter(|item| !item.is_empty())
+        .collect();
+    if addresses.is_empty() {
+        addresses.push("127.0.0.1:8791".to_string());
+    }
     let app = arcula_server::app_at(store, public, path);
     // At boot, a TPM-sealed passphrase also unlocks any account memory whose
     // keyring accepts it. Without a TPM the site keeps asking for the
@@ -472,12 +478,22 @@ async fn serve(
             ticker.janitor_tick();
         }
     });
-    let router = arcula_server::router_with_app(app);
-    axum::serve(
-        listener,
-        router.into_make_service_with_connect_info::<std::net::SocketAddr>(),
-    )
-    .await?;
+    let mut handles = Vec::new();
+    for address in &addresses {
+        let listener = tokio::net::TcpListener::bind(address).await?;
+        println!("Arcula listening on http://{address}");
+        let router = arcula_server::router_with_app(app.clone());
+        handles.push(tokio::spawn(async move {
+            axum::serve(
+                listener,
+                router.into_make_service_with_connect_info::<std::net::SocketAddr>(),
+            )
+            .await
+        }));
+    }
+    for handle in handles {
+        handle.await??;
+    }
     Ok(())
 }
 
