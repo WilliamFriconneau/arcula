@@ -240,13 +240,18 @@ fn parse(params: &HashMap<String, String>) -> Result<Request, String> {
         Some("S256") | None => {}
         Some(_) => return Err("Seule la méthode PKCE S256 est acceptée.".into()),
     }
-    let scopes = match params.get("scope") {
-        Some(raw) if !raw.trim().is_empty() => clean_scopes(raw),
-        _ => SCOPES.iter().map(|scope| scope.to_string()).collect(),
+    // Unknown scopes an application may send (its own names) are ignored: the
+    // grant falls back to the full set, and the consent screen lets the person
+    // narrow it.
+    let requested = params
+        .get("scope")
+        .map(|raw| clean_scopes(raw))
+        .unwrap_or_default();
+    let scopes = if requested.is_empty() {
+        SCOPES.iter().map(|scope| scope.to_string()).collect()
+    } else {
+        requested
     };
-    if scopes.is_empty() {
-        return Err("Portée demandée inconnue.".into());
-    }
     Ok(Request {
         client_name: String::new(),
         state: params.get("state").cloned().unwrap_or_default(),
