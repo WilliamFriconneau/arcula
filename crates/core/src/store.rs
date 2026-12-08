@@ -125,6 +125,26 @@ CREATE TABLE IF NOT EXISTS events (
     hash TEXT NOT NULL
 );
 CREATE INDEX IF NOT EXISTS events_account_space ON events (account, space, seq);
+CREATE TABLE IF NOT EXISTS anomalies (
+    account TEXT NOT NULL,
+    seq INTEGER NOT NULL,
+    at INTEGER NOT NULL,
+    kind TEXT NOT NULL,
+    alias TEXT NOT NULL,
+    client TEXT NOT NULL,
+    tool TEXT,
+    space TEXT,
+    reason TEXT NOT NULL,
+    count INTEGER NOT NULL,
+    prev TEXT NOT NULL,
+    hash TEXT NOT NULL,
+    PRIMARY KEY (account, seq)
+);
+CREATE TABLE IF NOT EXISTS anomaly_tips (
+    account TEXT PRIMARY KEY,
+    seq INTEGER NOT NULL,
+    hash TEXT NOT NULL
+);
 "#;
 
 pub fn now() -> i64 {
@@ -145,6 +165,16 @@ pub enum StorageKind {
 
 pub struct Store {
     conn: Connection,
+}
+
+impl Store {
+    pub(crate) fn conn(&self) -> &Connection {
+        &self.conn
+    }
+
+    pub(crate) fn conn_mut(&mut self) -> &mut Connection {
+        &mut self.conn
+    }
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, serde::Serialize)]
