@@ -1379,6 +1379,8 @@ pub async fn account_page(
     <input type="text" id="name" name="name" required>
     <label for="scope">Portée</label>
     <select id="scope" name="scope"><option value="memory">Mémoire seulement</option><option value="admin">Administration</option></select>
+    <label for="key-spaces">Espaces autorisés (facultatif, séparés par des virgules ; vide = tous)</label>
+    <input type="text" id="key-spaces" name="spaces" placeholder="reunions ou reunions:read">
     <label for="expiry">Date de fin</label>
     <select id="expiry" name="expiry"><option value="never">Jamais</option><option value="30">30 jours</option><option value="90">90 jours</option><option value="365">1 an</option></select>
     <button type="submit">Créer la clé API</button>
@@ -1596,6 +1598,8 @@ pub struct NewKeyForm {
     pub scope: String,
     #[serde(default)]
     pub expiry: String,
+    #[serde(default)]
+    pub spaces: String,
 }
 
 pub async fn create_key(
@@ -1615,6 +1619,13 @@ pub async fn create_key(
         return bad_request("Donnez un nom à la clé.");
     }
     let scope = if form.scope == "admin" { "admin" } else { "memory" };
+    let spaces = match arcula_core::normalize_space_grants(&form.spaces) {
+        Ok(spaces) => spaces,
+        Err(message) => return bad_request(&message),
+    };
+    if scope == "admin" && spaces.is_some() {
+        return bad_request("Une clé d'administration ne se limite pas à des espaces : choisissez « Mémoire seulement ».");
+    }
     let expires_at = match form.expiry.as_str() {
         "30" => Some(arcula_core::now() + 30 * 86400),
         "90" => Some(arcula_core::now() + 90 * 86400),
@@ -1626,7 +1637,7 @@ pub async fn create_key(
             Ok(store) => store,
             Err(_) => return unavailable(),
         };
-        match store.create_key_full(&account, name, scope, expires_at, None) {
+        match store.create_key_full(&account, name, scope, expires_at, spaces.as_deref()) {
             Ok(pair) => pair,
             Err(_) => return unavailable(),
         }

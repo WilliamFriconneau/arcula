@@ -172,6 +172,12 @@ enum KeyCmd {
         /// Comma-separated space grants: `space` (lecture + écriture), `space:deposit` (écriture sans lecture), `space:read` (lecture seule).
         #[arg(long)]
         spaces: Option<String>,
+        /// `memory` (mémoire seulement) ou `admin`. Par défaut : `memory` avec --spaces, `admin` sinon.
+        #[arg(long)]
+        scope: Option<String>,
+        /// Durée de validité en jours (sans valeur : la clé n'expire pas).
+        #[arg(long)]
+        expires_days: Option<u32>,
     },
 }
 
@@ -207,12 +213,27 @@ async fn run(cli: Cli) -> Result<(), Box<dyn std::error::Error>> {
         Command::Key { cmd } => {
             let store = Store::open(&path)?;
             match cmd {
-                KeyCmd::Create { account, label, spaces } => {
+                KeyCmd::Create { account, label, spaces, scope, expires_days } => {
+                    let spaces = match spaces.as_deref() {
+                        Some(list) => arcula_core::normalize_space_grants(list)?,
+                        None => None,
+                    };
+                    let scope = match scope.as_deref() {
+                        Some("memory") => "memory",
+                        Some("admin") => "admin",
+                        Some(other) => {
+                            return Err(format!("portée inconnue : {other} (memory ou admin)").into())
+                        }
+                        None if spaces.is_some() => "memory",
+                        None => "admin",
+                    };
+                    let expires_at =
+                        expires_days.map(|days| arcula_core::now() + i64::from(days) * 86400);
                     let (key, _) = store.create_key_full(
                         &account,
                         label.as_deref().unwrap_or("clé"),
-                        "admin",
-                        None,
+                        scope,
+                        expires_at,
                         spaces.as_deref(),
                     )?;
                     println!("{key}");

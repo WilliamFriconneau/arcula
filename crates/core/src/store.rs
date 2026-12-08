@@ -213,6 +213,32 @@ impl SpaceGrant {
     }
 }
 
+/// Validate a comma-separated list of space grants and return it in canonical form
+/// (blanks dropped, duplicates removed). `None` when the list is empty.
+pub fn normalize_space_grants(list: &str) -> std::result::Result<Option<String>, String> {
+    let mut seen: Vec<String> = Vec::new();
+    for entry in list
+        .split(',')
+        .map(str::trim)
+        .filter(|entry| !entry.is_empty())
+    {
+        let grant =
+            SpaceGrant::parse(entry).ok_or_else(|| format!("Espace invalide : « {entry} »."))?;
+        if grant.name.contains(char::is_whitespace) {
+            return Err(format!("Espace invalide : « {entry} »."));
+        }
+        let canonical = entry.to_string();
+        if !seen.contains(&canonical) {
+            seen.push(canonical);
+        }
+    }
+    Ok(if seen.is_empty() {
+        None
+    } else {
+        Some(seen.join(","))
+    })
+}
+
 /// What a valid key may do: its account, its scope and its allowed spaces.
 #[derive(Clone, Debug, serde::Serialize)]
 pub struct KeyAuth {
@@ -1634,5 +1660,18 @@ mod cipher_tests {
         let store = Store::open_with_key(&cipher, "0123abcd").unwrap();
         assert_eq!(store.events().unwrap().len(), 1);
         assert!(Store::open_with_key(&cipher, "wrong").is_err());
+    }
+}
+
+#[cfg(test)]
+mod space_grant_tests {
+    use super::normalize_space_grants;
+
+    #[test]
+    fn grants_are_validated_and_deduplicated() {
+        assert_eq!(normalize_space_grants("").unwrap(), None);
+        assert_eq!(normalize_space_grants(" a , a,b:read ").unwrap().as_deref(), Some("a,b:read"));
+        assert!(normalize_space_grants("a b").is_err());
+        assert!(normalize_space_grants("a:inconnu").is_err());
     }
 }

@@ -1906,3 +1906,80 @@ async fn csrf_cookie_is_secure_on_a_public_instance() {
         .expect("cookie csrf présent");
     assert!(!csrf.contains("Secure"), "{csrf}");
 }
+
+async fn write_note(app: axum::Router, key: &str, space: &str) -> bool {
+    let (_, reply) = call(
+        app,
+        key,
+        json!({
+            "jsonrpc": "2.0", "id": 9, "method": "tools/call",
+            "params": { "name": "memory_write", "arguments": {
+                "space": space, "title": "Essai", "body": "contenu fictif"
+            }}
+        }),
+    )
+    .await;
+    reply["result"]["isError"] != json!(true) && reply.get("error").is_none()
+}
+
+#[tokio::test]
+async fn key_form_creates_a_memory_key_limited_to_given_spaces() {
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("arcula.db");
+    let store = arcula_core::Store::open(&path).unwrap();
+    store.create_account("alice", None).unwrap();
+    store
+        .create_key_full("alice", "initiale", "admin", None, None)
+        .unwrap();
+    let token = store.create_session("alice", 3600).unwrap();
+    let app = arcula_server::router_at(store, false, path.clone());
+    let cookie = format!("arcula_session={token}; arcula_csrf=csrf1");
+
+    let create = |fields: &str| {
+        let request = Request::post("/account/keys")
+            .header("content-type", "application/x-www-form-urlencoded")
+            .header("cookie", &cookie)
+            .body(Body::from(format!("csrf=csrf1&{fields}")))
+            .unwrap();
+        app.clone().oneshot(request)
+    };
+
+    // Refused: an administration key cannot be narrowed, and a malformed space is rejected.
+    let admin = create("name=x&scope=admin&spaces=reunions").await.unwrap();
+    assert_eq!(admin.status(), StatusCode::BAD_REQUEST);
+    let bad = create("name=x&scope=memory&spaces=a%20b%3Aread").await.unwrap();
+    assert_eq!(bad.status(), StatusCode::BAD_REQUEST);
+
+    let created = create("name=reunions&scope=memory&expiry=90&spaces=reunions").await.unwrap();
+    assert_eq!(created.status(), StatusCode::OK);
+    let html = String::from_utf8(
+        created.into_body().collect().await.unwrap().to_bytes().to_vec(),
+    )
+    .unwrap();
+    let start = html.find("ark_").expect("the new key is shown once");
+    let key: String = html[start..].chars().take_while(|c| c.is_ascii_alphanumeric() || *c == '_').collect();
+
+    // The key writes in its space and nowhere else.
+    assert!(write_note(app.clone(), &key, "reunions").await);
+    assert!(!write_note(app.clone(), &key, "inbox").await);
+
+    // It carries an expiry about 90 days out and no administration power.
+    let reopened = arcula_core::Store::open(&path).unwrap();
+    let auth = reopened.account_for_key(&key).unwrap().unwrap();
+    assert_eq!(auth.scope, arcula_core::KeyScope::Memory);
+    let days = (auth.expires_at.unwrap() - arcula_core::now()) / 86400;
+    assert!((89..=90).contains(&days), "expiry in days: {days}");
+    for route in ["/account", "/storage", "/set-password"] {
+        let login = app
+            .clone()
+            .oneshot(
+                Request::post("/login/key")
+                    .header("content-type", "application/x-www-form-urlencoded")
+                    .body(Body::from(format!("key={key}")))
+                    .unwrap(),
+            )
+            .await
+            .unwrap();
+        assert_eq!(login.status(), StatusCode::BAD_REQUEST, "{route}");
+    }
+}
