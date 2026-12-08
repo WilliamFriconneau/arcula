@@ -102,6 +102,11 @@ enum Command {
         #[arg(long)]
         dry_run: bool,
     },
+    /// Per-space counts of the account memory (active notes, pins, bases, active rows, files), as JSON.
+    SpaceCounts {
+        #[arg(long)]
+        account: String,
+    },
     /// Manage the temporary first-account installation window.
     Onboarding {
         #[command(subcommand)]
@@ -403,6 +408,43 @@ async fn run(cli: Cli) -> Result<(), Box<dyn std::error::Error>> {
                 }
                 None => std::process::exit(1),
             }
+        }
+        Command::SpaceCounts { account } => {
+            let store = Store::open(&path).map_err(|e| format!("base illisible : {e}"))?;
+            let state = store.state()?;
+            let mut out: std::collections::BTreeMap<String, serde_json::Value> = Default::default();
+            for ((owner, space), _) in state.spaces.iter() {
+                if owner != &account {
+                    continue;
+                }
+                let notes: Vec<_> = state
+                    .notes
+                    .values()
+                    .filter(|n| n.account == account && &n.space == space)
+                    .filter(|n| matches!(n.status, arcula_core::NoteStatus::Active | arcula_core::NoteStatus::Confirmed))
+                    .collect();
+                let bases: Vec<_> = state
+                    .live_bases(&account)
+                    .filter(|b| &b.space == space)
+                    .collect();
+                let rows: usize = bases.iter().map(|b| b.rows.len()).sum();
+                let files = state
+                    .files
+                    .values()
+                    .filter(|f| f.account == account && &f.space == space && f.status == arcula_core::FileStatus::Active)
+                    .count();
+                out.insert(
+                    space.clone(),
+                    serde_json::json!({
+                        "notes": notes.len(),
+                        "pins": notes.iter().filter(|n| n.pinned).count(),
+                        "bases": bases.len(),
+                        "rows": rows,
+                        "files": files,
+                    }),
+                );
+            }
+            println!("{}", serde_json::to_string_pretty(&out)?);
         }
         Command::Onboarding { cmd } => match cmd {
             OnboardingCmd::Open { minutes } => {
