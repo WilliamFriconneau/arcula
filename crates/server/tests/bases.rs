@@ -451,3 +451,36 @@ async fn the_old_row_tools_are_replaced_and_the_schemas_follow_the_reference() {
     let error = tool(&f, "base_add", json!({ "space": "docs", "base_id": "x", "row": ["a"] })).await.unwrap_err();
     assert!(detail(&error).starts_with("Invalid tool arguments: "));
 }
+
+#[tokio::test]
+async fn health_ingest_writes_rows_with_ids_and_keeps_replaced_versions() {
+    let f = fixture().await;
+    let record = |steps: i64| {
+        json!([{ "kind": "vitals_day", "id": "2026-01-05", "data": { "date": "2026-01-05", "steps": steps, "resting_heart_rate_bpm": 54 } }])
+    };
+    let ingest = |steps: i64| tool(&f, "health_ingest", json!({ "space": "docs", "source": "kalios", "records": record(steps) }));
+    assert_eq!(ingest(7000).await.unwrap()["created"], 1);
+    let bases = tool(&f, "base_list", json!({ "space": "docs" })).await.unwrap();
+    let names: Vec<&str> = bases.as_array().unwrap().iter().map(|b| b["name"].as_str().unwrap()).collect();
+    assert_eq!(names.len(), 2, "{names:?}");
+    let daily = bases.as_array().unwrap().iter().find(|b| b["name"] == "Sant\u{e9} quotidienne").unwrap();
+    assert_eq!(daily["rows"], 1);
+    let id = daily["id"].as_str().unwrap();
+    // A replay changes nothing, a changed value replaces the row and keeps the old version.
+    assert_eq!(ingest(7000).await.unwrap()["unchanged"], 1);
+    assert_eq!(ingest(7100).await.unwrap()["updated"], 1);
+    let active = tool(&f, "base_rows", json!({ "base": id })).await.unwrap();
+    assert_eq!(active["items"].as_array().unwrap().len(), 1);
+    assert_eq!(active["items"][0]["values"]["pas"], 7100);
+    assert_eq!(active["items"][0]["values"]["date"], "2026-01-05");
+    let old = tool(&f, "base_rows", json!({ "base": id, "status": "superseded" })).await.unwrap();
+    assert_eq!(old["items"].as_array().unwrap().len(), 1);
+    assert_eq!(old["items"][0]["values"]["pas"], 7000);
+    assert_eq!(active["items"][0]["replaces"], old["items"][0]["id"]);
+    assert_eq!(active["items"][0]["id"].as_str().unwrap().len(), 32);
+    // The table tools and the health tools see the same rows.
+    let corrected = tool(&f, "base_update", json!({ "row": active["items"][0]["id"], "values": { "date": "2026-01-05", "pas": 7200, "source": "kalios" }, "reason": "Correction" })).await;
+    assert!(corrected.is_ok(), "{corrected:?}");
+    // The manual correction dropped a value the source still sends: health_ingest restores it.
+    assert_eq!(ingest(7200).await.unwrap()["updated"], 1);
+}
