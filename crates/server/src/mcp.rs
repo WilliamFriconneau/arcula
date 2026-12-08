@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 use arcula_core::{
-    commands, guides, EventKind, KeyAuth, NotePayload, NoteStatus,
+    commands, guides, AnomalyKind, EventKind, KeyAuth, NotePayload, NoteStatus,
 };
 use axum::{
     extract::State,
@@ -181,12 +181,54 @@ fn require_write_space(auth: &KeyAuth, space: &str) -> Result<(), Failure> {
 }
 
 fn call_tool(app: &App, auth: &KeyAuth, params: &Value) -> Value {
+    let result = call_tool_inner(app, auth, params);
+    record_refusal(app, auth, params, &result);
+    result
+}
+
+/// A refusal because of a space the key may not read or write goes to the anomaly journal.
+fn record_refusal(app: &App, auth: &KeyAuth, params: &Value, result: &Value) {
+    if result["isError"] != json!(true) {
+        return;
+    }
+    let Some(error) = result["content"][0]["text"]
+        .as_str()
+        .and_then(|text| serde_json::from_str::<Value>(text).ok())
+        .map(|value| value["error"].clone())
+    else {
+        return;
+    };
+    if error["code"] != json!("space_not_allowed") {
+        return;
+    }
+    let detail = error["detail"].as_str().unwrap_or("");
+    let kind = if detail == "Write access required" || detail.contains("(écriture)") {
+        AnomalyKind::ForbiddenWrite
+    } else {
+        AnomalyKind::ForbiddenSpace
+    };
+    let tool = params.get("name").and_then(Value::as_str);
+    let arguments = params.get("arguments");
+    let space = ["space", "from_space"]
+        .iter()
+        .find_map(|field| arguments?.get(field)?.as_str());
+    if let Ok(mut store) = app.store.lock() {
+        let _ = store.record_anomaly(&auth.account, &auth.name, kind, tool, space);
+    }
+}
+
+fn call_tool_inner(app: &App, auth: &KeyAuth, params: &Value) -> Value {
     let name = params.get("name").and_then(Value::as_str).unwrap_or("");
     let args = params.get("arguments").cloned().unwrap_or(json!({}));
 
     if matches!(
         name,
-        "memory_write" | "memory_retract" | "base_add" | "base_update"
+        "memory_write"
+            | "memory_retract"
+            | "base_add"
+            | "base_update"
+            | "health_ingest"
+            | "health_ingest_notes"
     ) {
         if let Ok(meta) = app.store.lock() {
             let _ = meta.set_setting("janitor_last_activity", &arcula_core::now().to_string());
@@ -250,6 +292,10 @@ fn call_tool(app: &App, auth: &KeyAuth, params: &Value) -> Value {
             let apply = args.get("apply").and_then(Value::as_bool).unwrap_or(true);
             janitor::run(app, auth, apply)
                 .map_err(|error| Failure::new("janitor_failed", error))
+        }
+        "health_ingest" | "health_ingest_notes" | "anomalies" => {
+            crate::health::call(app, auth, name, &args)
+                .map_err(|(code, detail)| Failure::new(code, detail))
         }
         "base_add" => base_write(app, auth, &args, None),
         "base_update" => {
