@@ -2147,9 +2147,8 @@ pub async fn setup_page(State(app): State<App>, headers: HeaderMap) -> Response 
     </ul>
   </label>
 
-  <label class="bento-card">
-    <input type="radio" name="storage" value="sqlcipher" {cipher_checked}>
-    <strong>SQLCipher</strong>
+  <div class="bento-card">
+    <label><input type="radio" name="storage" value="sqlcipher" {cipher_checked}> <strong>SQLCipher</strong></label>
     <p>La même base, chiffrée par une phrase de passe.</p>
     <ul class="pros"><li>Chiffrée sur la machine.</li><li>Tout fonctionne.</li></ul>
     <ul class="cons"><li>Verrouillée après chaque redémarrage : les assistants n'ont plus de mémoire tant que vous ne l'avez pas déverrouillée.</li><li>Phrase de passe perdue = données perdues sans la clé de récupération.</li></ul>
@@ -2158,7 +2157,7 @@ pub async fn setup_page(State(app): State<App>, headers: HeaderMap) -> Response 
     <label for="cipher-confirm">Confirmer</label>
     <input type="password" id="cipher-confirm" name="confirm" autocomplete="new-password">
     <p><label><input type="checkbox" name="accept" value="yes"> Je comprends que la mémoire sera verrouillée après chaque redémarrage.</label></p>
-  </label>
+  </div>
 
   <div class="bento-card disabled">
     <strong>Dossier sur ce serveur</strong>
