@@ -84,6 +84,34 @@ CREATE TABLE IF NOT EXISTS sessions (
     created_at INTEGER NOT NULL,
     expires_at INTEGER NOT NULL
 );
+CREATE TABLE IF NOT EXISTS oauth_clients (
+    client_id TEXT PRIMARY KEY,
+    name TEXT NOT NULL,
+    redirect_uris TEXT NOT NULL,
+    secret_hash TEXT,
+    created_at INTEGER NOT NULL
+);
+CREATE TABLE IF NOT EXISTS oauth_codes (
+    code_hash TEXT PRIMARY KEY,
+    client_id TEXT NOT NULL,
+    account TEXT NOT NULL,
+    redirect_uri TEXT NOT NULL,
+    scopes TEXT NOT NULL,
+    challenge TEXT NOT NULL,
+    expires_at INTEGER NOT NULL,
+    used_at INTEGER
+);
+CREATE TABLE IF NOT EXISTS oauth_tokens (
+    token_hash TEXT PRIMARY KEY,
+    kind TEXT NOT NULL,
+    client_id TEXT NOT NULL,
+    account TEXT NOT NULL REFERENCES accounts(id),
+    scopes TEXT NOT NULL,
+    created_at INTEGER NOT NULL,
+    expires_at INTEGER,
+    revoked_at INTEGER,
+    last_used_at INTEGER
+);
 CREATE TABLE IF NOT EXISTS events (
     seq INTEGER PRIMARY KEY AUTOINCREMENT,
     id TEXT NOT NULL UNIQUE,
@@ -145,6 +173,46 @@ impl KeyScope {
     }
 }
 
+/// One space a key may touch. `write` true is read and write; `deposit` true with
+/// `write` false is deposit only: the key may add notes in the space but read nothing
+/// from it; both false is read.
+#[derive(Clone, Debug, serde::Serialize)]
+pub struct SpaceGrant {
+    pub name: String,
+    pub write: bool,
+    pub deposit: bool,
+}
+
+impl SpaceGrant {
+    /// `name` (read + write), `name:deposit` (write without read), `name:read` (read only).
+    pub fn parse(entry: &str) -> Option<Self> {
+        match entry.rsplit_once(':') {
+            Some((name, "deposit")) if !name.trim().is_empty() => Some(Self {
+                name: name.trim().to_string(),
+                write: false,
+                deposit: true,
+            }),
+            Some((name, "read")) if !name.trim().is_empty() => Some(Self {
+                name: name.trim().to_string(),
+                write: false,
+                deposit: false,
+            }),
+            Some((name, "write")) if !name.trim().is_empty() => Some(Self {
+                name: name.trim().to_string(),
+                write: true,
+                deposit: false,
+            }),
+            Some(_) => None,
+            None if !entry.trim().is_empty() => Some(Self {
+                name: entry.trim().to_string(),
+                write: true,
+                deposit: false,
+            }),
+            None => None,
+        }
+    }
+}
+
 /// What a valid key may do: its account, its scope and its allowed spaces.
 #[derive(Clone, Debug, serde::Serialize)]
 pub struct KeyAuth {
@@ -154,7 +222,11 @@ pub struct KeyAuth {
     pub scope: KeyScope,
     pub expires_at: Option<i64>,
     /// `None` means every space of the account.
-    pub spaces: Option<Vec<String>>,
+    pub spaces: Option<Vec<SpaceGrant>>,
+    /// Rights carried by an OAuth access token, as space-separated scope names
+    /// (`read write deposit`). `None` for an API key, whose rights come from
+    /// its scope and its space grants.
+    pub rights: Option<String>,
 }
 
 impl KeyAuth {
@@ -167,6 +239,7 @@ impl KeyAuth {
             scope: KeyScope::Admin,
             expires_at: None,
             spaces: None,
+            rights: None,
         }
     }
 
@@ -174,12 +247,71 @@ impl KeyAuth {
         self.scope == KeyScope::Admin
     }
 
-    pub fn allows_space(&self, space: &str) -> bool {
-        match &self.spaces {
+    fn has_right(&self, names: &[&str]) -> bool {
+        match &self.rights {
             None => true,
-            Some(spaces) => spaces.iter().any(|allowed| allowed == space),
+            Some(rights) => rights
+                .split_whitespace()
+                .any(|right| names.contains(&right)),
         }
     }
+
+    /// Read access to a space. A deposit-only grant gives none.
+    pub fn allows_space(&self, space: &str) -> bool {
+        if !self.has_right(&["read", "write"]) {
+            return false;
+        }
+        match &self.spaces {
+            None => true,
+            Some(spaces) => spaces
+                .iter()
+                .any(|grant| grant.name == space && (grant.write || !grant.deposit)),
+        }
+    }
+
+    /// Write access to a space. A deposit-only grant gives it.
+    pub fn writes_space(&self, space: &str) -> bool {
+        if !self.has_right(&["write", "deposit"]) {
+            return false;
+        }
+        match &self.spaces {
+            None => true,
+            Some(spaces) => spaces
+                .iter()
+                .any(|grant| grant.name == space && (grant.write || grant.deposit)),
+        }
+    }
+
+    /// Whether the key has a genuine write grant on the space (a deposit grant does not
+    /// count): the check used to pick the default space of `start`.
+    pub fn write_grant(&self, space: &str) -> bool {
+        if !self.has_right(&["write"]) {
+            return false;
+        }
+        match &self.spaces {
+            None => true,
+            Some(spaces) => spaces.iter().any(|grant| grant.name == space && grant.write),
+        }
+    }
+}
+
+/// An OAuth client created by dynamic client registration.
+#[derive(Clone, Debug, serde::Serialize)]
+pub struct OAuthClient {
+    pub client_id: String,
+    pub name: String,
+    pub redirect_uris: Vec<String>,
+    pub has_secret: bool,
+}
+
+/// A one-time authorization code, after it has been redeemed.
+#[derive(Clone, Debug)]
+pub struct OAuthCode {
+    pub client_id: String,
+    pub account: String,
+    pub redirect_uri: String,
+    pub scopes: String,
+    pub challenge: String,
 }
 
 #[derive(Clone, Debug, serde::Serialize)]
@@ -835,11 +967,9 @@ impl Store {
             scope: KeyScope::parse(scope.as_str()),
             expires_at,
             spaces: spaces.and_then(|list| {
-                let parsed: Vec<String> = list
+                let parsed: Vec<SpaceGrant> = list
                     .split(',')
-                    .map(str::trim)
-                    .filter(|item| !item.is_empty())
-                    .map(str::to_string)
+                    .filter_map(SpaceGrant::parse)
                     .collect();
                 if parsed.is_empty() {
                     None
@@ -847,6 +977,7 @@ impl Store {
                     Some(parsed)
                 }
             }),
+            rights: None,
         }))
     }
 
@@ -925,6 +1056,277 @@ impl Store {
             params![hash_key(key), now()],
         )?;
         Ok(changed > 0)
+    }
+
+    // --- OAuth 2.1: clients, authorization codes and tokens -----------------
+
+    /// Store a client created by dynamic client registration. The caller keeps
+    /// the plaintext secret; only its hash is stored.
+    pub fn oauth_add_client(
+        &self,
+        name: &str,
+        redirect_uris: &[String],
+        secret_hash: Option<&str>,
+    ) -> Result<String> {
+        let client_id = format!("arcula_{}", uuid::Uuid::new_v4().simple());
+        self.conn.execute(
+            "INSERT INTO oauth_clients (client_id, name, redirect_uris, secret_hash, created_at)
+             VALUES (?1, ?2, ?3, ?4, ?5)",
+            params![client_id, name, redirect_uris.join(" "), secret_hash, now()],
+        )?;
+        Ok(client_id)
+    }
+
+    pub fn oauth_client(&self, client_id: &str) -> Result<Option<OAuthClient>> {
+        let row: Option<(String, String, String, Option<String>)> = self
+            .conn
+            .query_row(
+                "SELECT client_id, name, redirect_uris, secret_hash
+                 FROM oauth_clients WHERE client_id = ?1",
+                params![client_id],
+                |row| Ok((row.get(0)?, row.get(1)?, row.get(2)?, row.get(3)?)),
+            )
+            .optional()?;
+        Ok(row.map(|(client_id, name, uris, secret)| OAuthClient {
+            client_id,
+            name,
+            redirect_uris: uris.split_whitespace().map(str::to_string).collect(),
+            has_secret: secret.is_some(),
+        }))
+    }
+
+    /// True when the client is public, or the secret matches its stored hash.
+    pub fn oauth_client_secret_ok(&self, client_id: &str, secret: &str) -> Result<bool> {
+        let stored: Option<Option<String>> = self
+            .conn
+            .query_row(
+                "SELECT secret_hash FROM oauth_clients WHERE client_id = ?1",
+                params![client_id],
+                |row| row.get(0),
+            )
+            .optional()?;
+        Ok(match stored.flatten() {
+            Some(hash) => hash == hash_key(secret),
+            None => true,
+        })
+    }
+
+    pub fn oauth_create_code(
+        &self,
+        client_id: &str,
+        account: &str,
+        redirect_uri: &str,
+        scopes: &str,
+        challenge: &str,
+        ttl_seconds: i64,
+    ) -> Result<String> {
+        let code = format!("arc_{}", uuid::Uuid::new_v4().simple());
+        self.conn.execute(
+            "INSERT INTO oauth_codes
+             (code_hash, client_id, account, redirect_uri, scopes, challenge, expires_at)
+             VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7)",
+            params![
+                hash_key(&code),
+                client_id,
+                account,
+                redirect_uri,
+                scopes,
+                challenge,
+                now() + ttl_seconds
+            ],
+        )?;
+        Ok(code)
+    }
+
+    /// Redeem an authorization code once. Expired or already used codes give
+    /// `None`.
+    pub fn oauth_take_code(&self, code: &str) -> Result<Option<OAuthCode>> {
+        let hash = hash_key(code);
+        let row: Option<(String, String, String, String, String)> = self
+            .conn
+            .query_row(
+                "SELECT client_id, account, redirect_uri, scopes, challenge
+                 FROM oauth_codes WHERE code_hash = ?1 AND used_at IS NULL AND expires_at > ?2",
+                params![hash, now()],
+                |row| {
+                    Ok((
+                        row.get(0)?,
+                        row.get(1)?,
+                        row.get(2)?,
+                        row.get(3)?,
+                        row.get(4)?,
+                    ))
+                },
+            )
+            .optional()?;
+        let Some((client_id, account, redirect_uri, scopes, challenge)) = row else {
+            return Ok(None);
+        };
+        let changed = self.conn.execute(
+            "UPDATE oauth_codes SET used_at = ?2 WHERE code_hash = ?1 AND used_at IS NULL",
+            params![hash, now()],
+        )?;
+        if changed == 0 {
+            return Ok(None);
+        }
+        Ok(Some(OAuthCode {
+            client_id,
+            account,
+            redirect_uri,
+            scopes,
+            challenge,
+        }))
+    }
+
+    /// Issue an access (`aro_`) or refresh (`arr_`) token; only its hash is
+    /// stored.
+    pub fn oauth_issue_token(
+        &self,
+        client_id: &str,
+        account: &str,
+        scopes: &str,
+        kind: &str,
+        ttl_seconds: i64,
+    ) -> Result<String> {
+        let prefix = if kind == "refresh" { "arr_" } else { "aro_" };
+        let token = format!("{prefix}{}", uuid::Uuid::new_v4().simple());
+        self.conn.execute(
+            "INSERT INTO oauth_tokens
+             (token_hash, kind, client_id, account, scopes, created_at, expires_at)
+             VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7)",
+            params![
+                hash_key(&token),
+                kind,
+                client_id,
+                account,
+                scopes,
+                now(),
+                now() + ttl_seconds
+            ],
+        )?;
+        Ok(token)
+    }
+
+    /// Resolve an OAuth access token to the rights it carries.
+    pub fn oauth_access(&self, token: &str) -> Result<Option<KeyAuth>> {
+        if !token.starts_with("aro_") {
+            return Ok(None);
+        }
+        let hash = hash_key(token);
+        let row: Option<(String, String, String, i64)> = self
+            .conn
+            .query_row(
+                "SELECT account, client_id, scopes, expires_at FROM oauth_tokens
+                 WHERE token_hash = ?1 AND kind = 'access' AND revoked_at IS NULL
+                   AND (expires_at IS NULL OR expires_at > ?2)",
+                params![hash, now()],
+                |row| Ok((row.get(0)?, row.get(1)?, row.get(2)?, row.get(3)?)),
+            )
+            .optional()?;
+        let Some((account, client_id, scopes, expires_at)) = row else {
+            return Ok(None);
+        };
+        let _ = self.conn.execute(
+            "UPDATE oauth_tokens SET last_used_at = ?2
+             WHERE token_hash = ?1 AND (last_used_at IS NULL OR last_used_at < ?3)",
+            params![hash, now(), now() - 60],
+        );
+        let name = self
+            .oauth_client(&client_id)?
+            .map(|client| client.name)
+            .unwrap_or_else(|| "OAuth".to_string());
+        Ok(Some(KeyAuth {
+            account,
+            key_id: format!("oauth:{client_id}"),
+            name,
+            scope: KeyScope::Memory,
+            expires_at: Some(expires_at),
+            spaces: None,
+            rights: Some(scopes),
+        }))
+    }
+
+    /// Redeem a refresh token: it is revoked and its client, account and scopes
+    /// are returned so the caller can issue a fresh pair.
+    pub fn oauth_take_refresh(&self, token: &str) -> Result<Option<(String, String, String)>> {
+        if !token.starts_with("arr_") {
+            return Ok(None);
+        }
+        let hash = hash_key(token);
+        let row: Option<(String, String, String)> = self
+            .conn
+            .query_row(
+                "SELECT client_id, account, scopes FROM oauth_tokens
+                 WHERE token_hash = ?1 AND kind = 'refresh' AND revoked_at IS NULL
+                   AND (expires_at IS NULL OR expires_at > ?2)",
+                params![hash, now()],
+                |row| Ok((row.get(0)?, row.get(1)?, row.get(2)?)),
+            )
+            .optional()?;
+        let Some((client_id, account, scopes)) = row else {
+            return Ok(None);
+        };
+        let changed = self.conn.execute(
+            "UPDATE oauth_tokens SET revoked_at = ?2 WHERE token_hash = ?1 AND revoked_at IS NULL",
+            params![hash, now()],
+        )?;
+        if changed == 0 {
+            return Ok(None);
+        }
+        Ok(Some((client_id, account, scopes)))
+    }
+
+    /// Revoke every OAuth token of an account, used when its password changes.
+    pub fn oauth_revoke_account(&self, account: &str) -> Result<usize> {
+        let changed = self.conn.execute(
+            "UPDATE oauth_tokens SET revoked_at = ?2 WHERE account = ?1 AND revoked_at IS NULL",
+            params![account, now()],
+        )?;
+        Ok(changed)
+    }
+
+    /// Revoke one client's tokens for an account (the account page "retirer
+    /// l'accès" button).
+    pub fn oauth_revoke_client(&self, account: &str, client_id: &str) -> Result<usize> {
+        let changed = self.conn.execute(
+            "UPDATE oauth_tokens SET revoked_at = ?3
+             WHERE account = ?1 AND client_id = ?2 AND revoked_at IS NULL",
+            params![account, client_id, now()],
+        )?;
+        Ok(changed)
+    }
+
+    /// Live OAuth grants of an account, one row per client: (client_id, name,
+    /// scopes, first authorized, last call).
+    pub fn oauth_grants(
+        &self,
+        account: &str,
+    ) -> Result<Vec<(String, String, String, i64, Option<i64>)>> {
+        let mut statement = self.conn.prepare(
+            "SELECT client_id, scopes, MIN(created_at), MAX(last_used_at)
+             FROM oauth_tokens
+             WHERE account = ?1 AND revoked_at IS NULL
+               AND (expires_at IS NULL OR expires_at > ?2)
+             GROUP BY client_id, scopes ORDER BY MIN(created_at) DESC",
+        )?;
+        let rows = statement.query_map(params![account, now()], |row| {
+            Ok((
+                row.get::<_, String>(0)?,
+                row.get::<_, String>(1)?,
+                row.get::<_, i64>(2)?,
+                row.get::<_, Option<i64>>(3)?,
+            ))
+        })?;
+        let mut out = Vec::new();
+        for row in rows {
+            let (client_id, scopes, created, used) = row?;
+            let name = self
+                .oauth_client(&client_id)?
+                .map(|client| client.name)
+                .unwrap_or_else(|| "Application".to_string());
+            out.push((client_id, name, scopes, created, used));
+        }
+        Ok(out)
     }
 
     pub fn append(
@@ -1116,6 +1518,12 @@ fn apply_key(conn: &Connection, passphrase: &str) -> Result<()> {
     let escaped = passphrase.replace('\'', "''");
     conn.execute_batch(&format!("PRAGMA key = '{escaped}';"))?;
     Ok(())
+}
+
+/// Hex SHA-256 of a secret, for callers that store only a hash (OAuth
+/// client secrets share the API key hashing).
+pub fn hash_secret(secret: &str) -> String {
+    hash_key(secret)
 }
 
 fn hash_key(key: &str) -> String {

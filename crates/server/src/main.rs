@@ -169,6 +169,9 @@ enum KeyCmd {
         account: String,
         #[arg(long)]
         label: Option<String>,
+        /// Comma-separated space grants: `space` (lecture + écriture), `space:deposit` (écriture sans lecture), `space:read` (lecture seule).
+        #[arg(long)]
+        spaces: Option<String>,
     },
 }
 
@@ -204,8 +207,14 @@ async fn run(cli: Cli) -> Result<(), Box<dyn std::error::Error>> {
         Command::Key { cmd } => {
             let store = Store::open(&path)?;
             match cmd {
-                KeyCmd::Create { account, label } => {
-                    let key = store.create_key(&account, label.as_deref())?;
+                KeyCmd::Create { account, label, spaces } => {
+                    let (key, _) = store.create_key_full(
+                        &account,
+                        label.as_deref().unwrap_or("clé"),
+                        "admin",
+                        None,
+                        spaces.as_deref(),
+                    )?;
                     println!("{key}");
                 }
             }

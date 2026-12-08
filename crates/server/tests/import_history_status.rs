@@ -4,7 +4,7 @@ use std::sync::{Arc, Mutex};
 use arcula_core::NoteStatus;
 
 #[test]
-fn earlier_versions_are_retracted_and_unpinned_on_import() {
+fn earlier_versions_are_replaced_or_retracted_and_unpinned_on_import() {
     let dir = tempfile::tempdir().unwrap();
     let db = dir.path().join("arcula.db");
     let export = dir.path().join("export");
@@ -26,6 +26,12 @@ fn earlier_versions_are_retracted_and_unpinned_on_import() {
     )
     .unwrap();
 
+    std::fs::write(
+        export.join("inbox/_history/gone.md"),
+        "---\nid: \"gone\"\ntags: []\ncreated: 1796300000\npinned: true\nreplaces: null\n---\nRetiree\n",
+    )
+    .unwrap();
+
     let progress = Arc::new(Mutex::new(arcula_server::import::ImportProgress::default()));
     arcula_server::import::run(export, db.clone(), "alice".to_string(), progress.clone());
     assert!(progress.lock().unwrap().error.is_none());
@@ -37,6 +43,9 @@ fn earlier_versions_are_retracted_and_unpinned_on_import() {
     let earlier = notes.iter().find(|n| n.id == "old").unwrap();
     assert_eq!(current.status, NoteStatus::Active);
     assert!(current.pinned);
-    assert_eq!(earlier.status, NoteStatus::Retracted);
+    assert_eq!(earlier.status, NoteStatus::Replaced);
     assert!(!earlier.pinned);
+    let gone = notes.iter().find(|n| n.id == "gone").unwrap();
+    assert_eq!(gone.status, NoteStatus::Retracted);
+    assert!(!gone.pinned);
 }

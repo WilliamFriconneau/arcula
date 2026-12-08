@@ -14,12 +14,14 @@ use crate::{admin, janitor, App};
 
 const PROTOCOL_VERSION: &str = "2025-06-18";
 
-pub async fn describe() -> Json<Value> {
+pub async fn describe(State(app): State<App>, headers: HeaderMap) -> Json<Value> {
     Json(json!({
         "service": "arcula",
         "transport": "streamable-http",
         "endpoint": "/mcp",
-        "auth": "Bearer <api key>"
+        "auth": "OAuth 2.1 (page de connexion) ou Bearer <clé API>",
+        "oauth": crate::oauth::challenge(&app, &headers),
+        "resource_metadata": format!("{}/.well-known/oauth-protected-resource", crate::site::external_base(&app, &headers))
     }))
 }
 
@@ -29,10 +31,18 @@ pub async fn handle(
     body: String,
 ) -> Response {
     let Some(auth) = auth_from(&app, &headers) else {
+        let challenge = crate::oauth::challenge(&app, &headers);
         return (
             StatusCode::UNAUTHORIZED,
-            [(header::WWW_AUTHENTICATE, "Bearer")],
-            Json(json!({ "error": "missing or invalid api key" })),
+            [(
+                header::WWW_AUTHENTICATE,
+                header::HeaderValue::from_str(&challenge)
+                    .unwrap_or_else(|_| header::HeaderValue::from_static("Bearer")),
+            )],
+            Json(json!({
+                "error": "unauthorized",
+                "error_description": "Authentification requise (OAuth ou clé API)."
+            })),
         )
             .into_response();
     };
@@ -83,7 +93,11 @@ fn auth_from(app: &App, headers: &HeaderMap) -> Option<KeyAuth> {
     let value = headers.get(header::AUTHORIZATION)?.to_str().ok()?;
     let key = value.strip_prefix("Bearer ").or_else(|| value.strip_prefix("bearer "))?;
     let store = app.store.lock().ok()?;
-    store.account_for_key(key.trim()).ok().flatten()
+    store
+        .account_for_key(key.trim())
+        .ok()
+        .flatten()
+        .or_else(|| store.oauth_access(key.trim()).ok().flatten())
 }
 
 fn rpc_error(id: Value, code: i64, message: &str) -> Response {
@@ -101,6 +115,7 @@ pub fn tools_for(auth: &KeyAuth) -> Vec<Value> {
         .iter()
         .filter(|spec| !spec.admin_only || auth.is_admin())
         .map(commands::tool_json)
+        .chain(crate::compat::tools())
         .collect()
 }
 
@@ -154,6 +169,17 @@ fn require_space(auth: &KeyAuth, space: &str) -> Result<(), Failure> {
     }
 }
 
+fn require_write_space(auth: &KeyAuth, space: &str) -> Result<(), Failure> {
+    if auth.writes_space(space) {
+        Ok(())
+    } else {
+        Err(Failure::new(
+            "space_not_allowed",
+            format!("espace « {space} » (écriture)"),
+        ))
+    }
+}
+
 fn call_tool(app: &App, auth: &KeyAuth, params: &Value) -> Value {
     let name = params.get("name").and_then(Value::as_str).unwrap_or("");
     let args = params.get("arguments").cloned().unwrap_or(json!({}));
@@ -165,6 +191,20 @@ fn call_tool(app: &App, auth: &KeyAuth, params: &Value) -> Value {
         if let Ok(meta) = app.store.lock() {
             let _ = meta.set_setting("janitor_last_activity", &arcula_core::now().to_string());
         }
+    }
+    if crate::compat::is_write(name) {
+        if let Ok(meta) = app.store.lock() {
+            let _ = meta.set_setting("janitor_last_activity", &arcula_core::now().to_string());
+        }
+    }
+    if let Some(outcome) = crate::compat::call(app, auth, name, &args) {
+        return match outcome {
+            Ok(value) => text(value, false),
+            Err((code, detail)) => text(
+                json!({ "error": { "code": code, "detail": detail, "help_url": "/aide" } }),
+                true,
+            ),
+        };
     }
     let Some(spec) = commands::find(name) else {
         return text(
@@ -253,7 +293,7 @@ fn base_write(
     index: Option<usize>,
 ) -> Result<Value, Failure> {
     let space = arg(args, "space")?.to_string();
-    require_space(auth, &space)?;
+    require_write_space(auth, &space)?;
     let base_id = arg(args, "base_id")?.to_string();
     let row: Vec<String> = args
         .get("row")
@@ -330,7 +370,7 @@ fn strings(args: &Value, field: &str) -> Vec<String> {
 
 fn memory_write(app: &App, auth: &KeyAuth, args: &Value) -> Result<Value, Failure> {
     let space = arg(args, "space")?.to_string();
-    require_space(auth, &space)?;
+    require_write_space(auth, &space)?;
     let title = arg(args, "title")?.to_string();
     let requested_id = args
         .get("note_id")
@@ -350,14 +390,19 @@ fn memory_write(app: &App, auth: &KeyAuth, args: &Value) -> Result<Value, Failur
     } else {
         EventKind::NoteCreated
     };
+    let body = args
+        .get("body")
+        .and_then(Value::as_str)
+        .unwrap_or_default()
+        .to_string();
+    let allow = args.get("allow_personal").and_then(Value::as_bool).unwrap_or(false);
+    let warnings =
+        crate::compat::guard_text(app, &state, auth, &[space.as_str()], &format!("{title}\n{body}"), allow)
+            .map_err(|(code, detail)| Failure::new(code, detail))?;
     let payload = NotePayload {
         note_id: Some(note_id.clone()),
         title,
-        body: args
-            .get("body")
-            .and_then(Value::as_str)
-            .unwrap_or_default()
-            .to_string(),
+        body,
         tags: strings(args, "tags"),
         links: strings(args, "links"),
         source: args.get("source").and_then(Value::as_str).map(str::to_string),
@@ -375,10 +420,14 @@ fn memory_write(app: &App, auth: &KeyAuth, args: &Value) -> Result<Value, Failur
     let note = state
         .note(&auth.account, &space, &note_id)
         .ok_or_else(|| Failure::new("internal_error", "note absente après écriture"))?;
-    Ok(json!({
+    let mut result = json!({
         "note": note,
         "event": { "seq": event.seq, "id": event.id, "kind": event.kind },
-    }))
+    });
+    if !warnings.is_empty() {
+        result["warnings"] = json!(warnings);
+    }
+    Ok(result)
 }
 
 fn memory_read(app: &App, auth: &KeyAuth, args: &Value) -> Result<Value, Failure> {
@@ -421,7 +470,7 @@ fn memory_search(app: &App, auth: &KeyAuth, args: &Value) -> Result<Value, Failu
         .notes
         .values()
         .filter(|note| note.account == auth.account)
-        .filter(|note| note.status != NoteStatus::Retracted)
+        .filter(|note| !matches!(note.status, NoteStatus::Retracted | NoteStatus::Replaced))
         .filter(|note| auth.allows_space(&note.space))
         .filter(|note| space_filter.is_none_or(|space| note.space == space))
         .filter(|note| {
@@ -486,7 +535,7 @@ fn todo(app: &App, auth: &KeyAuth, args: &Value) -> Result<Value, Failure> {
         .values()
         .filter(|note| note.account == auth.account && note.space == space)
         .filter(|note| note.pinned || note.tags.iter().any(|tag| tag == "todo"))
-        .filter(|note| note.status != NoteStatus::Retracted)
+        .filter(|note| !matches!(note.status, NoteStatus::Retracted | NoteStatus::Replaced))
         .map(|note| {
             json!({
                 "id": note.id,
@@ -503,7 +552,7 @@ fn todo(app: &App, auth: &KeyAuth, args: &Value) -> Result<Value, Failure> {
 
 fn memory_retract(app: &App, auth: &KeyAuth, args: &Value) -> Result<Value, Failure> {
     let space = arg(args, "space")?;
-    require_space(auth, space)?;
+    require_write_space(auth, space)?;
     let note_id = arg(args, "note_id")?;
     let mut store = app
         .memory(&auth.account)

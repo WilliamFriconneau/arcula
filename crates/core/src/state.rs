@@ -75,7 +75,10 @@ impl Note {
         self.replaces = payload.replaces.clone();
         self.version += 1;
         self.updated_at = at;
-        self.status = NoteStatus::Active;
+        // A replaced note stays replaced when it is edited (for example unpinned).
+        if self.status != NoteStatus::Replaced {
+            self.status = NoteStatus::Active;
+        }
     }
 }
 
@@ -132,6 +135,11 @@ pub struct State {
     /// so one broken dashboard only affects its own page, not the whole memory.
     pub broken_dashboards: BTreeMap<(String, String, String), String>,
     pub aliases: BTreeMap<String, String>,
+    /// Retired spaces, hidden from listings but not erased: a `space_created` or
+    /// `space_labeled` event on the same name brings the space back.
+    pub retired_spaces: std::collections::BTreeSet<(String, String)>,
+    /// Notes named by a `replaces` link before they exist: marked replaced on creation.
+    pending_replaced: std::collections::BTreeSet<(String, String, String)>,
 }
 
 impl State {
@@ -146,6 +154,7 @@ impl State {
     pub fn apply(&mut self, event: &Event) -> Result<()> {
         match event.kind {
             EventKind::SpaceCreated => {
+                self.retired_spaces.remove(&(event.account.clone(), event.space.clone()));
                 self.spaces
                     .entry((event.account.clone(), event.space.clone()))
                     .or_insert(Space {
@@ -164,6 +173,8 @@ impl State {
                     .clone()
                     .unwrap_or_else(|| uuid::Uuid::new_v4().to_string());
                 let key = (event.account.clone(), event.space.clone(), id.clone());
+                let note_key_id = id.clone();
+                let replaces_target = payload.replaces.clone();
                 if let Some(note) = self.notes.get_mut(&key) {
                     note.apply_payload(&payload, event.at);
                 } else {
@@ -197,6 +208,7 @@ impl State {
                         label: None,
                         parent: None,
                     });
+                self.link_replacement(&event.account, &event.space, &note_key_id, replaces_target);
             }
             EventKind::NoteRetracted => {
                 let payload: NotePayload = serde_json::from_value(event.payload.clone())
@@ -215,6 +227,7 @@ impl State {
             }
             EventKind::KeyRotated | EventKind::KeyCreated | EventKind::KeyRevoked => {}
             EventKind::SpaceLabeled => {
+                self.retired_spaces.remove(&(event.account.clone(), event.space.clone()));
                 let label = event
                     .payload
                     .get("label")
@@ -288,8 +301,15 @@ impl State {
                     event.payload.get("name").and_then(Value::as_str),
                     event.payload.get("id").and_then(Value::as_str),
                 ) {
-                    self.aliases.insert(name.to_string(), id.to_string());
+                    if id.is_empty() {
+                        self.aliases.remove(name);
+                    } else {
+                        self.aliases.insert(name.to_string(), id.to_string());
+                    }
                 }
+            }
+            EventKind::SpaceRetired => {
+                self.retired_spaces.insert((event.account.clone(), event.space.clone()));
             }
             EventKind::NoteConfirmed => {
                 let payload: NotePayload = serde_json::from_value(event.payload.clone())
@@ -310,6 +330,40 @@ impl State {
         Ok(())
     }
 
+    /// A note created with `replaces` makes the older note replaced. The older note may
+    /// arrive later in the journal (an import writes in identifier order): it is then
+    /// marked on creation.
+    fn link_replacement(
+        &mut self,
+        account: &str,
+        space: &str,
+        new_id: &str,
+        target: Option<String>,
+    ) {
+        let own = (account.to_string(), space.to_string(), new_id.to_string());
+        if self.pending_replaced.remove(&own) {
+            if let Some(note) = self.notes.get_mut(&own) {
+                if matches!(note.status, NoteStatus::Active | NoteStatus::Confirmed) {
+                    note.status = NoteStatus::Replaced;
+                }
+            }
+        }
+        let Some(target) = target.filter(|target| target != new_id) else {
+            return;
+        };
+        let key = (account.to_string(), space.to_string(), target);
+        match self.notes.get_mut(&key) {
+            Some(note) => {
+                if matches!(note.status, NoteStatus::Active | NoteStatus::Confirmed) {
+                    note.status = NoteStatus::Replaced;
+                }
+            }
+            None => {
+                self.pending_replaced.insert(key);
+            }
+        }
+    }
+
     pub fn notes_in(&self, account: &str, space: &str) -> Vec<&Note> {
         self.notes
             .values()
@@ -324,5 +378,9 @@ impl State {
 
     pub fn note_count(&self, account: &str, space: &str) -> usize {
         self.notes_in(account, space).len()
+    }
+
+    pub fn is_retired(&self, account: &str, space: &str) -> bool {
+        self.retired_spaces.contains(&(account.to_string(), space.to_string()))
     }
 }

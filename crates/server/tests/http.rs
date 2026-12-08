@@ -405,9 +405,32 @@ async fn password_login_and_recovery_codes() {
         )
         .await
         .unwrap();
-    assert_eq!(set.status(), StatusCode::OK);
-    let html = String::from_utf8(set.into_body().collect().await.unwrap().to_bytes().to_vec())
+    // The recovery codes are optional now: setting the password goes straight
+    // to the memory, and the codes are generated on demand from the account.
+    assert_eq!(set.status(), StatusCode::SEE_OTHER);
+    assert_eq!(set.headers().get("location").unwrap(), "/account");
+    let codes_page = app
+        .clone()
+        .oneshot(
+            Request::post("/account/recovery-codes")
+                .header("content-type", "application/x-www-form-urlencoded")
+                .header("cookie", &cookie)
+                .body(Body::from("csrf=csrf2"))
+                .unwrap(),
+        )
+        .await
         .unwrap();
+    assert_eq!(codes_page.status(), StatusCode::OK);
+    let html = String::from_utf8(
+        codes_page
+            .into_body()
+            .collect()
+            .await
+            .unwrap()
+            .to_bytes()
+            .to_vec(),
+    )
+    .unwrap();
     assert_eq!(html.matches("<code>").count(), 10);
     assert!(!html.contains("<pre>"), "les codes ne doivent apparaître qu'une fois");
     assert!(html.contains("arcula-codes-recuperation"));
@@ -709,7 +732,7 @@ async fn long_urls_wrap_and_tables_take_keyboard_focus() {
     // A long unbroken URL used to push a 350 px note wider than its column.
     assert!(text.contains("pre.note { white-space: pre-wrap; overflow-wrap: anywhere;"));
     // The scroll container itself must be reachable with Tab before its links.
-    assert!(text.contains(r#"<div class="table-wrap" tabindex="0" role="region" aria-label="Tableau">"#));
+    assert!(text.contains(r#"class="table-wrap" tabindex="0" role="region""#));
     // Filter chips were plain links without any visual affordance.
     assert!(text.contains(".chip { display: inline-flex;"));
 }
@@ -1576,7 +1599,7 @@ async fn changing_an_existing_password_requires_the_current_one() {
     )
     .await
     .unwrap();
-    assert_eq!(accepted.status(), StatusCode::OK, "the recovery codes page");
+    assert_eq!(accepted.status(), StatusCode::SEE_OTHER, "back to the account page");
 
     let old_login = app
         .clone()

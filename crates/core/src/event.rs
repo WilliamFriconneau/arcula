@@ -18,6 +18,7 @@ pub enum EventKind {
     AliasDefined,
     KeyCreated,
     KeyRevoked,
+    SpaceRetired,
 }
 
 impl EventKind {
@@ -35,6 +36,7 @@ impl EventKind {
             EventKind::AliasDefined => "alias_defined",
             EventKind::KeyCreated => "key_created",
             EventKind::KeyRevoked => "key_revoked",
+            EventKind::SpaceRetired => "space_retired",
         }
     }
 
@@ -52,6 +54,7 @@ impl EventKind {
             "alias_defined" => EventKind::AliasDefined,
             "key_created" => EventKind::KeyCreated,
             "key_revoked" => EventKind::KeyRevoked,
+            "space_retired" => EventKind::SpaceRetired,
             _ => return None,
         })
     }

@@ -1,10 +1,25 @@
 # Brancher un assistant
 
-## En HTTP (assistant distant ou sur une autre machine)
+## Par la page de connexion (recommandé)
 
-1. Crée une clé : `arcula key create <compte> --label <assistant>`.
-2. Configure l'assistant avec :
-   - adresse : `http://<hôte>:8791/mcp`
+1. Dans l'application, ajoutez un serveur MCP par son adresse : `https://<hôte>/mcp`.
+2. L'application ouvre la page de connexion d'Arcula : identifiant, mot de passe,
+   puis le code à deux facteurs si vous l'avez activé.
+3. Choisissez les droits accordés (lire, écrire, déposer), puis **Autoriser**.
+4. L'application apparaît dans **Compte → Applications connectées**, où vous
+   pouvez retirer son accès.
+
+Le serveur expose les métadonnées OAuth standard
+(`/.well-known/oauth-protected-resource`, `/.well-known/oauth-authorization-server`)
+et accepte l'inscription dynamique du client (`/register`). Le flux est
+OAuth 2.1 avec PKCE (S256) et jeton de rafraîchissement ; les jetons sont liés au
+compte et aux droits choisis.
+
+## Avec une clé API (application sans page de connexion)
+
+1. Créez une clé : `arcula key create <compte> --label <assistant>`.
+2. Configurez l'assistant avec :
+   - adresse : `https://<hôte>/mcp`
    - en-tête : `Authorization: Bearer <clé>`
 
 Exemple de configuration MCP :
@@ -14,7 +29,7 @@ Exemple de configuration MCP :
   "mcpServers": {
     "arcula": {
       "type": "http",
-      "url": "http://127.0.0.1:8791/mcp",
+      "url": "https://arcula.example.com/mcp",
       "headers": { "Authorization": "Bearer ark_..." }
     }
   }

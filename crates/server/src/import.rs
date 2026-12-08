@@ -156,6 +156,12 @@ fn import_inner(
                 versions.insert(id, retracted);
             }
         }
+        // An earlier version replaced by a note of this space becomes "replaced" by the
+        // journal itself; the others (retired in the source) are retracted below.
+        let replaced_here: std::collections::BTreeSet<String> = versions
+            .values()
+            .flat_map(|items| items.iter().filter_map(|(_, payload)| payload.replaces.clone()))
+            .collect();
         let mut space_notes = 0usize;
         for (id, mut items) in versions {
             if items.is_empty() {
@@ -179,7 +185,7 @@ fn import_inner(
                 });
                 first = false;
             }
-            if history_ids.contains(&id) {
+            if history_ids.contains(&id) && !replaced_here.contains(&id) {
                 batch.push(NewEvent {
                     account: account.to_string(),
                     space: meta.name.clone(),
