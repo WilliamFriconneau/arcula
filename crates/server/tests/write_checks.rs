@@ -360,3 +360,19 @@ async fn recall_has_an_end_bound_and_any_or_all_tags() {
     let (err, bad) = tool(&app, &key, "list", json!({ "tags_mode": "some" })).await;
     assert!(err, "{bad}");
 }
+
+#[tokio::test]
+async fn a_note_identical_once_punctuation_case_and_accents_are_ignored_is_a_duplicate() {
+    let (app, key) = setup().await;
+    let (err, first) = tool(&app, &key, "remember", json!({ "space": "labo", "text": "Test anti-doublons de l'atelier, 09/12 : la sauvegarde nocturne a été vérifiée" })).await;
+    assert!(!err);
+    assert_eq!(first["outcome"], "created");
+    let id = first["fact"]["id"].as_str().unwrap().to_string();
+    let (err, again) = tool(&app, &key, "remember", json!({ "space": "labo", "text": "test anti-doublons de l'atelier 09/12 - la sauvegarde nocturne a ete verifiee…" })).await;
+    assert!(!err, "{again}");
+    assert_eq!(again["outcome"], "duplicate", "{again}");
+    assert_eq!(again["existing_id"], id);
+    // A really different note is still written.
+    let (_, other) = tool(&app, &key, "remember", json!({ "space": "labo", "text": "Test anti-doublons de l'atelier, 10/12 : la sauvegarde nocturne a été vérifiée" })).await;
+    assert_ne!(other["outcome"], "duplicate", "{other}");
+}

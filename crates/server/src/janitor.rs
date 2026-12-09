@@ -20,18 +20,15 @@ pub struct Report {
     pub applied: usize,
 }
 
+/// Same text once lower-cased, without accents or punctuation, spaces folded (title and body joined,
+/// so a different split between the two does not hide a duplicate).
 pub(crate) fn signature(title: &str, body: &str) -> String {
-    let title = title
-        .split_whitespace()
-        .collect::<Vec<_>>()
-        .join(" ")
-        .to_lowercase();
-    let body = body
-        .split_whitespace()
-        .collect::<Vec<_>>()
-        .join(" ")
-        .to_lowercase();
-    format!("{title}\u{1f}{body}")
+    let joined = format!("{title} {body}");
+    let mut out = String::with_capacity(joined.len());
+    for c in crate::rules::norm(&joined).chars() {
+        out.push(if c.is_alphanumeric() { c } else { ' ' });
+    }
+    out.split_whitespace().collect::<Vec<_>>().join(" ")
 }
 
 pub fn review(state: &State, account: &str) -> Report {
