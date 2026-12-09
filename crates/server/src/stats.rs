@@ -63,6 +63,11 @@ pub fn kind_of(note: &Note) -> &'static str {
 }
 
 pub fn compute(state: &State, account: &str, space: Option<&str>) -> Stats {
+    compute_filtered(state, account, space, &|_| true)
+}
+
+/// The counts of the spaces `allow` accepts only (a key limited to some spaces sees nothing of the others).
+pub fn compute_filtered(state: &State, account: &str, space: Option<&str>, allow: &dyn Fn(&str) -> bool) -> Stats {
     let mut stats = Stats {
         scope: space.unwrap_or("tous les espaces").to_string(),
         ..Default::default()
@@ -73,7 +78,7 @@ pub fn compute(state: &State, account: &str, space: Option<&str>) -> Stats {
         if note.account != account {
             continue;
         }
-        if space.is_some_and(|wanted| note.space != wanted) {
+        if space.is_some_and(|wanted| note.space != wanted) || !allow(&note.space) {
             continue;
         }
         let entry = spaces.entry(note.space.clone()).or_insert_with(|| SpaceStats {
@@ -135,7 +140,7 @@ pub fn compute(state: &State, account: &str, space: Option<&str>) -> Stats {
         if base.account != account || base.is_dropped() {
             continue;
         }
-        if space.is_some_and(|wanted| base.space != wanted) {
+        if space.is_some_and(|wanted| base.space != wanted) || !allow(&base.space) {
             continue;
         }
         stats.bases += 1;
@@ -152,7 +157,7 @@ pub fn compute(state: &State, account: &str, space: Option<&str>) -> Stats {
         if dashboard.account != account {
             continue;
         }
-        if space.is_some_and(|wanted| dashboard.space != wanted) {
+        if space.is_some_and(|wanted| dashboard.space != wanted) || !allow(&dashboard.space) {
             continue;
         }
         stats.dashboards += 1;

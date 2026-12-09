@@ -150,6 +150,7 @@ pub fn tools_for(auth: &KeyAuth) -> Vec<Value> {
         .filter(|spec| !spec.admin_only || auth.is_admin())
         .map(commands::tool_json)
         .chain(crate::compat::tools())
+        .chain(crate::daily::tools(auth))
         .chain(crate::files::tools())
         .chain(crate::bases::tools())
         .chain(crate::dashboards::tools())
@@ -303,7 +304,7 @@ fn call_tool_inner(app: &App, auth: &KeyAuth, params: &Value) -> Value {
             let _ = meta.set_setting("janitor_last_activity", &arcula_core::now().to_string());
         }
     }
-    if crate::compat::is_write(name) || crate::files::is_write(name) || crate::bases::is_write(name) {
+    if crate::compat::is_write(name) || crate::daily::is_write(name) || crate::files::is_write(name) || crate::bases::is_write(name) {
         if let Ok(meta) = app.store.lock() {
             let _ = meta.set_setting("janitor_last_activity", &arcula_core::now().to_string());
         }
@@ -311,6 +312,7 @@ fn call_tool_inner(app: &App, auth: &KeyAuth, params: &Value) -> Value {
     if let Some(outcome) = crate::files::call(app, auth, name, &args)
         .or_else(|| crate::bases::call(app, auth, name, &args))
         .or_else(|| crate::dashboards::call(app, auth, name, &args))
+        .or_else(|| crate::daily::call(app, auth, name, &args))
         .or_else(|| crate::compat::call(app, auth, name, &args))
     {
         return match outcome {
@@ -391,7 +393,7 @@ fn stats(app: &App, auth: &KeyAuth, args: &Value) -> Result<Value, Failure> {
         .memory(&auth.account)
         .ok_or_else(|| Failure::new("store_unavailable", "magasin indisponible"))?;
     let state = store.state().map_err(Failure::internal)?;
-    Ok(json!(crate::stats::compute(&state, &auth.account, space)))
+    Ok(json!(crate::stats::compute_filtered(&state, &auth.account, space, &|name| auth.allows_space(name))))
 }
 
 fn strings(args: &Value, field: &str) -> Vec<String> {

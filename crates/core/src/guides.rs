@@ -197,6 +197,17 @@ pub const HELP_GUIDES: &[HelpGuide] = &[
         ],
     },
     HelpGuide {
+        id: "page-du-jour",
+        title: "Écrire dans la page du jour",
+        steps: &[
+            "Ouvrez la page Journal : une page par date, créée à la première saisie dans l'espace privé « journal ». Écrivez librement ; un paragraphe ou une puce devient une note, gardée mot pour mot (seule la puce de début de ligne est retirée).",
+            "Un #mot qui est le nom d'un espace ou un alias envoie le bloc dans cet espace ; plusieurs espaces cités : le premier reçoit la note, les autres une copie. Un #mot inconnu est une simple étiquette : le bloc va dans l'espace inbox, rien ne se perd. Les alias (par exemple #sante vers un espace) se règlent sur la page Journal.",
+            "Arcula ajoute en fin de bloc un repère ^identifiant. Gardez-le : tant qu'il est là, modifier le bloc remplace sa note, supprimer le bloc la retire, enregistrer sans changement n'écrit rien. Sans le repère, le bloc est vu comme nouveau. La page est la source : une note dérivée retirée ou déplacée à la main est recréée au prochain enregistrement tant que le bloc existe ; retirez le bloc de la page.",
+            "Les assistants utilisent daily_append (ajoute du texte à la page, date facultative) et daily_read. Une clé limitée à d'autres espaces ne lit jamais la page du jour : elle voit seulement les notes routées vers ses espaces.",
+            "Les dates écrites dans le texte (« hier », « lundi ») ne sont pas interprétées : la note porte la date de la page. Les chiffres (« squat 80 kg ») restent du texte.",
+        ],
+    },
+    HelpGuide {
         id: "mise-a-jour",
         title: "Mettre à jour Arcula",
         steps: &[

@@ -4,6 +4,7 @@ pub mod bases;
 pub mod civil;
 pub mod cli;
 pub mod dashboards;
+pub mod daily;
 pub mod compat;
 pub mod guard;
 pub mod health;
@@ -219,6 +220,8 @@ pub fn router_with_app(app: App) -> Router {
         .route("/providers/add", post(site::providers_add))
         .route("/providers/test", post(site::providers_test))
         .route("/providers/delete", post(site::providers_delete))
+        .route("/journal", get(daily::web::journal_page).post(daily::web::journal_save))
+        .route("/journal/alias", post(daily::web::journal_alias))
         .route("/janitor", get(site::janitor_page))
         .route("/janitor/run", post(site::janitor_run_web))
         .route("/janitor/decide", post(site::janitor_decide))

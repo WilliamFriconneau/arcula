@@ -46,6 +46,7 @@ pub fn icon(name: &str) -> String {
         "wand" => "<path d=\"M5 19L17 7\"/><path d=\"M15 5l4 4\"/><path d=\"M6 4v3M4.5 5.5h3\"/>",
         "sliders" => "<path d=\"M5 8h14M5 16h14\"/><circle cx=\"9\" cy=\"8\" r=\"2\"/><circle cx=\"15\" cy=\"16\" r=\"2\"/>",
         "key" => "<circle cx=\"8\" cy=\"14\" r=\"4\"/><path d=\"M11 11l8-8\"/><path d=\"M16 6l3 3\"/>",
+        "pen" => "<path d=\"M4 20l4-1 11-11-3-3L5 16z\"/><path d=\"M14 6l3 3\"/>",
         "code" => "<path d=\"M8 8l-4 4 4 4M16 8l4 4-4 4\"/>",
         "lifebuoy" => "<circle cx=\"12\" cy=\"12\" r=\"8\"/><circle cx=\"12\" cy=\"12\" r=\"3\"/><path d=\"M6.3 6.3l3.4 3.4M14.3 14.3l3.4 3.4M17.7 6.3l-3.4 3.4M9.7 14.3l-3.4 3.4\"/>",
         "dash" => "<path d=\"M4 20V10M10 20V4M16 20v-7M22 20H2\"/>",
@@ -108,6 +109,7 @@ fn nav_html(account: &str, admin: bool, path: &str, query: &str) -> String {
     let links: Vec<(&str, &str, &str)> = {
         let mut list = vec![
             ("/app", "Mémoire", "home"),
+            ("/journal", "Journal", "pen"),
             ("/app/dashboards", "Tableaux de bord", "dash"),
             ("/connexions", "Connexions", "plug"),
             ("/account", "Compte", "user"),

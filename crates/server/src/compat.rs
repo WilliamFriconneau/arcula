@@ -187,7 +187,7 @@ fn fact(note: &Note) -> Value {
     value
 }
 
-fn title_of(text: &str) -> String {
+pub(crate) fn title_of(text: &str) -> String {
     text.lines()
         .map(str::trim)
         .find(|line| !line.is_empty())
@@ -199,7 +199,7 @@ fn title_of(text: &str) -> String {
         .collect()
 }
 
-fn new_id() -> String {
+pub(crate) fn new_id() -> String {
     uuid::Uuid::new_v4().simple().to_string()
 }
 

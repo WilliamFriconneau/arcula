@@ -3676,7 +3676,7 @@ pub async fn passkey_login_finish(
     (StatusCode::UNAUTHORIZED, Json(json!({ "error": "Clé d'accès inconnue." }))).into_response()
 }
 
-fn is_owner(app: &App, account: &str) -> bool {
+pub(crate) fn is_owner(app: &App, account: &str) -> bool {
     app.store
         .lock()
         .ok()
