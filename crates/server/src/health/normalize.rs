@@ -175,6 +175,9 @@ fn symptom(id: &str, data: &Map<String, Value>) -> Result<Delta, Reject> {
         text(data, key)?.ok_or_else(|| reject("missing_field", format!("{key} is required")))
     };
     let at = required("at")?;
+    if at.len() < 25 && !at.ends_with('Z') {
+        return Err(reject("bad_timestamp", "at needs a UTC offset (+HH:MM or Z)"));
+    }
     let (date, _) = parse_instant(at).map_err(|message| reject("bad_timestamp", message))?;
     let category = required("category")?;
     let slug = !category.is_empty()
@@ -329,7 +332,13 @@ fn parse_instant(text: &str) -> Result<(String, i64), String> {
         return Err(bad());
     }
     let date = &text[..10];
-    let number = |range: std::ops::Range<usize>| text[range].parse::<i64>().map_err(|_| bad());
+    let number = |range: std::ops::Range<usize>| {
+        if text[range.clone()].bytes().all(|b| b.is_ascii_digit()) {
+            text[range].parse::<i64>().map_err(|_| bad())
+        } else {
+            Err(bad())
+        }
+    };
     let (hour, minute, second) = (number(11..13)?, number(14..16)?, number(17..19)?);
     if bytes[13] != b':' || bytes[16] != b':' || hour > 23 || minute > 59 || second > 60 {
         return Err(bad());
@@ -342,14 +351,26 @@ fn parse_instant(text: &str) -> Result<(String, i64), String> {
                 b'-' => -1,
                 _ => return Err(bad()),
             };
-            let hours = rest[1..3].parse::<i64>().map_err(|_| bad())?;
-            let minutes = rest[4..6].parse::<i64>().map_err(|_| bad())?;
+            let hours = number_in(rest, 1..3).ok_or_else(bad)?;
+            let minutes = number_in(rest, 4..6).ok_or_else(bad)?;
+            if hours > 14 || minutes > 59 {
+                return Err(bad());
+            }
             sign * (hours * 3600 + minutes * 60)
         }
         _ => return Err(bad()),
     };
     let at = midnight(date).ok_or_else(bad)? + hour * 3600 + minute * 60 + second - offset;
     Ok((date.to_owned(), at))
+}
+
+fn number_in(text: &str, range: std::ops::Range<usize>) -> Option<i64> {
+    let part = text.get(range)?;
+    if part.bytes().all(|b| b.is_ascii_digit()) {
+        part.parse().ok()
+    } else {
+        None
+    }
 }
 
 /// Unix seconds of 00:00 UTC on a valid `YYYY-MM-DD` date.

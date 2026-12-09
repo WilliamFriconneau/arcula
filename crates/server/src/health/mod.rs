@@ -280,9 +280,16 @@ pub fn call(app: &App, auth: &KeyAuth, name: &str, args: &Value) -> Result<Value
             // A deposit-only key must not read stored values back through the summary.
             if auth.scope == arcula_core::KeyScope::Health {
                 if let Some(map) = value.as_object_mut() {
-                    for field in ["overwrites", "overwritten", "identical"] {
+                    // Counters that tell new from existing or equal from different would let the
+                    // key probe stored values: keep one total.
+                    let total: u64 = ["created", "updated", "unchanged"]
+                        .iter()
+                        .filter_map(|field| map.get(*field).and_then(Value::as_u64))
+                        .sum();
+                    for field in ["overwrites", "overwritten", "identical", "duplicates", "created", "updated", "unchanged", "view"] {
                         map.remove(field);
                     }
+                    map.insert("stored".into(), total.into());
                 }
             }
             Ok(value)

@@ -358,7 +358,7 @@ impl Group {
     /// one before it, in the batch or in the base, is an overwrite.
     fn analyze(&self, stored: Option<&Map<String, Value>>, records: &[Record]) -> Stats {
         let mut stats = Stats::default();
-        let mut state = stored.cloned().unwrap_or_default();
+        let mut state = if self.target == Target::Symptom { Map::new() } else { stored.cloned().unwrap_or_default() };
         let mut extra: Map<String, Value> = state
             .remove("extra")
             .and_then(|text| {
@@ -427,7 +427,12 @@ impl Group {
 
     /// The full row after applying this group on the current row, if any.
     fn apply(&self, existing: Option<&Map<String, Value>>, source: &str) -> Map<String, Value> {
-        let mut values = existing.cloned().unwrap_or_default();
+        // A symptom entry is replaced whole: an omitted label or note is cleared, not kept.
+        let mut values = if self.target == Target::Symptom {
+            Map::new()
+        } else {
+            existing.cloned().unwrap_or_default()
+        };
         for (column, value) in &self.values {
             if value.is_null() {
                 values.remove(column);

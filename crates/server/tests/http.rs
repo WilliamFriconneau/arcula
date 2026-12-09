@@ -2593,10 +2593,18 @@ async fn a_health_key_deposits_vitals_days_only_in_its_space() {
     let (error, reply) = put(json!([entry.clone()])).await;
     assert!(!error, "{reply}");
     assert_eq!(reply["records_ok"], 1);
-    assert_eq!(reply["created"], 1, "{reply}");
+    assert_eq!(reply["stored"], 1, "{reply}");
+    for hidden in ["created", "updated", "unchanged", "duplicates", "view", "identical"] {
+        assert!(reply.get(hidden).is_none(), "{hidden}: {reply}");
+    }
     let (error, reply) = put(json!([entry.clone()])).await;
     assert!(!error, "{reply}");
-    assert_eq!(reply["unchanged"], 1, "{reply}");
+    assert_eq!(reply["stored"], 1, "{reply}");
+    // A replay without the label replaces the entry whole.
+    let mut bare = entry.clone();
+    bare["data"].as_object_mut().unwrap().remove("label");
+    let (error, reply) = put(json!([bare])).await;
+    assert!(!error, "{reply}");
     let mut changed = entry.clone();
     changed["data"]["intensity"] = json!("severe");
     let (error, reply) = put(json!([changed])).await;
