@@ -120,13 +120,13 @@ async fn the_space_tree_nests_opens_the_current_branch_and_encodes_names() {
     tool(&f, "space_create", json!({"name": "maison", "label": "Foyer"})).await;
     tool(&f, "remember", json!({"space": "pro-clients-a", "text": "Compte rendu\n\nTexte fictif."})).await;
     let (_, home) = get(&f, "/app", &f.admin).await;
-    assert!(home.contains("<details"), "arbre repliable");
+    assert!(!home.contains("<details") && !home.contains("<summary"), "rien ne se plie");
     assert!(home.contains("Client A") && home.contains("Clients été"), "libellés affichés");
-    // Sur l'accueil, aucune branche n'est dépliée.
-    assert!(!home.contains("<details open><summary><a href=\"/app/space/pro\""));
+    // Toujours déplié : les sous-espaces sont imbriqués, jamais cachés.
+    assert!(home.contains("<li><a href=\"/app/space/pro\">Travail</a>") && home.contains("<ul><li><a href=\"/app/space/pro-clients\">"), "{home}");
     let (status, page) = get(&f, "/app/space/pro-clients-a", &f.admin).await;
     assert_eq!(status, StatusCode::OK);
-    assert!(page.contains("<details open><summary><a href=\"/app/space/pro\""), "parents dépliés");
+    assert!(page.contains("<a href=\"/app/space/pro\">Travail</a>"), "parents visibles");
     assert!(page.contains("aria-current=\"page\">Client A"));
     assert!(page.contains("Mémoire</a> › <a href=\"/app/space/pro\">Travail</a> › <a href=\"/app/space/pro-clients\">Clients été</a>"), "{page}");
     assert!(page.contains("Compte rendu"));
@@ -150,7 +150,7 @@ async fn hundreds_of_nested_spaces_still_render() {
     }
     let (status, html) = get(&f, "/app", &f.admin).await;
     assert_eq!(status, StatusCode::OK);
-    assert_eq!(html.matches("<li>").count() + html.matches("<li><details").count() >= 198, true);
+    assert_eq!(html.matches("<li><a href=\"/app/space/").count() >= 198, true);
     assert!(html.contains("<strong>198</strong>espaces"));
 }
 
@@ -328,13 +328,13 @@ async fn new_keys_are_chosen_in_plain_words() {
 }
 
 #[tokio::test]
-async fn key_end_dates_use_the_french_format_and_stay_behind_a_click() {
+async fn key_end_dates_use_the_french_format_and_stay_visible() {
     let f = account_fixture();
     let (_, before) = page(&f, "/account", &f.member).await;
-    assert!(!before.contains("<summary>Modifier</summary>"), "rien à modifier sans clé");
+    assert!(!before.contains("class=\"key-edit\""), "rien à modifier sans clé");
     assert_eq!(post(&f, "/account/keys", &f.admin, "csrf=c&name=k&access=all&rights=rw&expiry=never").await, StatusCode::OK);
     let (_, html) = page(&f, "/account", &f.admin).await;
-    assert!(html.contains("<details><summary>Modifier</summary>"));
+    assert!(html.contains("class=\"key-edit\"") && !html.contains("<details"));
     assert!(html.contains("placeholder=\"jj/mm/aaaa\""));
     assert!(!html.contains("type=\"date\""));
     let key_id = arcula_core::Store::open(&f.path).unwrap().list_keys("alice").unwrap().last().unwrap().key_id.clone();
@@ -347,4 +347,24 @@ async fn key_end_dates_use_the_french_format_and_stay_behind_a_click() {
     assert!(status.is_redirection());
     let (_, html) = page(&f, "/account", &f.admin).await;
     assert!(html.contains("31/01/2032"), "date affichée en français");
+}
+
+#[tokio::test]
+async fn every_space_shows_in_the_tree_even_with_a_parent_cycle_and_deep_chains() {
+    let f = fixture();
+    tool(&f, "space_create", json!({"name": "racine"})).await;
+    let mut parent = "racine".to_string();
+    for level in 0..20 {
+        let name = format!("niveau-{level}");
+        tool(&f, "space_create", json!({"name": name, "parent": parent})).await;
+        parent = name;
+    }
+    tool(&f, "space_create", json!({"name": "boucle-a"})).await;
+    tool(&f, "space_create", json!({"name": "boucle-b", "parent": "boucle-a"})).await;
+    tool(&f, "space_move", json!({"name": "boucle-a", "parent": "boucle-b"})).await;
+    let (_, html) = get(&f, "/app", &f.admin).await;
+    for name in std::iter::once("racine".to_string()).chain((0..20).map(|l| format!("niveau-{l}"))).chain(["boucle-a".to_string(), "boucle-b".to_string()]) {
+        assert!(html.contains(&format!("href=\"/app/space/{name}\"")), "{name} absent de l'arbre");
+    }
+    assert!(!html.contains("<details") && !html.contains("▸"));
 }

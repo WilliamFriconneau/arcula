@@ -373,6 +373,35 @@ impl TreeData {
         for list in children.values_mut() {
             list.sort_by_key(key);
         }
+        // Un cycle de parents (A sous B, B sous A) ne mène à aucune racine : on
+        // fait de chaque espace non atteint une racine, pour que tous apparaissent.
+        let mut seen: HashSet<String> = HashSet::new();
+        let mut stack: Vec<String> = roots.clone();
+        while let Some(next) = stack.pop() {
+            if seen.insert(next.clone()) {
+                stack.extend(children.get(&next).cloned().unwrap_or_default());
+            }
+        }
+        let mut lost: Vec<String> = parents.keys().filter(|n| !seen.contains(*n)).cloned().collect();
+        lost.sort_by_key(key);
+        for name in lost {
+            if seen.contains(&name) {
+                continue;
+            }
+            if let Some(Some(parent)) = parents.get(&name) {
+                if let Some(list) = children.get_mut(parent) {
+                    list.retain(|kid| kid != &name);
+                }
+            }
+            roots.push(name.clone());
+            let mut stack = vec![name];
+            while let Some(next) = stack.pop() {
+                if seen.insert(next.clone()) {
+                    stack.extend(children.get(&next).cloned().unwrap_or_default());
+                }
+            }
+        }
+        roots.sort_by_key(key);
         TreeData { labels, parents, counts, children, roots }
     }
 
@@ -431,7 +460,7 @@ impl TreeData {
             escape(self.label(name))
         ));
         let kids = self.children_of(name);
-        if !kids.is_empty() && depth < 16 {
+        if !kids.is_empty() {
             out.push_str("<ul>");
             for kid in kids {
                 self.checklist_node(kid, depth + 1, out);
@@ -462,34 +491,28 @@ impl TreeData {
         self.counts.get(space).copied().unwrap_or(0)
     }
 
-    fn render_node(&self, name: &str, open: &HashSet<String>, current: Option<&str>, depth: usize, out: &mut String) {
+    fn render_node(&self, name: &str, current: Option<&str>, out: &mut String) {
         let label = escape(self.label(name));
         let count = self.count(name);
         let badge = if count > 0 { format!("<span class=\"count\">{count}</span>") } else { String::new() };
         let here = if current == Some(name) { " aria-current=\"page\"" } else { "" };
-        let link = format!("<a href=\"/app/space/{}\"{here}>{label}</a>{badge}", enc(name));
+        out.push_str(&format!("<li><a href=\"/app/space/{}\"{here}>{label}</a>{badge}", enc(name)));
         let kids = self.children_of(name);
-        if kids.is_empty() || depth > 16 {
-            out.push_str(&format!("<li>{link}</li>"));
-            return;
+        if !kids.is_empty() {
+            out.push_str("<ul>");
+            for kid in kids {
+                self.render_node(kid, current, out);
+            }
+            out.push_str("</ul>");
         }
-        let state = if open.contains(name) { " open" } else { "" };
-        out.push_str(&format!("<li><details{state}><summary>{link}</summary><ul>"));
-        for kid in kids {
-            self.render_node(kid, open, current, depth + 1, out);
-        }
-        out.push_str("</ul></details></li>");
+        out.push_str("</li>");
     }
 
+    /// Arbre toujours déplié : rien ne se plie, les sous-espaces sont décalés à droite.
     pub fn render(&self, current: Option<&str>) -> String {
-        let mut open: HashSet<String> = HashSet::new();
-        if let Some(current) = current {
-            open.insert(current.to_string());
-            open.extend(self.ancestors(current));
-        }
         let mut out = String::from("<ul>");
         for root in &self.roots {
-            self.render_node(root, &open, current, 0, &mut out);
+            self.render_node(root, current, &mut out);
         }
         out.push_str("</ul>");
         out
@@ -504,9 +527,9 @@ pub fn memory_layout(tree: &TreeData, current: Option<&str>, content: &str) -> S
         tree.render(current)
     };
     format!(
-        "<div class=\"mem\"><aside class=\"tree-wrap\"><details class=\"tree-box\" id=\"tree-box\"><summary>{folder}Espaces <span class=\"count\">{total}</span></summary><nav class=\"tree\" aria-label=\"Espaces\">{body}</nav></details></aside><section class=\"mem-main\">{content}</section></div>\
+        "<div class=\"mem\"><aside class=\"tree-wrap\"><div class=\"tree-box\"><p class=\"tree-title\">{folder}Espaces <span class=\"count\">{total}</span></p><nav class=\"tree\" aria-label=\"Espaces\">{body}</nav></div></aside><section class=\"mem-main\">{content}</section></div>\
 <script>\
-(function(){{var b=document.getElementById('tree-box');if(b&&window.matchMedia('(min-width: 60rem)').matches){{b.open=true;}}\
+(function(){{\
 var c=document.querySelector('.tree a[aria-current]'),n=document.querySelector('.tree');if(c&&n){{n.scrollTop=Math.max(0,c.offsetTop-n.clientHeight/2);}}}})();\
 </script>",
         total = tree.total(),

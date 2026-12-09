@@ -339,10 +339,7 @@ const SHELL_CSS: &str = r#"
   th, td { text-align: left; vertical-align: top; padding: .65rem .6rem; border: 0; border-bottom: 1px solid var(--line); }
   th { font-size: .8rem; font-weight: 600; color: var(--muted); text-transform: none; border-bottom: 2px solid var(--line); }
   td form { margin: 0; }
-  td details > summary { cursor: pointer; color: var(--accent); font-size: .9em; list-style: none; }
-  td details > summary::-webkit-details-marker { display: none; }
-  td details[open] > summary { margin-bottom: .5rem; }
-  td details form { display: flex; flex-wrap: wrap; gap: .4rem; align-items: center; margin: .4rem 0; }
+  td .key-edit form { display: flex; flex-wrap: wrap; gap: .4rem; align-items: center; margin: .4rem 0; }
   td input[type=text] { min-height: 36px; width: 9rem; }
   img, input, select, textarea, button { max-width: 100%; }
   pre.note { white-space: pre-wrap; overflow-wrap: anywhere; word-break: break-word; background: var(--surface); border: 1px solid var(--line); padding: 1.25rem 1.5rem; font-family: inherit; font-size: 1.02rem; line-height: 1.7; border-radius: var(--radius); }
@@ -373,16 +370,11 @@ const SHELL_CSS: &str = r#"
   .mem { display: grid; grid-template-columns: 19rem minmax(0, 1fr); gap: 2.5rem; align-items: start; }
   .tree-wrap { position: sticky; top: 1rem; }
   .tree-box { background: var(--surface); border: 1px solid var(--line); border-radius: var(--radius); padding: .6rem .8rem; box-shadow: var(--shadow); }
-  .tree-box > summary { font-weight: 650; cursor: pointer; min-height: 40px; display: flex; align-items: center; gap: .55rem; }
+  .tree-title { font-weight: 650; min-height: 40px; display: flex; align-items: center; gap: .55rem; margin: 0; }
   .tree { position: relative; max-height: 70vh; overflow-y: auto; padding-bottom: .5rem; }
   .tree ul { list-style: none; padding-left: 0; margin: 0; }
   .tree ul ul { padding-left: .9rem; border-left: 1px solid var(--line); margin-left: .45rem; }
   .tree li { margin: 0; }
-  .tree summary { cursor: pointer; display: flex; align-items: center; list-style: none; }
-  .tree summary::-webkit-details-marker { display: none; }
-  .tree summary::before { content: "▸"; width: 1.1rem; flex: none; color: var(--muted); font-size: .8rem; }
-  .tree details[open] > summary::before { content: "▾"; }
-  .tree li > a { margin-left: 1.1rem; }
   .tree a { text-decoration: none; color: var(--ink); display: inline-flex; align-items: center; min-height: 32px; overflow-wrap: anywhere; border-radius: 8px; padding: 0 .3rem; }
   .tree a:hover { background: var(--soft); }
   .tree a[aria-current="page"] { font-weight: 650; background: var(--hl); color: var(--hl-ink); }
@@ -1365,10 +1357,10 @@ pub async fn account_page(
         } else {
             format!(
                 r#"<div class="actions"><form method="post" action="/account/keys/revoke"><input type="hidden" name="key_id" value="{id}"><button type="submit" class="danger small">Révoquer</button></form>
-<details><summary>Modifier</summary>
+<div class="key-edit">
 <form method="post" action="/account/keys/expiry"><input type="hidden" name="key_id" value="{id}"><input type="text" name="date" inputmode="numeric" pattern="[0-9]{{2}}/[0-9]{{2}}/[0-9]{{4}}" placeholder="jj/mm/aaaa" lang="fr" aria-label="Date de fin de la clé (jj/mm/aaaa)"><button type="submit" class="secondary small">Fixer la fin</button></form>
 <form method="post" action="/account/keys/rotate"><input type="hidden" name="key_id" value="{id}"><button type="submit" class="secondary small">Renouveler la clé</button></form>
-</details></div>"#,
+</div></div>"#,
                 id = escape(&key.key_id)
             )
         };
