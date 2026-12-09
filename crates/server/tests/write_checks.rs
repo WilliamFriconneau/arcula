@@ -297,3 +297,66 @@ async fn every_tool_carries_mcp_hints() {
     assert_eq!(by("retire")["destructiveHint"], true);
     assert_eq!(by("tags")["readOnlyHint"], true);
 }
+
+#[tokio::test]
+async fn supersede_with_an_expected_version_answers_a_conflict_instead_of_failing() {
+    let (app, key) = setup().await;
+    let (_, first) = tool(&app, &key, "remember", json!({ "space": "labo", "text": "Seuil\nvaleur 1" })).await;
+    let id = first["fact"]["id"].as_str().unwrap().to_string();
+    let version = first["fact"]["version"].as_u64().unwrap();
+
+    // Both writers read the same version; the first wins.
+    let (err, won) = tool(&app, &key, "supersede", json!({ "id": id, "text": "Seuil\nvaleur 2", "reason": "maj", "expected_version": version })).await;
+    assert!(!err);
+    assert_eq!(won["outcome"], "superseded");
+    let new_id = won["fact"]["id"].as_str().unwrap().to_string();
+
+    let (err, lost) = tool(&app, &key, "supersede", json!({ "id": id, "text": "Seuil\nvaleur 3", "reason": "maj", "expected_version": version })).await;
+    assert!(!err, "a conflict is an answer, not an error: {lost}");
+    assert_eq!(lost["outcome"], "conflict");
+    assert_eq!(lost["reason"], "replaced");
+    assert_eq!(lost["current"]["id"], new_id.as_str());
+    assert_eq!(lost["current"]["text"], "Seuil\nvaleur 2");
+    assert!(lost["message"].as_str().unwrap().contains("expected_version"));
+
+    // An in-place edit moves the version: a stale expected_version is a conflict, the right one passes.
+    let current_version = lost["current"]["version"].as_u64().unwrap();
+    tool(&app, &key, "tags_set", json!({ "id": new_id, "tags": ["suivi"] })).await;
+    let (_, stale) = tool(&app, &key, "supersede", json!({ "id": new_id, "text": "Seuil\nvaleur 4", "reason": "maj", "expected_version": current_version })).await;
+    assert_eq!(stale["outcome"], "conflict", "{stale}");
+    assert_eq!(stale["reason"], "modified");
+    let fresh = stale["current"]["version"].as_u64().unwrap();
+    let (_, ok) = tool(&app, &key, "supersede", json!({ "id": new_id, "text": "Seuil\nvaleur 4", "reason": "maj", "expected_version": fresh })).await;
+    assert_eq!(ok["outcome"], "superseded", "{ok}");
+
+    // Without expected_version the previous behaviour is unchanged.
+    let (err, plain) = tool(&app, &key, "supersede", json!({ "id": id, "text": "Seuil\nvaleur 5", "reason": "maj" })).await;
+    assert!(err, "{plain}");
+}
+
+#[tokio::test]
+async fn recall_has_an_end_bound_and_any_or_all_tags() {
+    let (app, key) = setup().await;
+    for (text, tags, at) in [("Course lundi\nfacile", json!(["sport", "course"]), 1_000), ("Natation mardi\nlongue", json!(["sport", "eau"]), 2_000), ("Lecture mercredi\nroman", json!(["loisir"]), 3_000)] {
+        let (err, _) = tool(&app, &key, "remember", json!({ "space": "labo", "text": text, "tags": tags, "at": at })).await;
+        assert!(!err);
+    }
+    let titles = |v: &Value| -> Vec<String> {
+        let items = v["items"].as_array().cloned().or_else(|| v.as_array().cloned()).unwrap_or_default();
+        let mut out: Vec<String> = items.iter().map(|i| [&i["excerpt"], &i["text"], &i["fact"]["excerpt"], &i["fact"]["text"]].into_iter().find_map(|v| v.as_str()).unwrap_or_else(|| panic!("no text in {i}")).lines().next().unwrap().to_string()).collect();
+        out.sort();
+        out
+    };
+    let (_, all) = tool(&app, &key, "list", json!({ "space": "labo", "tags": ["sport", "eau"] })).await;
+    assert_eq!(titles(&all), ["Natation mardi"]);
+    let (_, any) = tool(&app, &key, "list", json!({ "space": "labo", "tags": ["course", "loisir"], "tags_mode": "any" })).await;
+    assert_eq!(titles(&any), ["Course lundi", "Lecture mercredi"]);
+    let (_, until) = tool(&app, &key, "list", json!({ "space": "labo", "until": 2_000 })).await;
+    assert_eq!(titles(&until), ["Course lundi", "Natation mardi"]);
+    let (_, window) = tool(&app, &key, "list", json!({ "space": "labo", "since": 1_500, "until": 2_500 })).await;
+    assert_eq!(titles(&window), ["Natation mardi"]);
+    let (_, recalled) = tool(&app, &key, "recall", json!({ "query": "sport", "tags": ["eau", "loisir"], "tags_mode": "any", "until": 2_000 })).await;
+    assert_eq!(titles(&recalled), ["Natation mardi"]);
+    let (err, bad) = tool(&app, &key, "list", json!({ "tags_mode": "some" })).await;
+    assert!(err, "{bad}");
+}

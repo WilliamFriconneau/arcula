@@ -87,10 +87,10 @@ pub fn tools() -> Vec<Value> {
         ),
         tool(
             "list",
-            "List notes of one space (with its sub-spaces) or of all readable spaces, newest first. Filter with pinned, tags (all must match), since (unix seconds) or status. Use limit and cursor to page; full true returns whole texts instead of excerpts. Read only. To find a note by its words, use recall.",
+            "List notes of one space (with its sub-spaces) or of all readable spaces, newest first. Filter with pinned, tags (tags_mode all, the default, needs every tag; any needs at least one), since (unix seconds: created or updated at or after), until (unix seconds: created at or before) or status. Use since and until together for a period. Use limit and cursor to page; full true returns whole texts instead of excerpts. Read only. To find a note by its words, use recall.",
             json!({
                 "space": { "type": "string" }, "pinned": { "type": "boolean" },
-                "tags": tags, "since": { "type": "integer" },
+                "tags": tags, "since": { "type": "integer" }, "until": { "type": "integer" }, "tags_mode": { "type": "string", "enum": ["all", "any"] },
                 "status": { "type": "string", "enum": ["active", "retired", "superseded"] },
                 "limit": { "type": "integer" }, "cursor": { "type": "string" }, "full": { "type": "boolean" }
             }),
@@ -98,10 +98,10 @@ pub fn tools() -> Vec<Value> {
         ),
         tool(
             "recall",
-            "Search notes: every word of the query must appear in the note. Narrow with space, tags, since or pinned. Read only. If nothing comes back, try fewer or shorter words, drop the filters, or call tags to see the vocabulary in use.",
+            "Search notes: every word of the query must appear in the note. Narrow with space, tags (tags_mode all or any), since, until (unix seconds, creation date at or before) or pinned. Read only. If nothing comes back, try fewer or shorter words, drop the filters, or call tags to see the vocabulary in use.",
             json!({
                 "query": { "type": "string" }, "space": { "type": "string" }, "pinned": { "type": "boolean" },
-                "tags": tags, "since": { "type": "integer" }, "limit": { "type": "integer" },
+                "tags": tags, "since": { "type": "integer" }, "until": { "type": "integer" }, "tags_mode": { "type": "string", "enum": ["all", "any"] }, "limit": { "type": "integer" },
                 "cursor": { "type": "string" }, "full": { "type": "boolean" }
             }),
             &["query"],
@@ -126,8 +126,8 @@ pub fn tools() -> Vec<Value> {
         ),
         tool(
             "supersede",
-            "Correct or update a note: replaces it with a new version in the same space. Use it whenever a fact changes, instead of writing a second note. The old version stays in history (see history); pin and tags follow unless tags are given, and given tags go through the tag registry like in remember. reason says why it changed. On not_found, find the id again with recall; the note must still be active.",
-            json!({ "id": id_schema(), "text": { "type": "string" }, "reason": { "type": "string" }, "tags": tags, "allow_personal": { "type": "boolean" } }),
+            "Correct or update a note: replaces it with a new version in the same space. Use it whenever a fact changes, instead of writing a second note. The old version stays in history (see history); pin and tags follow unless tags are given, and given tags go through the tag registry like in remember. reason says why it changed. expected_version (the version field of the note as you read it) makes the update safe against concurrent edits: if the note changed or was already replaced, nothing is written and outcome conflict returns the current version to merge with, then retry on it. On not_found, find the id again with recall; the note must still be active.",
+            json!({ "id": id_schema(), "text": { "type": "string" }, "reason": { "type": "string" }, "tags": tags, "allow_personal": { "type": "boolean" }, "expected_version": { "type": "integer", "description": "Version of the note as last read; on mismatch nothing is written and the current version is returned." } }),
             &["id", "text", "reason"],
         ),
         tool("retire", "Retire a note that is wrong or no longer relevant, with the reason. The note disappears from list and recall but stays in history and can be brought back with restore. To correct a note rather than drop it, use supersede.", json!({ "id": id_schema(), "reason": { "type": "string" } }), &["id", "reason"]),
@@ -376,6 +376,7 @@ fn fact_output(note: &Note) -> Value {
         "status": status_name(note.status),
         "reason": null,
         "pinned": note.pinned,
+        "version": note.version,
     })
 }
 
@@ -1006,6 +1007,12 @@ fn run(app: &App, auth: &KeyAuth, name: &str, args: &Value) -> Result<Value, Fai
             let want_status = args.get("status").and_then(Value::as_str).unwrap_or("active");
             let pinned = args.get("pinned").and_then(Value::as_bool);
             let since = args.get("since").and_then(Value::as_i64);
+            let until = args.get("until").and_then(Value::as_i64);
+            let tags_any = match args.get("tags_mode").and_then(Value::as_str) {
+                None | Some("all") => false,
+                Some("any") => true,
+                Some(_) => return fail("invalid_argument", "tags_mode must be \"all\" or \"any\"".to_string()),
+            };
             let tags = tags_arg(args, "tags").unwrap_or_default();
             let full = args.get("full").and_then(Value::as_bool).unwrap_or(false);
             let limit = args.get("limit").and_then(Value::as_u64).unwrap_or(if name == "list" { 200 } else { 50 }).clamp(1, 200) as usize;
@@ -1019,7 +1026,7 @@ fn run(app: &App, auth: &KeyAuth, name: &str, args: &Value) -> Result<Value, Fai
                 .split_whitespace()
                 .map(str::to_string)
                 .collect();
-            let scope = json!([query, space, tags, since, pinned, limit]);
+            let scope = json!([query, space, tags, since, pinned, limit, until, tags_any]);
             let offset = match args.get("cursor").and_then(Value::as_str) {
                 Some(cursor) => cursor_read(cursor, &scope)
                     .ok_or_else(|| ("invalid_argument", "curseur invalide ou d'une autre recherche".to_string()))?,
@@ -1037,7 +1044,11 @@ fn run(app: &App, auth: &KeyAuth, name: &str, args: &Value) -> Result<Value, Fai
                 .filter(|n| status_name(n.status) == want_status)
                 .filter(|n| pinned.is_none_or(|p| n.pinned == p))
                 .filter(|n| since.is_none_or(|s| n.created_at >= s || n.updated_at >= s))
-                .filter(|n| tags.iter().all(|t| n.tags.contains(t)))
+                .filter(|n| until.is_none_or(|u| n.created_at <= u))
+                .filter(|n| {
+                    tags.is_empty()
+                        || if tags_any { tags.iter().any(|t| n.tags.contains(t)) } else { tags.iter().all(|t| n.tags.contains(t)) }
+                })
                 .filter(|n| {
                     words.is_empty() || {
                         let hay = format!("{} {} {} {}", n.title, n.body, n.tags.join(" "), n.space).to_lowercase();
@@ -1270,6 +1281,29 @@ fn run(app: &App, auth: &KeyAuth, name: &str, args: &Value) -> Result<Value, Fai
         "supersede" => {
             let old = resolve(&state, auth, str_arg(args, "id")?)?;
             require_write_space(auth, &old.space)?;
+            if let Some(expected) = args.get("expected_version").and_then(Value::as_u64) {
+                // Optimistic lock: the caller names the version it read. A newer version is an answer, not an error.
+                let mut head = old;
+                let mut seen = BTreeSet::new();
+                while seen.insert(head.id.clone()) {
+                    match state.notes.values().find(|n| {
+                        n.account == account && n.replaces.as_deref() == Some(head.id.as_str()) && n.status != NoteStatus::Retracted
+                    }) {
+                        Some(next) => head = next,
+                        None => break,
+                    }
+                }
+                let replaced = head.id != old.id;
+                if replaced || old.version as u64 != expected {
+                    return Ok(json!({
+                        "outcome": "conflict",
+                        "reason": if replaced { "replaced" } else { "modified" },
+                        "expected_version": expected,
+                        "current": fact(head),
+                        "message": "Nothing was written: the note changed since you read it. Read current (its text and version), merge your change into it, then call supersede again on current.fact id with expected_version set to current.version.",
+                    }));
+                }
+            }
             if old.status != NoteStatus::Active && old.status != NoteStatus::Confirmed {
                 return fail("note_not_active", old.id.clone());
             }
