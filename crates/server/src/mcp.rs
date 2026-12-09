@@ -140,6 +140,7 @@ pub fn tools_for(auth: &KeyAuth) -> Vec<Value> {
             .iter()
             .filter(|spec| spec.name == "health_ingest")
             .map(commands::tool_json)
+            .chain(std::iter::once(crate::health::targets_tool()))
             .collect();
     }
     commands::COMMANDS
@@ -264,8 +265,20 @@ fn call_tool_inner(app: &App, auth: &KeyAuth, params: &Value) -> Value {
     let args = params.get("arguments").cloned().unwrap_or(json!({}));
 
     // A health key reaches one tool only, and only in the spaces it was granted.
-    if auth.scope == arcula_core::KeyScope::Health && (name != "health_ingest" || auth.spaces.is_none()) {
+    if auth.scope == arcula_core::KeyScope::Health
+        && (!matches!(name, "health_ingest" | "health_targets") || auth.spaces.is_none())
+    {
         return text(guides::payload("unknown_tool", Some(name)), true);
+    }
+    if name == "health_targets" {
+        // Only a health key gets here: any other key falls through to unknown_tool.
+        if auth.scope != arcula_core::KeyScope::Health {
+            return text(guides::payload("unknown_tool", Some(name)), true);
+        }
+        return match crate::health::targets(app, auth, &args) {
+            Ok(value) => text(value, false),
+            Err((code, detail)) => text(guides::payload(code, Some(&detail)), true),
+        };
     }
 
     if matches!(

@@ -2571,7 +2571,13 @@ async fn a_health_key_deposits_vitals_days_only_in_its_space() {
         .iter()
         .filter_map(|tool| tool["name"].as_str())
         .collect();
-    assert_eq!(names, vec!["health_ingest"]);
+    assert_eq!(names, vec!["health_ingest", "health_targets"]);
+    // The targets list names the granted spaces and the accepted kinds, nothing stored.
+    let (error, reply) = tool(&h.app, &key, "health_targets", json!({})).await;
+    assert!(!error, "{reply}");
+    assert_eq!(reply, json!({ "spaces": ["health"], "default": null, "kinds": ["vitals_day", "symptom"] }));
+    let (error, _) = tool(&h.app, &key, "health_targets", json!({ "space": "health" })).await;
+    assert!(error, "un argument est refus\u{e9}");
     // A day of vitals goes in.
     let one = json!([vitals("2026-01-05", json!(1))]);
     let (error, reply) = tool(&h.app, &key, "health_ingest", json!({ "space": "health", "source": "apple-sante", "records": one })).await;
@@ -2639,4 +2645,27 @@ async fn a_health_key_deposits_vitals_days_only_in_its_space() {
     let (open, _) = meta.create_key_full("alice", "sans-espace", "health", None, None).unwrap();
     let (error, _) = tool(&h.app, &open, "health_ingest", json!({ "space": "health", "source": "apple-sante", "records": one })).await;
     assert!(error);
+    // The targets tool is hidden from a key without grant, from a memory key, and lists nothing
+    // for a read-only grant (health_ingest would refuse it too).
+    let (error, reply) = tool(&h.app, &open, "health_targets", json!({})).await;
+    assert!(error);
+    assert_eq!(reply["error"]["code"], "unknown_tool");
+    let (memory, _) = meta.create_key_full("alice", "assistant", "memory", None, None).unwrap();
+    let (error, reply) = tool(&h.app, &memory, "health_targets", json!({})).await;
+    assert!(error);
+    assert_eq!(reply["error"]["code"], "unknown_tool");
+    // The default space shows only when it exists and the key may write there.
+    let (error, reply) = tool(&h.app, &h.admin, "space_create", json!({ "name": "apple-health-export" })).await;
+    assert!(!error, "{reply}");
+    let (both, _) = meta.create_key_full("alice", "deux", "health", None, Some("health,apple-health-export")).unwrap();
+    let (error, reply) = tool(&h.app, &both, "health_targets", json!({})).await;
+    assert!(!error, "{reply}");
+    assert_eq!(reply["default"], "apple-health-export");
+    assert_eq!(reply["spaces"], json!(["apple-health-export", "health"]));
+    let (error, reply) = tool(&h.app, &key, "health_targets", json!({})).await;
+    assert!(!error && reply["default"].is_null(), "{reply}");
+    let (readonly, _) = meta.create_key_full("alice", "lecture", "health", None, Some("health:read")).unwrap();
+    let (error, reply) = tool(&h.app, &readonly, "health_targets", json!({})).await;
+    assert!(!error, "{reply}");
+    assert_eq!(reply["spaces"], json!([]));
 }

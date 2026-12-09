@@ -223,6 +223,43 @@ fn written(error: WriteError) -> Fail {
     }
 }
 
+/// Default destination of a health export, named like the folder Apple Health exports.
+const DEFAULT_SPACE: &str = "apple-health-export";
+
+/// Tool offered to a health key only: where it may deposit and what it may deposit.
+pub fn targets_tool() -> Value {
+    json!({
+        "name": "health_targets",
+        "description": "Liste les espaces où cette clé peut déposer des relevés (même règle que health_ingest) l'espace par défaut (apple-health-export, s'il est autorisé) et les kinds acceptés. Lecture seule, sans argument, ne renvoie aucune valeur stockée.",
+        "inputSchema": { "type": "object", "properties": {}, "required": [], "additionalProperties": false }
+    })
+}
+
+/// `health_targets`: names only, never a stored value. A space is listed when
+/// `health_ingest` would accept it (it exists, is not retired, is writable by the key).
+pub fn targets(app: &App, auth: &KeyAuth, args: &Value) -> Result<Value, Fail> {
+    if args.as_object().is_some_and(|object| !object.is_empty()) {
+        return Err(invalid("health_targets ne prend aucun argument"));
+    }
+    let store = app
+        .memory(&auth.account)
+        .ok_or(("store_unavailable", "magasin occupé".to_string()))?;
+    let state = store
+        .state()
+        .map_err(|_| ("internal_error", "Internal error".to_string()))?;
+    let mut spaces: Vec<&str> = state
+        .spaces
+        .keys()
+        .filter(|(owner, _)| owner == &auth.account)
+        .map(|(_, space)| space.as_str())
+        .filter(|space| writable(auth, &state, space).is_ok())
+        .collect();
+    spaces.sort_unstable();
+    // The default destination is only offered when the key can really write there.
+    let default = spaces.iter().find(|space| **space == DEFAULT_SPACE);
+    Ok(json!({ "spaces": spaces, "default": default, "kinds": ["vitals_day", "symptom"] }))
+}
+
 pub fn call(app: &App, auth: &KeyAuth, name: &str, args: &Value) -> Result<Value, Fail> {
     check_object(fields(name), args, "").map_err(|detail| invalid(&detail))?;
     if name == "anomalies" {
