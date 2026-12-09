@@ -217,6 +217,7 @@ pub fn router_with_app(app: App) -> Router {
         .route("/account/2fa/confirm", post(site::two_factor_confirm))
         .route("/users", get(site::users_page))
         .route("/providers", get(site::providers_page))
+        .route("/providers/discover", post(site::providers_discover))
         .route("/providers/add", post(site::providers_add))
         .route("/providers/test", post(site::providers_test))
         .route("/providers/delete", post(site::providers_delete))

@@ -491,6 +491,8 @@ impl Store {
     }
 
     fn from_connection(conn: Connection) -> Result<Self> {
+        // Wait for a competing writer instead of failing at once with "database is locked".
+        conn.busy_timeout(std::time::Duration::from_secs(5))?;
         conn.execute_batch(SCHEMA)?;
         let version: Option<i64> = conn
             .query_row("SELECT version FROM schema_version LIMIT 1", [], |row| {

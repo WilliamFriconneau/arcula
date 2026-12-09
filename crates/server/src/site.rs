@@ -271,6 +271,11 @@ const SHELL_CSS: &str = r#"
   :root { color-scheme: light dark; --bg:#f9f7f1; --surface:#fffdf8; --ink:#2a261f; --muted:#6b665b; --line:#e7e2d6; --soft:#f2eee3; --accent:#7a4b00; --hl:#f8e08e; --hl-ink:#2a261f; --btn:#2e2a22; --btn-ink:#fffdf8; --ok:#15803d; --bad:#b42318; --warn:#b45309; --radius:16px; --shadow:0 1px 2px rgba(60,45,10,.05), 0 6px 18px -10px rgba(60,45,10,.12); }
   @media (prefers-color-scheme: dark) { :root { --bg:#151412; --surface:#1e1c19; --ink:#f1ede4; --muted:#aaa595; --line:#34312a; --soft:#191816; --accent:#e9c46a; --hl:#4a3d14; --hl-ink:#f6e7b0; --btn:#f1ede4; --btn-ink:#151412; --ok:#4ade80; --bad:#f87171; --warn:#fbbf24; --shadow:none; } }
   * { box-sizing: border-box; }
+  .secret-row { display: flex; gap: .5rem; align-items: center; }
+  .secret-row input { flex: 1; min-width: 0; }
+  .secret-row button { margin-top: 0; }
+  .secret-field { -webkit-text-security: disc; text-security: disc; }
+  .secret-field.shown { -webkit-text-security: none; text-security: none; }
   body { margin: 0; font: 16px/1.6 system-ui, -apple-system, "Segoe UI", sans-serif; background: var(--bg); color: var(--ink); -webkit-font-smoothing: antialiased; }
   main { max-width: 46rem; margin: 0 auto; padding: 2.5rem 1.25rem 5rem; }
   main:has(.mem), main:has(.settings) { max-width: 76rem; }
@@ -442,6 +447,19 @@ document.querySelectorAll("form").forEach(function (form) {
   var input = document.createElement("input");
   input.type = "hidden"; input.name = "csrf"; input.value = decodeURIComponent(match[1]);
   form.appendChild(input);
+});
+document.querySelectorAll("[data-secret-toggle]").forEach(function (button) {
+  var field = document.getElementById(button.getAttribute("data-secret-toggle"));
+  if (!field) { return; }
+  var masks = window.CSS && CSS.supports && (CSS.supports("-webkit-text-security", "disc") || CSS.supports("text-security", "disc"));
+  if (!masks) { field.type = "password"; }
+  button.addEventListener("click", function () {
+    var shown = !button.hasAttribute("data-shown");
+    if (shown) { button.setAttribute("data-shown", ""); } else { button.removeAttribute("data-shown"); }
+    if (masks) { field.classList.toggle("shown", shown); } else { field.type = shown ? "text" : "password"; }
+    button.textContent = shown ? "Masquer" : "Afficher";
+    button.setAttribute("aria-pressed", shown ? "true" : "false");
+  });
 });
 </script></body>
 </html>"#;
@@ -931,13 +949,13 @@ pub async fn login_key_page(State(app): State<App>, headers: HeaderMap) -> Respo
 <p>Réservé à une clé d'administration, pour une première connexion sur un compte existant. Une clé mémoire n'ouvre pas le site : elle sert seulement aux assistants.</p>
 <form method="post" action="/login/key">
   <div class="card">
-    <label for="key">Clé API</label>
-    <input type="text" id="key" name="key" required autocomplete="off" spellcheck="false">
+    SECRET_FIELD_LOGIN
     <button type="submit">Se connecter</button>
   </div>
 </form>
-<p class="muted"><a href="/">Revenir à la connexion</a></p>"#;
-    page_public("Clé API", body).into_response()
+<p class="muted"><a href="/">Revenir à la connexion</a></p>"#
+        .replace("SECRET_FIELD_LOGIN", &secret_field("key", "key", "Clé API"));
+    page_public("Clé API", &body).into_response()
 }
 
 pub async fn login_key(State(app): State<App>, Form(form): Form<LoginForm>) -> Response {
@@ -3935,12 +3953,14 @@ pub async fn providers_page(State(app): State<App>, headers: HeaderMap) -> Respo
 <p>Utilisés par le ménage automatique et, plus tard, par d'autres fonctions. La clé est chiffrée sur l'instance et n'est jamais réaffichée.</p>
 <div class="card">
   <h2>Ajouter un fournisseur</h2>
-  <form method="post" action="/providers/add">
-    <label for="name">Nom</label><input type="text" id="name" name="name" required placeholder="AIRouter">
-    <label for="base_url">Adresse compatible OpenAI</label><input type="text" id="base_url" name="base_url" required placeholder="https://exemple.tld/v1">
-    <label for="model">Modèle</label><input type="text" id="model" name="model" required placeholder="modele">
-    <label for="key">Clé API</label><input type="password" id="key" name="key" required>
-    <button type="submit">Ajouter</button>
+  <form method="post" action="/providers/discover">
+    <label for="name">Nom</label><input type="text" id="name" name="name" required autocomplete="off" placeholder="AIRouter">
+    <label for="base_url">Adresse du service</label><input type="text" id="base_url" name="base_url" autocomplete="off" spellcheck="false" placeholder="https://exemple.tld/v1">
+    <label for="kind">Type de service</label>
+    <select id="kind" name="kind"><option value="auto">Détection automatique</option><option value="openai">Compatible OpenAI (OpenRouter, Ollama, LM Studio, vLLM…)</option><option value="anthropic">Anthropic</option></select>
+    {secret_field}
+    <p class="muted">Le serveur lit la liste des modèles avec cette clé, puis vous propose de choisir. Rien n'est enregistré avant ce choix.</p>
+    <button type="submit">Vérifier et choisir le modèle</button>
   </form>
 </div>
 <div class="card">
@@ -3948,7 +3968,8 @@ pub async fn providers_page(State(app): State<App>, headers: HeaderMap) -> Respo
   <div class="table-wrap" tabindex="0" role="region" aria-label="Tableau"><table border="1" cellpadding="6"><tr><th>Nom</th><th>Modèle</th><th>Adresse</th><th>État</th><th>Dernière erreur</th><th>Actions</th></tr>{rows}</table></div>
 </div>
 <p><a href="/settings">Paramètres</a></p>"#,
-        rows = rows
+        rows = rows,
+        secret_field = secret_field("key", "key", "Clé API")
     );
     page("Fournisseurs", &body).into_response()
 }
@@ -3962,12 +3983,41 @@ pub struct ProviderForm {
     #[serde(default)]
     pub base_url: String,
     #[serde(default)]
-    pub model: String,
+    pub kind: String,
     #[serde(default)]
     pub key: String,
 }
 
-pub async fn providers_add(
+#[derive(Deserialize)]
+pub struct ProviderAddForm {
+    #[serde(default)]
+    pub csrf: String,
+    #[serde(default)]
+    pub token: String,
+    #[serde(default)]
+    pub model_pick: String,
+    #[serde(default)]
+    pub model_free: String,
+}
+
+/// Page shown when a provider cannot be saved or checked: French text, same template.
+fn provider_problem(status: StatusCode, message: &str) -> Response {
+    (
+        status,
+        page(
+            "Fournisseur d'IA",
+            &format!(
+                "<h1>Le fournisseur n'a pas été enregistré</h1><p>{}</p><p>Rien n'a été conservé. Vous pouvez corriger et recommencer.</p><p><a href=\"/providers\">Retour aux fournisseurs</a></p>",
+                escape(message)
+            ),
+        ),
+    )
+        .into_response()
+}
+
+/// Step 1: read the model list with the key (it stays on the server), keep the sealed key
+/// under an opaque token, and offer the models.
+pub async fn providers_discover(
     State(app): State<App>,
     headers: HeaderMap,
     Form(form): Form<ProviderForm>,
@@ -3981,19 +4031,131 @@ pub async fn providers_add(
     if !is_owner(&app, &account) {
         return StatusCode::FORBIDDEN.into_response();
     }
-    let name = form.name.trim();
-    let base_url = form.base_url.trim();
-    let model = form.model.trim();
-    if name.is_empty() || base_url.is_empty() || model.is_empty() || form.key.trim().is_empty() {
-        return bad_request("Tous les champs sont nécessaires.");
+    let name = form.name.trim().to_string();
+    let key = form.key.trim().to_string();
+    if name.is_empty() || name.chars().count() > 80 || key.is_empty() || key.len() > 4096 || key.chars().any(char::is_control) {
+        return provider_problem(StatusCode::BAD_REQUEST, "Donnez un nom (80 caractères au plus) et une clé.");
     }
-    let Some(cipher) = crate::providers::encrypt(&app.db_path, form.key.trim()) else {
-        return unavailable();
+    let api = crate::providers::Api::choose(form.kind.trim(), &form.base_url);
+    let base_url = match crate::providers::normalize_base(api, &form.base_url) {
+        Ok(base) => base,
+        Err(message) => return provider_problem(StatusCode::BAD_REQUEST, &message),
     };
-    if let Ok(store) = app.store.lock() {
-        let _ = store.add_provider(name, base_url, model, &cipher);
+    let dir = crate::providers::base_dir(&app.db_path);
+    let cipher = match crate::providers::encrypt_checked(&dir, &key) {
+        Ok(cipher) => cipher,
+        Err(cause) => {
+            eprintln!("arcula: fournisseur: clé non chiffrée : {cause}");
+            return provider_problem(StatusCode::SERVICE_UNAVAILABLE, "La clé n'a pas pu être chiffrée sur le serveur. L'incident est journalisé ; prévenez l'administrateur.");
+        }
+    };
+    let listing_base = base_url.clone();
+    let listed = tokio::task::spawn_blocking(move || crate::providers::list_models(api, &listing_base, &key)).await;
+    let (models, verified, notice) = match listed {
+        Ok(Ok(models)) => (models, true, String::new()),
+        Ok(Err(crate::providers::ListError::Refused(code))) => {
+            eprintln!("arcula: fournisseur {name}: clé refusée (HTTP {code})");
+            return provider_problem(StatusCode::BAD_REQUEST, &format!("Le serveur refuse cette clé (HTTP {code}). Vérifiez la clé et l'adresse."));
+        }
+        Ok(Err(other)) => {
+            let text = other.message();
+            eprintln!("arcula: fournisseur {name}: liste des modèles indisponible : {text}");
+            (Vec::new(), false, text)
+        }
+        Err(_) => return provider_problem(StatusCode::SERVICE_UNAVAILABLE, "La vérification a été interrompue. Réessayez."),
+    };
+    let token = crate::providers::pending_put(&account, &name, &base_url, cipher, models.clone(), verified);
+    render_model_choice(&token, &name, &base_url, &models, verified, &notice, "")
+}
+
+fn render_model_choice(token: &str, name: &str, base_url: &str, models: &[String], verified: bool, notice: &str, error: &str) -> Response {
+    let status = if verified {
+        format!("<p class=\"ok\">Connexion vérifiée : {} modèle(s) proposé(s).</p>", models.len())
+    } else {
+        format!(
+            "<p class=\"warn\">La liste des modèles n'a pas pu être lue ({}). La connexion n'est donc pas vérifiée : saisissez le nom du modèle à la main.</p>",
+            escape(notice)
+        )
+    };
+    let options: String = models
+        .iter()
+        .map(|model| format!("<option value=\"{m}\">{m}</option>", m = escape(model)))
+        .collect();
+    let pick = if models.is_empty() {
+        String::new()
+    } else {
+        format!(
+            "<label for=\"model_pick\">Modèle</label><select id=\"model_pick\" name=\"model_pick\"><option value=\"\">— choisir —</option>{options}</select>"
+        )
+    };
+    let error = if error.is_empty() { String::new() } else { format!("<p class=\"bad\">{}</p>", escape(error)) };
+    let body = format!(
+        r#"<h1>Choisir le modèle</h1>
+<p><strong>{name}</strong> · {base_url}</p>
+{status}{error}
+<form method="post" action="/providers/add">
+  <div class="card">
+    <input type="hidden" name="token" value="{token}">
+    {pick}
+    <label for="model_free">{free_label}</label>
+    <input type="text" id="model_free" name="model_free" autocomplete="off" spellcheck="false" placeholder="nom-du-modele">
+    <button type="submit">Enregistrer le fournisseur</button>
+  </div>
+</form>
+<p class="muted">La clé reste sur le serveur, chiffrée ; elle n'est jamais renvoyée au navigateur. <a href="/providers">Annuler</a></p>"#,
+        name = escape(name),
+        base_url = escape(base_url),
+        token = escape(token),
+        free_label = if models.is_empty() { "Nom du modèle" } else { "Ou un autre modèle (saisie libre)" },
+    );
+    page("Fournisseur d'IA", &body).into_response()
+}
+
+/// Step 2: save with the chosen model. Nothing is written before this point.
+pub async fn providers_add(
+    State(app): State<App>,
+    headers: HeaderMap,
+    Form(form): Form<ProviderAddForm>,
+) -> Response {
+    if !csrf_ok(&headers, &form.csrf) {
+        return (StatusCode::FORBIDDEN, page("Sécurité", "<h1>Session expirée</h1><p>Votre session est ancienne. <a href=\"/\">Reconnectez-vous</a>, puis réessayez.</p>")).into_response();
     }
-    Redirect::to("/providers").into_response()
+    let Some(account) = current_account(&app, &headers) else {
+        return Redirect::to("/").into_response();
+    };
+    if !is_owner(&app, &account) {
+        return StatusCode::FORBIDDEN.into_response();
+    }
+    let model = if form.model_free.trim().is_empty() { form.model_pick.trim() } else { form.model_free.trim() }.to_string();
+    if model.is_empty() || model.chars().count() > 200 || model.chars().any(char::is_control) {
+        return match crate::providers::pending_view(&form.token, &account) {
+            Some((name, base_url, models, verified)) => {
+                render_model_choice(&form.token, &name, &base_url, &models, verified, "", "Choisissez ou saisissez un modèle.")
+            }
+            None => provider_problem(StatusCode::BAD_REQUEST, "La saisie a expiré. Recommencez depuis la page des fournisseurs."),
+        };
+    }
+    let Some(pending) = crate::providers::pending_take(&form.token, &account) else {
+        return provider_problem(StatusCode::BAD_REQUEST, "La saisie a expiré ou a déjà été utilisée. Recommencez depuis la page des fournisseurs.");
+    };
+    let state = if pending.verified { "connecté" } else { "non vérifié" };
+    let outcome = match app.store.lock() {
+        Ok(store) => match store.add_provider(&pending.name, &pending.base_url, &model, &pending.cipher) {
+            Ok(id) => {
+                let _ = store.set_provider_state(&id, state, None);
+                Ok(())
+            }
+            Err(error) => Err(format!("écriture du fournisseur : {error}")),
+        },
+        Err(_) => Err("verrou du magasin indisponible".to_string()),
+    };
+    match outcome {
+        Ok(()) => Redirect::to("/providers").into_response(),
+        Err(cause) => {
+            eprintln!("arcula: fournisseur {}: enregistrement impossible : {cause}", pending.name);
+            provider_problem(StatusCode::SERVICE_UNAVAILABLE, "Le magasin est momentanément occupé ou indisponible. L'incident est journalisé ; réessayez dans un instant.")
+        }
+    }
 }
 
 #[derive(Deserialize)]
@@ -4026,7 +4188,7 @@ pub async fn providers_test(
     let Some((cipher, base_url)) = cipher else {
         return bad_request("Fournisseur introuvable.");
     };
-    let Some(secret) = crate::providers::decrypt(&app.db_path, &cipher) else {
+    let Some(secret) = crate::providers::decrypt(&crate::providers::base_dir(&app.db_path), &cipher) else {
         return unavailable();
     };
     let outcome = crate::providers::test(&base_url, &secret);
@@ -4756,12 +4918,36 @@ fn broken_dashboard(id: &str) -> Response {
     (StatusCode::INTERNAL_SERVER_ERROR, page("Tableau de bord indisponible", &body)).into_response()
 }
 
+/// The store could not be used: a French page in the site template (never raw JSON),
+/// and a journal line that names the place of the failure.
+#[track_caller]
 pub(crate) fn unavailable() -> Response {
+    let place = std::panic::Location::caller();
+    eprintln!("arcula: stockage indisponible ({}:{})", place.file(), place.line());
     (
         StatusCode::SERVICE_UNAVAILABLE,
-        Json(serde_json::json!({ "error": "store unavailable" })),
+        page_public(
+            "Service momentanément indisponible",
+            "<h1>Service momentanément indisponible</h1><p>Arcula n'a pas pu accéder à son stockage. Rien n'a été perdu ; réessayez dans un instant. Si cela dure, prévenez l'administrateur : l'incident est journalisé.</p><p><a href=\"/\">Retour à l'accueil</a></p>",
+        ),
     )
         .into_response()
+}
+
+/// A key or token field: masked on screen without being a password field, so
+/// password managers do not offer to save it. A button shows it on demand.
+/// `-webkit-text-security` does the masking; where the browser lacks it, the script
+/// falls back to a real password field (masked, and a manager may then react).
+pub(crate) fn secret_field(id: &str, name: &str, label: &str) -> String {
+    format!(
+        "<label for=\"{id}\">{label}</label>\n    <div class=\"secret-row\"><input type=\"text\" id=\"{id}\" name=\"{name}\" class=\"secret-field\" required \
+autocomplete=\"off\" autocapitalize=\"off\" autocorrect=\"off\" spellcheck=\"false\" \
+data-1p-ignore data-op-ignore data-lpignore=\"true\" data-bwignore=\"true\" data-form-type=\"other\">\
+<button type=\"button\" class=\"secondary small\" data-secret-toggle=\"{id}\" aria-pressed=\"false\">Afficher</button></div>",
+        id = id,
+        name = name,
+        label = label
+    )
 }
 
 #[cfg(test)]
