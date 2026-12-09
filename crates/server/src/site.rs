@@ -408,6 +408,22 @@ const SHELL_CSS: &str = r#"
   .entry-form .field { display: flex; flex-direction: column; gap: .25rem; min-width: 0; }
   .entry-form input, .entry-form select { width: 100%; min-width: 0; margin: 0; }
   .entry-form button { grid-column: 1 / -1; justify-self: start; }
+  .kpi { margin: 0; font-size: 2.2rem; line-height: 1.1; letter-spacing: -.02em; }
+  .kpi-u { font-size: 1rem; color: var(--muted); font-weight: 500; }
+  .chart { width: 100%; height: auto; max-width: 46rem; background: var(--surface); border: 1px solid var(--line); border-radius: var(--radius); }
+  .chart .grid { stroke: var(--line); stroke-width: 1; }
+  .chart .axis { fill: var(--muted); font-size: 11px; }
+  .chart .ln { stroke-width: 2.2; }
+  .chart .bar { stroke: none; }
+  .s0 { stroke: #2f6f9f; fill: #2f6f9f; } .s1 { stroke: #c4622d; fill: #c4622d; } .s2 { stroke: #3d8b5a; fill: #3d8b5a; } .s3 { stroke: #8a5fb0; fill: #8a5fb0; }
+  .s4 { stroke: #b08a1f; fill: #b08a1f; } .s5 { stroke: #b0475f; fill: #b0475f; } .s6 { stroke: #4a8f8f; fill: #4a8f8f; } .s7 { stroke: #6b6b6b; fill: #6b6b6b; }
+  .chart polyline.ln { fill: none; }
+  .legend { list-style: none; display: flex; flex-wrap: wrap; gap: .3rem 1rem; padding: 0; margin: .5rem 0; }
+  .legend .sw { display: inline-block; width: .8rem; height: .8rem; border-radius: 3px; margin-right: .4rem; vertical-align: -1px; stroke: none; }
+  .timeline { list-style: none; padding: 0; margin: 0; max-width: 46rem; }
+  .timeline li { padding: .55rem 0; border-bottom: 1px solid var(--line); }
+  .timeline .tl-d { color: var(--muted); }
+  .timeline .tl-k { font-weight: 600; color: var(--ink); }
   .banner { padding: .6rem .9rem; border-radius: 12px; border: 1px solid var(--line); margin: .4rem 0 .8rem; }
   .banner.ok { background: #e9f6ec; border-color: #a9d8b4; color: #1d5130; }
   .banner.err { background: #fdeceb; border-color: #e7b1ac; color: #7a211a; }

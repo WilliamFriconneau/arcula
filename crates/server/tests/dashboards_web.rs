@@ -163,3 +163,80 @@ async fn the_entry_block_is_a_real_form_that_writes_to_the_base() {
     let (_, list) = get(&f, "/app/dashboards").await;
     assert!(list.contains(&format!("/app/dashboard/sport/{id}")) && list.contains("entrainement"), "{list}");
 }
+
+#[tokio::test]
+async fn every_block_type_is_drawn_and_an_unknown_one_says_so() {
+    let f = fixture();
+    let base = training_base(&f).await;
+    tool(&f, "base_add", json!({"base": base, "rows": [
+        {"values": {"date": "2026-01-01", "exercice": "Tirage", "serie": 1, "charge": 40.0, "reps": 8}},
+        {"values": {"date": "2026-01-08", "exercice": "Tirage", "serie": 1, "charge": 42.5, "reps": 8}},
+        {"values": {"date": "2026-01-15", "exercice": "Squat", "serie": 1, "charge": 60.0, "reps": 5}}
+    ]})).await;
+    let manifest = json!({"version": 2, "title": "Tous les blocs", "cards": [
+        {"type": "kpi", "title": "Dernière charge", "base": base, "columns": ["charge"], "aggregate": "last", "units": {"charge": "kg"}},
+        {"type": "kpi", "title": "Total reps", "base": base, "columns": ["reps"], "aggregate": "sum", "labels": {"reps": "Répétitions"}},
+        {"type": "line", "title": "Courbe", "base": base, "x": "date", "y": ["charge"]},
+        {"type": "bar", "title": "Barres", "base": base, "x": "date", "y": ["charge", "reps"], "group": "exercice"},
+        {"type": "table", "title": "Liste", "base": base, "columns": ["date", "exercice", "charge"], "sort": "-date", "limit": 2},
+        {"type": "timeline", "title": "Frise", "base": base, "columns": ["date", "exercice", "reps"]},
+        {"type": "entry", "title": "Saisie", "base": base, "entry": {"columns": ["date", "exercice"], "defaults": {"date": "today"}}},
+        {"type": "gauge", "title": "Jauge inconnue", "base": base},
+        {"type": "kpi", "title": "Somme de texte", "base": base, "columns": ["exercice"], "aggregate": "sum"}
+    ]});
+    let id = put_manifest(&f, "sport", "tout.dashboard.json", &manifest).await;
+    let (status, html) = get(&f, &format!("/app/dashboard/sport/{id}")).await;
+    assert_eq!(status, StatusCode::OK);
+    assert!(!html.contains("<pre>") && !html.contains("&quot;type&quot;"), "jamais de JSON brut : {html}");
+    assert!(html.contains("<p class=\"kpi\"><strong>60</strong>"), "kpi : {html}");
+    assert!(html.contains("Répétitions"), "libellé");
+    assert!(html.matches("<svg class=\"chart\"").count() == 2 && html.contains("<polyline") && html.contains("<rect class=\"bar"), "graphiques");
+    assert!(html.contains("<ul class=\"legend\">"), "légende des séries groupées");
+    assert!(html.contains("<table>") && html.contains("Seules les premières lignes"), "tableau tronqué");
+    assert!(html.contains("<ol class=\"timeline\">") && html.contains("2026-01-15"));
+    assert!(html.contains("<form class=\"entry-form\""));
+    assert!(html.contains("Bloc non pris en charge : gauge"), "{html}");
+    assert!(html.contains("Ce bloc ne peut pas être affiché"), "un bloc en erreur n'efface pas les autres");
+    assert!(!html.contains("<details") && !html.contains("<summary"));
+    // Version 1 : table, timeline, metric ; un type inconnu reste propre.
+    let v1 = json!({"version": 1, "title": "Ancien", "cards": [
+        {"title": "Table", "kind": "table", "base": base, "columns": ["exercice", "charge"]},
+        {"title": "Frise", "kind": "timeline", "base": base, "columns": ["date", "exercice"]},
+        {"title": "Mesure", "kind": "metric", "base": base, "columns": ["charge"], "limit": 1},
+        {"title": "Camembert", "kind": "pie", "base": base, "columns": ["charge"]}
+    ]});
+    let id = put_manifest(&f, "sport", "ancien.dashboard.json", &v1).await;
+    let (status, html) = get(&f, &format!("/app/dashboard/sport/{id}")).await;
+    assert_eq!(status, StatusCode::OK);
+    assert!(html.matches("<table>").count() == 2 && html.contains("<ol class=\"timeline\">"), "{html}");
+    assert!(html.contains("Bloc non pris en charge : pie") && !html.contains("<pre>") && !html.contains("&quot;"));
+    // Un tableau vide ou sans base lisible ne casse pas la page.
+    let empty = json!({"version": 2, "title": "Vide", "cards": [
+        {"type": "line", "title": "Rien", "base": base, "x": "date", "y": ["charge"], "filter": {"exercice": "Inconnu"}},
+        {"type": "timeline", "title": "Rien non plus", "base": base, "columns": ["date"], "filter": {"exercice": "Inconnu"}}
+    ]});
+    let id = put_manifest(&f, "sport", "vide.dashboard.json", &empty).await;
+    let (status, html) = get(&f, &format!("/app/dashboard/sport/{id}")).await;
+    assert_eq!(status, StatusCode::OK);
+    assert!(html.contains("Aucune donnée à tracer") && html.contains("Aucune ligne"), "{html}");
+}
+
+#[tokio::test]
+async fn the_server_and_the_web_page_know_the_same_block_types() {
+    // Inventaire : tout type que le serveur calcule a un rendu web (voir `render_card`).
+    assert_eq!(arcula_server::dashboards::KINDS_V2, ["kpi", "line", "bar", "table", "timeline", "entry"]);
+    assert_eq!(arcula_server::dashboards::KINDS_V1, ["table", "timeline", "metric"]);
+    let f = fixture();
+    let base = training_base(&f).await;
+    for kind in arcula_server::dashboards::KINDS_V2 {
+        let card = match kind {
+            "kpi" => json!({"type": "kpi", "title": "t", "base": base, "columns": ["charge"]}),
+            "line" | "bar" => json!({"type": kind, "title": "t", "base": base, "x": "date", "y": ["charge"]}),
+            "entry" => json!({"type": "entry", "title": "t", "base": base, "entry": {"columns": ["exercice"]}}),
+            _ => json!({"type": kind, "title": "t", "base": base, "columns": ["date"]}),
+        };
+        let id = put_manifest(&f, "sport", &format!("{kind}.dashboard.json"), &json!({"version": 2, "title": "T", "cards": [card]})).await;
+        let (_, html) = get(&f, &format!("/app/dashboard/sport/{id}")).await;
+        assert!(!html.contains("non pris en charge") && !html.contains("&quot;"), "{kind} : {html}");
+    }
+}
