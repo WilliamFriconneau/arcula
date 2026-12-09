@@ -248,83 +248,28 @@ pub fn list_models(api: Api, base_url: &str, secret: &str) -> Result<Vec<String>
     Ok(all)
 }
 
-/// Probe a provider; returns Ok(()) or a short error.
-pub fn test(base_url: &str, secret: &str) -> Result<(), String> {
+/// Probe a provider; returns the number of models seen, or a short error in French.
+pub fn test(base_url: &str, secret: &str) -> Result<usize, String> {
     let api = Api::choose("", base_url);
     // Providers saved before the discovery step were probed on {base}/models: keep that
     // address first, then fall back to the discovery address.
     let direct = format!("{}/models", base_url.trim_end_matches('/'));
+    let mut count = 0usize;
     call_with_backoff(
         || {
-            if fetch_page(api, &direct, secret).is_ok() {
+            if let Ok((ids, _)) = fetch_page(api, &direct, secret) {
+                count = ids.len();
                 return Ok(());
             }
-            list_models(api, base_url, secret).map(|_| ()).map_err(|e| e.message())
+            list_models(api, base_url, secret)
+                .map(|models| count = models.len())
+                .map_err(|e| e.message())
         },
         |seconds| std::thread::sleep(std::time::Duration::from_secs(seconds)),
-    )
+    )?;
+    Ok(count)
 }
 
-// ---- pending entries between "discover" and "add" -------------------------
-
-/// A provider whose key was checked and sealed, waiting for the model choice.
-/// The key is only held encrypted, and only here: the browser keeps an opaque token.
-pub struct Pending {
-    pub account: String,
-    pub name: String,
-    pub base_url: String,
-    pub cipher: String,
-    pub models: Vec<String>,
-    pub verified: bool,
-    expires: i64,
-}
-
-const PENDING_TTL: i64 = 15 * 60;
-
-fn pending_map() -> &'static std::sync::Mutex<std::collections::HashMap<String, Pending>> {
-    static MAP: std::sync::OnceLock<std::sync::Mutex<std::collections::HashMap<String, Pending>>> = std::sync::OnceLock::new();
-    MAP.get_or_init(Default::default)
-}
-
-pub fn pending_put(account: &str, name: &str, base_url: &str, cipher: String, models: Vec<String>, verified: bool) -> String {
-    let now = arcula_core::now();
-    let token = uuid::Uuid::new_v4().simple().to_string();
-    let mut map = pending_map().lock().unwrap_or_else(|e| e.into_inner());
-    map.retain(|_, p| p.expires > now);
-    map.insert(
-        token.clone(),
-        Pending {
-            account: account.to_string(),
-            name: name.to_string(),
-            base_url: base_url.to_string(),
-            cipher,
-            models,
-            verified,
-            expires: now + PENDING_TTL,
-        },
-    );
-    token
-}
-
-/// Peek at an entry (same account only) without consuming it.
-pub fn pending_view(token: &str, account: &str) -> Option<(String, String, Vec<String>, bool)> {
-    let now = arcula_core::now();
-    let map = pending_map().lock().unwrap_or_else(|e| e.into_inner());
-    map.get(token)
-        .filter(|p| p.expires > now && p.account == account)
-        .map(|p| (p.name.clone(), p.base_url.clone(), p.models.clone(), p.verified))
-}
-
-/// Take an entry (same account only).
-pub fn pending_take(token: &str, account: &str) -> Option<Pending> {
-    let now = arcula_core::now();
-    let mut map = pending_map().lock().unwrap_or_else(|e| e.into_inner());
-    if map.get(token).is_some_and(|p| p.expires > now && p.account == account) {
-        map.remove(token)
-    } else {
-        None
-    }
-}
 
 /// One call at a time; on 429 back off 2, 4, 8, 16 seconds (max 5 attempts).
 pub fn call_with_backoff<F, S>(mut call: F, mut sleep: S) -> Result<(), String>

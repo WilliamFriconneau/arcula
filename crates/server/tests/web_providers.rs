@@ -68,46 +68,53 @@ fn model_server(status: u16, body: &'static str) -> String {
     format!("http://127.0.0.1:{port}/v1")
 }
 
-fn token_of(html: &str) -> String {
-    let marker = "name=\"token\" value=\"";
-    let start = html.find(marker).expect("jeton absent") + marker.len();
-    html[start..].split('"').next().unwrap().to_string()
-}
-
-fn discover_body(base: &str) -> String {
-    format!("csrf=c&name=Test&base_url={base}&kind=openai&key={FAKE_KEY}")
+fn form(base: &str, extra: &str) -> String {
+    format!("csrf=c&name=Test&base_url={base}&kind=openai&key={FAKE_KEY}{extra}")
 }
 
 #[tokio::test]
-async fn adds_a_provider_with_a_file_database_and_never_returns_the_key() {
+async fn live_discovery_lists_models_without_storing_or_returning_the_key() {
     let f = fixture();
     let base = model_server(200, r#"{"data":[{"id":"modele-a"},{"id":"modele-b"}]}"#);
-    let (status, html) = post(&f.app, &f.owner, "/providers/discover", discover_body(&base)).await;
-    assert_eq!(status, StatusCode::OK, "{html}");
-    assert!(html.contains("modele-a") && html.contains("modele-b"));
-    assert!(!html.contains(FAKE_KEY));
-    let token = token_of(&html);
-    let (status, html) = post(&f.app, &f.owner, "/providers/add", format!("csrf=c&token={token}&model_pick=modele-b")).await;
+    let (status, body) = post(&f.app, &f.owner, "/providers/models", form(&base, "")).await;
+    assert_eq!(status, StatusCode::OK, "{body}");
+    let json: serde_json::Value = serde_json::from_str(&body).unwrap();
+    assert_eq!(json["ok"], true);
+    assert_eq!(json["models"], serde_json::json!(["modele-a", "modele-b"]));
+    assert!(!body.contains(FAKE_KEY));
+    assert!(arcula_core::Store::open(&f.path).unwrap().list_providers().unwrap().is_empty());
+}
+
+#[tokio::test]
+async fn discovery_reports_a_refused_key_in_french() {
+    let f = fixture();
+    let base = model_server(401, r#"{"error":"nope"}"#);
+    let (_, body) = post(&f.app, &f.owner, "/providers/models", form(&base, "")).await;
+    let json: serde_json::Value = serde_json::from_str(&body).unwrap();
+    assert_eq!(json["ok"], false);
+    assert!(json["error"].as_str().unwrap().contains("refuse cette clé"), "{body}");
+}
+
+#[tokio::test]
+async fn adds_a_provider_with_a_file_database_and_seals_the_key() {
+    let f = fixture();
+    let base = model_server(200, r#"{"data":[{"id":"modele-a"},{"id":"modele-b"}]}"#);
+    let (status, html) = post(&f.app, &f.owner, "/providers/add", form(&base, "&model=modele-b")).await;
     assert!(status.is_redirection(), "{status} {html}");
     let store = arcula_core::Store::open(&f.path).unwrap();
     let list = store.list_providers().unwrap();
     assert_eq!(list.len(), 1);
-    assert_eq!(list[0].3, "modele-b");
-    assert_eq!(list[0].4, "connecté");
-    // The key is sealed in the file, never stored in clear.
+    assert_eq!((list[0].3.as_str(), list[0].4.as_str()), ("modele-b", "connecté"));
     let raw = std::fs::read(&f.path).unwrap();
     assert!(!raw.windows(FAKE_KEY.len()).any(|w| w == FAKE_KEY.as_bytes()));
     assert!(f.path.parent().unwrap().join("providers.key").exists());
-    // The token is single-use.
-    let (status, _) = post(&f.app, &f.owner, "/providers/add", format!("csrf=c&token={token}&model_pick=modele-b")).await;
-    assert_eq!(status, StatusCode::BAD_REQUEST);
 }
 
 #[tokio::test]
 async fn refused_key_stores_nothing_and_shows_a_french_page() {
     let f = fixture();
     let base = model_server(401, r#"{"error":"nope"}"#);
-    let (status, html) = post(&f.app, &f.owner, "/providers/discover", discover_body(&base)).await;
+    let (status, html) = post(&f.app, &f.owner, "/providers/add", form(&base, "&model=m")).await;
     assert_eq!(status, StatusCode::BAD_REQUEST);
     assert!(html.contains("refuse cette clé") && html.contains("<html"), "{html}");
     assert!(!html.contains(FAKE_KEY));
@@ -115,32 +122,72 @@ async fn refused_key_stores_nothing_and_shows_a_french_page() {
 }
 
 #[tokio::test]
-async fn failed_listing_falls_back_to_free_entry_marked_unverified() {
+async fn failed_listing_saves_with_free_entry_marked_unverified_and_test_reports_the_error() {
     let f = fixture();
     let base = model_server(500, "boom");
-    let (status, html) = post(&f.app, &f.owner, "/providers/discover", discover_body(&base)).await;
-    assert_eq!(status, StatusCode::OK, "{html}");
-    assert!(html.contains("saisissez le nom du modèle"));
-    let token = token_of(&html);
-    let (status, _) = post(&f.app, &f.owner, "/providers/add", format!("csrf=c&token={token}&model_free=mon-modele")).await;
+    let (status, _) = post(&f.app, &f.owner, "/providers/add", form(&base, "&model=mon-modele")).await;
     assert!(status.is_redirection());
     let list = arcula_core::Store::open(&f.path).unwrap().list_providers().unwrap();
     assert_eq!((list[0].3.as_str(), list[0].4.as_str()), ("mon-modele", "non vérifié"));
+    let id = list[0].0.clone();
+    let response = f
+        .app
+        .clone()
+        .oneshot(
+            Request::post("/providers/test")
+                .header("cookie", &f.owner)
+                .header("x-requested-with", "fetch")
+                .header("content-type", "application/x-www-form-urlencoded")
+                .body(Body::from(format!("csrf=c&id={id}")))
+                .unwrap(),
+        )
+        .await
+        .unwrap();
+    let bytes = response.into_body().collect().await.unwrap().to_bytes();
+    let json: serde_json::Value = serde_json::from_slice(&bytes).unwrap();
+    assert_eq!(json["ok"], false);
+    assert!(!json["error"].as_str().unwrap().is_empty());
+}
+
+#[tokio::test]
+async fn test_button_reports_the_number_of_models() {
+    let f = fixture();
+    let base = model_server(200, r#"{"data":[{"id":"a"},{"id":"b"},{"id":"c"}]}"#);
+    post(&f.app, &f.owner, "/providers/add", form(&base, "&model=a")).await;
+    let id = arcula_core::Store::open(&f.path).unwrap().list_providers().unwrap()[0].0.clone();
+    let response = f
+        .app
+        .clone()
+        .oneshot(
+            Request::post("/providers/test")
+                .header("cookie", &f.owner)
+                .header("x-requested-with", "fetch")
+                .header("content-type", "application/x-www-form-urlencoded")
+                .body(Body::from(format!("csrf=c&id={id}")))
+                .unwrap(),
+        )
+        .await
+        .unwrap();
+    let bytes = response.into_body().collect().await.unwrap().to_bytes();
+    let json: serde_json::Value = serde_json::from_slice(&bytes).unwrap();
+    assert_eq!((json["ok"].clone(), json["count"].clone()), (true.into(), 3.into()));
 }
 
 #[tokio::test]
 async fn non_owner_and_missing_csrf_are_refused() {
     let f = fixture();
     let base = model_server(200, r#"{"data":[{"id":"m"}]}"#);
-    let (status, _) = post(&f.app, &f.member, "/providers/discover", discover_body(&base)).await;
-    assert_eq!(status, StatusCode::FORBIDDEN);
-    let (status, _) = post(&f.app, &f.owner, "/providers/discover", discover_body(&base).replace("csrf=c", "csrf=x")).await;
-    assert_eq!(status, StatusCode::FORBIDDEN);
+    for uri in ["/providers/models", "/providers/add"] {
+        let (status, _) = post(&f.app, &f.member, uri, form(&base, "&model=m")).await;
+        assert_eq!(status, StatusCode::FORBIDDEN);
+        let (status, _) = post(&f.app, &f.owner, uri, form(&base, "&model=m").replace("csrf=c", "csrf=x")).await;
+        assert_eq!(status, StatusCode::FORBIDDEN);
+    }
     assert!(arcula_core::Store::open(&f.path).unwrap().list_providers().unwrap().is_empty());
 }
 
 #[tokio::test]
-async fn key_fields_opt_out_of_password_managers() {
+async fn page_lists_configured_first_and_adds_through_a_dialog_with_protected_key_field() {
     let f = fixture();
     let response = f
         .app
@@ -150,7 +197,8 @@ async fn key_fields_opt_out_of_password_managers() {
         .unwrap();
     let bytes = response.into_body().collect().await.unwrap().to_bytes();
     let html = String::from_utf8_lossy(&bytes);
-    for needle in ["autocomplete=\"off\"", "data-1p-ignore", "data-lpignore=\"true\"", "data-bwignore=\"true\"", "data-form-type=\"other\"", "data-secret-toggle"] {
+    assert!(html.find("Configurés").unwrap() < html.find("<dialog").unwrap());
+    for needle in ["Ajouter un fournisseur", "<datalist", "/providers/models", "autocomplete=\"off\"", "data-1p-ignore", "data-lpignore=\"true\"", "data-bwignore=\"true\"", "data-form-type=\"other\"", "data-secret-toggle"] {
         assert!(html.contains(needle), "manque {needle}");
     }
     assert!(!html.contains("type=\"password\""));
