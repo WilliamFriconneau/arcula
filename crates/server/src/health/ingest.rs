@@ -358,7 +358,13 @@ impl Group {
     /// one before it, in the batch or in the base, is an overwrite.
     fn analyze(&self, stored: Option<&Map<String, Value>>, records: &[Record]) -> Stats {
         let mut stats = Stats::default();
-        let mut state = if self.target == Target::Symptom { Map::new() } else { stored.cloned().unwrap_or_default() };
+        let mut state = stored.cloned().unwrap_or_default();
+        // A symptom is replaced whole: a stored label or note that the record omits is dropped,
+        // which counts as a change for the first record of the group.
+        let mut dropped = self.target == Target::Symptom
+            && ["libelle", "note"]
+                .iter()
+                .any(|column| state.contains_key(*column) && !self.values.contains_key(*column));
         let mut extra: Map<String, Value> = state
             .remove("extra")
             .and_then(|text| {
@@ -374,7 +380,7 @@ impl Group {
             .unwrap_or_default();
         for member in &self.members {
             let record = &records[member.index];
-            let mut changed = false;
+            let mut changed = std::mem::take(&mut dropped);
             for (target, fields) in [(&mut state, &member.values), (&mut extra, &member.extra)] {
                 for (field, new) in fields {
                     let old = target.get(field).cloned();

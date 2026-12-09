@@ -410,6 +410,20 @@ pub(super) fn midnight(date: &str) -> Option<i64> {
 #[allow(clippy::unwrap_used)]
 mod tests {
     #[test]
+    fn a_symptom_instant_needs_a_valid_offset() {
+        let at = |text: &str| {
+            let data = serde_json::json!({"at": text, "category": "x", "intensity": "leger"});
+            super::normalize("symptom", "a", data.as_object().unwrap()).is_ok()
+        };
+        for good in ["2026-01-05T08:30:00Z", "2026-01-05T08:30:00+01:00", "2026-01-05T08:30:00-05:00"] {
+            assert!(at(good), "{good}");
+        }
+        for bad in ["2026-01-05T08:30:00", "2026-01-05T08:30:00+15:00", "2026-01-05T08:30:00+01:60", "2026-01-05T08:30:00+1:00", "2026-01-05T08:30:00+0100", "2026-01-05T08:30:00.5Z", "2026-01-05T08:30:00+0é:00", "2026-01-05"] {
+            assert!(!at(bad), "{bad}");
+        }
+    }
+
+    #[test]
     fn a_symptom_needs_its_fields_and_refuses_the_rest() {
         let data = |value: serde_json::Value| value.as_object().unwrap().clone();
         let ok = data(serde_json::json!({"at":"2026-01-05T08:30:00+01:00","category":"douleur","intensity":"modere"}));

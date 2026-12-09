@@ -2605,6 +2605,13 @@ async fn a_health_key_deposits_vitals_days_only_in_its_space() {
     bare["data"].as_object_mut().unwrap().remove("label");
     let (error, reply) = put(json!([bare])).await;
     assert!(!error, "{reply}");
+    // The stored row now has no label: read it back with the account store, not the key.
+    let state = h.store.state().unwrap();
+    let base = state.bases.values().find(|base| base.name == "Sympt\u{f4}mes").unwrap();
+    let label = base.columns.iter().position(|column| column.name == "libelle").unwrap();
+    let live: Vec<_> = base.active_rows().zip(base.rows.iter()).filter(|(_, cells)| cells.iter().any(|cell| cell == "etat_d_esprit")).collect();
+    assert_eq!(live.len(), 1);
+    assert!(live[0].1[label].is_empty(), "le libelle doit etre efface");
     let mut changed = entry.clone();
     changed["data"]["intensity"] = json!("severe");
     let (error, reply) = put(json!([changed])).await;
