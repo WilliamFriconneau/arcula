@@ -947,7 +947,7 @@ pub mod web {
                 chip(&vault.name, &vault.name)
             } else {
                 format!(
-                    "<span class=\"vault\">{}<details style=\"display:inline\"><summary aria-label=\"Déplier {}\">▾</summary>{}</details></span> ",
+                    "<span class=\"vault\">{}<details style=\"display:inline-block;vertical-align:top\"><summary aria-label=\"Déplier {}\">▾</summary>{}</details></span> ",
                     chip(&vault.name, &vault.name),
                     escape(&vault.name),
                     children
@@ -959,7 +959,7 @@ pub mod web {
         let chips = if folded.is_empty() {
             shown
         } else {
-            format!("{shown}<details style=\"display:inline\"><summary>Autres coffres</summary>{folded}</details>")
+            format!("{shown}<details style=\"display:inline-block;vertical-align:top\"><summary>Autres coffres</summary>{folded}</details>")
         };
         let alias_rows: String = aliases
             .iter()
