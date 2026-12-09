@@ -130,19 +130,19 @@ async fn a_path_goes_to_its_deepest_space_and_an_unknown_end_stays_a_tag() {
 }
 
 #[tokio::test]
-async fn the_page_shows_only_the_vaults_and_their_children_inside_a_fold() {
+async fn the_page_shows_every_vault_and_child_flat() {
     let f = fixture().await;
     let html = f.page().await;
     assert!(html.contains("data-tag=\"maison\""), "{html}");
     assert!(html.contains("data-tag=\"sante\""), "{html}");
     assert!(html.contains("data-tag=\"sante/kalios\""), "{html}");
-    assert!(html.contains("<summary aria-label=\"Déplier sante\">"), "{html}");
-    assert!(!html.contains("data-tag=\"owner-kalios\""), "un enfant ne s'affiche pas à plat");
+    assert!(!html.contains("<details") && !html.contains("<summary"), "rien ne se plie ni ne se déplie : {html}");
+    assert!(!html.contains("data-tag=\"owner-kalios\""), "le coffre de rattachement reste caché");
     assert!(html.contains("id=\"journal-suggest\""), "{html}");
 }
 
 #[tokio::test]
-async fn the_configured_vaults_replace_the_default_roots_and_fold() {
+async fn the_configured_vaults_replace_the_default_roots_and_stay_visible() {
     let f = fixture().await;
     let meta = arcula_core::Store::open(f.dir.join("arcula.db")).unwrap();
     meta.set_setting(
@@ -152,7 +152,7 @@ async fn the_configured_vaults_replace_the_default_roots_and_fold() {
     .unwrap();
     let html = f.page().await;
     assert!(html.contains("data-tag=\"sante\""), "{html}");
-    assert!(html.contains("<summary>Autres coffres</summary>"), "{html}");
+    assert!(html.contains("data-tag=\"maison\"") && !html.contains("<details"), "{html}");
     assert!(!html.contains("data-tag=\"inbox2\""), "un coffre non configuré ne s'affiche pas");
 }
 

@@ -941,26 +941,13 @@ pub mod web {
         let chip = |tag: &str, label: &str| {
             format!("<button type=\"button\" class=\"btn quiet chip\" data-tag=\"{t}\">#{l}</button> ", t = escape(tag), l = escape(label))
         };
-        let vault_html = |vault: &crate::vaults::Vault| {
-            let children: String = vault.children.iter().map(|(_, child)| chip(&format!("{}/{}", vault.name, child), child)).collect();
-            if children.is_empty() {
-                chip(&vault.name, &vault.name)
-            } else {
-                format!(
-                    "<span class=\"vault\">{}<details style=\"display:inline-block;vertical-align:top\"><summary aria-label=\"Déplier {}\">▾</summary>{}</details></span> ",
-                    chip(&vault.name, &vault.name),
-                    escape(&vault.name),
-                    children
-                )
-            }
-        };
-        let shown: String = vault_list.iter().filter(|v| !v.folded).map(vault_html).collect();
-        let folded: String = vault_list.iter().filter(|v| v.folded).map(vault_html).collect();
-        let chips = if folded.is_empty() {
-            shown
-        } else {
-            format!("{shown}<details style=\"display:inline-block;vertical-align:top\"><summary>Autres coffres</summary>{folded}</details>")
-        };
+        let chips: String = vault_list
+            .iter()
+            .map(|vault| {
+                let children: String = vault.children.iter().map(|(_, child)| chip(&format!("{}/{}", vault.name, child), child)).collect();
+                format!("{}{}", chip(&vault.name, &vault.name), children)
+            })
+            .collect();
         let alias_rows: String = aliases
             .iter()
             .map(|(a, s)| {
