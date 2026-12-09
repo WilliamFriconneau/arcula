@@ -20,6 +20,7 @@ pub mod paths;
 pub mod providers;
 pub mod ratelimit;
 pub mod service;
+pub mod setup;
 pub mod stats;
 pub mod site;
 pub mod stdio;
@@ -236,6 +237,7 @@ pub fn router_with_app(app: App) -> Router {
         .route("/join", get(site::join_page).post(site::join_submit))
         .route("/logout", post(site::logout))
         .route("/app", get(site::app_home))
+        .route("/app/validate", get(setup::setup_page).post(setup::setup_save))
         .route("/aide", get(site::help_page))
         .route("/account", get(site::account_page))
         .route("/account/email", post(site::account_email))
