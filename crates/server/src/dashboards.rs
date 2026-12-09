@@ -245,11 +245,16 @@ pub fn web_snapshot(app: &App, auth: &KeyAuth, id: &str, now: i64) -> Result<(St
     let writable = auth.write_grant(entry.space);
     let bytes = load_bytes(app, auth, entry)?;
     let manifest: Value = serde_json::from_slice(&bytes).map_err(|_| invalid("Invalid dashboard manifest"))?;
-    let version = manifest["version"].as_i64().unwrap_or(0);
-    if version != 1 && version != 2 {
-        return Err(invalid("Unsupported dashboard version"));
-    }
-    let title = manifest["title"].as_str().unwrap_or("Tableau de bord").to_owned();
+    // Version 2 has typed cards; every other manifest (version 1, or an import without a
+    // version) is read as version 1, keeping only the fields version 1 knows.
+    let version = if manifest["version"] == 2 { 2 } else { 1 };
+    let title = match manifest["title"].as_str().filter(|t| !t.trim().is_empty()) {
+        Some(title) => title.to_owned(),
+        None => match &entry.source {
+            Source::Imported(dashboard) if !dashboard.title.trim().is_empty() => dashboard.title.clone(),
+            _ => entry.name.strip_suffix(MANIFEST_SUFFIX).filter(|n| !n.trim().is_empty()).unwrap_or("Tableau de bord").to_owned(),
+        },
+    };
     let (key, known): (&str, &[&str]) = if version == 2 { ("type", &KINDS_V2) } else { ("kind", &KINDS_V1) };
     let snap = Snap { access: &access, now, space: space.clone() };
     let mut out = Vec::new();
@@ -261,6 +266,30 @@ pub fn web_snapshot(app: &App, auth: &KeyAuth, id: &str, now: i64) -> Result<(St
             out.push(json!({"unsupported": shown, "title": card_title}));
             continue;
         }
+        let card = if version == 1 {
+            let mut clean = serde_json::Map::new();
+            for field in ["title", "kind", "base", "columns", "filters", "limit"] {
+                if let Some(value) = card.get(field) {
+                    clean.insert(field.to_owned(), value.clone());
+                }
+            }
+            if clean.get("title").is_none_or(|t| t.as_str().is_none_or(|t| t.trim().is_empty())) {
+                clean.insert("title".to_owned(), json!("Bloc"));
+            }
+            let has_columns = clean.get("columns").and_then(Value::as_array).is_some_and(|c| !c.is_empty());
+            if !has_columns {
+                let wanted = clean.get("base").and_then(Value::as_str).unwrap_or("");
+                let names: Vec<Value> = state
+                    .live_bases(&auth.account)
+                    .find(|base| base.id == wanted)
+                    .map(|base| base.columns.iter().take(MAX_COLUMNS).map(|c| json!(c.name)).collect())
+                    .unwrap_or_default();
+                clean.insert("columns".to_owned(), Value::Array(names));
+            }
+            Value::Object(clean)
+        } else {
+            card
+        };
         let single = json!({"version": version, "title": title, "cards": [card]});
         match snap.snapshot(single.to_string().as_bytes(), &space, writable) {
             Ok(mut snapshot) => match snapshot["cards"].as_array_mut().and_then(|cards| cards.pop()) {
