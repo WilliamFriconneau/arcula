@@ -170,6 +170,31 @@ pub struct Base {
 }
 
 /// The text of a value as kept in `Base::rows`.
+/// A text cell made safe for a spreadsheet export (CSV, TSV): a text that starts with `=`, `+`,
+/// `-`, `@`, a tab or a carriage return would be read as a formula, so it gets a leading
+/// apostrophe. For the export only: what is stored is never changed.
+pub fn csv_safe_cell(text: &str) -> String {
+    match text.chars().next() {
+        Some('=' | '+' | '-' | '@' | '\t' | '\r') => format!("'{text}"),
+        _ => text.to_owned(),
+    }
+}
+
+#[cfg(test)]
+mod csv_safe_tests {
+    use super::csv_safe_cell;
+
+    #[test]
+    fn formula_starts_get_an_apostrophe_and_other_text_is_kept() {
+        for text in ["=1+1", "+1", "-2", "@SUM(A1)", "\tx", "\rx"] {
+            assert_eq!(csv_safe_cell(text), format!("'{text}"));
+        }
+        for text in ["", "calme", "a=b", "'=déjà", "12"] {
+            assert_eq!(csv_safe_cell(text), text);
+        }
+    }
+}
+
 pub fn cell_text(value: &Value) -> String {
     match value {
         Value::Null => String::new(),
