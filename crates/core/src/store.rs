@@ -1534,7 +1534,9 @@ impl Store {
 
     /// Insert many events in one transaction, keeping the hash chain.
     pub fn append_batch(&mut self, batch: Vec<NewEvent>) -> Result<usize> {
-        let tx = self.conn.transaction()?;
+        // IMMEDIATE: the write lock is taken first, so the chain tip read below cannot go stale
+        // and a second writer waits (busy timeout) instead of failing with "database is locked".
+        let tx = self.conn.transaction_with_behavior(rusqlite::TransactionBehavior::Immediate)?;
         let mut previous: String = tx
             .query_row(
                 "SELECT hash FROM events ORDER BY seq DESC LIMIT 1",

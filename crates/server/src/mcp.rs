@@ -221,7 +221,19 @@ fn require_write_space(auth: &KeyAuth, space: &str) -> Result<(), Failure> {
 fn call_tool(app: &App, auth: &KeyAuth, params: &Value) -> Value {
     let aliases = crate::daily::aliases_of(app, &auth.account);
     let (resolved_auth, resolved_params) = crate::vaults::canonical_request(&aliases, auth, params);
-    let result = call_tool_inner(app, &resolved_auth, &resolved_params);
+    let name = resolved_params.get("name").and_then(Value::as_str).unwrap_or("");
+    let writes = crate::compat::is_write(name)
+        || crate::daily::is_write(name)
+        || crate::files::is_write(name)
+        || crate::bases::is_write(name)
+        || matches!(name, "memory_write" | "memory_retract" | "health_ingest" | "health_ingest_notes" | "janitor_run");
+    let result = if writes {
+        app.with_account_lock(&resolved_auth.account, || call_tool_inner(app, &resolved_auth, &resolved_params)).unwrap_or_else(|| {
+            text(guides::payload("store_unavailable", Some("écriture en cours sur ce compte, réessayez")), true)
+        })
+    } else {
+        call_tool_inner(app, &resolved_auth, &resolved_params)
+    };
     record_refusal(app, auth, params, &result);
     result
 }

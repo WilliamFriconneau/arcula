@@ -13,7 +13,7 @@
 //!   (aucun événement de création sans acquittement, aucun identifiant ni texte en double) ;
 //! - idempotence : une même origine envoyée en même temps par tous les clients donne une
 //!   seule note, un seul `created`, les autres `replayed` ;
-//! - une note a au plus un successeur (pas de fourche), tout supersede acquitté existe ;
+//! - une note a au plus un successeur vivant (pas de fourche ; une version retirée n'en est pas une), tout supersede acquitté existe ;
 //! - le janitor ne retire rien quand tous les textes sont uniques ;
 //! - aucun verrou bloquant : pas de `store_unavailable`, d'erreur interne ni de « locked »,
 //!   et chaque appel répond en moins de 10 s ;
@@ -258,7 +258,7 @@ fn worker(account: &Account, client: &Client, role: usize, seed: u64, steps: usi
                     }
                     7 | 8 => {
                         if let Some(id) = account.pick(&mut rng) {
-                            client.call_allowing("tags_set", json!({"id":id,"tags":["mixed"]}), &[]);
+                            client.call_allowing("tags_set", json!({"id":id,"tags":["mixed"]}), &["note_replaced"]);
                         }
                     }
                     _ => {
@@ -307,7 +307,7 @@ fn worker(account: &Account, client: &Client, role: usize, seed: u64, steps: usi
                     }
                     (6, _) => {
                         if let Some(id) = account.pick(&mut rng) {
-                            client.call_allowing("restore", json!({"id":id}), &["note_not_retired"]);
+                            client.call_allowing("restore", json!({"id":id}), &["note_not_retired", "note_replaced"]);
                         }
                     }
                     (7, _) => {
@@ -445,7 +445,8 @@ fn verify(account: &Account, dir: &std::path::Path, client: &Client, log: &Log) 
     // Chaînes : au plus un successeur, tout supersede acquitté existe.
     let mut successors: BTreeMap<&str, usize> = BTreeMap::new();
     for note in state.notes.values().filter(|note| note.account == name) {
-        if let Some(previous) = &note.replaces {
+        // A retired successor is a rolled-back version, not a fork: only live ones count.
+        if let (Some(previous), false) = (&note.replaces, note.status == NoteStatus::Retracted) {
             *successors.entry(previous.as_str()).or_default() += 1;
         }
     }
@@ -475,10 +476,8 @@ fn verify(account: &Account, dir: &std::path::Path, client: &Client, log: &Log) 
     eprintln!("{name}: {} événements, {} créations, {active} notes actives, chaîne ok", events.len(), created_events.len());
 }
 
-// Rouge sur l'Arcula actuel (voir le message de commit) : ignoré tant que les défauts ne sont pas
-// corrigés, pour ne pas casser `cargo test --workspace`. À lancer avec :
-//   cargo test -p arcula-server --test concurrency -- --ignored --nocapture
-#[ignore = "rouge : verrous, origine rejouée, fourches ; voir l'en-tête"]
+// Vert depuis le correctif (verrou par compte, transaction immédiate, versions remplacées intouchables).
+// Rejeu d une graine : ARCULA_SEED=<graine> cargo test -p arcula-server --test concurrency -- --nocapture
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
 async fn twenty_concurrent_clients_keep_every_invariant() {
     let seed = seed();

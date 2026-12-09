@@ -64,6 +64,8 @@ pub struct App {
     pub login_failures: Arc<Mutex<HashMap<String, (u32, i64)>>>,
     /// SQLCipher keys held in memory only, per account.
     pub unlock_keys: Arc<Mutex<HashMap<String, String>>>,
+    /// One write lock per account: "read the state, then write" must not interleave.
+    pub account_locks: Arc<Mutex<HashMap<String, Arc<Mutex<()>>>>>,
     /// Recovery key waiting for its four-character check, per account, with
     /// the character positions asked for.
     pub pending_recovery: Arc<Mutex<HashMap<String, (String, Vec<usize>)>>>,
@@ -77,7 +79,36 @@ pub struct App {
     pub guard: crate::guard::ContentGuard,
 }
 
+/// How long a write waits for the account lock before answering "busy" (under the 10 s a
+/// client tolerates). Reads never take it.
+pub const ACCOUNT_LOCK_WAIT: std::time::Duration = std::time::Duration::from_secs(8);
+
 impl App {
+    /// Run a write that reads the state then appends, alone for this account. `None` when the
+    /// lock stayed taken for `ACCOUNT_LOCK_WAIT`: the caller answers "busy", nothing was done.
+    pub fn with_account_lock<T>(&self, account: &str, work: impl FnOnce() -> T) -> Option<T> {
+        let lock = {
+            let mut map = self.account_locks.lock().unwrap_or_else(|poisoned| poisoned.into_inner());
+            map.entry(account.to_string()).or_default().clone()
+        };
+        let deadline = std::time::Instant::now() + ACCOUNT_LOCK_WAIT;
+        loop {
+            match lock.try_lock() {
+                Ok(_guard) => return Some(work()),
+                Err(std::sync::TryLockError::Poisoned(poisoned)) => {
+                    let _guard = poisoned.into_inner();
+                    return Some(work());
+                }
+                Err(std::sync::TryLockError::WouldBlock) => {
+                    if std::time::Instant::now() >= deadline {
+                        return None;
+                    }
+                    std::thread::sleep(std::time::Duration::from_millis(2));
+                }
+            }
+        }
+    }
+
     pub fn new(store: Store) -> Self {
         App::with_public(store, public_from_env())
     }
@@ -92,6 +123,7 @@ impl App {
             import: Arc::new(Mutex::new(ImportProgress::default())),
             login_failures: Arc::new(Mutex::new(HashMap::new())),
             unlock_keys: Arc::new(Mutex::new(HashMap::new())),
+            account_locks: Arc::new(Mutex::new(HashMap::new())),
             pending_recovery: Arc::new(Mutex::new(HashMap::new())),
             passkey_reg: Arc::new(Mutex::new(HashMap::new())),
             passkey_auth: Arc::new(Mutex::new(HashMap::new())),
@@ -153,6 +185,7 @@ pub fn app_full(
         import: Arc::new(Mutex::new(ImportProgress::default())),
         login_failures: Arc::new(Mutex::new(HashMap::new())),
         unlock_keys: Arc::new(Mutex::new(HashMap::new())),
+        account_locks: Arc::new(Mutex::new(HashMap::new())),
         pending_recovery: Arc::new(Mutex::new(HashMap::new())),
         passkey_reg: Arc::new(Mutex::new(HashMap::new())),
         passkey_auth: Arc::new(Mutex::new(HashMap::new())),

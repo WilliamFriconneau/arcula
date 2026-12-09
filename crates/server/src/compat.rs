@@ -39,6 +39,14 @@ pub fn is_write(name: &str) -> bool {
     WRITES.contains(&name)
 }
 
+/// True when another note that is not retired replaces `id`.
+fn has_live_successor(state: &arcula_core::State, account: &str, id: &str) -> bool {
+    state
+        .notes
+        .values()
+        .any(|n| n.account == account && n.replaces.as_deref() == Some(id) && n.status != NoteStatus::Retracted)
+}
+
 fn tool(name: &str, description: &str, properties: Value, required: &[&str]) -> Value {
     json!({
         "name": name,
@@ -1176,6 +1184,9 @@ fn run(app: &App, auth: &KeyAuth, name: &str, args: &Value) -> Result<Value, Fai
             if old.status != NoteStatus::Active && old.status != NoteStatus::Confirmed {
                 return fail("note_not_active", old.id.clone());
             }
+            if has_live_successor(&state, &account, &old.id) {
+                return fail("note_replaced", old.id.clone());
+            }
             let text = str_arg(args, "text")?.to_string();
             let allow = args.get("allow_personal").and_then(Value::as_bool).unwrap_or(false);
             let warnings = guard_text(app, &state, auth, &[old.space.as_str()], &text, allow)?;
@@ -1230,6 +1241,19 @@ fn run(app: &App, auth: &KeyAuth, name: &str, args: &Value) -> Result<Value, Fai
                     if note.status != NoteStatus::Retracted {
                         return fail("note_not_retired", id);
                     }
+                    // A note that already has a live successor stays in its history: bringing it
+                    // back would let a second version replace it (a fork in the chain).
+                    if has_live_successor(&state, &account, &id) {
+                        return fail("note_replaced", id);
+                    }
+                    // Same for a version whose predecessor already has another live version.
+                    if let Some(previous) = note.replaces.as_deref() {
+                        if state.notes.values().any(|n| {
+                            n.account == account && n.id != id && n.replaces.as_deref() == Some(previous) && n.status != NoteStatus::Retracted
+                        }) {
+                            return fail("note_replaced", id);
+                        }
+                    }
                     EventKind::NoteUpdated
                 }
                 "pin" => {
@@ -1240,6 +1264,10 @@ fn run(app: &App, auth: &KeyAuth, name: &str, args: &Value) -> Result<Value, Fai
                     EventKind::NoteUpdated
                 }
                 "tags_set" => {
+                    // Rewriting a replaced note would bring it back as the current version.
+                    if has_live_successor(&state, &account, &id) {
+                        return fail("note_replaced", id);
+                    }
                     payload.tags = tags_arg(args, "tags").ok_or(("invalid_argument", "tags manquant".to_string()))?;
                     EventKind::NoteUpdated
                 }
