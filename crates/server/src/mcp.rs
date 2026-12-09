@@ -147,7 +147,7 @@ const READ_ONLY: &[&str] = &[
     "keys_list", "storage_list", "import_status", "janitor_status", "janitor_review", "access",
     "start", "spaces", "list", "recall", "read", "tags", "history", "review", "anomalies",
     "dashboards", "daily_read", "base_rows", "base_list", "file_list", "file_get",
-    "dashboard_snapshot", "health_targets", "health_status",
+    "dashboard_snapshot", "health_targets", "health_status", "write_rules",
 ];
 const DESTRUCTIVE: &[&str] = &[
     "retire", "memory_retract", "space_retire", "base_drop", "base_retire", "file_retire",
@@ -155,6 +155,7 @@ const DESTRUCTIVE: &[&str] = &[
 const IDEMPOTENT: &[&str] = &[
     "pin", "tags_set", "restore", "confirm", "alias_set", "alias_remove", "move", "retire",
     "daily_alias_set", "space_move", "memory_retract", "space_retire", "base_retire", "file_retire",
+    "write_rules_set", "view_set",
 ];
 
 /// MCP hints on every tool, so a client can tell reads from writes and
@@ -191,6 +192,7 @@ fn tools_unannotated(auth: &KeyAuth) -> Vec<Value> {
         .map(commands::tool_json)
         .chain(crate::compat::tools())
         .chain(crate::daily::tools(auth))
+        .chain(crate::rules::tools(auth))
         .chain(crate::files::tools())
         .chain(crate::bases::tools())
         .chain(crate::dashboards::tools())
@@ -279,6 +281,7 @@ fn call_tool(app: &App, auth: &KeyAuth, params: &Value) -> Value {
         || crate::daily::is_write(name)
         || crate::files::is_write(name)
         || crate::bases::is_write(name)
+        || crate::rules::is_write(name)
         || matches!(name, "memory_write" | "memory_retract" | "health_ingest" | "health_ingest_notes" | "janitor_run");
     let result = if writes {
         app.with_account_lock(&resolved_auth.account, || call_tool_inner(app, &resolved_auth, &resolved_params)).unwrap_or_else(|| {
@@ -371,7 +374,7 @@ fn call_tool_inner(app: &App, auth: &KeyAuth, params: &Value) -> Value {
             let _ = meta.set_setting("janitor_last_activity", &arcula_core::now().to_string());
         }
     }
-    if crate::compat::is_write(name) || crate::daily::is_write(name) || crate::files::is_write(name) || crate::bases::is_write(name) {
+    if crate::compat::is_write(name) || crate::daily::is_write(name) || crate::files::is_write(name) || crate::bases::is_write(name) || crate::rules::is_write(name) {
         if let Ok(meta) = app.store.lock() {
             let _ = meta.set_setting("janitor_last_activity", &arcula_core::now().to_string());
         }
@@ -380,6 +383,7 @@ fn call_tool_inner(app: &App, auth: &KeyAuth, params: &Value) -> Value {
         .or_else(|| crate::bases::call(app, auth, name, &args))
         .or_else(|| crate::dashboards::call(app, auth, name, &args))
         .or_else(|| crate::daily::call(app, auth, name, &args))
+        .or_else(|| crate::rules::call(app, auth, name, &args))
         .or_else(|| crate::compat::call(app, auth, name, &args))
     {
         return match outcome {
@@ -407,7 +411,14 @@ fn call_tool_inner(app: &App, auth: &KeyAuth, params: &Value) -> Value {
     }
 
     let outcome = match name {
-        "aide" => Ok(admin::aide(app)),
+        "aide" => {
+            let mut value = admin::aide(app);
+            let all = crate::rules::load(app, &auth.account);
+            if !all.is_empty() {
+                value["write_rules"] = crate::rules::describe(&all, |space| auth.allows_space(space));
+            }
+            Ok(value)
+        }
         "status" => admin::status(app, auth).map_err(Failure::internal),
         "whoami" => Ok(json!({
             "account": auth.account,

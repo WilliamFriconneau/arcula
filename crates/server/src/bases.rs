@@ -331,15 +331,23 @@ impl<'a> Access<'a> {
             return Ok(base);
         }
         let prefix = wanted.to_ascii_lowercase();
+        let by_name = || -> Option<&'a Base> {
+            let key = crate::rules::norm(wanted.trim());
+            let named: Vec<&Base> = state
+                .live_bases(account)
+                .filter(|base| crate::rules::norm(&base.name) == key && self.can_read(&base.space))
+                .collect();
+            (named.len() == 1).then(|| named[0])
+        };
         if prefix.len() < 8 || !prefix.bytes().all(|b| b.is_ascii_hexdigit()) {
-            return not_found("base_not_found");
+            return by_name().map_or_else(|| not_found("base_not_found"), Ok);
         }
         let found: Vec<&Base> = state
             .live_bases(account)
             .filter(|base| base.id.to_ascii_lowercase().starts_with(&prefix) && self.can_read(&base.space))
             .collect();
         match found.len() {
-            0 => not_found("base_not_found"),
+            0 => by_name().map_or_else(|| not_found("base_not_found"), Ok),
             1 => Ok(found[0]),
             _ => self.ambiguous(&found.iter().map(|base| base.id.clone()).collect::<Vec<_>>()),
         }
@@ -438,7 +446,7 @@ fn check_value(column: &BaseColumn, value: &Value) -> Result<(), String> {
 }
 
 /// The values of a row without its nulls, checked against the columns.
-fn check_values(columns: &[BaseColumn], values: &Map<String, Value>) -> Result<Map<String, Value>, String> {
+pub(crate) fn check_values(columns: &[BaseColumn], values: &Map<String, Value>) -> Result<Map<String, Value>, String> {
     let mut kept = Map::new();
     for (name, value) in values {
         let column = column(columns, name)?;
@@ -591,6 +599,12 @@ fn event(account: &str, space: &str, kind: EventKind, payload: Value) -> NewEven
     }
 }
 
+pub(crate) fn rows_added_event(account: &str, base: &Base, row: &BaseRow, now: i64) -> NewEvent {
+    let mut batch = event(account, &base.space, EventKind::RowsAdded, json!({"base": base.id, "rows": [row_payload(row)]}));
+    batch.at = now;
+    batch
+}
+
 fn row_payload(row: &BaseRow) -> Value {
     json!({
         "id": row.id, "values": row.values, "at": row.at, "author": row.author,
@@ -613,7 +627,8 @@ fn run(app: &App, auth: &KeyAuth, name: &str, args: &Value) -> Result<Value, Fai
     validate_args(&tools(), name, args)?;
     let mut store = app.memory(&auth.account).ok_or(("store_unavailable", "magasin occupé".to_string()))?;
     let internal = |_: arcula_core::Error| ("internal_error", "Internal error".to_string());
-    let state = store.state().map_err(internal)?;
+    let mut state = store.state().map_err(internal)?;
+    crate::rules::inject_views(app, &auth.account, &mut state);
     let access = Access { app, auth, state: &state, tool: name };
     let account = auth.account.as_str();
 
@@ -672,6 +687,9 @@ fn run(app: &App, auth: &KeyAuth, name: &str, args: &Value) -> Result<Value, Fai
                     .map(|base| {
                         let mut item = base_json(base);
                         item["rows"] = json!(base.active_count());
+                        if base.is_view {
+                            item["derived"] = json!(true);
+                        }
                         item
                     })
                     .collect(),
@@ -730,6 +748,7 @@ fn run(app: &App, auth: &KeyAuth, name: &str, args: &Value) -> Result<Value, Fai
         "base_add" => {
             let base = access.base(text(args, "base"))?;
             access.write(&base.space)?;
+            crate::rules::refuse_view(base)?;
             let now = arcula_core::now();
             let mut results: Vec<(BaseRow, bool)> = Vec::new();
             let mut new_origins: HashMap<(String, String), usize> = HashMap::new();
@@ -791,6 +810,7 @@ fn run(app: &App, auth: &KeyAuth, name: &str, args: &Value) -> Result<Value, Fai
         "base_update" => {
             let (base, previous) = access.row(text(args, "row"))?;
             access.write(&base.space)?;
+            crate::rules::refuse_view(base)?;
             if previous.status != RowStatus::Active || base.is_dropped() {
                 return conflict();
             }
@@ -821,6 +841,7 @@ fn run(app: &App, auth: &KeyAuth, name: &str, args: &Value) -> Result<Value, Fai
         "base_retire" => {
             let (base, row) = access.row(text(args, "row"))?;
             access.write(&base.space)?;
+            crate::rules::refuse_view(base)?;
             if row.status != RowStatus::Active {
                 return conflict();
             }
@@ -833,6 +854,7 @@ fn run(app: &App, auth: &KeyAuth, name: &str, args: &Value) -> Result<Value, Fai
         "base_drop" => {
             let base = access.base(text(args, "base"))?;
             access.write(&base.space)?;
+            crate::rules::refuse_view(base)?;
             let active = base.active_count();
             if active > 0 {
                 return invalid(format!("The base still has {active} active rows: retire them first"));

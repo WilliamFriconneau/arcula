@@ -21,6 +21,7 @@ pub mod oauth;
 pub mod paths;
 pub mod providers;
 pub mod ratelimit;
+pub mod rules;
 pub mod service;
 pub mod setup;
 pub mod stats;

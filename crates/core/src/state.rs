@@ -167,6 +167,9 @@ pub struct Base {
     origins: HashMap<(String, String), usize>,
     #[serde(skip)]
     successor: HashMap<usize, usize>,
+    /// True for a computed view (never stored in the journal; read only).
+    #[serde(skip)]
+    pub is_view: bool,
 }
 
 /// The text of a value as kept in `Base::rows`.
@@ -254,6 +257,31 @@ fn imported_row_id(account: &str, space: &str, base: &str, occurrence: usize, ce
 }
 
 impl Base {
+    /// A computed base: never stored in the journal, built at read time from other data (a view).
+    /// Its rows are active rows in the given order.
+    pub fn computed(id: String, account: &str, space: &str, name: &str, columns: Vec<BaseColumn>, rows: Vec<BaseRow>, created_at: i64) -> Base {
+        let mut base = Base {
+            id,
+            account: account.to_string(),
+            space: space.to_string(),
+            name: name.to_string(),
+            columns,
+            rows: Vec::new(),
+            created_at,
+            row_log: Vec::new(),
+            dropped: None,
+            active: Vec::new(),
+            by_id: HashMap::new(),
+            origins: HashMap::new(),
+            successor: HashMap::new(),
+            is_view: true,
+        };
+        for row in rows {
+            base.add_row(row);
+        }
+        base
+    }
+
     /// Whether `base_dropped` hid the base.
     pub fn is_dropped(&self) -> bool {
         self.dropped.is_some()
@@ -665,6 +693,7 @@ impl State {
                                 by_id: HashMap::new(),
                                 origins: HashMap::new(),
                                 successor: HashMap::new(),
+                                is_view: false,
                             },
                         );
                     }

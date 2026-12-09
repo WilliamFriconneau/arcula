@@ -51,7 +51,11 @@ pub fn tools(auth: &KeyAuth) -> Vec<Value> {
         tool(
             "daily_append",
             "Append text to the end of the daily page (journal space). Each paragraph or bullet becomes a note, routed by its #space or #alias; an unknown # is a tag and the note goes to the inbox. The text is kept word for word; sending the same text again creates no duplicate, so a retry is safe.",
-            json!({ "date": date, "text": { "type": "string", "description": "Texte à ajouter." } }),
+            json!({
+                "date": date, "text": { "type": "string", "description": "Texte à ajouter." },
+                "row": { "type": "object", "description": "A base row to write with a new block, all or nothing: {base, values, origin}. Required for a block whose destination space has a write rule that matches its tags (see write_rules); one row per such block." },
+                "rows": { "type": "array", "items": { "type": "object" }, "description": "Several rows, same shape as row." }
+            }),
             &["text"],
             false,
         ),
@@ -96,7 +100,7 @@ fn run(app: &App, auth: &KeyAuth, name: &str, args: &Value) -> Result<Value, Fai
                 None => return fail("invalid_argument", "paramètre « text » manquant"),
             };
             let date = date_arg(args)?;
-            save(app, auth, &date, Edit::Append(text.to_string()))
+            save_with_rows(app, auth, &date, Edit::Append(text.to_string()), &crate::rules::specs_of(args))
         }
         "daily_read" => {
             let date = date_arg(args)?;
@@ -641,6 +645,11 @@ fn note_event(account: &str, space: &str, kind: EventKind, at: i64, payload: &No
 /// Saves the page of a date and reconciles the derived notes: a new block creates a note, a
 /// changed block supersedes its note, a removed block retires it, an unchanged block writes nothing.
 pub fn save(app: &App, auth: &KeyAuth, date: &str, edit: Edit) -> Result<Value, Fail> {
+    save_with_rows(app, auth, date, edit, &[])
+}
+
+/// `save` with base rows sent along (write rules of the destination spaces).
+pub fn save_with_rows(app: &App, auth: &KeyAuth, date: &str, edit: Edit, specs: &[Value]) -> Result<Value, Fail> {
     if crate::civil::parse_date(date).is_none() {
         return fail("invalid_argument", "date : AAAA-MM-JJ, une vraie date");
     }
@@ -696,6 +705,9 @@ pub fn save(app: &App, auth: &KeyAuth, date: &str, edit: Edit) -> Result<Value, 
     ensure_space(&state, &account, JOURNAL, now, &mut batch, &mut created_spaces)?;
 
     let existing = derived(&state, &account, date);
+    let rules_cfg = crate::rules::load(app, &account);
+    let mut consumed = vec![false; specs.len()];
+    let mut written_rows: Vec<Value> = Vec::new();
     let (mut created, mut superseded, mut retired, mut unchanged) = (0, 0, 0, 0);
     let mut wanted_keys: BTreeSet<(String, String)> = BTreeSet::new();
     for want in &analysis.wants {
@@ -713,8 +725,19 @@ pub fn save(app: &App, auth: &KeyAuth, date: &str, edit: Edit) -> Result<Value, 
         }
         ensure_space(&state, &account, &want.space, now, &mut batch, &mut created_spaces)?;
         warnings.extend(crate::compat::guard_text(app, &state, auth, &[want.space.as_str()], &want.text, false)?);
+        let note_id = crate::compat::new_id();
+        // A new block in a space with write rules needs its row; an edited block already had its note.
+        if current.is_none() && auth.allows_space(&want.space) {
+            let row_plan = crate::rules::plan(
+                &state, auth, &want.space, rules_cfg.get(&want.space), &want.tags, specs, &mut consumed, false,
+                &note_id, None, now, now,
+            )?;
+            batch.extend(row_plan.events);
+            warnings.extend(row_plan.warnings);
+            written_rows.extend(row_plan.rows);
+        }
         let payload = NotePayload {
-            note_id: Some(crate::compat::new_id()),
+            note_id: Some(note_id),
             title: crate::compat::title_of(&want.text),
             body: want.text.clone(),
             tags: want.tags.clone(),
@@ -758,6 +781,9 @@ pub fn save(app: &App, auth: &KeyAuth, date: &str, edit: Edit) -> Result<Value, 
         batch.push(note_event(&account, JOURNAL, kind, now, &payload)?);
     }
 
+    if consumed.iter().any(|used| !used) {
+        warnings.push(json!({ "code": "row_unused", "message": "A row sent with the call matched no new block that a write rule covers: it was not written." }));
+    }
     let written = !batch.is_empty();
     if written {
         store.append_batch(batch).map_err(internal)?;
@@ -772,6 +798,9 @@ pub fn save(app: &App, auth: &KeyAuth, date: &str, edit: Edit) -> Result<Value, 
     result["superseded"] = json!(superseded);
     result["retired"] = json!(retired);
     result["unchanged"] = json!(unchanged);
+    if !written_rows.is_empty() {
+        result["rows"] = json!(written_rows);
+    }
     if !warnings.is_empty() {
         result["warnings"] = json!(warnings);
     }

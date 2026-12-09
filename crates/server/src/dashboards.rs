@@ -135,7 +135,8 @@ pub fn snapshot_at(app: &App, auth: &KeyAuth, id: &str, now: i64) -> std::result
 fn run(app: &App, auth: &KeyAuth, name: &str, args: &Value, now: i64) -> Result<Value> {
     validate_args(&tools(), name, args)?;
     let store = app.memory(&auth.account).ok_or(("store_unavailable", "magasin occupé".to_string()))?;
-    let state = store.state().map_err(|_| internal())?;
+    let mut state = store.state().map_err(|_| internal())?;
+    crate::rules::inject_views(app, &auth.account, &mut state);
     let access = Access { app, auth, state: &state, tool: name };
     let all = entries(&state, &auth.account);
     if name == "dashboards" {
@@ -237,7 +238,8 @@ pub fn listing(app: &App, account: &str) -> Vec<(String, String, String)> {
 /// Returns (space, title, cards).
 pub fn web_snapshot(app: &App, auth: &KeyAuth, id: &str, now: i64) -> Result<(String, String, Vec<Value>)> {
     let store = app.memory(&auth.account).ok_or(("store_unavailable", "magasin occupé".to_string()))?;
-    let state = store.state().map_err(|_| internal())?;
+    let mut state = store.state().map_err(|_| internal())?;
+    crate::rules::inject_views(app, &auth.account, &mut state);
     let access = Access { app, auth, state: &state, tool: "dashboard_snapshot" };
     let all = entries(&state, &auth.account);
     let entry = pick_entry(&access, &all, id)?;

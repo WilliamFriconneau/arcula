@@ -109,12 +109,14 @@ pub fn tools() -> Vec<Value> {
         tool("read", "Read one note in full by id, hexadecimal prefix of at least 8 characters, or @alias. Read only. On not_found, find the id again with recall or list.", json!({ "id": id_schema() }), &["id"]),
         tool(
             "remember",
-            "Write ONE fact per note, with a clear first line as title, in the right space (see spaces). Before writing, recall to check the fact is not already there; to correct or update a known note, use supersede, never a second note. Outcomes: created; duplicate (an identical note exists, nothing written, existing_id says which: read it, do not retry); similar (written, but matches lists close notes with scores: if it restates one, supersede that note and retire the new one); replayed (same origin already written). force true writes anyway. origin [app, id] makes the call safe to retry; also_in writes linked copies in other spaces. Tags go through the account tag registry: aliases are replaced (tags_normalized) and look-alike new tags are reported in warnings (reuse the suggested tag). If a warning mentions personal data, rewrite without it or set allow_personal only when it is intended.",
+            "Write ONE fact per note, with a clear first line as title, in the right space (see spaces). Before writing, recall to check the fact is not already there; to correct or update a known note, use supersede, never a second note. Outcomes: created; duplicate (an identical note exists, nothing written, existing_id says which: read it, do not retry); similar (written, but matches lists close notes with scores: if it restates one, supersede that note and retire the new one); replayed (same origin already written). force true writes anyway. origin [app, id] makes the call safe to retry; also_in writes linked copies in other spaces. row {base, values, origin} writes a base row in the same call, all or nothing: some spaces carry write rules (start and write_rules list them) that REFUSE a note of a given kind (for example tagged signe/*) unless its row is sent with it; the refusal names the base, the columns and an example call. Tags go through the account tag registry: aliases are replaced (tags_normalized) and look-alike new tags are reported in warnings (reuse the suggested tag). If a warning mentions personal data, rewrite without it or set allow_personal only when it is intended.",
             json!({
                 "space": { "type": "string" }, "text": { "type": "string" }, "tags": tags,
                 "also_in": { "type": "array", "items": { "type": "string" } },
                 "origin": { "type": "array", "items": { "type": "string" } }, "at": { "type": "integer" },
-                "allow_personal": { "type": "boolean" }, "force": { "type": "boolean" }
+                "allow_personal": { "type": "boolean" }, "force": { "type": "boolean" },
+                "row": { "type": "object", "description": "A row to write in a base together with the note, all or nothing: {base (name or id), values {column: value}, origin [app, id] (optional, makes a retry safe), at (optional)}. Required when a write rule of the space matches the tags of the note (see start or write_rules)." },
+                "rows": { "type": "array", "items": { "type": "object" }, "description": "Several rows, same shape as row." }
             }),
             &["space", "text"],
         ),
@@ -685,7 +687,7 @@ fn run(app: &App, auth: &KeyAuth, name: &str, args: &Value) -> Result<Value, Fai
                 None => false,
                 Some(grants) => !grants.iter().any(|g| g.write || g.deposit),
             };
-            Ok(json!({
+            let mut access_result = json!({
                 "account": account,
                 "alias": account,
                 "connection": auth.name,
@@ -699,7 +701,13 @@ fn run(app: &App, auth: &KeyAuth, name: &str, args: &Value) -> Result<Value, Fai
                 "spaces": auth.spaces,
                 "expires_at": auth.expires_at,
                 "version": env!("CARGO_PKG_VERSION"),
-            }))
+            });
+            let rules_all = crate::rules::load(app, &account);
+            if !rules_all.is_empty() {
+                access_result["write_rules"] = crate::rules::describe(&rules_all, |s| auth.allows_space(s) && !state.is_retired(&account, s));
+                crate::rules::attach_debt(app, &state, auth, None, &mut access_result);
+            }
+            Ok(access_result)
         },
         "start" => {
             const JOURNAL_NOTES: usize = 5;
@@ -894,6 +902,11 @@ fn run(app: &App, auth: &KeyAuth, name: &str, args: &Value) -> Result<Value, Fai
                     }
                     result = build(&short_todo, &short, &journal, &for_agent);
                 }
+            }
+            let rules_all = crate::rules::load(app, &account);
+            if !rules_all.is_empty() {
+                result["write_rules"] = crate::rules::describe(&rules_all, |s| auth.allows_space(s) && !state.is_retired(&account, s));
+                crate::rules::attach_debt(app, &state, auth, None, &mut result);
             }
             Ok(result)
         },
@@ -1108,9 +1121,21 @@ fn run(app: &App, auth: &KeyAuth, name: &str, args: &Value) -> Result<Value, Fai
                     json!({ "items": items, "next_cursor": next })
                 }
             };
-            Ok(paginate_entries(entries, &|kept| {
+            let mut out = paginate_entries(entries, &|kept| {
                 (offset + kept < total).then(|| cursor_make(&scope, offset + kept))
-            }, &assemble))
+            }, &assemble);
+            if name == "recall" {
+                let mut probe = json!({});
+                crate::rules::attach_debt(app, &state, auth, args.get("space").and_then(Value::as_str), &mut probe);
+                if probe.get("write_debt").is_some() {
+                    // A debt turns the bare list into the paged form, which has room for it.
+                    if out.is_array() {
+                        out = json!({ "items": out, "next_cursor": null });
+                    }
+                    out["write_debt"] = probe["write_debt"].clone();
+                }
+            }
+            Ok(out)
         }
         "read" => {
             let note = resolve(&state, auth, str_arg(args, "id")?)?;
@@ -1153,6 +1178,7 @@ fn run(app: &App, auth: &KeyAuth, name: &str, args: &Value) -> Result<Value, Fai
             let mut batch = Vec::new();
             let mut results = Vec::new();
             let registry = crate::dedup::Registry::load(app, &account);
+            let rules_cfg = crate::rules::load(app, &account);
             let mut tag_book = crate::dedup::TagBook::build(&state, &account, &registry);
             let call_force = args.get("force").and_then(Value::as_bool).unwrap_or(false);
             // A key that only deposits cannot read the space: it gets no hint about what is in it.
@@ -1215,6 +1241,25 @@ fn run(app: &App, auth: &KeyAuth, name: &str, args: &Value) -> Result<Value, Fai
                     warnings.extend(tag_book.check(&tags));
                 }
                 let id = new_id();
+                // Write rules of the space: the row of the note is written in the same batch, or the call fails.
+                let specs = crate::rules::specs_of(item);
+                let mut consumed = vec![false; specs.len()];
+                let space_rules = if auth.allows_space(&space) { rules_cfg.get(&space) } else { None };
+                let row_plan = crate::rules::plan(
+                    &state,
+                    auth,
+                    &space,
+                    space_rules,
+                    &tags,
+                    &specs,
+                    &mut consumed,
+                    true,
+                    &id,
+                    crate::rules::note_origin_of(origin.as_deref()),
+                    at,
+                    now,
+                )?;
+                warnings.extend(row_plan.warnings.clone());
                 let mut links: Vec<Value> = vec![json!({ "space": space, "id": id })];
                 for target in &spaces {
                     let note_id = if target == &space { id.clone() } else { new_id() };
@@ -1233,6 +1278,7 @@ fn run(app: &App, auth: &KeyAuth, name: &str, args: &Value) -> Result<Value, Fai
                     };
                     batch.push(event_for(&account, target, EventKind::NoteCreated, at, &payload)?);
                 }
+                batch.extend(row_plan.events);
                 if let Some(index) = index.as_mut() {
                     index.add(&id, &title_of(&text), &text, &tags);
                 }
@@ -1252,6 +1298,9 @@ fn run(app: &App, auth: &KeyAuth, name: &str, args: &Value) -> Result<Value, Fai
                 }
                 if links.len() > 1 {
                     result["links"] = json!(links);
+                }
+                if !row_plan.rows.is_empty() {
+                    result["rows"] = json!(row_plan.rows);
                 }
                 if !warnings.is_empty() {
                     result["warnings"] = json!(warnings);
