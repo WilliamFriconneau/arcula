@@ -358,6 +358,7 @@ const SHELL_CSS: &str = r#"
   .top { background: var(--surface); border-bottom: 1px solid var(--line); }
   .top .bar { display: flex; align-items: center; gap: 1rem; flex-wrap: wrap; max-width: 76rem; margin: 0 auto; padding: .7rem 1.25rem .3rem; }
   .brand { display: inline-flex; align-items: center; gap: .55rem; font-weight: 700; font-size: 1.2rem; letter-spacing: -.01em; text-decoration: none; color: var(--ink); }
+  .brand .logo { width: 1.75rem; height: 1.75rem; image-rendering: pixelated; }
   .brand .ic { width: 1.5rem; height: 1.5rem; stroke-width: 2.2; color: var(--accent); }
   .find { flex: 1 1 14rem; display: flex; gap: .5rem; margin: 0; max-width: 32rem; margin-left: auto; }
   .find input { min-height: 42px; border-radius: 999px; padding-left: 1.1rem; }
@@ -428,7 +429,7 @@ const SHELL_CSS: &str = r#"
 fn shell(title: &str, body: &str, nav: bool) -> Html<String> {
     let public_header = format!(
         "<header class=\"top\"><div class=\"bar\"><span class=\"brand\">{}Arcula</span></div></header>",
-        crate::ui::icon("arch")
+        crate::ui::LOGO
     );
     let tabs = if nav { crate::ui::NAV_MARKER } else { public_header.as_str() };
     const TEMPLATE: &str = r#"<!doctype html>
@@ -437,6 +438,9 @@ fn shell(title: &str, body: &str, nav: bool) -> Html<String> {
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>@@TITLE@@ — Arcula</title>
+<link rel="icon" type="image/svg+xml" href="/logo.svg">
+<link rel="icon" type="image/png" sizes="32x32" href="/favicon-32.png">
+<link rel="apple-touch-icon" sizes="180x180" href="/apple-touch-icon.png">
 <style>@@CSS@@</style>
 </head>
 <body>@@TABS@@<main id="contenu"><!--arcula-side-open-->@@BODY@@<!--arcula-side-close--></main><script>
@@ -4991,4 +4995,21 @@ mod account_name_tests {
             assert!(!valid_account(bad), "{bad}");
         }
     }
+}
+
+/// The logo and the icons, served from the binary (public: the login page uses them too).
+pub async fn logo_svg() -> Response {
+    asset("image/svg+xml", include_bytes!("../assets/arcula-logo.svg"))
+}
+
+pub async fn favicon_32() -> Response {
+    asset("image/png", include_bytes!("../assets/arcula-logo-32.png"))
+}
+
+pub async fn apple_touch_icon() -> Response {
+    asset("image/png", include_bytes!("../assets/arcula-logo-180.png"))
+}
+
+fn asset(kind: &'static str, bytes: &'static [u8]) -> Response {
+    ([(header::CONTENT_TYPE, kind), (header::CACHE_CONTROL, "public, max-age=86400")], bytes).into_response()
 }

@@ -219,7 +219,9 @@ fn require_write_space(auth: &KeyAuth, space: &str) -> Result<(), Failure> {
 }
 
 fn call_tool(app: &App, auth: &KeyAuth, params: &Value) -> Value {
-    let result = call_tool_inner(app, auth, params);
+    let aliases = crate::daily::aliases_of(app, &auth.account);
+    let (resolved_auth, resolved_params) = crate::vaults::canonical_request(&aliases, auth, params);
+    let result = call_tool_inner(app, &resolved_auth, &resolved_params);
     record_refusal(app, auth, params, &result);
     result
 }
@@ -506,6 +508,7 @@ fn memory_search(app: &App, auth: &KeyAuth, args: &Value) -> Result<Value, Failu
         .ok_or_else(|| Failure::new("store_unavailable", "magasin occupé"))?;
     let state = store.state().map_err(Failure::internal)?;
     let words: Vec<&str> = query.split_whitespace().collect();
+    let subtree = space_filter.map(|space| state.subtree(&auth.account, space));
 
     let mut hits: Vec<Value> = state
         .notes
@@ -513,7 +516,7 @@ fn memory_search(app: &App, auth: &KeyAuth, args: &Value) -> Result<Value, Failu
         .filter(|note| note.account == auth.account)
         .filter(|note| !matches!(note.status, NoteStatus::Retracted | NoteStatus::Replaced))
         .filter(|note| auth.allows_space(&note.space))
-        .filter(|note| space_filter.is_none_or(|space| note.space == space))
+        .filter(|note| subtree.as_ref().is_none_or(|spaces| spaces.contains(&note.space)))
         .filter(|note| {
             let haystack = format!(
                 "{} {} {} {}",

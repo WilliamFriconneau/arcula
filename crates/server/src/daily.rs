@@ -329,10 +329,10 @@ fn hashtags(text: &str) -> Vec<String> {
     while index < chars.len() {
         if chars[index] == '#' && (index == 0 || chars[index - 1].is_whitespace() || chars[index - 1] == '(') {
             let mut end = index + 1;
-            while end < chars.len() && (chars[end].is_alphanumeric() || chars[end] == '_' || chars[end] == '-') {
+            while end < chars.len() && (chars[end].is_alphanumeric() || chars[end] == '_' || chars[end] == '-' || chars[end] == '/') {
                 end += 1;
             }
-            let word: String = chars[index + 1..end].iter().collect::<String>().trim_end_matches(['-', '_']).to_lowercase();
+            let word: String = chars[index + 1..end].iter().collect::<String>().trim_end_matches(['-', '_', '/']).to_lowercase();
             if !word.is_empty() && !word.chars().all(|c| c.is_ascii_digit()) && !found.contains(&word) {
                 found.push(word);
             }
@@ -369,7 +369,21 @@ impl Router<'_> {
         let mut spaces: Vec<String> = Vec::new();
         let mut labels: Vec<String> = Vec::new();
         for word in hashtags(content) {
-            match self.resolve(&word) {
+            let resolved = if word.contains('/') {
+                // A path: the deepest space it reaches; an unknown end stays a label (same syntax).
+                match crate::vaults::resolve_path(self.state, self.account, self.aliases, &word) {
+                    Some((space, rest)) if space != JOURNAL => {
+                        if !rest.is_empty() && labels.len() < LABEL_LIMIT {
+                            labels.push(word.clone());
+                        }
+                        Some(space)
+                    }
+                    _ => None,
+                }
+            } else {
+                self.resolve(&word)
+            };
+            match resolved {
                 Some(space) => {
                     if !spaces.contains(&space) && spaces.len() < SPACE_LIMIT {
                         spaces.push(space);
@@ -904,10 +918,43 @@ pub mod web {
         let (spaces, aliases) = known_words(app, account);
         let mut known: Vec<String> = spaces.clone();
         known.extend(aliases.keys().cloned());
-        let chips: String = known
-            .iter()
-            .map(|w| format!("<button type=\"button\" class=\"btn quiet chip\" data-tag=\"{w}\">#{w}</button> ", w = escape(w)))
-            .collect();
+        let vault_list = app
+            .memory(account)
+            .and_then(|store| store.state().ok())
+            .map(|state| crate::vaults::vaults(&state, account, &aliases, &crate::vaults::config(app, account), &[JOURNAL]))
+            .unwrap_or_default();
+        for vault in &vault_list {
+            known.push(vault.name.clone());
+            for (_, child) in &vault.children {
+                known.push(format!("{}/{}", vault.name, child));
+                known.push(child.clone());
+            }
+        }
+        known.sort();
+        known.dedup();
+        let chip = |tag: &str, label: &str| {
+            format!("<button type=\"button\" class=\"btn quiet chip\" data-tag=\"{t}\">#{l}</button> ", t = escape(tag), l = escape(label))
+        };
+        let vault_html = |vault: &crate::vaults::Vault| {
+            let children: String = vault.children.iter().map(|(_, child)| chip(&format!("{}/{}", vault.name, child), child)).collect();
+            if children.is_empty() {
+                chip(&vault.name, &vault.name)
+            } else {
+                format!(
+                    "<span class=\"vault\">{}<details style=\"display:inline\"><summary aria-label=\"Déplier {}\">▾</summary>{}</details></span> ",
+                    chip(&vault.name, &vault.name),
+                    escape(&vault.name),
+                    children
+                )
+            }
+        };
+        let shown: String = vault_list.iter().filter(|v| !v.folded).map(vault_html).collect();
+        let folded: String = vault_list.iter().filter(|v| v.folded).map(vault_html).collect();
+        let chips = if folded.is_empty() {
+            shown
+        } else {
+            format!("{shown}<details style=\"display:inline\"><summary>Autres coffres</summary>{folded}</details>")
+        };
         let alias_rows: String = aliases
             .iter()
             .map(|(a, s)| {
@@ -962,6 +1009,7 @@ pub mod web {
   <textarea name="text" id="journal-text" rows="16" style="width:100%" aria-label="Page du {date_e}" data-known='{known_attr}'>{text_e}</textarea>
   <p class="muted">Un paragraphe ou une puce = une note. <code>#espace</code> ou <code>#alias</code> envoie le bloc dans cet espace ; un autre <code>#mot</code> est une étiquette et le bloc va dans l'inbox. Le repère <code>^…</code> en fin de bloc est ajouté par Arcula : gardez-le pour que la note suive vos modifications.</p>
   <p id="journal-chips">{chips}</p>
+  <ul id="journal-suggest" role="listbox" aria-label="Suggestions" style="list-style:none;margin:0;padding:0"></ul>
   <p id="journal-unknown" class="muted" aria-live="polite"></p>
   <button type="submit" class="btn">Enregistrer</button>
 </form>
@@ -974,13 +1022,36 @@ pub mod web {
   var known = JSON.parse(area.getAttribute("data-known") || "[]");
   var out = document.getElementById("journal-unknown");
   function check() {{
-    var found = (area.value.match(/(^|\s|\()#([\p{{L}}\p{{N}}_-]+)/gu) || [])
+    var found = (area.value.match(/(^|\s|\()#([\p{{L}}\p{{N}}_\/-]+)/gu) || [])
       .map(function (m) {{ return m.replace(/^[\s(]*#/, "").toLowerCase(); }})
       .filter(function (w) {{ return !/^\d+$/.test(w) && known.indexOf(w) < 0; }});
     var uniq = found.filter(function (w, i) {{ return found.indexOf(w) === i; }});
     out.textContent = uniq.length ? "Ira dans l'inbox (étiquette) : #" + uniq.join(" #") : "";
   }}
-  area.addEventListener("input", check);
+  var box = document.getElementById("journal-suggest");
+  function suggest() {{
+    box.innerHTML = "";
+    var before = area.value.slice(0, area.selectionStart);
+    var m = before.match(/(^|\s|\()#([\p{{L}}\p{{N}}_\/-]*)$/u);
+    if (!m) return;
+    var typed = m[2].toLowerCase();
+    var starts = known.filter(function (w) {{ return w.indexOf(typed) === 0 && w !== typed; }});
+    var inside = known.filter(function (w) {{ return w.indexOf(typed) > 0; }});
+    starts.concat(inside).slice(0, 8).forEach(function (w) {{
+      var li = document.createElement("li");
+      var b = document.createElement("button");
+      b.type = "button"; b.className = "btn quiet"; b.textContent = "#" + w;
+      b.addEventListener("click", function () {{
+        var at = area.selectionStart;
+        var start = at - typed.length;
+        area.value = area.value.slice(0, start) + w + " " + area.value.slice(at);
+        area.focus(); area.selectionStart = area.selectionEnd = start + w.length + 1;
+        box.innerHTML = ""; check();
+      }});
+      li.appendChild(b); box.appendChild(li);
+    }});
+  }}
+  area.addEventListener("input", function () {{ check(); suggest(); }});
   document.querySelectorAll("#journal-chips .chip").forEach(function (b) {{
     b.addEventListener("click", function () {{
       var at = area.selectionStart;

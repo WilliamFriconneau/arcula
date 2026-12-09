@@ -24,6 +24,7 @@ pub mod stats;
 pub mod site;
 pub mod stdio;
 pub mod tpm;
+pub mod vaults;
 pub mod ui;
 
 use std::collections::HashMap;
@@ -174,6 +175,9 @@ pub fn router_full(
 pub fn router_with_app(app: App) -> Router {
     Router::new()
         .route("/healthz", get(healthz))
+        .route("/logo.svg", get(site::logo_svg))
+        .route("/favicon-32.png", get(site::favicon_32))
+        .route("/apple-touch-icon.png", get(site::apple_touch_icon))
         .route("/auth/loculus/start", get(loculus::start))
         .route("/auth/loculus/callback", get(loculus::callback))
         .route(

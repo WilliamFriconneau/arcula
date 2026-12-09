@@ -902,6 +902,22 @@ impl State {
     pub fn is_retired(&self, account: &str, space: &str) -> bool {
         self.retired_spaces.contains(&(account.to_string(), space.to_string()))
     }
+
+    /// A space and all its descendants through `parent` (the space itself comes first).
+    pub fn subtree(&self, account: &str, space: &str) -> Vec<String> {
+        let mut found = vec![space.to_string()];
+        let mut index = 0;
+        while index < found.len() {
+            let current = found[index].clone();
+            for ((owner, name), info) in &self.spaces {
+                if owner == account && info.parent.as_deref() == Some(current.as_str()) && !found.contains(name) {
+                    found.push(name.clone());
+                }
+            }
+            index += 1;
+        }
+        found
+    }
 }
 
 fn row_from_payload(base: &str, item: &Value, event: &Event, replaces: Option<String>) -> Option<BaseRow> {

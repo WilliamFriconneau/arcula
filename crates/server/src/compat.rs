@@ -944,6 +944,7 @@ fn run(app: &App, auth: &KeyAuth, name: &str, args: &Value) -> Result<Value, Fai
             if let Some(space) = space {
                 require_space(auth, space)?;
             }
+            let subtree = space.map(|space| state.subtree(&account, space));
             let want_status = args.get("status").and_then(Value::as_str).unwrap_or("active");
             let pinned = args.get("pinned").and_then(Value::as_bool);
             let since = args.get("since").and_then(Value::as_i64);
@@ -971,8 +972,8 @@ fn run(app: &App, auth: &KeyAuth, name: &str, args: &Value) -> Result<Value, Fai
                 .notes
                 .values()
                 .filter(|n| n.account == account && auth.allows_space(&n.space))
-                .filter(|n| match space {
-                    Some(s) => n.space == s,
+                .filter(|n| match &subtree {
+                    Some(spaces) => spaces.contains(&n.space),
                     None => !state.is_retired(&account, &n.space),
                 })
                 .filter(|n| status_name(n.status) == want_status)

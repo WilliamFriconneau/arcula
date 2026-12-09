@@ -85,6 +85,110 @@ pub fn review(state: &State, account: &str) -> Report {
     report
 }
 
+/// Form used to compare names: lowercase, no accents, `_` and spaces as `-`.
+fn normalized(name: &str) -> String {
+    name.to_lowercase()
+        .chars()
+        .map(|c| match c {
+            'à' | 'â' | 'ä' => 'a',
+            'é' | 'è' | 'ê' | 'ë' => 'e',
+            'î' | 'ï' => 'i',
+            'ô' | 'ö' => 'o',
+            'ù' | 'û' | 'ü' => 'u',
+            'ç' => 'c',
+            '_' | ' ' => '-',
+            other => other,
+        })
+        .collect()
+}
+
+/// Deterministic proposals about spaces and tags outside the tree. Nothing is changed or
+/// deleted: each finding is a proposal for the review (attach to a node, or add an alias).
+/// The vaults and the FR/EN synonyms (`tag_synonyms:{account}`, variant to name) live in the
+/// database, not in the code.
+pub fn tag_findings(app: &App, state: &State, account: &str) -> Vec<Value> {
+    let aliases = crate::daily::aliases_of(app, account);
+    let configured = crate::vaults::config(app, account);
+    let synonyms: BTreeMap<String, String> = app
+        .store
+        .lock()
+        .ok()
+        .and_then(|meta| meta.setting(&format!("tag_synonyms:{account}")).ok().flatten())
+        .and_then(|raw| serde_json::from_str(&raw).ok())
+        .unwrap_or_default();
+    let live: Vec<&String> = state
+        .spaces
+        .keys()
+        .filter(|(owner, space)| owner == account && !state.is_retired(account, space))
+        .map(|(_, space)| space)
+        .collect();
+    let mut findings: Vec<Value> = Vec::new();
+
+    // Spaces that do not reach any vault.
+    if !configured.is_empty() {
+        let roots: Vec<&str> = configured.iter().map(|e| e.space.as_str()).collect();
+        for space in &live {
+            let mut node = space.as_str();
+            let mut steps = 0;
+            let attached = loop {
+                if roots.contains(&node) {
+                    break true;
+                }
+                match state.spaces.get(&(account.to_string(), node.to_string())).and_then(|s| s.parent.as_deref()) {
+                    Some(parent) if steps < 64 => {
+                        node = parent;
+                        steps += 1;
+                    }
+                    _ => break false,
+                }
+            };
+            if !attached && space.as_str() != "journal" {
+                findings.push(json!({ "kind": "space_outside_tree", "space": space, "proposal": "rattacher à un coffre (space_move)" }));
+            }
+        }
+    }
+
+    // Names that differ only by case, accents or separators, or by a known FR/EN synonym.
+    let mut names: BTreeMap<String, Vec<String>> = BTreeMap::new();
+    for space in &live {
+        names.entry(normalized(space)).or_default().push((*space).clone());
+    }
+    for alias in aliases.keys() {
+        names.entry(normalized(alias)).or_default().push(alias.clone());
+    }
+    for (form, group) in &names {
+        let mut distinct = group.clone();
+        distinct.sort();
+        distinct.dedup();
+        if distinct.len() > 1 {
+            findings.push(json!({ "kind": "name_variants", "form": form, "names": distinct, "proposal": "alias vers un seul nom" }));
+        }
+    }
+
+    // Free tags: known (space, alias, path under a known name, synonym) or proposed to the review.
+    let mut counts: BTreeMap<String, usize> = BTreeMap::new();
+    for note in state.notes.values().filter(|n| n.account == account && n.status == NoteStatus::Active) {
+        for tag in &note.tags {
+            *counts.entry(tag.clone()).or_default() += 1;
+        }
+    }
+    for (tag, count) in counts {
+        let form = normalized(&tag);
+        let head = form.split('/').next().unwrap_or("").to_string();
+        let known = |name: &str| aliases.contains_key(name) || live.iter().any(|space| space.as_str() == name);
+        if known(&tag) || known(&head) {
+            if form != tag {
+                findings.push(json!({ "kind": "tag_variant", "tag": tag, "notes": count, "canonical": form, "proposal": "normaliser en alias" }));
+            }
+        } else if let Some(canonical) = synonyms.get(&form) {
+            findings.push(json!({ "kind": "tag_synonym", "tag": tag, "notes": count, "canonical": canonical, "proposal": "alias vers le nom canonique" }));
+        } else {
+            findings.push(json!({ "kind": "tag_outside_tree", "tag": tag, "notes": count, "proposal": "rattacher à un nœud ou laisser en étiquette libre" }));
+        }
+    }
+    findings
+}
+
 pub fn status(app: &App, auth: &KeyAuth) -> Result<Value, String> {
     let store = app
         .memory(&auth.account)
@@ -112,12 +216,14 @@ pub fn reverify(app: &App, auth: &KeyAuth) -> Result<Value, String> {
         .ok_or_else(|| "store busy".to_string())?;
     let state = store.state().map_err(|error| error.to_string())?;
     let report = review(&state, &auth.account);
+    let tag_proposals = tag_findings(app, &state, &auth.account);
     Ok(json!({
         "scanned": report.scanned,
         "duplicate_groups": report.duplicate_groups,
         "duplicate_notes": report.duplicate_notes,
         "empty_notes": report.empty_notes,
         "candidates": report.candidates,
+        "tag_proposals": tag_proposals,
         "help_url": "/aide",
     }))
 }

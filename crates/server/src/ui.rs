@@ -140,7 +140,7 @@ fn nav_html(account: &str, admin: bool, path: &str, query: &str) -> String {
         r##"<a class="skip" href="#contenu">Aller au contenu</a>
 <header class="top">
   <div class="bar">
-    <a class="brand" href="/app">{arch}Arcula</a>
+    <a class="brand" href="/app">{logo}Arcula</a>
     <form class="find" role="search" method="get" action="/app/search">
       <input type="search" name="q" value="{query}" placeholder="Rechercher dans ma mémoire" aria-label="Rechercher dans ma mémoire">
       <button type="submit" class="btn">Chercher</button>
@@ -151,7 +151,7 @@ fn nav_html(account: &str, admin: bool, path: &str, query: &str) -> String {
   </div>
   <nav class="tabs" aria-label="Menu principal">{tabs}</nav>
 </header>"##,
-        arch = icon("arch"),
+        logo = LOGO,
         account = escape(account),
         query = escape(query),
     )
@@ -513,3 +513,6 @@ var c=document.querySelector('.tree a[aria-current]'),n=document.querySelector('
         folder = icon("folder")
     )
 }
+
+/// The logo in the page header (decorative: the name follows it).
+pub const LOGO: &str = "<img class=\"logo\" src=\"/logo.svg\" alt=\"\" width=\"28\" height=\"28\">";
