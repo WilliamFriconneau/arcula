@@ -3979,17 +3979,18 @@ pub async fn providers_page(State(app): State<App>, headers: HeaderMap) -> Respo
   var status = document.getElementById("prov-status");
   var list = document.getElementById("prov-models");
   document.getElementById("prov-open").addEventListener("click", function () {{ dialog.showModal(); }});
+  form.addEventListener("submit", function () {{ var b = form.querySelector('button[type="submit"]'); if (b) {{ b.disabled = true; b.textContent = "Enregistrement…"; }} }});
   document.getElementById("prov-close").addEventListener("click", function () {{ dialog.close(); }});
   function csrf(f) {{ var c = f.querySelector('input[name="csrf"]'); return c ? c.value : ""; }}
   var timer = null, seq = 0;
   function discover() {{
     var url = form.elements.base_url.value.trim(), key = form.elements.key.value.trim();
-    if (!url || !key) {{ return; }}
     var mine = ++seq;
+    if (!url || !key) {{ list.textContent = ""; status.textContent = "La liste des modèles se charge dès que l'adresse et la clé sont saisies."; return; }}
     status.textContent = "Lecture des modèles en cours…";
     var body = new URLSearchParams({{ csrf: csrf(form), base_url: url, key: key, kind: form.elements.kind.value }});
     fetch("/providers/models", {{ method: "POST", body: body, credentials: "same-origin" }})
-      .then(function (r) {{ return r.json(); }})
+      .then(function (r) {{ if (!r.ok || r.redirected) {{ throw new Error("session"); }} return r.json(); }})
       .then(function (d) {{
         if (mine !== seq) {{ return; }}
         list.textContent = "";
@@ -4000,9 +4001,9 @@ pub async fn providers_page(State(app): State<App>, headers: HeaderMap) -> Respo
           status.textContent = d.error + " Vous pouvez saisir le nom du modèle à la main.";
         }}
       }})
-      .catch(function () {{ if (mine === seq) {{ status.textContent = "Le serveur n'a pas répondu. Vous pouvez saisir le nom du modèle à la main."; }} }});
+      .catch(function (e) {{ if (mine === seq) {{ status.textContent = (e && e.message === "session" ? "Session expirée : rechargez la page et reconnectez-vous." : "Le serveur n'a pas répondu.") + " Vous pouvez saisir le nom du modèle à la main."; }} }});
   }}
-  function later() {{ clearTimeout(timer); timer = setTimeout(discover, 700); }}
+  function later() {{ clearTimeout(timer); seq++; list.textContent = ""; timer = setTimeout(discover, 700); }}
   ["base_url", "key", "kind"].forEach(function (n) {{ form.elements[n].addEventListener("input", later); form.elements[n].addEventListener("change", later); }});
   document.querySelectorAll("form.prov-test").forEach(function (f) {{
     f.addEventListener("submit", function (e) {{
@@ -4011,12 +4012,12 @@ pub async fn providers_page(State(app): State<App>, headers: HeaderMap) -> Respo
       state.textContent = "Test en cours…";
       var body = new URLSearchParams({{ csrf: csrf(f), id: f.elements.id.value }});
       fetch("/providers/test", {{ method: "POST", body: body, credentials: "same-origin", headers: {{ "X-Requested-With": "fetch" }} }})
-        .then(function (r) {{ return r.json(); }})
+        .then(function (r) {{ if (!r.ok || r.redirected) {{ throw new Error("session"); }} return r.json(); }})
         .then(function (d) {{
           if (d.ok) {{ state.textContent = "OK, " + d.count + " modèle(s)"; err.textContent = "—"; }}
           else {{ state.textContent = "en erreur"; err.textContent = d.error; }}
         }})
-        .catch(function () {{ state.textContent = "en erreur"; err.textContent = "Le serveur n'a pas répondu."; }});
+        .catch(function (e) {{ state.textContent = "inconnu"; err.textContent = e && e.message === "session" ? "Session expirée : rechargez la page et reconnectez-vous." : "Le serveur n'a pas répondu."; }});
     }});
   }});
 }})();
@@ -4073,26 +4074,26 @@ fn provider_owner(app: &App, headers: &HeaderMap, csrf: &str) -> Result<(), Resp
 }
 
 /// Read the model list with the key sent by the form (it is never sent back).
-async fn read_models(form: &ProviderForm) -> Result<(String, Vec<String>), String> {
+async fn read_models(form: &ProviderForm) -> Result<(String, Vec<String>), (bool, String)> {
     let key = form.key.trim().to_string();
     if key.is_empty() || key.chars().any(char::is_control) {
-        return Err("Saisissez la clé.".into());
+        return Err((true, "La clé est vide ou contient un caractère interdit.".into()));
     }
     let api = crate::providers::Api::choose(form.kind.trim(), &form.base_url);
-    let base_url = crate::providers::normalize_base(api, &form.base_url)?;
+    let base_url = crate::providers::normalize_base(api, &form.base_url).map_err(|m| (true, m))?;
     let listing = base_url.clone();
     match tokio::task::spawn_blocking(move || crate::providers::list_models(api, &listing, &key)).await {
         Ok(Ok(models)) => Ok((base_url, models)),
         Ok(Err(crate::providers::ListError::Refused(code))) => {
             eprintln!("arcula: fournisseur: clé refusée (HTTP {code})");
-            Err(format!("Le serveur refuse cette clé (HTTP {code}). Vérifiez la clé et l'adresse."))
+            Err((true, format!("Le serveur refuse cette clé (HTTP {code}). Vérifiez la clé et l'adresse.")))
         }
         Ok(Err(other)) => {
             let text = other.message();
             eprintln!("arcula: fournisseur: liste des modèles indisponible : {text}");
-            Err(format!("La liste des modèles n'a pas pu être lue ({text})."))
+            Err((false, format!("La liste des modèles n'a pas pu être lue ({text}).")))
         }
-        Err(_) => Err("La vérification a été interrompue. Réessayez.".into()),
+        Err(_) => Err((false, "La vérification a été interrompue. Réessayez.".into())),
     }
 }
 
@@ -4107,7 +4108,7 @@ pub async fn providers_models(
     }
     match read_models(&form).await {
         Ok((_, models)) => axum::Json(json!({ "ok": true, "models": models })).into_response(),
-        Err(error) => axum::Json(json!({ "ok": false, "error": error })).into_response(),
+        Err((_, error)) => axum::Json(json!({ "ok": false, "error": error })).into_response(),
     }
 }
 
@@ -4129,9 +4130,7 @@ pub async fn providers_add(
     let api = crate::providers::Api::choose(form.kind.trim(), &form.base_url);
     let (base_url, verified) = match read_models(&form).await {
         Ok((base_url, _)) => (base_url, true),
-        Err(message) if message.starts_with("Le serveur refuse") || message.starts_with("Saisissez") => {
-            return provider_problem(StatusCode::BAD_REQUEST, &message);
-        }
+        Err((true, message)) => return provider_problem(StatusCode::BAD_REQUEST, &message),
         Err(_) => match crate::providers::normalize_base(api, &form.base_url) {
             Ok(base_url) => (base_url, false),
             Err(message) => return provider_problem(StatusCode::BAD_REQUEST, &message),
