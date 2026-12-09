@@ -85,27 +85,30 @@ impl SpaceIndex {
     }
 
     /// Notes with the same tags and the same title, or nearly the same words.
-    pub(crate) fn similar(&self, title: &str, body: &str, tags: &[String]) -> Vec<String> {
+    /// Close notes with the same tag set, best first: (id, score between 0 and 1, reason).
+    pub(crate) fn similar(
+        &self,
+        title: &str,
+        body: &str,
+        tags: &[String],
+    ) -> Vec<(String, f64, &'static str)> {
         let wanted = tag_set(tags);
         let words = words_of(&body.chars().take(4000).collect::<String>());
-        let mut found: Vec<&Candidate> = self
-            .items
-            .iter()
-            .filter(|item| item.tags == wanted)
-            .filter(|item| {
-                if same_title(&item.title, title) {
-                    return true;
-                }
-                if words.len() < SIMILAR_MIN_WORDS || item.words.len() < SIMILAR_MIN_WORDS {
-                    return false;
-                }
-                let shared = words.intersection(&item.words).count() as f64;
-                let union = (words.len() + item.words.len()) as f64 - shared;
-                shared / union >= SIMILAR_RATIO
-            })
-            .collect();
-        found.sort_by(|a, b| a.id.cmp(&b.id));
-        found.into_iter().take(SIMILAR_LIMIT).map(|item| item.id.clone()).collect()
+        let mut found: Vec<(String, f64, &'static str)> = Vec::new();
+        for item in self.items.iter().filter(|item| item.tags == wanted) {
+            let shared = words.intersection(&item.words).count() as f64;
+            let union = (words.len() + item.words.len()) as f64 - shared;
+            let jaccard = if union > 0.0 { shared / union } else { 0.0 };
+            let enough = words.len() >= SIMILAR_MIN_WORDS && item.words.len() >= SIMILAR_MIN_WORDS;
+            if same_title(&item.title, title) {
+                found.push((item.id.clone(), 1.0, "same_title"));
+            } else if enough && jaccard >= SIMILAR_RATIO {
+                found.push((item.id.clone(), (jaccard * 100.0).round() / 100.0, "similar_text"));
+            }
+        }
+        found.sort_by(|a, b| b.1.total_cmp(&a.1).then_with(|| a.0.cmp(&b.0)));
+        found.truncate(SIMILAR_LIMIT);
+        found
     }
 }
 
@@ -173,7 +176,7 @@ impl Registry {
 }
 
 /// Form used to compare tags: lower case, no accents, no separators, no plural mark.
-fn fold(tag: &str) -> String {
+pub(crate) fn fold(tag: &str) -> String {
     let mut out: String = tag
         .to_lowercase()
         .chars()

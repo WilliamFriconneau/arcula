@@ -101,28 +101,28 @@ pub const COMMANDS: &[CommandSpec] = &[
     CommandSpec {
         name: "aide",
         aliases: &[],
-        summary: "Aide de l'instance : version, stockage, état et guides. Disponible sans mémoire déverrouillée.",
+        summary: "Help for the instance: version, storage, state and the guides to read before using the tools. Works even when the memory is locked. Read only. Call it first when unsure how a tool behaves.",
         params: &[],
         admin_only: false,
     },
     CommandSpec {
         name: "status",
         aliases: &[],
-        summary: "État de l'instance : version, stockage, verrouillage, dernière sauvegarde, machines.",
+        summary: "State of the instance: version, storage, lock state, last backup, machines. Read only. Call it to diagnose a problem before reporting it.",
         params: &[],
         admin_only: true,
     },
     CommandSpec {
         name: "whoami",
         aliases: &[],
-        summary: "Compte, portée de la clé et espaces autorisés.",
+        summary: "Account, scope of the key and the spaces it is allowed to use. Read only.",
         params: &[],
         admin_only: false,
     },
     CommandSpec {
         name: "anomalies",
         aliases: &[],
-        summary: "List account anomalies",
+        summary: "List account anomalies: refused accesses and failed calls, newest first. Read only. Use it to understand why a call was refused.",
         params: &[
             param("since", ParamKind::Integer, false, ""),
             param("limit", ParamKind::Limit(200), false, ""),
@@ -154,21 +154,21 @@ pub const COMMANDS: &[CommandSpec] = &[
     CommandSpec {
         name: "stats",
         aliases: &[],
-        summary: "Nombre de notes par type et tailles, pour le compte ou pour un espace.",
+        summary: "Counts of notes by kind and sizes, for the account or one space. Read only. Use it for an overview, not to find a note (use recall).",
         params: &[param("space", ParamKind::Space, false, "Espace à mesurer ; tous par défaut.")],
         admin_only: false,
     },
     CommandSpec {
         name: "spaces_list",
         aliases: &["spaces"],
-        summary: "Liste les espaces mémoire du compte.",
+        summary: "List the memory spaces of the account with their labels. Read only. Use it to choose the space to write in.",
         params: &[],
         admin_only: false,
     },
     CommandSpec {
         name: "memory_search",
         aliases: &["recall"],
-        summary: "Cherche des mots dans les notes actives du compte.",
+        summary: "Search words in the active notes of the account. Read only. With no result, try fewer words; use recall to filter by space or tags.",
         params: &[
             param("query", ParamKind::Text, true, "Mots à chercher."),
             param("space", ParamKind::Space, false, "Restreindre à un espace."),
@@ -179,7 +179,7 @@ pub const COMMANDS: &[CommandSpec] = &[
     CommandSpec {
         name: "memory_read",
         aliases: &["read"],
-        summary: "Lit une note par son identifiant.",
+        summary: "Read one note by its id. Read only. On not_found, search again with memory_search.",
         params: &[
             param("space", ParamKind::Space, true, "Espace de la note."),
             param("note_id", ParamKind::NoteId, true, "Identifiant de la note."),
@@ -189,7 +189,7 @@ pub const COMMANDS: &[CommandSpec] = &[
     CommandSpec {
         name: "memory_write",
         aliases: &["remember"],
-        summary: "Crée ou met à jour une note ; le journal garde chaque version.",
+        summary: "Create a note, or update one when id is given; every version is kept in the journal. One fact per note; to change a known fact, pass its id instead of writing a second note.",
         params: &[
             param("space", ParamKind::Space, true, "Espace de la note."),
             param("title", ParamKind::Text, true, "Titre de la note."),
@@ -207,7 +207,7 @@ pub const COMMANDS: &[CommandSpec] = &[
     CommandSpec {
         name: "memory_retract",
         aliases: &[],
-        summary: "Retire une note : elle reste dans le journal et l'historique.",
+        summary: "Retract a note that is wrong or obsolete: it stays in the journal and history but leaves search results. Give a reason. To correct it, update it instead.",
         params: &[
             param("space", ParamKind::Space, true, "Espace de la note."),
             param("note_id", ParamKind::NoteId, true, "Identifiant de la note."),
@@ -217,42 +217,42 @@ pub const COMMANDS: &[CommandSpec] = &[
     CommandSpec {
         name: "todo",
         aliases: &[],
-        summary: "Affiche le todo épinglé d'un espace.",
+        summary: "Show the pinned todo of a space. Read only.",
         params: &[param("space", ParamKind::Space, true, "Espace à consulter.")],
         admin_only: false,
     },
     CommandSpec {
         name: "keys_list",
         aliases: &[],
-        summary: "Liste les clés du compte : nom, portée, dates et état, jamais de secret.",
+        summary: "List the keys of the account: label, scope, dates and state, never the secret. Read only.",
         params: &[],
         admin_only: true,
     },
     CommandSpec {
         name: "storage_list",
         aliases: &[],
-        summary: "Stockage de l'instance : type, tailles et espace libre.",
+        summary: "Storage of the instance: type, sizes and free space. Read only.",
         params: &[],
         admin_only: true,
     },
     CommandSpec {
         name: "import_status",
         aliases: &[],
-        summary: "État du dernier import : progression, notes reprises, erreurs.",
+        summary: "State of the last import: progress, notes imported, errors. Read only. Poll it while an import runs.",
         params: &[],
         admin_only: true,
     },
     CommandSpec {
         name: "janitor_status",
         aliases: &[],
-        summary: "Dernier passage du janitor et travaux en attente.",
+        summary: "Last run of the janitor (the maintenance job) and the work waiting. Read only.",
         params: &[],
         admin_only: true,
     },
     CommandSpec {
         name: "janitor_run",
         aliases: &[],
-        summary: "Lance le janitor ; sans application, montre seulement ce qu'il ferait.",
+        summary: "Run the janitor (maintenance of duplicates and tags). Without apply it only shows what it would do; check that preview before applying.",
         params: &[param(
             "apply",
             ParamKind::Boolean,
@@ -269,7 +269,7 @@ pub const COMMANDS: &[CommandSpec] = &[
     CommandSpec {
         name: "janitor_review",
         aliases: &[],
-        summary: "Liste les notes que le janitor propose de retirer, avec la raison.",
+        summary: "List the notes the janitor proposes to retire, with the reason. Read only. Nothing is retired until a person decides.",
         params: &[],
         admin_only: true,
     },

@@ -135,6 +135,46 @@ fn rpc_error(id: Value, code: i64, message: &str) -> Response {
 
 /// Tools visible for this key: admin tools are hidden from a memory key.
 pub fn tools_for(auth: &KeyAuth) -> Vec<Value> {
+    let mut tools = tools_unannotated(auth);
+    for tool in &mut tools {
+        annotate(tool);
+    }
+    tools
+}
+
+const READ_ONLY: &[&str] = &[
+    "aide", "status", "whoami", "stats", "spaces_list", "memory_search", "memory_read", "todo",
+    "keys_list", "storage_list", "import_status", "janitor_status", "janitor_review", "access",
+    "start", "spaces", "list", "recall", "read", "tags", "history", "review", "anomalies",
+    "dashboards", "daily_read", "base_rows", "base_list", "file_list", "file_get",
+    "dashboard_snapshot", "health_targets", "health_status",
+];
+const DESTRUCTIVE: &[&str] = &[
+    "retire", "memory_retract", "space_retire", "base_drop", "base_retire", "file_retire",
+];
+const IDEMPOTENT: &[&str] = &[
+    "pin", "tags_set", "restore", "confirm", "alias_set", "alias_remove", "move", "retire",
+    "daily_alias_set", "space_move", "memory_retract", "space_retire", "base_retire", "file_retire",
+];
+
+/// MCP hints on every tool, so a client can tell reads from writes and
+/// destructive calls from safe ones without guessing from the name.
+fn annotate(tool: &mut Value) {
+    let name = tool["name"].as_str().unwrap_or_default().to_string();
+    let read_only = READ_ONLY.contains(&name.as_str());
+    let destructive = !read_only && DESTRUCTIVE.contains(&name.as_str());
+    let idempotent = read_only || IDEMPOTENT.contains(&name.as_str());
+    if !tool["annotations"].is_object() {
+        tool["annotations"] = json!({});
+    }
+    let annotations = &mut tool["annotations"];
+    annotations["readOnlyHint"] = json!(read_only);
+    annotations["destructiveHint"] = json!(destructive);
+    annotations["idempotentHint"] = json!(idempotent);
+    annotations["openWorldHint"] = json!(false);
+}
+
+fn tools_unannotated(auth: &KeyAuth) -> Vec<Value> {
     if auth.scope == arcula_core::KeyScope::Health {
         // The targets tool is offered, like it is callable, only with a space list.
         return commands::COMMANDS

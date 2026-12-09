@@ -63,16 +63,16 @@ fn id_schema() -> Value {
 pub fn tools() -> Vec<Value> {
     let tags = json!({ "type": "array", "items": { "type": "string" } });
     vec![
-        tool("access", "Droits de la connexion : compte, portée, espaces visibles.", json!({}), &[]),
+        tool("access", "Show what this connection may do: account, scope, and the spaces it can see or write. Read only. Call it when a write fails with forbidden, to see which spaces are allowed.", json!({}), &[]),
         tool(
             "start",
-            "Tout ce qu'un agent a besoin pour commencer une conversation : droits, todo, instructions, journal, notes pour lui, états à vérifier.",
+            "Call once at the start of a conversation. Returns the rights of the connection, the todo list, standing instructions, the journal, notes addressed to the agent and state notes to verify. Read only.",
             json!({ "agent": { "type": "string" } }),
             &[],
         ),
         tool(
             "spaces",
-            "Liste les espaces visibles avec nombre de notes actives, épinglées, tables et todo.",
+            "List the spaces this key can see, with their counts of active notes, pinned notes, tables and todos. Read only. Call it to pick the right space before writing, instead of inventing a space name.",
             json!({
                 "parent": { "type": "string" }, "writable": { "type": "boolean" },
                 "short": { "type": "boolean" }, "cursor": { "type": "string" }
@@ -81,13 +81,13 @@ pub fn tools() -> Vec<Value> {
         ),
         tool(
             "tags",
-            "List the tags in use with the number of notes that carry each one, most used first. Give a space to count its notes only; without a space every readable space is counted. aliases maps each alias to the canonical tag it is replaced by when a note is written. Read only.",
-            json!({ "space": { "type": "string" } }),
+            "List the tags in use with the number of notes that carry each one, most used first. Call it before tagging a note, to reuse an existing tag instead of inventing a variant. space counts one space only; query keeps tags containing the text (case and accents ignored); limit caps the list (default 100, maximum 500): the response says total, returned and truncated, so a cut list is never silent. aliases maps each alias to the canonical tag that replaces it at write time. Read only.",
+            json!({ "space": { "type": "string" }, "query": { "type": "string" }, "limit": { "type": "integer" } }),
             &[],
         ),
         tool(
             "list",
-            "Liste les notes d'un espace ou de tous les espaces, les plus récentes d'abord.",
+            "List notes of one space (with its sub-spaces) or of all readable spaces, newest first. Filter with pinned, tags (all must match), since (unix seconds) or status. Use limit and cursor to page; full true returns whole texts instead of excerpts. Read only. To find a note by its words, use recall.",
             json!({
                 "space": { "type": "string" }, "pinned": { "type": "boolean" },
                 "tags": tags, "since": { "type": "integer" },
@@ -98,7 +98,7 @@ pub fn tools() -> Vec<Value> {
         ),
         tool(
             "recall",
-            "Cherche des notes : tous les mots de la requête doivent s'y trouver.",
+            "Search notes: every word of the query must appear in the note. Narrow with space, tags, since or pinned. Read only. If nothing comes back, try fewer or shorter words, drop the filters, or call tags to see the vocabulary in use.",
             json!({
                 "query": { "type": "string" }, "space": { "type": "string" }, "pinned": { "type": "boolean" },
                 "tags": tags, "since": { "type": "integer" }, "limit": { "type": "integer" },
@@ -106,10 +106,10 @@ pub fn tools() -> Vec<Value> {
             }),
             &["query"],
         ),
-        tool("read", "Lit une note par identifiant, préfixe ou @alias.", json!({ "id": id_schema() }), &["id"]),
+        tool("read", "Read one note in full by id, hexadecimal prefix of at least 8 characters, or @alias. Read only. On not_found, find the id again with recall or list.", json!({ "id": id_schema() }), &["id"]),
         tool(
             "remember",
-            "Write a note in a space. An identical note in the same space is not written again (outcome duplicate, with the id of the existing note); a very close one is written and reported (outcome similar: use supersede to update it instead). force true writes anyway. origin [app, id] makes the call idempotent; also_in writes linked copies.",
+            "Write ONE fact per note, with a clear first line as title, in the right space (see spaces). Before writing, recall to check the fact is not already there; to correct or update a known note, use supersede, never a second note. Outcomes: created; duplicate (an identical note exists, nothing written, existing_id says which: read it, do not retry); similar (written, but matches lists close notes with scores: if it restates one, supersede that note and retire the new one); replayed (same origin already written). force true writes anyway. origin [app, id] makes the call safe to retry; also_in writes linked copies in other spaces. Tags go through the account tag registry: aliases are replaced (tags_normalized) and look-alike new tags are reported in warnings (reuse the suggested tag). If a warning mentions personal data, rewrite without it or set allow_personal only when it is intended.",
             json!({
                 "space": { "type": "string" }, "text": { "type": "string" }, "tags": tags,
                 "also_in": { "type": "array", "items": { "type": "string" } },
@@ -120,64 +120,64 @@ pub fn tools() -> Vec<Value> {
         ),
         tool(
             "remember_many",
-            "Write several notes in a space in one call. Each note gets its own outcome (created, duplicate, similar or replayed), as with remember; force true writes them all.",
+            "Write several notes in one space in one call, one fact per note. Each note gets its own outcome and messages (created, duplicate, similar or replayed), exactly as with remember, and a duplicate does not stop the others. force true writes them all anyway. Use remember for a single note.",
             json!({ "space": { "type": "string" }, "notes": { "type": "array", "items": { "type": "object" } }, "allow_personal": { "type": "boolean" }, "force": { "type": "boolean" } }),
             &["space", "notes"],
         ),
         tool(
             "supersede",
-            "Replace a note with a new version in the same space. The old version stays in the history; the pin and the tags follow unless tags are given. Given tags go through the account's tag registry like in remember.",
+            "Correct or update a note: replaces it with a new version in the same space. Use it whenever a fact changes, instead of writing a second note. The old version stays in history (see history); pin and tags follow unless tags are given, and given tags go through the tag registry like in remember. reason says why it changed. On not_found, find the id again with recall; the note must still be active.",
             json!({ "id": id_schema(), "text": { "type": "string" }, "reason": { "type": "string" }, "tags": tags, "allow_personal": { "type": "boolean" } }),
             &["id", "text", "reason"],
         ),
-        tool("retire", "Retire une note, avec la raison.", json!({ "id": id_schema(), "reason": { "type": "string" } }), &["id", "reason"]),
-        tool("restore", "Rend active une note retirée.", json!({ "id": id_schema() }), &["id"]),
+        tool("retire", "Retire a note that is wrong or no longer relevant, with the reason. The note disappears from list and recall but stays in history and can be brought back with restore. To correct a note rather than drop it, use supersede.", json!({ "id": id_schema(), "reason": { "type": "string" } }), &["id", "reason"]),
+        tool("restore", "Bring back a retired note so it is active again. Safe to repeat.", json!({ "id": id_schema() }), &["id"]),
         tool(
             "pin",
-            "Épingle une note active ; pinned false la désépingle.",
+            "Pin an active note so it comes first and is shown at the start of conversations; pinned false unpins it. Safe to repeat. Pin only what must always be known.",
             json!({ "id": id_schema(), "pinned": { "type": "boolean" } }),
             &["id"],
         ),
-        tool("tags_set", "Replace the tags of a note. A tag that is an alias in the account's tag registry is replaced by its canonical tag (reported in tags_normalized); a new tag close to an existing one is kept and reported in warnings.", json!({ "id": id_schema(), "tags": tags }), &["id", "tags"]),
+        tool("tags_set", "Replace the whole tag list of a note (send the complete final list, not just the new tag). Call tags first to reuse existing tags. A tag that is an alias in the account's tag registry is replaced by its canonical tag (reported in tags_normalized); a new tag close to an existing one is kept and reported in warnings.", json!({ "id": id_schema(), "tags": tags }), &["id", "tags"]),
         tool(
             "move",
-            "Déplace des notes vers un autre espace.",
+            "Move notes to another space when they were written in the wrong one. Give the ids and to_space; the notes keep their history.",
             json!({ "ids": { "type": "array", "items": { "type": "string" } }, "to_space": { "type": "string" }, "allow_personal": { "type": "boolean" } }),
             &["ids", "to_space"],
         ),
-        tool("history", "Versions d'une note, de la plus ancienne à la plus récente.", json!({ "id": id_schema() }), &["id"]),
-        tool("confirm", "Confirme qu'une note d'état (étiquette etat) est toujours vraie.", json!({ "id": id_schema() }), &["id"]),
+        tool("history", "List the versions of a note, oldest first, with reasons. Read only. Use it to see what a supersede changed.", json!({ "id": id_schema() }), &["id"]),
+        tool("confirm", "Confirm that a state note (tag etat) is still true, without rewriting it. Safe to repeat. If it is no longer true, use supersede instead.", json!({ "id": id_schema() }), &["id"]),
         tool(
             "review",
-            "Notes d'état non écrites ni confirmées depuis des jours (30 par défaut), les plus anciennes d'abord.",
+            "List state notes (tag etat) neither written nor confirmed for a number of days (30 by default), oldest first. Read only. For each one, confirm it if still true or supersede it.",
             json!({ "space": { "type": "string" }, "days": { "type": "integer" } }),
             &[],
         ),
         tool(
             "space_create",
-            "Crée un espace avec son libellé et son parent.",
+            "Create a space with a short name, a human label and an optional parent space. Check spaces first: do not create a space that already exists.",
             json!({ "name": { "type": "string" }, "label": { "type": "string" }, "parent": { "type": "string" } }),
             &["name", "label"],
         ),
         tool(
             "space_move",
-            "Change le libellé ou le parent d'un espace.",
+            "Change the label or the parent of a space. Notes stay where they are.",
             json!({ "name": { "type": "string" }, "label": { "type": "string" }, "parent": { "type": ["string", "null"] } }),
             &["name"],
         ),
         tool(
             "space_retire",
-            "Retire un espace qui ne contient plus de note active (hors todo), de base ni de sous-espace actif ; il est masqué, pas effacé.",
+            "Retire a space that no longer holds active notes (except todos), tables or active sub-spaces; it is hidden, not erased. If it refuses, move or retire what it still holds first.",
             json!({ "space": { "type": "string" } }),
             &["space"],
         ),
         tool(
             "alias_set",
-            "Donne un nom stable (@nom) à une note.",
+            "Give a note a stable name (@name) usable in place of its id. Safe to repeat with the same target.",
             json!({ "name": { "type": "string" }, "id": id_schema() }),
             &["name", "id"],
         ),
-        tool("alias_remove", "Retire un alias ; la note ne change pas.", json!({ "name": { "type": "string" } }), &["name"]),
+        tool("alias_remove", "Remove an alias; the note itself does not change.", json!({ "name": { "type": "string" } }), &["name"]),
     ]
 }
 
@@ -223,6 +223,9 @@ fn str_arg<'a>(args: &'a Value, name: &str) -> Result<&'a str, Fail> {
         None => fail("invalid_argument", format!("paramètre « {name} » manquant")),
     }
 }
+
+const TAGS_DEFAULT_LIMIT: u64 = 100;
+const TAGS_MAX_LIMIT: u64 = 500;
 
 fn tags_arg(args: &Value, name: &str) -> Option<Vec<String>> {
     args.get(name).and_then(Value::as_array).map(|items| {
@@ -972,11 +975,24 @@ fn run(app: &App, auth: &KeyAuth, name: &str, args: &Value) -> Result<Value, Fai
                     *counts.entry(tag.as_str()).or_default() += 1;
                 }
             }
-            let mut ordered: Vec<(&str, usize)> = counts.into_iter().collect();
+            let query = args.get("query").and_then(Value::as_str).map(crate::dedup::fold).unwrap_or_default();
+            let limit = args.get("limit").and_then(Value::as_u64).unwrap_or(TAGS_DEFAULT_LIMIT).clamp(1, TAGS_MAX_LIMIT) as usize;
+            let mut ordered: Vec<(&str, usize)> = counts
+                .into_iter()
+                .filter(|(tag, _)| query.is_empty() || crate::dedup::fold(tag).contains(&query))
+                .collect();
             ordered.sort_by(|a, b| b.1.cmp(&a.1).then_with(|| a.0.cmp(b.0)));
+            let total = ordered.len();
+            ordered.truncate(limit);
             let registry = crate::dedup::Registry::load(app, &account);
             Ok(json!({
                 "space": wanted,
+                "query": if query.is_empty() { Value::Null } else { json!(query) },
+                "total": total,
+                "returned": ordered.len(),
+                "limit": limit,
+                "max_limit": TAGS_MAX_LIMIT,
+                "truncated": total > ordered.len(),
                 "tags": ordered.iter().map(|(tag, count)| json!({ "tag": tag, "count": count })).collect::<Vec<_>>(),
                 "aliases": registry.aliases(),
             }))
@@ -1153,13 +1169,15 @@ fn run(app: &App, auth: &KeyAuth, name: &str, args: &Value) -> Result<Value, Fai
                     }
                 }
                 let force = item.get("force").and_then(Value::as_bool).unwrap_or(call_force);
-                let mut similar: Vec<String> = Vec::new();
+                let mut similar: Vec<(String, f64, &str)> = Vec::new();
                 if let (false, Some(index)) = (force, index.as_ref()) {
                     if let Some(existing) = index.duplicate(&title_of(&text), &text) {
                         results.push(json!({
                             "fact": { "id": existing, "space": space },
                             "outcome": "duplicate",
                             "existing_id": existing,
+                            "skipped": [{ "id": existing, "reason": "identical" }],
+                            "message": "Not written: an identical note already exists in this space (existing_id). Read it, or pass force true if you really want a second copy.",
                         }));
                         continue;
                     }
@@ -1213,8 +1231,13 @@ fn run(app: &App, auth: &KeyAuth, name: &str, args: &Value) -> Result<Value, Fai
                 }
                 if !similar.is_empty() {
                     result["outcome"] = json!("similar");
-                    result["similar"] = json!(similar);
+                    result["similar"] = json!(similar.iter().map(|(id, _, _)| id).collect::<Vec<_>>());
+                    result["matches"] = json!(similar
+                        .iter()
+                        .map(|(id, score, reason)| json!({ "id": id, "score": score, "reason": reason }))
+                        .collect::<Vec<_>>());
                     result["advice"] = json!("use supersede to update the existing note instead of keeping both");
+                    result["message"] = json!("The note was written, but close notes exist (matches, with scores). If it restates one of them, call supersede on that id and retire the new note; otherwise ignore this.");
                 }
                 if links.len() > 1 {
                     result["links"] = json!(links);

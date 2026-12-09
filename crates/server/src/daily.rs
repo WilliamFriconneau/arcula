@@ -50,14 +50,14 @@ pub fn tools(auth: &KeyAuth) -> Vec<Value> {
     let mut list = vec![
         tool(
             "daily_append",
-            "Ajoute du texte à la fin de la page du jour (espace journal). Chaque paragraphe ou puce devient une note, routée par ses #espace ou #alias ; un # inconnu est une étiquette et la note va dans l'inbox. Le texte est conservé mot pour mot ; renvoyer le même texte ne crée pas de doublon.",
+            "Append text to the end of the daily page (journal space). Each paragraph or bullet becomes a note, routed by its #space or #alias; an unknown # is a tag and the note goes to the inbox. The text is kept word for word; sending the same text again creates no duplicate, so a retry is safe.",
             json!({ "date": date, "text": { "type": "string", "description": "Texte à ajouter." } }),
             &["text"],
             false,
         ),
         tool(
             "daily_read",
-            "Lit la page d'une date : texte, blocs, destination de chaque bloc et notes dérivées. Réservé aux clés qui ont l'espace journal.",
+            "Read the page of a date: text, blocks, destination of each block and derived notes. Read only. Only for keys that have the journal space.",
             json!({ "date": date }),
             &[],
             false,
@@ -66,7 +66,7 @@ pub fn tools(auth: &KeyAuth) -> Vec<Value> {
     if auth.is_admin() {
         list.push(tool(
             "daily_alias_set",
-            "Définit (ou retire, sans space) un alias de routage de la page du jour : #alias envoie le bloc vers l'espace. Renvoie la table des alias.",
+            "Set (or remove, when space is absent) a routing alias of the daily page: #alias sends the block to the space. Returns the alias table. Admin only.",
             json!({
                 "alias": { "type": "string", "description": "2 à 32 caractères : minuscules, chiffres, - et _." },
                 "space": { "type": "string", "description": "Espace existant ; absent ou vide : l'alias est retiré." }

@@ -231,3 +231,69 @@ async fn concurrent_identical_writes_create_one_note() {
     assert_eq!(listed["items"].as_array().unwrap().len(), 1);
     assert_eq!(listed["items"][0]["tags"], json!(["charge"]));
 }
+
+#[tokio::test]
+async fn write_answers_are_structured_and_the_tags_cap_is_announced() {
+    let (app, key) = setup().await;
+    let text = "Plan de la semaine\nlundi course facile mardi repos mercredi seuil jeudi repos vendredi sortie longue";
+    let (_, first) = tool(&app, &key, "remember", json!({ "space": "labo", "text": text, "tags": ["plan"] })).await;
+    let id = first["fact"]["id"].as_str().unwrap().to_string();
+    let (_, dup) = tool(&app, &key, "remember", json!({ "space": "labo", "text": text })).await;
+    assert_eq!(dup["skipped"][0]["id"], id.as_str());
+    assert_eq!(dup["skipped"][0]["reason"], "identical");
+    assert!(dup["message"].as_str().unwrap().contains("existing_id"), "{dup}");
+
+    let close = "Plan de la semaine\nlundi course facile mardi repos mercredi seuil jeudi repos vendredi sortie courte";
+    let (_, near) = tool(&app, &key, "remember", json!({ "space": "labo", "text": close, "tags": ["plan"] })).await;
+    assert_eq!(near["outcome"], "similar");
+    assert_eq!(near["matches"][0]["id"], id.as_str());
+    let score = near["matches"][0]["score"].as_f64().unwrap();
+    assert!((0.0..=1.0).contains(&score), "{near}");
+    assert!(near["message"].as_str().unwrap().contains("supersede"));
+
+    for tag in ["alpha", "alphabet", "beta"] {
+        tool(&app, &key, "remember", json!({ "space": "autre", "text": format!("Note {tag}\nvaleur {tag}"), "tags": [tag] })).await;
+    }
+    let (_, all) = tool(&app, &key, "tags", json!({ "limit": 2 })).await;
+    assert_eq!(all["returned"], 2);
+    assert_eq!(all["limit"], 2);
+    assert_eq!(all["truncated"], true, "{all}");
+    assert!(all["total"].as_u64().unwrap() >= 4);
+    assert!(all["max_limit"].as_u64().unwrap() >= 100);
+    let (_, filtered) = tool(&app, &key, "tags", json!({ "query": "ALPH" })).await;
+    let names: Vec<&str> = filtered["tags"].as_array().unwrap().iter().map(|t| t["tag"].as_str().unwrap()).collect();
+    assert_eq!(names, ["alpha", "alphabet"], "{filtered}");
+    assert_eq!(filtered["truncated"], false);
+}
+
+#[tokio::test]
+async fn every_tool_carries_mcp_hints() {
+    let (app, key) = setup().await;
+    let response = app
+        .clone()
+        .oneshot(
+            Request::post("/mcp")
+                .header("authorization", format!("Bearer {key}"))
+                .header("content-type", "application/json")
+                .body(Body::from(json!({ "jsonrpc": "2.0", "id": 1, "method": "tools/list" }).to_string()))
+                .unwrap(),
+        )
+        .await
+        .unwrap();
+    let bytes = response.into_body().collect().await.unwrap().to_bytes();
+    let value: Value = serde_json::from_slice(&bytes).unwrap();
+    let tools = value["result"]["tools"].as_array().unwrap();
+    assert!(tools.len() > 30);
+    for tool in tools {
+        let a = &tool["annotations"];
+        for hint in ["readOnlyHint", "destructiveHint", "idempotentHint"] {
+            assert!(a[hint].is_boolean(), "{} lacks {hint}", tool["name"]);
+        }
+        assert!(tool["description"].as_str().unwrap().len() > 30, "{} description too short", tool["name"]);
+    }
+    let by = |n: &str| tools.iter().find(|t| t["name"] == n).unwrap()["annotations"].clone();
+    assert_eq!(by("recall")["readOnlyHint"], true);
+    assert_eq!(by("remember")["readOnlyHint"], false);
+    assert_eq!(by("retire")["destructiveHint"], true);
+    assert_eq!(by("tags")["readOnlyHint"], true);
+}
