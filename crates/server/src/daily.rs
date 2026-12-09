@@ -333,7 +333,7 @@ fn hashtags(text: &str) -> Vec<String> {
                 end += 1;
             }
             let word: String = chars[index + 1..end].iter().collect::<String>().trim_end_matches(['-', '_', '/']).to_lowercase();
-            if !word.is_empty() && !word.chars().all(|c| c.is_ascii_digit()) && !found.contains(&word) {
+            if !word.is_empty() && !word.chars().all(|c| c.is_ascii_digit() || c == '/') && !found.contains(&word) {
                 found.push(word);
             }
             index = end.max(index + 1);
@@ -443,6 +443,9 @@ fn set_alias(app: &App, auth: &KeyAuth, alias: &str, space: Option<&str>) -> Res
             let state = store.state().map_err(|e| ("internal_error", e.to_string()))?;
             if !live_space(&state, &auth.account, space) {
                 return fail("space_not_found", format!("espace « {space} » inconnu ou retiré"));
+            }
+            if live_space(&state, &auth.account, alias) {
+                return fail("invalid_argument", format!("« {alias} » est déjà le nom d'un espace : un alias ne peut pas le masquer"));
             }
             if !aliases.contains_key(alias) && aliases.len() >= ALIAS_LIMIT {
                 return fail("invalid_argument", "trop d'alias");
@@ -923,11 +926,14 @@ pub mod web {
             .and_then(|store| store.state().ok())
             .map(|state| crate::vaults::vaults(&state, account, &aliases, &crate::vaults::config(app, account), &[JOURNAL]))
             .unwrap_or_default();
+        // Only names the server resolves: an alias or a live space.
+        let resolves = |name: &str| aliases.contains_key(name) || spaces.iter().any(|s| s == name);
         for vault in &vault_list {
-            known.push(vault.name.clone());
-            for (_, child) in &vault.children {
-                known.push(format!("{}/{}", vault.name, child));
-                known.push(child.clone());
+            if resolves(&vault.name) {
+                known.push(vault.name.clone());
+                for (_, child) in &vault.children {
+                    known.push(format!("{}/{}", vault.name, child));
+                }
             }
         }
         known.sort();
@@ -1008,7 +1014,7 @@ pub mod web {
   <input type="hidden" name="base" value="{version_e}">
   <textarea name="text" id="journal-text" rows="16" style="width:100%" aria-label="Page du {date_e}" data-known='{known_attr}'>{text_e}</textarea>
   <p class="muted">Un paragraphe ou une puce = une note. <code>#espace</code> ou <code>#alias</code> envoie le bloc dans cet espace ; un autre <code>#mot</code> est une étiquette et le bloc va dans l'inbox. Le repère <code>^…</code> en fin de bloc est ajouté par Arcula : gardez-le pour que la note suive vos modifications.</p>
-  <p id="journal-chips">{chips}</p>
+  <div id="journal-chips">{chips}</div>
   <ul id="journal-suggest" role="listbox" aria-label="Suggestions" style="list-style:none;margin:0;padding:0"></ul>
   <p id="journal-unknown" class="muted" aria-live="polite"></p>
   <button type="submit" class="btn">Enregistrer</button>
@@ -1024,7 +1030,7 @@ pub mod web {
   function check() {{
     var found = (area.value.match(/(^|\s|\()#([\p{{L}}\p{{N}}_\/-]+)/gu) || [])
       .map(function (m) {{ return m.replace(/^[\s(]*#/, "").toLowerCase(); }})
-      .filter(function (w) {{ return !/^\d+$/.test(w) && known.indexOf(w) < 0; }});
+      .filter(function (w) {{ return !/^[\d\/]+$/.test(w) && known.indexOf(w) < 0 && known.indexOf(w.split("/")[0]) < 0; }});
     var uniq = found.filter(function (w, i) {{ return found.indexOf(w) === i; }});
     out.textContent = uniq.length ? "Ira dans l'inbox (étiquette) : #" + uniq.join(" #") : "";
   }}

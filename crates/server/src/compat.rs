@@ -973,7 +973,7 @@ fn run(app: &App, auth: &KeyAuth, name: &str, args: &Value) -> Result<Value, Fai
                 .values()
                 .filter(|n| n.account == account && auth.allows_space(&n.space))
                 .filter(|n| match &subtree {
-                    Some(spaces) => spaces.contains(&n.space),
+                    Some(spaces) => spaces.contains(&n.space) && (Some(n.space.as_str()) == space || !state.is_retired(&account, &n.space)),
                     None => !state.is_retired(&account, &n.space),
                 })
                 .filter(|n| status_name(n.status) == want_status)

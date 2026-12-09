@@ -157,6 +157,17 @@ async fn the_configured_vaults_replace_the_default_roots_and_fold() {
 }
 
 #[tokio::test]
+async fn an_alias_cannot_hide_a_live_space_and_a_retired_child_stays_out() {
+    let f = fixture().await;
+    assert!(f.admin("daily_alias_set", json!({ "alias": "maison", "space": "health" })).await.is_err());
+    f.admin("space_create", json!({ "name": "vieux", "parent": "health" })).await.unwrap();
+    f.admin("space_retire", json!({ "space": "vieux" })).await.unwrap();
+    f.admin("remember", json!({ "space": "owner-kalios", "text": "vivante" })).await.unwrap();
+    assert_eq!(f.count("sante").await, 1);
+    assert!(f.page().await.contains("<div id=\"journal-chips\">"));
+}
+
+#[tokio::test]
 async fn the_janitor_proposes_without_changing_anything() {
     let f = fixture().await;
     let meta = arcula_core::Store::open(f.dir.join("arcula.db")).unwrap();

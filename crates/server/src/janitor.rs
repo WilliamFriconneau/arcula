@@ -142,7 +142,7 @@ pub fn tag_findings(app: &App, state: &State, account: &str) -> Vec<Value> {
                     _ => break false,
                 }
             };
-            if !attached && space.as_str() != "journal" {
+            if !attached && space.as_str() != "journal" && space.as_str() != "inbox" {
                 findings.push(json!({ "kind": "space_outside_tree", "space": space, "proposal": "rattacher à un coffre (space_move)" }));
             }
         }
@@ -156,11 +156,19 @@ pub fn tag_findings(app: &App, state: &State, account: &str) -> Vec<Value> {
     for alias in aliases.keys() {
         names.entry(normalized(alias)).or_default().push(alias.clone());
     }
+    for alias in aliases.keys() {
+        if live.iter().any(|space| space.as_str() == alias) {
+            findings.push(json!({ "kind": "alias_shadows_space", "name": alias, "proposal": "retirer l'alias ou renommer l'espace" }));
+        }
+    }
     for (form, group) in &names {
         let mut distinct = group.clone();
         distinct.sort();
         distinct.dedup();
-        if distinct.len() > 1 {
+        // Already settled: every alias of the group points at a member of the group.
+        let settled = distinct.iter().all(|name| aliases.get(name).is_none_or(|target| distinct.contains(target)))
+            && distinct.iter().any(|name| live.iter().any(|space| space.as_str() == name));
+        if distinct.len() > 1 && !settled {
             findings.push(json!({ "kind": "name_variants", "form": form, "names": distinct, "proposal": "alias vers un seul nom" }));
         }
     }
@@ -173,12 +181,16 @@ pub fn tag_findings(app: &App, state: &State, account: &str) -> Vec<Value> {
         }
     }
     for (tag, count) in counts {
+        if tag == "page-du-jour" {
+            continue;
+        }
         let form = normalized(&tag);
         let head = form.split('/').next().unwrap_or("").to_string();
         let known = |name: &str| aliases.contains_key(name) || live.iter().any(|space| space.as_str() == name);
         if known(&tag) || known(&head) {
             if form != tag {
-                findings.push(json!({ "kind": "tag_variant", "tag": tag, "notes": count, "canonical": form, "proposal": "normaliser en alias" }));
+                let proposal = if known(&form) { "utiliser la forme connue" } else { "créer un alias pour cette variante" };
+                findings.push(json!({ "kind": "tag_variant", "tag": tag, "notes": count, "canonical": known(&form).then_some(form), "proposal": proposal }));
             }
         } else if let Some(canonical) = synonyms.get(&form) {
             findings.push(json!({ "kind": "tag_synonym", "tag": tag, "notes": count, "canonical": canonical, "proposal": "alias vers le nom canonique" }));
