@@ -109,13 +109,13 @@ pub fn tools() -> Vec<Value> {
         tool("read", "Read one note in full by id, hexadecimal prefix of at least 8 characters, or @alias. Read only. On not_found, find the id again with recall or list.", json!({ "id": id_schema() }), &["id"]),
         tool(
             "remember",
-            "Write ONE fact per note, with a clear first line as title, in the right space (see spaces). Before writing, recall to check the fact is not already there; to correct or update a known note, use supersede, never a second note. Outcomes: created; duplicate (an identical note exists, nothing written, existing_id says which: read it, do not retry); similar (written, but matches lists close notes with scores: if it restates one, supersede that note and retire the new one); replayed (same origin already written). force true writes anyway. origin [app, id] makes the call safe to retry; also_in writes linked copies in other spaces. row {base, values, origin} writes a base row in the same call, all or nothing: some spaces carry write rules (start and write_rules list them) that REFUSE a note of a given kind (for example tagged signe/*) unless its row is sent with it; the refusal names the base, the columns and an example call. Tags go through the account tag registry: aliases are replaced (tags_normalized) and look-alike new tags are reported in warnings (reuse the suggested tag). If a warning mentions personal data, rewrite without it or set allow_personal only when it is intended.",
+            "Write ONE fact per note, with a clear first line as title, in the right space (see spaces). Before writing, recall to check the fact is not already there; to correct or update a known note, use supersede, never a second note. Outcomes: created; duplicate (an identical note exists, nothing written, existing_id says which: read it, do not retry); similar (written, but matches lists close notes with scores: if it restates one, supersede that note and retire the new one); replayed (same origin already written). force true writes anyway. origin [app, id] makes the call safe to retry; also_in writes linked copies in other spaces. row {base, values, origin} writes a base row in the same call, all or nothing: some spaces carry write rules (start and regles_lire list them) that REFUSE a note of a given kind (for example tagged signe/*) unless its row is sent with it; the refusal names the base, the columns and an example call. Tags go through the account tag registry: aliases are replaced (tags_normalized) and look-alike new tags are reported in warnings (reuse the suggested tag). If a warning mentions personal data, rewrite without it or set allow_personal only when it is intended.",
             json!({
                 "space": { "type": "string" }, "text": { "type": "string" }, "tags": tags,
                 "also_in": { "type": "array", "items": { "type": "string" } },
                 "origin": { "type": "array", "items": { "type": "string" } }, "at": { "type": "integer" },
                 "allow_personal": { "type": "boolean" }, "force": { "type": "boolean" },
-                "row": { "type": "object", "description": "A row to write in a base together with the note, all or nothing: {base (name or id), values {column: value}, origin [app, id] (optional, makes a retry safe), at (optional)}. Required when a write rule of the space matches the tags of the note (see start or write_rules)." },
+                "row": { "type": "object", "description": "A row to write in a base together with the note, all or nothing: {base (name or id), values {column: value}, origin [app, id] (optional, makes a retry safe), at (optional)}. Required when a write rule of the space matches the tags of the note (see start or regles_lire)." },
                 "rows": { "type": "array", "items": { "type": "object" }, "description": "Several rows, same shape as row." }
             }),
             &["space", "text"],
@@ -703,8 +703,8 @@ fn run(app: &App, auth: &KeyAuth, name: &str, args: &Value) -> Result<Value, Fai
                 "version": env!("CARGO_PKG_VERSION"),
             });
             let rules_all = crate::rules::load(app, &account);
+            access_result["regles_administration"] = crate::rules::overview(app, &account, |s| auth.allows_space(s) && !state.is_retired(&account, s));
             if !rules_all.is_empty() {
-                access_result["write_rules"] = crate::rules::describe(&rules_all, |s| auth.allows_space(s) && !state.is_retired(&account, s));
                 crate::rules::attach_debt(app, &state, auth, None, &mut access_result);
             }
             Ok(access_result)
@@ -904,8 +904,8 @@ fn run(app: &App, auth: &KeyAuth, name: &str, args: &Value) -> Result<Value, Fai
                 }
             }
             let rules_all = crate::rules::load(app, &account);
+            result["regles_administration"] = crate::rules::overview(app, &account, |s| auth.allows_space(s) && !state.is_retired(&account, s));
             if !rules_all.is_empty() {
-                result["write_rules"] = crate::rules::describe(&rules_all, |s| auth.allows_space(s) && !state.is_retired(&account, s));
                 crate::rules::attach_debt(app, &state, auth, None, &mut result);
             }
             Ok(result)
@@ -1180,6 +1180,8 @@ fn run(app: &App, auth: &KeyAuth, name: &str, args: &Value) -> Result<Value, Fai
             let registry = crate::dedup::Registry::load(app, &account);
             let rules_cfg = crate::rules::load(app, &account);
             let mut tag_book = crate::dedup::TagBook::build(&state, &account, &registry);
+            let general_rules = crate::rules::load_general(app, &account);
+            let mut forced_log: Vec<(String, &str)> = Vec::new();
             let call_force = args.get("force").and_then(Value::as_bool).unwrap_or(false);
             // A key that only deposits cannot read the space: it gets no hint about what is in it.
             let mut index = auth.allows_space(&space).then(|| crate::dedup::SpaceIndex::build(&state, &account, &space));
@@ -1207,18 +1209,44 @@ fn run(app: &App, auth: &KeyAuth, name: &str, args: &Value) -> Result<Value, Fai
                 }
                 let force = item.get("force").and_then(Value::as_bool).unwrap_or(call_force);
                 let mut similar: Vec<(String, f64, &str)> = Vec::new();
-                if let (false, Some(index)) = (force, index.as_ref()) {
-                    if let Some(existing) = index.duplicate(&title_of(&text), &text) {
+                let mut forced_what: Option<&str> = None;
+                if let Some(index) = index.as_ref() {
+                    let dup = index.duplicate(&title_of(&text), &text).map(str::to_string);
+                    let close = index.similar(&title_of(&text), &text, &tags);
+                    if force && (dup.is_some() || !close.is_empty()) {
+                        // force true is allowed only by the general rule, and every use is traced in the rules history.
+                        if general_rules.force == "forbidden" {
+                            results.push(json!({
+                                "fact": { "id": dup.clone().or_else(|| close.first().map(|c| c.0.clone())).unwrap_or_default(), "space": space },
+                                "outcome": "refused",
+                                "code": "force_not_allowed",
+                                "message": "Not written: the general rules (Règles d'administration) forbid force true. To write anyway, change the rule first, visibly, with a reason: regles_modifier (without space, force traced), then write. Otherwise supersede the existing note.",
+                            }));
+                            continue;
+                        }
+                        forced_what = Some(if dup.is_some() { "duplicate" } else { "similar" });
+                    } else if let Some(existing) = dup {
                         results.push(json!({
                             "fact": { "id": existing, "space": space },
                             "outcome": "duplicate",
                             "existing_id": existing,
                             "skipped": [{ "id": existing, "reason": "identical" }],
-                            "message": "Not written: an identical note already exists in this space (existing_id). Read it, or pass force true if you really want a second copy.",
+                            "message": "Not written: an identical note already exists in this space (existing_id). Read it, or supersede it. force true bypasses this only if the general rules allow it, and the use is traced.",
                         }));
                         continue;
+                    } else if !close.is_empty() && crate::rules::effective_similar(&general_rules, rules_cfg.get(&space)) == "refuse" {
+                        results.push(json!({
+                            "fact": { "id": close[0].0, "space": space },
+                            "outcome": "refused",
+                            "code": "similar_refused",
+                            "matches": close.iter().map(|(id, score, reason)| json!({ "id": id, "score": score, "reason": reason })).collect::<Vec<_>>(),
+                            "advice": "supersede the closest note with the new text, or change the rule visibly (regles_modifier, with a reason) before writing",
+                            "message": "Not written: a close note exists and the rules in force refuse similar notes (matches, with scores). If this restates one of them, call supersede on that id.",
+                        }));
+                        continue;
+                    } else {
+                        similar = close;
                     }
-                    similar = index.similar(&title_of(&text), &text, &tags);
                 }
                 let mut spaces = vec![space.clone()];
                 if let Some(extra) = item.get("also_in").and_then(Value::as_array) {
@@ -1241,6 +1269,9 @@ fn run(app: &App, auth: &KeyAuth, name: &str, args: &Value) -> Result<Value, Fai
                     warnings.extend(tag_book.check(&tags));
                 }
                 let id = new_id();
+                if let Some(what) = forced_what {
+                    forced_log.push((id.clone(), what));
+                }
                 // Write rules of the space: the row of the note is written in the same batch, or the call fails.
                 let specs = crate::rules::specs_of(item);
                 let mut consumed = vec![false; specs.len()];
@@ -1283,6 +1314,9 @@ fn run(app: &App, auth: &KeyAuth, name: &str, args: &Value) -> Result<Value, Fai
                     index.add(&id, &title_of(&text), &text, &tags);
                 }
                 let mut result = json!({ "fact": { "id": id, "space": space }, "outcome": "created" });
+                if let Some(what) = forced_what {
+                    result["forced"] = json!(what);
+                }
                 if !tags_normalized.is_empty() {
                     result["tags_normalized"] = json!(tags_normalized);
                 }
@@ -1308,6 +1342,9 @@ fn run(app: &App, auth: &KeyAuth, name: &str, args: &Value) -> Result<Value, Fai
                 results.push(result);
             }
             store.append_batch(batch).map_err(internal)?;
+            for (note_id, what) in &forced_log {
+                crate::rules::record_force(app, auth, &space, note_id, what);
+            }
             let fresh = store.state().map_err(internal)?;
             let readable = auth.allows_space(&space);
             for result in results.iter_mut() {

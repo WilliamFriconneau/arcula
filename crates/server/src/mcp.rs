@@ -147,7 +147,7 @@ const READ_ONLY: &[&str] = &[
     "keys_list", "storage_list", "import_status", "janitor_status", "janitor_review", "access",
     "start", "spaces", "list", "recall", "read", "tags", "history", "review", "anomalies",
     "dashboards", "daily_read", "base_rows", "base_list", "file_list", "file_get",
-    "dashboard_snapshot", "health_targets", "health_status", "write_rules",
+    "dashboard_snapshot", "health_targets", "health_status", "regles_lire",
 ];
 const DESTRUCTIVE: &[&str] = &[
     "retire", "memory_retract", "space_retire", "base_drop", "base_retire", "file_retire",
@@ -155,7 +155,7 @@ const DESTRUCTIVE: &[&str] = &[
 const IDEMPOTENT: &[&str] = &[
     "pin", "tags_set", "restore", "confirm", "alias_set", "alias_remove", "move", "retire",
     "daily_alias_set", "space_move", "memory_retract", "space_retire", "base_retire", "file_retire",
-    "write_rules_set", "view_set",
+    "regles_modifier", "regles_annuler", "view_set",
 ];
 
 /// MCP hints on every tool, so a client can tell reads from writes and
@@ -413,10 +413,7 @@ fn call_tool_inner(app: &App, auth: &KeyAuth, params: &Value) -> Value {
     let outcome = match name {
         "aide" => {
             let mut value = admin::aide(app);
-            let all = crate::rules::load(app, &auth.account);
-            if !all.is_empty() {
-                value["write_rules"] = crate::rules::describe(&all, |space| auth.allows_space(space));
-            }
+            value["regles_administration"] = crate::rules::overview(app, &auth.account, |space| auth.allows_space(space));
             Ok(value)
         }
         "status" => admin::status(app, auth).map_err(Failure::internal),

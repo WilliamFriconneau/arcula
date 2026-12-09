@@ -28,7 +28,7 @@ fn fail<T>(code: &'static str, detail: impl Into<String>) -> Result<T, Fail> {
     Err((code, detail.into()))
 }
 
-pub const NAMES: &[&str] = &["write_rules", "write_rules_set", "view_set"];
+pub const NAMES: &[&str] = &["regles_lire", "regles_modifier", "regles_annuler", "view_set"];
 const MAX_RULES: usize = 20;
 const MAX_TRIGGERS: usize = 30;
 const DEBT_LISTED: usize = 10;
@@ -38,7 +38,7 @@ pub fn knows(name: &str) -> bool {
 }
 
 pub fn is_write(name: &str) -> bool {
-    matches!(name, "write_rules_set" | "view_set")
+    matches!(name, "regles_modifier" | "regles_annuler" | "view_set")
 }
 
 // ---------------------------------------------------------------------------------------------
@@ -63,6 +63,14 @@ pub struct Rule {
     /// Example values of a row, checked against the base when the rule is stored.
     #[serde(default)]
     pub example: Map<String, Value>,
+    /// Who chose the rule: `user` (chosen by the user) or `template` (proposed by a template; a
+    /// template never rewrites a rule that already exists).
+    #[serde(default = "user_origin")]
+    pub origin: String,
+}
+
+fn user_origin() -> String {
+    "user".to_string()
 }
 
 #[derive(Clone, Debug, Serialize, Deserialize, PartialEq)]
@@ -70,6 +78,9 @@ pub struct SpaceRules {
     /// `refuse` or `warn`.
     #[serde(default = "refuse")]
     pub mode: String,
+    /// A space can harden the general similarity rule (`refuse`), never weaken it silently.
+    #[serde(default)]
+    pub similar: Option<String>,
     pub rules: Vec<Rule>,
 }
 
@@ -185,12 +196,13 @@ fn describe_rule(space: &str, rule: &Rule) -> Value {
         "triggers": rule.triggers,
         "keywords": rule.keywords,
         "base": rule.base,
+        "origin": rule.origin,
         "required_columns": rule.required,
         "example_call": example_call(space, rule),
     })
 }
 
-/// The rules of the spaces `visible` accepts, as shown by `start`, `aide` and `write_rules`.
+/// The rules of the spaces `visible` accepts, as shown by `start`, `aide` and `regles_lire`.
 pub(crate) fn describe(all: &BTreeMap<String, SpaceRules>, visible: impl Fn(&str) -> bool) -> Value {
     let mut out = Map::new();
     for (space, sr) in all.iter().filter(|(space, _)| visible(space)) {
@@ -198,12 +210,235 @@ pub(crate) fn describe(all: &BTreeMap<String, SpaceRules>, visible: impl Fn(&str
             space.clone(),
             json!({
                 "mode": sr.mode,
+                "similar": sr.similar,
                 "rules": sr.rules.iter().map(|rule| describe_rule(space, rule)).collect::<Vec<_>>(),
                 "how": "A note whose tags match a rule needs its row in the same call: remember with row {base, values, origin?}. Values must include the required columns.",
             }),
         );
     }
     Value::Object(out)
+}
+
+/// "Règles d'administration" as shown by `start`, `aide`, `access` and `regles_lire`: two levels,
+/// the general rules (every space) and the rules of each space the connection can read.
+pub(crate) fn overview(app: &App, account: &str, visible: impl Fn(&str) -> bool) -> Value {
+    let all = load(app, account);
+    json!({
+        "name": "Règles d'administration",
+        "general": describe_general(&load_general(app, account)),
+        "spaces": describe(&all, visible),
+        "how": "Two levels: the general rules apply to every space; a space can harden them, never weaken them silently. Any agent with write access to a space can change its rules with regles_modifier (a reason is required, the change is dated, attributed and can be undone with regles_annuler); no write may bypass a rule in force.",
+    })
+}
+
+// ---------------------------------------------------------------------------------------------
+// General rules (all spaces)
+
+#[derive(Clone, Debug, Serialize, Deserialize, PartialEq)]
+pub struct General {
+    /// A close (not identical) note: `warn` (written, with the matches) or `refuse` (not written, supersede proposed).
+    #[serde(default = "warn_mode")]
+    pub similar: String,
+    /// `traced` (force true bypasses the duplicate and similarity checks, every use is logged) or `forbidden`.
+    #[serde(default = "traced_mode")]
+    pub force: String,
+}
+
+fn warn_mode() -> String {
+    "warn".to_string()
+}
+
+fn traced_mode() -> String {
+    "traced".to_string()
+}
+
+impl Default for General {
+    fn default() -> Self {
+        General { similar: warn_mode(), force: traced_mode() }
+    }
+}
+
+pub(crate) fn load_general(app: &App, account: &str) -> General {
+    app.store
+        .lock()
+        .ok()
+        .and_then(|meta| meta.setting(&format!("general_rules:{account}")).ok().flatten())
+        .and_then(|raw| serde_json::from_str(&raw).ok())
+        .unwrap_or_default()
+}
+
+fn store_general(app: &App, account: &str, general: &General) -> Result<(), Fail> {
+    let raw = serde_json::to_string(general).map_err(|e| ("internal_error", e.to_string()))?;
+    let meta = app.store.lock().map_err(|_| ("store_unavailable", "store busy".to_string()))?;
+    meta.set_setting(&format!("general_rules:{account}"), &raw).map_err(|e| ("internal_error", e.to_string()))
+}
+
+fn describe_general(general: &General) -> Value {
+    json!({
+        "duplicate": "refuse (a text identical once case, accents, punctuation and spacing are ignored is never written twice, unless force is allowed)",
+        "similar": general.similar,
+        "force": general.force,
+        "tags": "normalized through the tag registry (aliases replaced, look-alike tags reported)",
+    })
+}
+
+fn strength(mode: &str) -> u8 {
+    match mode {
+        "refuse" => 2,
+        "warn" => 1,
+        _ => 0,
+    }
+}
+
+/// The similarity mode in force in a space: the stricter of the general rule and the space rule.
+pub(crate) fn effective_similar<'a>(general: &'a General, space: Option<&'a SpaceRules>) -> &'a str {
+    let own = space.and_then(|sr| sr.similar.as_deref()).unwrap_or("");
+    if strength(own) > strength(&general.similar) {
+        own
+    } else {
+        &general.similar
+    }
+}
+
+// ---------------------------------------------------------------------------------------------
+// History of the rules (dated, attributed, reasoned, reversible)
+
+#[derive(Clone, Debug, Serialize, Deserialize)]
+pub struct LogEntry {
+    pub id: String,
+    pub at: i64,
+    pub who: String,
+    /// `*` for the general rules, else the space.
+    pub level: String,
+    /// `modify`, `revert` or `force`.
+    pub kind: String,
+    pub reason: String,
+    #[serde(default)]
+    pub before: Value,
+    #[serde(default)]
+    pub after: Value,
+    #[serde(default)]
+    pub reverts: Option<String>,
+    /// For `force`: the note written despite a check.
+    #[serde(default)]
+    pub note: Option<String>,
+}
+
+const LOG_MAX: usize = 2000;
+
+fn load_log(app: &App, account: &str) -> Vec<LogEntry> {
+    app.store
+        .lock()
+        .ok()
+        .and_then(|meta| meta.setting(&format!("rules_log:{account}")).ok().flatten())
+        .and_then(|raw| serde_json::from_str(&raw).ok())
+        .unwrap_or_default()
+}
+
+fn push_log(app: &App, account: &str, mut entry: LogEntry) -> Result<String, Fail> {
+    let meta = app.store.lock().map_err(|_| ("store_unavailable", "store busy".to_string()))?;
+    let mut log: Vec<LogEntry> = meta
+        .setting(&format!("rules_log:{account}"))
+        .ok()
+        .flatten()
+        .and_then(|raw| serde_json::from_str(&raw).ok())
+        .unwrap_or_default();
+    entry.id = hash_hex(&[account, &entry.at.to_string(), &entry.who, &entry.level, &entry.kind, &log.len().to_string()])[..12].to_string();
+    let id = entry.id.clone();
+    log.push(entry);
+    if log.len() > LOG_MAX {
+        let drop = log.len() - LOG_MAX;
+        log.drain(..drop);
+    }
+    let raw = serde_json::to_string(&log).map_err(|e| ("internal_error", e.to_string()))?;
+    meta.set_setting(&format!("rules_log:{account}"), &raw).map_err(|e| ("internal_error", e.to_string()))?;
+    Ok(id)
+}
+
+fn who_of(auth: &KeyAuth) -> String {
+    if auth.name.is_empty() { auth.key_id.clone() } else { auth.name.clone() }
+}
+
+/// Trace of a `force true` that bypassed a check: who, when, which note.
+pub(crate) fn record_force(app: &App, auth: &KeyAuth, space: &str, note_id: &str, what: &str) {
+    let _ = push_log(
+        app,
+        &auth.account,
+        LogEntry {
+            id: String::new(),
+            at: arcula_core::now(),
+            who: who_of(auth),
+            level: space.to_string(),
+            kind: "force".to_string(),
+            reason: format!("force true bypassed the {what} check"),
+            before: Value::Null,
+            after: Value::Null,
+            reverts: None,
+            note: Some(note_id.to_string()),
+        },
+    );
+}
+
+fn snapshot(app: &App, account: &str, level: &str) -> Value {
+    if level == "*" {
+        serde_json::to_value(load_general(app, account)).unwrap_or(Value::Null)
+    } else {
+        load(app, account).get(level).and_then(|sr| serde_json::to_value(sr).ok()).unwrap_or(Value::Null)
+    }
+}
+
+fn apply_snapshot(app: &App, account: &str, level: &str, value: &Value) -> Result<(), Fail> {
+    if level == "*" {
+        let general: General = serde_json::from_value(value.clone()).map_err(|e| ("internal_error", e.to_string()))?;
+        return store_general(app, account, &general);
+    }
+    let mut all = load(app, account);
+    if value.is_null() {
+        all.remove(level);
+    } else {
+        let sr: SpaceRules = serde_json::from_value(value.clone()).map_err(|e| ("internal_error", e.to_string()))?;
+        all.insert(level.to_string(), sr);
+    }
+    store_rules(app, account, &all)
+}
+
+fn entry_json(entry: &LogEntry) -> Value {
+    json!({
+        "id": entry.id, "at": entry.at, "who": entry.who, "space": if entry.level == "*" { Value::Null } else { json!(entry.level) },
+        "level": if entry.level == "*" { "general" } else { "space" }, "kind": entry.kind, "reason": entry.reason,
+        "before": entry.before, "after": entry.after, "reverts": entry.reverts, "note": entry.note,
+    })
+}
+
+/// Read only page of the administration: the rules in force and their history.
+pub(crate) fn admin_html(app: &App, account: &str) -> String {
+    use crate::site::escape;
+    let general = load_general(app, account);
+    let mut html = String::from("<h1>Règles d'administration</h1><p class=\"muted\">Deux niveaux : les règles générales valent pour tous les espaces ; chaque espace peut les durcir. Un agent qui écrit dans un espace peut modifier ses règles, avec une raison obligatoire ; chaque changement est daté, attribué et réversible (outil <code>regles_annuler</code>).</p>");
+    html.push_str(&format!(
+        "<div class=\"card\"><h2>Règles générales (tous les espaces)</h2><ul><li>Doublon identique (casse, accents, ponctuation, espaces ignorés) : refusé.</li><li>Note proche : {}.</li><li>force true : {}.</li><li>Tags normalisés par le registre.</li></ul></div>",
+        if general.similar == "refuse" { "refusée, avec proposition de supersede" } else { "écrite avec avertissement" },
+        if general.force == "forbidden" { "interdit" } else { "permis, chaque usage est tracé" },
+    ));
+    for (space, sr) in load(app, account) {
+        html.push_str(&format!("<div class=\"card\"><h2>Espace {}</h2><p>Mode : {} · similarité : {}</p><ul>", escape(&space), if sr.refuses() { "refus" } else { "avertissement" }, escape(sr.similar.as_deref().unwrap_or("général"))));
+        for rule in &sr.rules {
+            html.push_str(&format!(
+                "<li><strong>{}</strong> : déclencheurs {} → base « {} », colonnes obligatoires : {} <span class=\"muted\">(origine : {})</span></li>",
+                escape(&rule.id), escape(&rule.triggers.join(", ")), escape(&rule.base), escape(&rule.required.join(", ")), escape(&rule.origin)
+            ));
+        }
+        html.push_str("</ul></div>");
+    }
+    html.push_str("<div class=\"card\"><h2>Historique</h2><table><tr><th>Quand</th><th>Qui</th><th>Où</th><th>Quoi</th><th>Raison</th><th>Id</th></tr>");
+    for entry in load_log(app, account).iter().rev().take(200) {
+        html.push_str(&format!(
+            "<tr><td>{}</td><td>{}</td><td>{}</td><td>{}</td><td>{}</td><td><code>{}</code></td></tr>",
+            escape(&format_date(entry.at)), escape(&entry.who), escape(if entry.level == "*" { "général" } else { &entry.level }), escape(&entry.kind), escape(&entry.reason), escape(&entry.id)
+        ));
+    }
+    html.push_str("</table></div>");
+    html
 }
 
 fn missing_text(space: &str, sr: &SpaceRules, rule: &Rule) -> String {
@@ -214,7 +449,7 @@ fn missing_text(space: &str, sr: &SpaceRules, rule: &Rule) -> String {
         "The note was written, but its row is missing: add it (base_add with origin [\"note\", <note id>])."
     };
     format!(
-        "Write rule \"{}\" of space \"{space}\": a note tagged like {:?} needs its row in base \"{}\" in the same call. Required columns: {columns}. {enforcement} Example: {}. (An admin can change the mode of this space with write_rules_set.)",
+        "Write rule \"{}\" of space \"{space}\": a note tagged like {:?} needs its row in base \"{}\" in the same call. Required columns: {columns}. {enforcement} Example: {}. (An agent with write access to this space can change this rule, visibly and with a reason: regles_modifier.)",
         rule.id,
         rule.triggers,
         rule.base,
@@ -353,7 +588,7 @@ pub(crate) fn plan(
             if target.is_none() {
                 plan.warnings.push(json!({
                     "code": "write_rule_base_missing",
-                    "message": format!("Write rule \"{}\" names base \"{}\", which does not exist: nothing enforced. An admin must fix the rule with write_rules_set.", rule.id, rule.base),
+                    "message": format!("Write rule \"{}\" names base \"{}\", which does not exist: nothing enforced. Fix the rule with regles_modifier (a reason is required).", rule.id, rule.base),
                 }));
                 continue;
             }
@@ -612,26 +847,38 @@ pub(crate) fn inject_views(app: &App, account: &str, state: &mut State) {
 
 pub fn tools(auth: &KeyAuth) -> Vec<Value> {
     let mut list = vec![json!({
-        "name": "write_rules",
-        "description": "Show the write rules of the spaces this connection can read: for each space the enforcement mode (refuse or warn) and the rules (trigger tags, target base, required columns, an example remember call with its row). Read only. Call it before writing in a space that has rules; start and aide show them too.",
-        "inputSchema": { "type": "object", "properties": { "space": { "type": "string", "description": "Only this space." } }, "required": [] },
+        "name": "regles_lire",
+        "description": "Règles d'administration: show the rules in force, on two levels. The general rules (every space: duplicates, similar notes, force, tags) and, for each space this connection can read, its own rules (enforcement mode refuse or warn, trigger tags, target base, required columns, an example remember call with its row, who chose each rule). history true adds the dated, attributed history of changes with their reasons. Read only. Call it before writing in a space that has rules; start and aide show them too.",
+        "inputSchema": { "type": "object", "properties": { "space": { "type": "string", "description": "Only this space." }, "history": { "type": "boolean", "description": "Add the history of changes (newest first)." } }, "required": [] },
         "annotations": { "admin_only": false }
     })];
-    if auth.is_admin() {
+    if auth.has_write_right() {
         list.push(json!({
-            "name": "write_rules_set",
-            "description": "Admin only. Replace the write rules of one space. A rule maps a kind of fact (trigger tags such as signe/*, plus optional keywords for the debt check) to a target base, the columns a row must carry and an example row (checked against the base). mode refuse (default) rejects a matching note that has no row, with an explanation; mode warn writes it and warns, to soften the rule without a deployment. An empty rules list removes the rules of the space. Returns the stored rules.",
+            "name": "regles_modifier",
+            "description": "Règles d'administration: change the rules of a space you can write to (give space), or the general rules of every space (omit space; needs write access to all spaces). A REASON IS REQUIRED: the change is dated, attributed to the key and kept in the history, and can be undone with regles_annuler. A rule is never bypassed by a write: to do otherwise, change the rule here first, visibly, then write. Space level: mode refuse (default) rejects a matching note that has no row, mode warn writes it and warns; rules replaces the rule list (empty list removes them); similar refuse hardens the general similarity rule (a space cannot be weaker than the general rule: change the general rule first). General level: similar warn|refuse, force traced|forbidden. A rule is {id, label, triggers[], keywords[], base, required[], example{column: value}}. origin user (default, chosen by the user) or template (proposed by a template: it can only add new rule ids, never rewrite an existing rule).",
             "inputSchema": {
                 "type": "object",
                 "properties": {
-                    "space": { "type": "string" },
-                    "mode": { "type": "string", "description": "refuse (default) or warn." },
-                    "rules": { "type": "array", "items": { "type": "object" }, "description": "Rule objects: id, label, triggers[], keywords[], base, required[], example{column: value}." }
+                    "space": { "type": "string", "description": "Omit for the general rules." },
+                    "reason": { "type": "string", "description": "Why: 5 to 500 characters, required." },
+                    "mode": { "type": "string", "description": "Space level: refuse or warn." },
+                    "similar": { "type": "string", "description": "warn or refuse." },
+                    "force": { "type": "string", "description": "General level: traced or forbidden." },
+                    "rules": { "type": "array", "items": { "type": "object" } },
+                    "origin": { "type": "string", "description": "user (default) or template." }
                 },
-                "required": ["space", "rules"]
+                "required": []
             },
-            "annotations": { "admin_only": true }
+            "annotations": { "admin_only": false }
         }));
+        list.push(json!({
+            "name": "regles_annuler",
+            "description": "Règles d'administration: undo one change of the history (id from regles_lire history true). A reason is required; the undo is itself dated, attributed and in the history. Refused when the rules were changed again since: undo the newer change first.",
+            "inputSchema": { "type": "object", "properties": { "entry": { "type": "string" }, "reason": { "type": "string" } }, "required": ["entry"] },
+            "annotations": { "admin_only": false }
+        }));
+    }
+    if auth.is_admin() {
         list.push(json!({
             "name": "view_set",
             "description": "Admin only. Define (or remove) a computed view: a read-only base computed from the active rows of a source base every time it is read (never stored, never stale). The rows are the groups of one column with metrics count, first, last, last_30d, per_week. The view appears in base_list (derived true) and works in base_rows and dashboard cards by its id.",
@@ -658,9 +905,57 @@ pub fn call(app: &App, auth: &KeyAuth, name: &str, args: &Value) -> Option<Resul
     knows(name).then(|| run(app, auth, name, args))
 }
 
+fn check_reason(args: &Value) -> Result<String, Fail> {
+    let reason = args.get("reason").and_then(Value::as_str).unwrap_or("").trim().to_string();
+    let n = reason.chars().count();
+    if !(5..=500).contains(&n) {
+        return fail("reason_required", "A reason of 5 to 500 characters is required to change the rules: say why. The change is dated, attributed and kept in the history.");
+    }
+    Ok(reason)
+}
+
+fn may_change(auth: &KeyAuth, level: &str) -> Result<(), Fail> {
+    let ok = if level == "*" { auth.spaces.is_none() && auth.write_grant("*") } else { auth.write_grant(level) && auth.allows_space(level) };
+    if ok {
+        Ok(())
+    } else if level == "*" {
+        fail("space_not_allowed", "The general rules concern every space: only a key with write access to all spaces can change them")
+    } else {
+        fail("space_not_allowed", "not found")
+    }
+}
+
+fn validate_rules(state: &State, account: &str, space: &str, rules: &[Rule]) -> Result<(), Fail> {
+    if rules.len() > MAX_RULES {
+        return fail("invalid_argument", format!("At most {MAX_RULES} rules per space"));
+    }
+    let mut seen = HashSet::new();
+    for rule in rules {
+        let ok_id = !rule.id.is_empty() && rule.id.len() <= 40 && rule.id.chars().all(|c| c.is_ascii_alphanumeric() || matches!(c, '-' | '_'));
+        if !ok_id || !seen.insert(rule.id.clone()) {
+            return fail("invalid_argument", format!("Rule id \"{}\": unique, 1 to 40 characters, letters, digits, - and _", rule.id));
+        }
+        if rule.triggers.is_empty() || rule.triggers.len() > MAX_TRIGGERS || rule.triggers.iter().any(|t| t.trim().is_empty()) {
+            return fail("invalid_argument", format!("Rule \"{}\": 1 to {MAX_TRIGGERS} non-empty trigger tags", rule.id));
+        }
+        let Some(base) = resolve_base(state, account, space, &rule.base) else {
+            let names: Vec<String> = state.live_bases(account).filter(|b| b.space == space).map(|b| b.name.clone()).collect();
+            return fail("base_not_found", format!("Rule \"{}\": base \"{}\" does not exist in space \"{space}\". Bases there: {}", rule.id, rule.base, names.join(", ")));
+        };
+        if let Some(column) = rule.required.iter().find(|c| !base.columns.iter().any(|b| &b.name == *c)) {
+            return fail("invalid_argument", format!("Rule \"{}\": required column \"{column}\" is not a column of base \"{}\"", rule.id, base.name));
+        }
+        check_values(&base.columns, &rule.example).map_err(|m| ("invalid_argument", format!("Rule \"{}\": example row invalid for base \"{}\": {m}", rule.id, base.name)))?;
+        if let Some(column) = rule.required.iter().find(|c| !rule.example.contains_key(*c)) {
+            return fail("invalid_argument", format!("Rule \"{}\": the example row must fill the required column \"{column}\"", rule.id));
+        }
+    }
+    Ok(())
+}
+
 fn run(app: &App, auth: &KeyAuth, name: &str, args: &Value) -> Result<Value, Fail> {
     validate_args(&tools(auth), name, args)?;
-    if name != "write_rules" && !auth.is_admin() {
+    if (name != "regles_lire" && name != "view_set" && !auth.has_write_right()) || (name == "view_set" && !auth.is_admin()) {
         return fail("unknown_tool", name);
     }
     let account = auth.account.as_str();
@@ -668,58 +963,128 @@ fn run(app: &App, auth: &KeyAuth, name: &str, args: &Value) -> Result<Value, Fai
     let state = store.state().map_err(|e| ("internal_error", e.to_string()))?;
     let readable = |space: &str| auth.allows_space(space) && !state.is_retired(account, space);
     match name {
-        "write_rules" => {
+        "regles_lire" => {
             let wanted = args.get("space").and_then(Value::as_str);
-            let all = load(app, account);
-            let mut out = describe(&all, |s| readable(s) && wanted.is_none_or(|w| w == s));
-            if out.as_object().is_some_and(Map::is_empty) {
-                out = json!({});
+            let mut out = overview(app, account, |s| readable(s) && wanted.is_none_or(|w| w == s));
+            if args.get("history").and_then(Value::as_bool).unwrap_or(false) {
+                let log: Vec<Value> = load_log(app, account)
+                    .iter()
+                    .rev()
+                    .filter(|e| e.level == "*" || readable(&e.level))
+                    .filter(|e| wanted.is_none_or(|w| e.level == w || e.level == "*"))
+                    .take(50)
+                    .map(entry_json)
+                    .collect();
+                out["history"] = json!(log);
             }
-            Ok(json!({ "spaces": out }))
+            Ok(out)
         }
-        "write_rules_set" => {
-            let space = args["space"].as_str().unwrap_or("");
-            if !readable(space) || !auth.writes_space(space) || !state.spaces.contains_key(&(account.to_string(), space.to_string())) {
-                return fail("space_not_allowed", "not found");
-            }
-            let mode = args.get("mode").and_then(Value::as_str).unwrap_or("refuse");
-            if !matches!(mode, "refuse" | "warn") {
-                return fail("invalid_argument", "mode: refuse or warn");
-            }
-            let rules: Vec<Rule> = serde_json::from_value(args["rules"].clone())
-                .map_err(|e| ("invalid_argument", format!("Invalid rules: {e}")))?;
-            if rules.len() > MAX_RULES {
-                return fail("invalid_argument", format!("At most {MAX_RULES} rules per space"));
-            }
-            let mut seen = HashSet::new();
-            for rule in &rules {
-                let ok_id = !rule.id.is_empty() && rule.id.len() <= 40 && rule.id.chars().all(|c| c.is_ascii_alphanumeric() || matches!(c, '-' | '_'));
-                if !ok_id || !seen.insert(rule.id.clone()) {
-                    return fail("invalid_argument", format!("Rule id \"{}\": unique, 1 to 40 characters, letters, digits, - and _", rule.id));
-                }
-                if rule.triggers.is_empty() || rule.triggers.len() > MAX_TRIGGERS || rule.triggers.iter().any(|t| t.trim().is_empty()) {
-                    return fail("invalid_argument", format!("Rule \"{}\": 1 to {MAX_TRIGGERS} non-empty trigger tags", rule.id));
-                }
-                let Some(base) = resolve_base(&state, account, space, &rule.base) else {
-                    let names: Vec<String> = state.live_bases(account).filter(|b| b.space == space).map(|b| b.name.clone()).collect();
-                    return fail("base_not_found", format!("Rule \"{}\": base \"{}\" does not exist in space \"{space}\". Bases there: {}", rule.id, rule.base, names.join(", ")));
+        "regles_modifier" | "regles_annuler" => {
+            let reason = check_reason(args)?;
+            let (level, new_value, reverts): (String, Value, Option<String>) = if name == "regles_annuler" {
+                let id = args["entry"].as_str().unwrap_or("");
+                let log = load_log(app, account);
+                let Some(entry) = log.iter().find(|e| e.id == id && matches!(e.kind.as_str(), "modify" | "revert")) else {
+                    return fail("not_found", format!("No change \"{id}\" in the history (regles_lire with history true lists them)"));
                 };
-                if let Some(column) = rule.required.iter().find(|c| !base.columns.iter().any(|b| &b.name == *c)) {
-                    return fail("invalid_argument", format!("Rule \"{}\": required column \"{column}\" is not a column of base \"{}\"", rule.id, base.name));
+                may_change(auth, &entry.level)?;
+                if snapshot(app, account, &entry.level) != entry.after {
+                    return fail("conflict", "The rules were changed again after this entry: undo the newer change first (regles_lire history true)");
                 }
-                check_values(&base.columns, &rule.example).map_err(|m| ("invalid_argument", format!("Rule \"{}\": example row invalid for base \"{}\": {m}", rule.id, base.name)))?;
-                if let Some(column) = rule.required.iter().find(|c| !rule.example.contains_key(*c)) {
-                    return fail("invalid_argument", format!("Rule \"{}\": the example row must fill the required column \"{column}\"", rule.id));
-                }
-            }
-            let mut all = load(app, account);
-            if rules.is_empty() {
-                all.remove(space);
+                (entry.level.clone(), entry.before.clone(), Some(entry.id.clone()))
             } else {
-                all.insert(space.to_string(), SpaceRules { mode: mode.to_string(), rules });
+                let template = match args.get("origin").and_then(Value::as_str).unwrap_or("user") {
+                    "user" => false,
+                    "template" => true,
+                    other => return fail("invalid_argument", format!("origin \"{other}\": user or template")),
+                };
+                match args.get("space").and_then(Value::as_str) {
+                    None => {
+                        may_change(auth, "*")?;
+                        let mut general = load_general(app, account);
+                        if template {
+                            return fail("template_cannot_rewrite", "A template cannot change the general rules");
+                        }
+                        if let Some(v) = args.get("similar").and_then(Value::as_str) {
+                            if !matches!(v, "warn" | "refuse") {
+                                return fail("invalid_argument", "similar: warn or refuse");
+                            }
+                            general.similar = v.to_string();
+                        }
+                        if let Some(v) = args.get("force").and_then(Value::as_str) {
+                            if !matches!(v, "traced" | "forbidden") {
+                                return fail("invalid_argument", "force: traced or forbidden");
+                            }
+                            general.force = v.to_string();
+                        }
+                        ("*".to_string(), serde_json::to_value(general).unwrap_or(Value::Null), None)
+                    }
+                    Some(space) => {
+                        if !readable(space) || !state.spaces.contains_key(&(account.to_string(), space.to_string())) {
+                            return fail("space_not_allowed", "not found");
+                        }
+                        may_change(auth, space)?;
+                        let existing = load(app, account).get(space).cloned();
+                        let mode = args.get("mode").and_then(Value::as_str).map(str::to_string).or_else(|| existing.as_ref().map(|e| e.mode.clone())).unwrap_or_else(refuse);
+                        if !matches!(mode.as_str(), "refuse" | "warn") {
+                            return fail("invalid_argument", "mode: refuse or warn");
+                        }
+                        let similar = match args.get("similar").and_then(Value::as_str) {
+                            Some(v) if !matches!(v, "warn" | "refuse") => return fail("invalid_argument", "similar: warn or refuse"),
+                            Some(v) => Some(v.to_string()),
+                            None => existing.as_ref().and_then(|e| e.similar.clone()),
+                        };
+                        let general = load_general(app, account);
+                        if similar.as_deref().is_some_and(|v| strength(v) < strength(&general.similar)) {
+                            return fail("weaker_than_general", format!("The general rule is similar={}: a space can harden it, not weaken it. To soften it, change the general rule first (regles_modifier without space, with a reason), then this space.", general.similar));
+                        }
+                        let mut rules: Vec<Rule> = match args.get("rules") {
+                            Some(v) => serde_json::from_value(v.clone()).map_err(|e| ("invalid_argument", format!("Invalid rules: {e}")))?,
+                            None => existing.as_ref().map(|e| e.rules.clone()).unwrap_or_default(),
+                        };
+                        let origin = if template { "template" } else { "user" };
+                        for rule in rules.iter_mut() {
+                            let old = existing.as_ref().and_then(|e| e.rules.iter().find(|r| r.id == rule.id));
+                            match old {
+                                Some(old) => {
+                                    let mut same = rule.clone();
+                                    same.origin = old.origin.clone();
+                                    if same == *old {
+                                        rule.origin = old.origin.clone();
+                                    } else if template {
+                                        return fail("template_cannot_rewrite", format!("Rule \"{}\" already exists: a template never rewrites an existing rule", rule.id));
+                                    } else {
+                                        rule.origin = origin.to_string();
+                                    }
+                                }
+                                None => rule.origin = origin.to_string(),
+                            }
+                        }
+                        if template {
+                            if let Some(old) = &existing {
+                                if old.mode != mode || old.similar != similar || old.rules.iter().any(|r| !rules.iter().any(|n| n.id == r.id)) {
+                                    return fail("template_cannot_rewrite", "A template cannot change or remove what already exists in this space");
+                                }
+                            }
+                        }
+                        validate_rules(&state, account, space, &rules)?;
+                        let value = if rules.is_empty() { Value::Null } else { serde_json::to_value(SpaceRules { mode, similar, rules }).unwrap_or(Value::Null) };
+                        (space.to_string(), value, None)
+                    }
+                }
+            };
+            let before = snapshot(app, account, &level);
+            if before == new_value {
+                return Ok(json!({ "unchanged": true, "regles_administration": overview(app, account, |s| level == "*" || s == level) }));
             }
-            store_rules(app, account, &all)?;
-            Ok(json!({ "space": space, "spaces": describe(&all, |s| s == space) }))
+            apply_snapshot(app, account, &level, &new_value)?;
+            let kind = if reverts.is_some() { "revert" } else { "modify" };
+            let id = push_log(
+                app,
+                account,
+                LogEntry { id: String::new(), at: arcula_core::now(), who: who_of(auth), level: level.clone(), kind: kind.to_string(), reason, before, after: new_value, reverts, note: None },
+            )?;
+            Ok(json!({ "entry": id, "regles_administration": overview(app, account, |s| level == "*" || s == level), "undo": format!("regles_annuler entry {id} with a reason") }))
         }
         _ => {
             let space = args["space"].as_str().unwrap_or("");

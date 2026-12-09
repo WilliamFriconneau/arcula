@@ -21,12 +21,13 @@ const SIDE_OPEN: &str = "<!--arcula-side-open-->";
 const SIDE_CLOSE: &str = "<!--arcula-side-close-->";
 
 /// Pages d'administration : adresse, nom, icône, ce qu'elles permettent.
-pub const ADMIN_PAGES: [(&str, &str, &str, &str); 6] = [
+pub const ADMIN_PAGES: [(&str, &str, &str, &str); 7] = [
     ("/users", "Utilisateurs", "users", "Inviter des proches et suivre les invitations."),
     ("/import", "Import", "download", "Reprendre une mémoire depuis un export."),
     ("/storage", "Stockage", "disk", "Où la mémoire est conservée, chiffrement et sauvegardes."),
     ("/providers", "Fournisseurs", "sparkle", "Services d'IA que l'instance peut appeler (clé chiffrée)."),
     ("/janitor", "Ménage", "wand", "Relecture automatique des notes : liens, tags, doublons à valider."),
+    ("/regles", "Règles d'administration", "shield", "Règles générales et règles de chaque espace, historique des changements."),
     ("/settings", "Paramètres", "sliders", "Adresse du serveur, fenêtre d'installation, service."),
 ];
 

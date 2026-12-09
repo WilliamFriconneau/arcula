@@ -53,7 +53,7 @@ pub fn tools(auth: &KeyAuth) -> Vec<Value> {
             "Append text to the end of the daily page (journal space). Each paragraph or bullet becomes a note, routed by its #space or #alias; an unknown # is a tag and the note goes to the inbox. The text is kept word for word; sending the same text again creates no duplicate, so a retry is safe.",
             json!({
                 "date": date, "text": { "type": "string", "description": "Texte à ajouter." },
-                "row": { "type": "object", "description": "A base row to write with a new block, all or nothing: {base, values, origin}. Required for a block whose destination space has a write rule that matches its tags (see write_rules); one row per such block." },
+                "row": { "type": "object", "description": "A base row to write with a new block, all or nothing: {base, values, origin}. Required for a block whose destination space has a write rule that matches its tags (see regles_lire); one row per such block." },
                 "rows": { "type": "array", "items": { "type": "object" }, "description": "Several rows, same shape as row." }
             }),
             &["text"],

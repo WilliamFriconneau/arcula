@@ -310,6 +310,7 @@ pub fn router_with_app(app: App) -> Router {
         .route("/app/dashboards", get(site::dashboards_page))
         .route("/connexions", get(ui::connections_page))
         .route("/admin", get(ui::admin_page))
+        .route("/regles", get(site::rules_page))
         .route("/app/dashboard/{space}/{id}", get(dash_web::dashboard_page))
         .route("/app/dashboard/{space}/{id}/saisie", post(dash_web::dashboard_entry))
         .fallback(site::not_found)

@@ -316,6 +316,11 @@ impl KeyAuth {
         self.scope == KeyScope::Admin
     }
 
+    /// A genuine write right (not a deposit, not a health-ingest key, not read only).
+    pub fn has_write_right(&self) -> bool {
+        self.scope != KeyScope::Health && self.has_right(&["write"])
+    }
+
     fn has_right(&self, names: &[&str]) -> bool {
         match &self.rights {
             None => true,

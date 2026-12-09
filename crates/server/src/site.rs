@@ -3629,6 +3629,16 @@ pub(crate) fn is_owner(app: &App, account: &str) -> bool {
         .unwrap_or(false)
 }
 
+pub async fn rules_page(State(app): State<App>, headers: HeaderMap) -> Response {
+    let Some(account) = current_account(&app, &headers) else {
+        return Redirect::to("/").into_response();
+    };
+    if !is_owner(&app, &account) {
+        return crate::ui::forbidden("Règles d'administration");
+    }
+    page("Règles d'administration", &crate::rules::admin_html(&app, &account)).into_response()
+}
+
 pub async fn users_page(State(app): State<App>, headers: HeaderMap) -> Response {
     let Some(account) = current_account(&app, &headers) else {
         return Redirect::to("/").into_response();

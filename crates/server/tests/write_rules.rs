@@ -54,8 +54,8 @@ async fn setup() -> (axum::Router, String) {
     let (err, set) = tool(
         &app,
         &key,
-        "write_rules_set",
-        json!({ "space": "labo", "rules": [{
+        "regles_modifier",
+        json!({ "space": "labo", "reason": "initial setup of the space", "rules": [{
             "id": "mesures", "label": "measures", "triggers": ["mesure/*", "constante"], "keywords": ["tension", "poids"],
             "base": "Journal des mesures", "required": ["Mesure", "Valeur"],
             "example": { "Mesure": "tension", "Valeur": 12.5, "Unité": "cmHg" }
@@ -89,15 +89,15 @@ async fn a_matching_note_without_its_row_is_refused_with_a_helpful_message() {
     assert_eq!(plain["outcome"], "created");
 
     // The rules are readable by write_rules, start, access and aide.
-    let (_, rules) = tool(&app, &key, "write_rules", json!({})).await;
+    let (_, rules) = tool(&app, &key, "regles_lire", json!({})).await;
     assert_eq!(rules["spaces"]["labo"]["mode"], "refuse");
     assert_eq!(rules["spaces"]["labo"]["rules"][0]["base"], "Journal des mesures");
     let (_, start) = tool(&app, &key, "start", json!({})).await;
-    assert!(start["write_rules"]["labo"]["rules"][0]["example_call"]["arguments"]["row"].is_object(), "{start}");
+    assert!(start["regles_administration"]["spaces"]["labo"]["rules"][0]["example_call"]["arguments"]["row"].is_object(), "{start}");
     let (_, access) = tool(&app, &key, "access", json!({})).await;
-    assert!(access["write_rules"]["labo"].is_object());
+    assert!(access["regles_administration"]["spaces"]["labo"].is_object());
     let (_, aide) = tool(&app, &key, "aide", json!({})).await;
-    assert!(aide["write_rules"]["labo"].is_object());
+    assert!(aide["regles_administration"]["spaces"]["labo"].is_object());
 }
 
 #[tokio::test]
@@ -160,12 +160,12 @@ async fn the_note_and_its_row_are_written_together_or_not_at_all() {
 #[tokio::test]
 async fn warn_mode_writes_the_note_and_the_debt_is_reported_until_the_row_is_linked() {
     let (app, key) = setup().await;
-    let (_, rules) = tool(&app, &key, "write_rules", json!({})).await;
+    let (_, rules) = tool(&app, &key, "regles_lire", json!({})).await;
     let mut rule = rules["spaces"]["labo"]["rules"][0].clone();
     let example = rule["example_call"]["arguments"]["row"]["values"].clone();
     rule = json!({ "id": "mesures", "label": "measures", "triggers": ["mesure/*", "constante"], "keywords": ["tension", "poids"],
         "base": "Journal des mesures", "required": ["Mesure", "Valeur"], "example": example });
-    let (err, _) = tool(&app, &key, "write_rules_set", json!({ "space": "labo", "mode": "warn", "rules": [rule] })).await;
+    let (err, _) = tool(&app, &key, "regles_modifier", json!({ "space": "labo", "mode": "warn", "reason": "soften while the team learns", "rules": [rule] })).await;
     assert!(!err);
 
     let (err, tagged) = tool(&app, &key, "remember", json!({ "space": "labo", "text": "Mesure du matin\n12", "tags": ["mesure/tension"] })).await;
