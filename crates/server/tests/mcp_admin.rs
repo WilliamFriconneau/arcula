@@ -243,6 +243,7 @@ async fn aide_answers_even_for_a_memory_key() {
         "recuperation",
         "migration",
         "nouvel-appareil",
+        "depot-sante",
         "mise-a-jour",
         "restauration",
     ] {

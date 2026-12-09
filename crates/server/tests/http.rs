@@ -2571,7 +2571,7 @@ async fn a_health_key_deposits_vitals_days_only_in_its_space() {
         .iter()
         .filter_map(|tool| tool["name"].as_str())
         .collect();
-    assert_eq!(names, vec!["health_ingest", "health_targets"]);
+    assert_eq!(names, vec!["health_ingest", "health_targets", "health_status"]);
     // The targets list names the granted spaces and the accepted kinds, nothing stored.
     let (error, reply) = tool(&h.app, &key, "health_targets", json!({})).await;
     assert!(!error, "{reply}");
@@ -2686,4 +2686,56 @@ async fn a_health_key_deposits_vitals_days_only_in_its_space() {
     let (error, reply) = tool(&h.app, &readonly, "health_targets", json!({})).await;
     assert!(!error, "{reply}");
     assert_eq!(reply["spaces"], json!([]));
+}
+
+#[tokio::test]
+async fn health_status_gives_ranges_and_counts_never_a_value() {
+    let h = health_setup().await;
+    let meta = arcula_core::Store::open(h.dir.join("arcula.db")).unwrap();
+    let (key, _) = meta.create_key_full("alice", "client-sante", "health", None, Some("health")).unwrap();
+    // Nothing stored yet: both kinds are null.
+    let (error, reply) = tool(&h.app, &key, "health_status", json!({ "space": "health" })).await;
+    assert!(!error, "{reply}");
+    assert_eq!(reply, json!({ "space": "health", "kinds": { "vitals_day": null, "symptom": null } }));
+    let days = json!([vitals("2026-01-01", json!(987654)), vitals("2026-01-02", json!(987654)), vitals("2026-01-05", json!(987654)), vitals("2026-01-09", json!(987654))]);
+    let (error, reply) = tool(&h.app, &key, "health_ingest", json!({ "space": "health", "source": "apple-sante", "records": days })).await;
+    assert!(!error, "{reply}");
+    let entry = json!({ "kind": "symptom", "id": "s1", "data": { "at": "2026-01-03T08:30:00+01:00", "category": "etat_d_esprit", "intensity": "leger", "label": "libelle-secret", "note": "note-secrete" } });
+    let (error, reply) = tool(&h.app, &key, "health_ingest", json!({ "space": "health", "source": "apple-sante", "records": [entry] })).await;
+    assert!(!error, "{reply}");
+    let (error, reply) = tool(&h.app, &key, "health_status", json!({ "space": "health" })).await;
+    assert!(!error, "{reply}");
+    // Gaps are most recent first.
+    assert_eq!(reply["kinds"]["vitals_day"], json!({ "first": "2026-01-01", "last": "2026-01-09", "days": 4, "gaps": [["2026-01-06", "2026-01-08"], ["2026-01-03", "2026-01-04"]], "gaps_total": 2 }));
+    assert_eq!(reply["kinds"]["symptom"], json!({ "first": "2026-01-03", "last": "2026-01-03", "count": 1 }));
+    // No stored value comes back, whatever the shape of the answer.
+    for secret in ["987654", "libelle-secret", "note-secrete", "calme", "etat_d_esprit", "7.25"] {
+        assert!(!reply.to_string().contains(secret), "{secret}: {reply}");
+    }
+    // Without argument: every writable space of the key, and only those.
+    let (error, reply) = tool(&h.app, &key, "health_status", json!({})).await;
+    assert!(!error, "{reply}");
+    let spaces: Vec<&String> = reply["spaces"].as_object().unwrap().keys().collect();
+    assert_eq!(spaces, vec!["health"]);
+    // A space outside the grant, an unknown argument and a read-only grant are refused.
+    let (error, reply) = tool(&h.app, &key, "health_status", json!({ "space": "other" })).await;
+    assert!(error);
+    assert_eq!(reply["error"]["code"], "space_not_allowed");
+    let (error, _) = tool(&h.app, &key, "health_status", json!({ "since": 1 })).await;
+    assert!(error);
+    let (readonly, _) = meta.create_key_full("alice", "lecture", "health", None, Some("health:read")).unwrap();
+    let (error, reply) = tool(&h.app, &readonly, "health_status", json!({ "space": "health" })).await;
+    assert!(error, "{reply}");
+    // Offered to a health key with a space list only; other scopes do not have it.
+    let (open, _) = meta.create_key_full("alice", "sans-espace", "health", None, None).unwrap();
+    let (error, reply) = tool(&h.app, &open, "health_status", json!({})).await;
+    assert!(error);
+    assert_eq!(reply["error"]["code"], "unknown_tool");
+    let (memory, _) = meta.create_key_full("alice", "assistant", "memory", None, None).unwrap();
+    let (error, reply) = tool(&h.app, &memory, "health_status", json!({})).await;
+    assert!(error);
+    assert_eq!(reply["error"]["code"], "unknown_tool");
+    let (_, listed) = call(h.app.clone(), &key, json!({ "jsonrpc": "2.0", "id": 4, "method": "tools/list" })).await;
+    let names: Vec<&str> = listed["result"]["tools"].as_array().unwrap().iter().filter_map(|tool| tool["name"].as_str()).collect();
+    assert_eq!(names, vec!["health_ingest", "health_targets", "health_status"]);
 }

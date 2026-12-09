@@ -187,6 +187,16 @@ pub const HELP_GUIDES: &[HelpGuide] = &[
         ],
     },
     HelpGuide {
+        id: "depot-sante",
+        title: "Brancher une application de santé",
+        steps: &[
+            "Créez une clé de portée « health » limitée aux espaces de dépôt (par exemple apple-health-export) : elle ne sait que déposer des relevés vitals_day et symptom.",
+            "L'outil health_targets lui dit où elle peut écrire et quel espace est proposé par défaut ; il ne renvoie que des noms.",
+            "L'outil health_status lui dit ce qui est déjà reçu : par kind, la première et la dernière date, le nombre de jours et les trous (100 plus récents). La portée health ne lit que des dates et des comptes, jamais une valeur stockée.",
+            "Une fois un lot déposé et le calme revenu, le serveur lance seul la vérification de doublons du gardien (propositions uniquement), au plus une fois toutes les 10 minutes par compte, si le gardien est activé.",
+        ],
+    },
+    HelpGuide {
         id: "mise-a-jour",
         title: "Mettre à jour Arcula",
         steps: &[

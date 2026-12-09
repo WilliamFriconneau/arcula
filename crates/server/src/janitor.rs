@@ -338,10 +338,55 @@ pub fn should_run(
         && last_run < last_activity
 }
 
+/// Quiet time after the last ingestion batch, and minimum gap between two runs, in seconds.
+pub const INGEST_QUIET: i64 = 120;
+pub const INGEST_MIN_GAP: i64 = 600;
+
+/// Pure decision of the end-of-batch trigger: enabled, a batch since the last run, the batch
+/// series over (quiet), and the per-account rate limit respected.
+pub fn should_run_after_ingest(enabled: bool, last_ingest: i64, last_run: i64, now: i64) -> bool {
+    enabled
+        && last_ingest > last_run
+        && now.saturating_sub(last_ingest) >= INGEST_QUIET
+        && now.saturating_sub(last_run) >= INGEST_MIN_GAP
+}
+
 impl App {
+    /// Runs the janitor proposals (never an automatic retraction) shortly after a health
+    /// ingestion series ended, at most once per `INGEST_MIN_GAP` per account. The key that
+    /// deposited has no janitor right: the server decides, on its own ticker.
+    pub fn janitor_ingest_tick(&self) {
+        let (enabled, accounts) = {
+            let Ok(meta) = self.store.lock() else {
+                return;
+            };
+            let enabled = meta.setting("janitor_enabled").ok().flatten().as_deref() == Some("1");
+            (enabled, meta.accounts().unwrap_or_default())
+        };
+        for account in accounts {
+            let (last_ingest, last_run) = {
+                let Ok(meta) = self.store.lock() else {
+                    return;
+                };
+                let read = |key: String| {
+                    meta.setting(&key).ok().flatten().and_then(|value| value.parse::<i64>().ok()).unwrap_or(0)
+                };
+                (read(format!("janitor_ingest_at:{account}")), read(format!("janitor_ingest_run:{account}")))
+            };
+            if !should_run_after_ingest(enabled, last_ingest, last_run, now()) {
+                continue;
+            }
+            let _ = propose(self, &KeyAuth::local(&account));
+            if let Ok(meta) = self.store.lock() {
+                let _ = meta.set_setting(&format!("janitor_ingest_run:{account}"), &now().to_string());
+            }
+        }
+    }
+
     /// One tick of the inactivity trigger: runs the janitor at most once per
     /// inactivity period, for the owner account.
     pub fn janitor_tick(&self) {
+        self.janitor_ingest_tick();
         let (enabled, minutes, last_activity, last_run, account) = {
             let Ok(meta) = self.store.lock() else {
                 return;
