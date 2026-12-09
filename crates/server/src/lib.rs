@@ -3,6 +3,7 @@ pub mod admin;
 pub mod bases;
 pub mod civil;
 pub mod cli;
+pub mod dash_web;
 pub mod dashboards;
 pub mod daily;
 pub mod compat;
@@ -307,7 +308,8 @@ pub fn router_with_app(app: App) -> Router {
         .route("/app/dashboards", get(site::dashboards_page))
         .route("/connexions", get(ui::connections_page))
         .route("/admin", get(ui::admin_page))
-        .route("/app/dashboard/{space}/{id}", get(site::dashboard_page))
+        .route("/app/dashboard/{space}/{id}", get(dash_web::dashboard_page))
+        .route("/app/dashboard/{space}/{id}/saisie", post(dash_web::dashboard_entry))
         .fallback(site::not_found)
         .layer(axum::middleware::from_fn_with_state(app.clone(), ui::nav_middleware))
         .layer(axum::middleware::from_fn_with_state(

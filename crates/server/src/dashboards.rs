@@ -147,6 +147,14 @@ fn run(app: &App, auth: &KeyAuth, name: &str, args: &Value, now: i64) -> Result<
         ));
     }
     let wanted = args.get("id").and_then(Value::as_str).unwrap_or("");
+    let entry = pick_entry(&access, &all, wanted)?;
+    let writable = auth.write_grant(entry.space);
+    let bytes = load_bytes(app, auth, entry)?;
+    let snap = Snap { access: &access, now, space: entry.space.to_owned() };
+    snap.snapshot(&bytes, entry.space, writable)
+}
+
+fn pick_entry<'a, 'b>(access: &Access<'_>, all: &'b [Listed<'a>], wanted: &str) -> Result<&'b Listed<'a>> {
     let entry = match all.iter().find(|entry| entry.id == wanted) {
         Some(entry) => {
             access.read(entry.space)?;
@@ -176,7 +184,10 @@ fn run(app: &App, auth: &KeyAuth, name: &str, args: &Value, now: i64) -> Result<
             }
         }
     };
-    let writable = auth.write_grant(entry.space);
+    Ok(entry)
+}
+
+fn load_bytes(app: &App, auth: &KeyAuth, entry: &Listed<'_>) -> Result<Vec<u8>> {
     let too_big = || invalid("A dashboard manifest must be application/json and at most 32768 bytes");
     let bytes: Vec<u8> = match &entry.source {
         Source::File(file) => {
@@ -197,8 +208,72 @@ fn run(app: &App, auth: &KeyAuth, name: &str, args: &Value, now: i64) -> Result<
             bytes
         }
     };
-    let snap = Snap { access: &access, now, space: entry.space.to_owned() };
-    snap.snapshot(&bytes, entry.space, writable)
+    Ok(bytes)
+}
+
+/// Types of block the server computes: version 1 (`kind`) and version 2 (`type`).
+pub const KINDS_V1: [&str; 3] = ["table", "timeline", "metric"];
+pub const KINDS_V2: [&str; 6] = ["kpi", "line", "bar", "table", "timeline", "entry"];
+
+/// The dashboards of the account as (id, space, title), for the web pages.
+pub fn listing(app: &App, account: &str) -> Vec<(String, String, String)> {
+    let Some(store) = app.memory(account) else { return Vec::new() };
+    let Ok(state) = store.state() else { return Vec::new() };
+    entries(&state, account)
+        .into_iter()
+        .map(|entry| {
+            let title = match &entry.source {
+                Source::Imported(dashboard) => dashboard.title.clone(),
+                Source::File(_) => entry.name.strip_suffix(MANIFEST_SUFFIX).unwrap_or(&entry.name).to_owned(),
+            };
+            (entry.id.to_owned(), entry.space.to_owned(), title)
+        })
+        .collect()
+}
+
+/// A dashboard for the web page: every block is computed on its own, so one block the
+/// server does not know or cannot compute never hides the others. Each card of the result
+/// is the usual snapshot card, or `{"unsupported": <type>}`, or `{"error": <detail>}`.
+/// Returns (space, title, cards).
+pub fn web_snapshot(app: &App, auth: &KeyAuth, id: &str, now: i64) -> Result<(String, String, Vec<Value>)> {
+    let store = app.memory(&auth.account).ok_or(("store_unavailable", "magasin occupé".to_string()))?;
+    let state = store.state().map_err(|_| internal())?;
+    let access = Access { app, auth, state: &state, tool: "dashboard_snapshot" };
+    let all = entries(&state, &auth.account);
+    let entry = pick_entry(&access, &all, id)?;
+    let space = entry.space.to_owned();
+    let writable = auth.write_grant(entry.space);
+    let bytes = load_bytes(app, auth, entry)?;
+    let manifest: Value = serde_json::from_slice(&bytes).map_err(|_| invalid("Invalid dashboard manifest"))?;
+    let version = manifest["version"].as_i64().unwrap_or(0);
+    if version != 1 && version != 2 {
+        return Err(invalid("Unsupported dashboard version"));
+    }
+    let title = manifest["title"].as_str().unwrap_or("Tableau de bord").to_owned();
+    let (key, known): (&str, &[&str]) = if version == 2 { ("type", &KINDS_V2) } else { ("kind", &KINDS_V1) };
+    let snap = Snap { access: &access, now, space: space.clone() };
+    let mut out = Vec::new();
+    for card in manifest["cards"].as_array().cloned().unwrap_or_default() {
+        let kind = card.get(key).and_then(Value::as_str).unwrap_or("");
+        let card_title = card.get("title").and_then(Value::as_str).unwrap_or("").to_owned();
+        if !known.contains(&kind) {
+            let shown = if kind.is_empty() { "?" } else { kind };
+            out.push(json!({"unsupported": shown, "title": card_title}));
+            continue;
+        }
+        let single = json!({"version": version, "title": title, "cards": [card]});
+        match snap.snapshot(single.to_string().as_bytes(), &space, writable) {
+            Ok(mut snapshot) => match snapshot["cards"].as_array_mut().and_then(|cards| cards.pop()) {
+                Some(mut done) => {
+                    done["title"] = json!(card_title);
+                    out.push(done)
+                }
+                None => out.push(json!({"error": "bloc vide", "title": card_title})),
+            },
+            Err((_, detail)) => out.push(json!({"error": detail, "title": card_title})),
+        }
+    }
+    Ok((space, title, out))
 }
 
 fn invalid(message: impl Into<String>) -> Fail {

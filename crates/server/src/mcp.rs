@@ -218,6 +218,19 @@ fn require_write_space(auth: &KeyAuth, space: &str) -> Result<(), Failure> {
     }
 }
 
+/// Appelle un outil depuis une page web (même verrou, mêmes contrôles qu'un appel MCP).
+/// Renvoie la valeur, ou le détail de l'erreur en clair.
+pub(crate) fn run_tool(app: &App, auth: &KeyAuth, name: &str, arguments: Value) -> Result<Value, String> {
+    let result = call_tool(app, auth, &json!({"name": name, "arguments": arguments}));
+    let body = result["content"][0]["text"].as_str().unwrap_or("");
+    let parsed: Value = serde_json::from_str(body).unwrap_or(Value::Null);
+    if result["isError"] == json!(true) {
+        let detail = parsed["error"]["detail"].as_str().or_else(|| parsed["error"]["message"].as_str()).unwrap_or("refusé");
+        return Err(detail.to_string());
+    }
+    Ok(parsed)
+}
+
 fn call_tool(app: &App, auth: &KeyAuth, params: &Value) -> Value {
     let aliases = crate::daily::aliases_of(app, &auth.account);
     let (resolved_auth, resolved_params) = crate::vaults::canonical_request(&aliases, auth, params);

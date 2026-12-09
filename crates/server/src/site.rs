@@ -401,6 +401,16 @@ const SHELL_CSS: &str = r#"
   .picker ul { list-style: none; padding-left: 1.1rem; margin: 0; }
   .picker > ul { padding-left: 0; }
   form:has(#access-some:checked) .picker { display: block; }
+  /* Tableaux de bord */
+  .dcard { margin: 1.6rem 0; }
+  .dcard h2 { margin-bottom: .6rem; }
+  .entry-form { display: grid; grid-template-columns: repeat(auto-fit, minmax(10.5rem, 1fr)); gap: .75rem 1rem; align-items: end; max-width: 52rem; }
+  .entry-form .field { display: flex; flex-direction: column; gap: .25rem; min-width: 0; }
+  .entry-form input, .entry-form select { width: 100%; min-width: 0; margin: 0; }
+  .entry-form button { grid-column: 1 / -1; justify-self: start; }
+  .banner { padding: .6rem .9rem; border-radius: 12px; border: 1px solid var(--line); margin: .4rem 0 .8rem; }
+  .banner.ok { background: #e9f6ec; border-color: #a9d8b4; color: #1d5130; }
+  .banner.err { background: #fdeceb; border-color: #e7b1ac; color: #7a211a; }
   @media (max-width: 60rem) {
     main { padding-top: 1.5rem; }
     h1 { font-size: 1.65rem; }
@@ -3237,24 +3247,19 @@ pub async fn dashboards_page(State(app): State<App>, headers: HeaderMap) -> Resp
         Err(_) => return unavailable(),
     };
     let mut body = String::from("<h1>Tableaux de bord</h1><ul>");
-    let mut dashboards: Vec<_> = state
-        .dashboards
-        .values()
-        .filter(|d| d.account == account)
-        .collect();
-    dashboards.sort_by(|a, b| a.title.cmp(&b.title));
+    let dashboards = crate::dashboards::listing(&app, &account);
     let broken: Vec<_> = state
         .broken_dashboards
         .keys()
         .filter(|(acc, _, _)| acc == &account)
         .collect();
-    for dashboard in &dashboards {
+    for (id, space, title) in &dashboards {
         body.push_str(&format!(
             "<li><a href=\"/app/dashboard/{}/{}\">{}</a> <span class=\"muted\">{}</span></li>",
-            escape(&dashboard.space),
-            escape(&dashboard.id),
-            escape(&dashboard.title),
-            escape(&dashboard.space)
+            escape(space),
+            escape(id),
+            escape(title),
+            escape(space)
         ));
     }
     for (_, space, id) in &broken {
@@ -3270,100 +3275,6 @@ pub async fn dashboards_page(State(app): State<App>, headers: HeaderMap) -> Resp
     }
     body.push_str("</ul><p><a href=\"/app\">Retour à ma mémoire</a></p>");
     page("Tableaux de bord", &body).into_response()
-}
-
-pub async fn dashboard_page(
-    State(app): State<App>,
-    headers: HeaderMap,
-    axum::extract::Path((space, id)): axum::extract::Path<(String, String)>,
-) -> Response {
-    let Some(account) = current_account(&app, &headers) else {
-        return Redirect::to("/").into_response();
-    };
-    let store = match app.memory(&account) {
-        Some(store) => store,
-        None => return unavailable(),
-    };
-    let state = match store.state() {
-        Ok(state) => state,
-        Err(_) => return unavailable(),
-    };
-    if state
-        .broken_dashboards
-        .contains_key(&(account.clone(), space.clone(), id.clone()))
-    {
-        return broken_dashboard(&id);
-    }
-    let Some(dashboard) = state.dashboards.get(&(account.clone(), space.clone(), id.clone())) else {
-        return (
-            StatusCode::NOT_FOUND,
-            page(
-                "Tableau de bord introuvable",
-                "<h1>Tableau de bord introuvable</h1><p>Ce tableau de bord n'existe pas ou a été retiré.</p><p><a href=\"/app/dashboards\">Retour aux tableaux de bord</a></p>",
-            ),
-        )
-            .into_response();
-    };
-    let mut body = format!("<h1>{}</h1>", escape(&dashboard.title));
-    let cards = dashboard
-        .definition
-        .get("cards")
-        .and_then(serde_json::Value::as_array)
-        .cloned()
-        .unwrap_or_default();
-    for card in cards {
-        let title = card.get("title").and_then(|v| v.as_str()).unwrap_or("Carte");
-        body.push_str(&format!("<h2>{}</h2>", escape(title)));
-        if card.get("kind").and_then(|v| v.as_str()) == Some("table") {
-            if let Some(base_id) = card.get("base").and_then(|v| v.as_str()) {
-                if let Some(base) = state.bases.get(&(account.clone(), space.clone(), base_id.to_string())).filter(|base| !base.is_dropped()) {
-                    let columns: Vec<String> = card
-                        .get("columns")
-                        .and_then(|v| v.as_array())
-                        .map(|values| {
-                            values
-                                .iter()
-                                .filter_map(|v| v.as_str().map(str::to_string))
-                                .collect()
-                        })
-                        .unwrap_or_else(|| base.columns.iter().map(|c| c.name.clone()).collect());
-                    body.push_str("<div class=\"table-wrap\" tabindex=\"0\" role=\"region\" aria-label=\"Tableau\"><table border=\"1\" cellpadding=\"6\"><tr>");
-                    for column in &columns {
-                        body.push_str(&format!("<th>{}</th>", escape(column)));
-                    }
-                    body.push_str("</tr>");
-                    let limit = card.get("limit").and_then(|v| v.as_u64()).unwrap_or(25) as usize;
-                    for row in base.rows.iter().take(limit) {
-                        body.push_str("<tr>");
-                        for column in &columns {
-                            let index = base
-                                .columns
-                                .iter()
-                                .position(|c| &c.name == column)
-                                .unwrap_or(0);
-                            body.push_str(&format!(
-                                "<td>{}</td>",
-                                escape(row.get(index).map(String::as_str).unwrap_or(""))
-                            ));
-                        }
-                        body.push_str("</tr>");
-                    }
-                    body.push_str("</table></div>");
-                } else {
-                    body.push_str("<p class=\"muted\">Base introuvable.</p>");
-                }
-            }
-        } else {
-            body.push_str(&format!(
-                "<pre>{}</pre>",
-                escape(&serde_json::to_string_pretty(&card).unwrap_or_default())
-            ));
-        }
-    }
-    body.push_str(&format!(
-        "<p><a href=\"/app/dashboards\">Retour</a></p>"
-    ));
-    page(&dashboard.title, &body).into_response()
 }
 
 pub async fn help_page(State(app): State<App>, headers: HeaderMap) -> Response {
@@ -4925,7 +4836,7 @@ pub(crate) fn bad_request(message: &str) -> Response {
 
 /// A dashboard whose stored payload cannot be decoded fails on its own page,
 /// never for the rest of the memory. The page keeps the application shell.
-fn broken_dashboard(id: &str) -> Response {
+pub(crate) fn broken_dashboard(id: &str) -> Response {
     let body = format!(
         "<h1>Tableau de bord indisponible</h1><p>Le contenu enregistré pour « {} » ne peut pas être lu.</p><p class=\"muted\">Le reste de la mémoire et les autres tableaux de bord restent accessibles.</p><p><a href=\"/app/dashboards\">Retour aux tableaux de bord</a></p>",
         escape(id)
