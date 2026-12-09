@@ -80,6 +80,12 @@ pub fn tools() -> Vec<Value> {
             &[],
         ),
         tool(
+            "tags",
+            "List the tags in use with the number of notes that carry each one, most used first. Give a space to count its notes only; without a space every readable space is counted. aliases maps each alias to the canonical tag it is replaced by when a note is written. Read only.",
+            json!({ "space": { "type": "string" } }),
+            &[],
+        ),
+        tool(
             "list",
             "Liste les notes d'un espace ou de tous les espaces, les plus récentes d'abord.",
             json!({
@@ -120,7 +126,7 @@ pub fn tools() -> Vec<Value> {
         ),
         tool(
             "supersede",
-            "Remplace une note par une nouvelle version dans le même espace ; l'ancienne reste dans l'historique, l'épingle et les étiquettes suivent.",
+            "Replace a note with a new version in the same space. The old version stays in the history; the pin and the tags follow unless tags are given. Given tags go through the account's tag registry like in remember.",
             json!({ "id": id_schema(), "text": { "type": "string" }, "reason": { "type": "string" }, "tags": tags, "allow_personal": { "type": "boolean" } }),
             &["id", "text", "reason"],
         ),
@@ -132,7 +138,7 @@ pub fn tools() -> Vec<Value> {
             json!({ "id": id_schema(), "pinned": { "type": "boolean" } }),
             &["id"],
         ),
-        tool("tags_set", "Remplace les étiquettes d'une note.", json!({ "id": id_schema(), "tags": tags }), &["id", "tags"]),
+        tool("tags_set", "Replace the tags of a note. A tag that is an alias in the account's tag registry is replaced by its canonical tag (reported in tags_normalized); a new tag close to an existing one is kept and reported in warnings.", json!({ "id": id_schema(), "tags": tags }), &["id", "tags"]),
         tool(
             "move",
             "Déplace des notes vers un autre espace.",
@@ -947,6 +953,34 @@ fn run(app: &App, auth: &KeyAuth, name: &str, args: &Value) -> Result<Value, Fai
                 (offset + kept < total).then(|| cursor_make(&scope, offset + kept))
             }, &assemble))
         }
+        "tags" => {
+            let wanted = args.get("space").and_then(Value::as_str).filter(|s| !s.trim().is_empty());
+            if let Some(space) = wanted {
+                require_space(auth, space)?;
+                require_known_space(&state, &account, space)?;
+            }
+            let mut counts: std::collections::BTreeMap<&str, usize> = std::collections::BTreeMap::new();
+            for note in state.notes.values() {
+                if note.account != account
+                    || !matches!(note.status, NoteStatus::Active | NoteStatus::Confirmed)
+                    || !auth.allows_space(&note.space)
+                    || wanted.is_some_and(|space| note.space != space)
+                {
+                    continue;
+                }
+                for tag in &note.tags {
+                    *counts.entry(tag.as_str()).or_default() += 1;
+                }
+            }
+            let mut ordered: Vec<(&str, usize)> = counts.into_iter().collect();
+            ordered.sort_by(|a, b| b.1.cmp(&a.1).then_with(|| a.0.cmp(b.0)));
+            let registry = crate::dedup::Registry::load(app, &account);
+            Ok(json!({
+                "space": wanted,
+                "tags": ordered.iter().map(|(tag, count)| json!({ "tag": tag, "count": count })).collect::<Vec<_>>(),
+                "aliases": registry.aliases(),
+            }))
+        }
         "list" | "recall" => {
             let space = args.get("space").and_then(Value::as_str);
             if let Some(space) = space {
@@ -1091,12 +1125,14 @@ fn run(app: &App, auth: &KeyAuth, name: &str, args: &Value) -> Result<Value, Fai
             }
             let mut batch = Vec::new();
             let mut results = Vec::new();
+            let registry = crate::dedup::Registry::load(app, &account);
+            let mut tag_book = crate::dedup::TagBook::build(&state, &account, &registry);
             let call_force = args.get("force").and_then(Value::as_bool).unwrap_or(false);
             // A key that only deposits cannot read the space: it gets no hint about what is in it.
             let mut index = auth.allows_space(&space).then(|| crate::dedup::SpaceIndex::build(&state, &account, &space));
             for item in &items {
                 let text = str_arg(item, "text")?.to_string();
-                let tags = tags_arg(item, "tags").unwrap_or_default();
+                let (tags, tags_normalized) = registry.normalize(&tags_arg(item, "tags").unwrap_or_default());
                 let at = item.get("at").and_then(Value::as_i64).unwrap_or(now);
                 let origin = item.get("origin").and_then(Value::as_array).and_then(|o| {
                     Some(format!("mcp origin {}:{}", o.first()?.as_str()?, o.get(1)?.as_str()?))
@@ -1138,7 +1174,7 @@ fn run(app: &App, auth: &KeyAuth, name: &str, args: &Value) -> Result<Value, Fai
                     }
                 }
                 let allow = item.get("allow_personal").and_then(Value::as_bool).unwrap_or(allow);
-                let warnings = guard_text(
+                let mut warnings = guard_text(
                     app,
                     &state,
                     auth,
@@ -1146,6 +1182,9 @@ fn run(app: &App, auth: &KeyAuth, name: &str, args: &Value) -> Result<Value, Fai
                     &text,
                     allow,
                 )?;
+                if auth.allows_space(&space) {
+                    warnings.extend(tag_book.check(&tags));
+                }
                 let id = new_id();
                 let mut links: Vec<Value> = vec![json!({ "space": space, "id": id })];
                 for target in &spaces {
@@ -1169,6 +1208,9 @@ fn run(app: &App, auth: &KeyAuth, name: &str, args: &Value) -> Result<Value, Fai
                     index.add(&id, &title_of(&text), &text, &tags);
                 }
                 let mut result = json!({ "fact": { "id": id, "space": space }, "outcome": "created" });
+                if !tags_normalized.is_empty() {
+                    result["tags_normalized"] = json!(tags_normalized);
+                }
                 if !similar.is_empty() {
                     result["outcome"] = json!("similar");
                     result["similar"] = json!(similar);
@@ -1213,12 +1255,20 @@ fn run(app: &App, auth: &KeyAuth, name: &str, args: &Value) -> Result<Value, Fai
             }
             let text = str_arg(args, "text")?.to_string();
             let allow = args.get("allow_personal").and_then(Value::as_bool).unwrap_or(false);
-            let warnings = guard_text(app, &state, auth, &[old.space.as_str()], &text, allow)?;
+            let mut warnings = guard_text(app, &state, auth, &[old.space.as_str()], &text, allow)?;
+            let registry = crate::dedup::Registry::load(app, &account);
+            let (new_tags, tags_normalized) = match tags_arg(args, "tags") {
+                Some(given) => registry.normalize(&given),
+                None => (old.tags.clone(), Vec::new()),
+            };
+            if tags_arg(args, "tags").is_some() {
+                warnings.extend(crate::dedup::TagBook::build(&state, &account, &registry).check(&new_tags));
+            }
             let payload = NotePayload {
                 note_id: Some(new_id()),
                 title: title_of(&text),
                 body: text,
-                tags: tags_arg(args, "tags").unwrap_or_else(|| old.tags.clone()),
+                tags: new_tags,
                 links: old.links.clone(),
                 source: Some("mcp".to_string()),
                 pinned: old.pinned,
@@ -1243,6 +1293,9 @@ fn run(app: &App, auth: &KeyAuth, name: &str, args: &Value) -> Result<Value, Fai
             let fresh = store.state().map_err(internal)?;
             let note = fresh.note(&account, &space, &new_note_id).ok_or(("internal_error", "note absente".to_string()))?;
             let mut result = json!({ "fact": fact(note), "replaces": old_id, "outcome": "superseded" });
+            if !tags_normalized.is_empty() {
+                result["tags_normalized"] = json!(tags_normalized);
+            }
             if !warnings.is_empty() {
                 result["warnings"] = json!(warnings);
             }
@@ -1253,6 +1306,8 @@ fn run(app: &App, auth: &KeyAuth, name: &str, args: &Value) -> Result<Value, Fai
             require_write_space(auth, &note.space)?;
             let (space, id) = (note.space.clone(), note.id.clone());
             let mut payload = payload_of(note);
+            let mut tags_normalized: Vec<Value> = Vec::new();
+            let mut tag_warnings: Vec<Value> = Vec::new();
             let kind = match name {
                 "retire" => {
                     if note.status == NoteStatus::Retracted {
@@ -1292,7 +1347,12 @@ fn run(app: &App, auth: &KeyAuth, name: &str, args: &Value) -> Result<Value, Fai
                     if has_live_successor(&state, &account, &id) {
                         return fail("note_replaced", id);
                     }
-                    payload.tags = tags_arg(args, "tags").ok_or(("invalid_argument", "tags manquant".to_string()))?;
+                    let given = tags_arg(args, "tags").ok_or(("invalid_argument", "tags manquant".to_string()))?;
+                    let registry = crate::dedup::Registry::load(app, &account);
+                    let (normalized, changes) = registry.normalize(&given);
+                    tag_warnings = crate::dedup::TagBook::build(&state, &account, &registry).check(&normalized);
+                    tags_normalized = changes;
+                    payload.tags = normalized;
                     EventKind::NoteUpdated
                 }
                 _ => {
@@ -1306,7 +1366,14 @@ fn run(app: &App, auth: &KeyAuth, name: &str, args: &Value) -> Result<Value, Fai
             store.append_batch(vec![event_for(&account, &space, kind, now, &payload)?]).map_err(internal)?;
             let fresh = store.state().map_err(internal)?;
             let note = fresh.note(&account, &space, &id).ok_or(("internal_error", "note absente".to_string()))?;
-            Ok(json!({ "fact": fact(note), "outcome": "ok" }))
+            let mut result = json!({ "fact": fact(note), "outcome": "ok" });
+            if !tags_normalized.is_empty() {
+                result["tags_normalized"] = json!(tags_normalized);
+            }
+            if !tag_warnings.is_empty() {
+                result["warnings"] = json!(tag_warnings);
+            }
+            Ok(result)
         }
         "move" => {
             let target = str_arg(args, "to_space")?.to_string();

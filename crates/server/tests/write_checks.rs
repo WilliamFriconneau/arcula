@@ -126,3 +126,108 @@ async fn a_very_close_note_is_written_and_reported() {
     assert_eq!(forced["outcome"], "created");
     assert!(forced.get("similar").is_none());
 }
+
+#[tokio::test]
+async fn aliases_become_the_canonical_tag_and_drifting_tags_are_noticed() {
+    let (app, key) = setup().await;
+    // load is an alias of charge (registry), written everywhere the tags are written.
+    let (_, one) = tool(&app, &key, "remember", json!({ "space": "labo", "text": "Séance 1", "tags": ["load", "Suivi"] })).await;
+    assert_eq!(one["fact"]["tags"], json!(["charge", "Suivi"]), "{one}");
+    assert_eq!(one["tags_normalized"], json!([{ "from": "load", "to": "charge" }]));
+    assert!(one.get("warnings").is_none(), "a first tag is simply new: {one}");
+
+    let (_, many) = tool(&app, &key, "remember_many", json!({ "space": "labo", "notes": [
+        { "text": "Séance 2", "tags": ["LOAD"] }, { "text": "Séance 3", "tags": ["meeting"] }
+    ] })).await;
+    assert_eq!(many[0]["fact"]["tags"], json!(["charge"]));
+    assert_eq!(many[1]["fact"]["tags"], json!(["reunion"]));
+    assert_eq!(many[1]["tags_normalized"], json!([{ "from": "meeting", "to": "reunion" }]));
+
+    let id = one["fact"]["id"].as_str().unwrap().to_string();
+    let (_, set) = tool(&app, &key, "tags_set", json!({ "id": id, "tags": ["load", "autre"] })).await;
+    assert_eq!(set["fact"]["tags"], json!(["charge", "autre"]), "{set}");
+    assert_eq!(set["tags_normalized"], json!([{ "from": "load", "to": "charge" }]));
+
+    let (_, sup) = tool(&app, &key, "supersede", json!({ "id": id, "text": "Séance 1 bis", "reason": "maj", "tags": ["meeting"] })).await;
+    assert_eq!(sup["fact"]["tags"], json!(["reunion"]), "{sup}");
+    assert_eq!(sup["tags_normalized"], json!([{ "from": "meeting", "to": "reunion" }]));
+
+    // A tag that drifts from an existing one: kept, with the proposal. A real new tag: no warning.
+    let (_, drift) = tool(&app, &key, "remember", json!({ "space": "labo", "text": "Séance 4", "tags": ["Charges"] })).await;
+    assert_eq!(drift["fact"]["tags"], json!(["Charges"]));
+    assert_eq!(drift["warnings"][0]["code"], "tag_similar", "{drift}");
+    assert_eq!(drift["warnings"][0]["suggestion"], "charge");
+    let (_, accent) = tool(&app, &key, "remember", json!({ "space": "labo", "text": "Séance 5", "tags": ["réunion"] })).await;
+    assert_eq!(accent["warnings"][0]["suggestion"], "reunion", "{accent}");
+    let (_, typo) = tool(&app, &key, "remember", json!({ "space": "labo", "text": "Séance 6", "tags": ["protocoles", "protocole"] })).await;
+    assert_eq!(typo["warnings"].as_array().map(Vec::len), Some(1), "the second one is the first one's variant: {typo}");
+    let (_, new_tag) = tool(&app, &key, "remember", json!({ "space": "labo", "text": "Séance 7", "tags": ["nutrition"] })).await;
+    assert!(new_tag.get("warnings").is_none(), "{new_tag}");
+}
+
+#[tokio::test]
+async fn the_tags_tool_counts_by_space_and_shows_the_registry() {
+    let (app, key) = setup().await;
+    for (space, text, tags) in [
+        ("labo", "n1", json!(["charge", "suivi"])),
+        ("labo", "n2", json!(["charge"])),
+        ("autre", "n3", json!(["ailleurs"])),
+    ] {
+        tool(&app, &key, "remember", json!({ "space": space, "text": text, "tags": tags })).await;
+    }
+    let (err, labo) = tool(&app, &key, "tags", json!({ "space": "labo" })).await;
+    assert!(!err);
+    assert_eq!(labo["tags"], json!([{ "tag": "charge", "count": 2 }, { "tag": "suivi", "count": 1 }]), "{labo}");
+    assert_eq!(labo["aliases"]["load"], "charge");
+    let (_, all) = tool(&app, &key, "tags", json!({})).await;
+    assert_eq!(all["tags"].as_array().unwrap().len(), 3, "{all}");
+    let (err, missing) = tool(&app, &key, "tags", json!({ "space": "nulle-part" })).await;
+    assert!(err, "{missing}");
+    let (_, tools) = tool_list(&app, &key).await;
+    let entry = tools.iter().find(|t| t["name"] == "tags").unwrap();
+    assert!(entry["description"].as_str().unwrap().contains("Read only"));
+}
+
+async fn tool_list(app: &axum::Router, key: &str) -> (bool, Vec<Value>) {
+    let response = app
+        .clone()
+        .oneshot(
+            Request::post("/mcp")
+                .header("authorization", format!("Bearer {key}"))
+                .header("content-type", "application/json")
+                .body(Body::from(json!({ "jsonrpc": "2.0", "id": 1, "method": "tools/list" }).to_string()))
+                .unwrap(),
+        )
+        .await
+        .unwrap();
+    let bytes = response.into_body().collect().await.unwrap().to_bytes();
+    let value: Value = serde_json::from_slice(&bytes).unwrap();
+    (false, value["result"]["tools"].as_array().unwrap().clone())
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn concurrent_identical_writes_create_one_note() {
+    let (app, key) = setup().await;
+    let mut handles = Vec::new();
+    for _ in 0..16 {
+        let (app, key) = (app.clone(), key.clone());
+        handles.push(tokio::spawn(async move {
+            tool(&app, &key, "remember", json!({ "space": "labo", "text": "Note concurrente\nmême texte", "tags": ["load"] })).await
+        }));
+    }
+    let mut created = 0;
+    let mut duplicates = 0;
+    for handle in handles {
+        let (err, result) = handle.await.unwrap();
+        assert!(!err, "{result}");
+        match result["outcome"].as_str().unwrap() {
+            "created" => created += 1,
+            "duplicate" => duplicates += 1,
+            other => panic!("unexpected outcome {other}"),
+        }
+    }
+    assert_eq!((created, duplicates), (1, 15));
+    let (_, listed) = tool(&app, &key, "list", json!({ "space": "labo" })).await;
+    assert_eq!(listed["items"].as_array().unwrap().len(), 1);
+    assert_eq!(listed["items"][0]["tags"], json!(["charge"]));
+}

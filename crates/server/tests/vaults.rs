@@ -172,8 +172,9 @@ async fn the_janitor_proposes_without_changing_anything() {
     let f = fixture().await;
     let meta = arcula_core::Store::open(f.dir.join("arcula.db")).unwrap();
     meta.set_setting("vaults:alice", &json!([{ "space": "health", "name": "sante" }]).to_string()).unwrap();
-    meta.set_setting("tag_synonyms:alice", &json!({ "sleep": "sommeil" }).to_string()).unwrap();
     f.admin("remember", json!({ "space": "maison", "text": "x", "tags": ["Sante", "sleep", "libre", "sante/sommeil"] })).await.unwrap();
+    // The registry arrives after the note: a note written now would already carry the canonical tag.
+    meta.set_setting("tag_synonyms:alice", &json!({ "sleep": "sommeil" }).to_string()).unwrap();
     let before = f.count("maison").await;
     let review = f.admin("janitor_review", json!({})).await.unwrap();
     let proposals = review["tag_proposals"].as_array().unwrap();

@@ -48,7 +48,7 @@ async fn fixture() -> F {
     let store = arcula_core::Store::open(&path).unwrap();
     store.create_account("alice", None).unwrap();
     let (key, _) = store.create_key_full("alice", "poste", "admin", None, None).unwrap();
-    store.set_setting("tag_synonyms:alice", r#"{"load":"charge","meeting":"reunion"}"#).unwrap();
+    let registry_path = path.clone();
     let app = arcula_server::router_at(store, false, path)
         .layer(axum::Extension(ConnectInfo(SocketAddr::from(([127, 0, 0, 1], 4242)))));
     call(&app, &key, "space_create", json!({ "name": "inbox" })).await.unwrap();
@@ -64,6 +64,12 @@ async fn fixture() -> F {
         ids.push(r["fact"]["id"].as_str().unwrap().to_string());
     }
     call(&app, &key, "retire", json!({ "id": ids[3] })).await.unwrap();
+    // The registry is filled after the notes are written: they stand for notes written before it existed
+    // (a note written with an alias now already gets the canonical tag).
+    arcula_core::Store::open(&registry_path)
+        .unwrap()
+        .set_setting("tag_synonyms:alice", r#"{"load":"charge","meeting":"reunion"}"#)
+        .unwrap();
     F { dir, app, key, ids }
 }
 

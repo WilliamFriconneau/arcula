@@ -187,6 +187,15 @@ pub const HELP_GUIDES: &[HelpGuide] = &[
         ],
     },
     HelpGuide {
+        id: "ecriture-sans-doublon",
+        title: "Écrire sans doublons ni étiquettes en double",
+        steps: &[
+            "Une note identique à une note déjà présente dans le même espace n'est pas écrite deux fois : la réponse porte outcome « duplicate » et l'identifiant de la note existante. Ce n'est pas une erreur.",
+            "Une note très proche (même titre ou presque les mêmes mots, mêmes étiquettes) est écrite et signalée par outcome « similar » avec les identifiants proches : pour la mettre à jour, utilisez supersede. Le paramètre force à vrai écrit sans ces contrôles.",
+            "Un alias d'étiquette du registre du compte est remplacé par l'étiquette canonique (tags_normalized dans la réponse) ; une nouvelle étiquette proche d'une existante est gardée avec un avertissement tag_similar qui propose l'existante. L'outil tags (lecture seule) liste les étiquettes d'un espace avec leur nombre et le registre des alias.",
+        ],
+    },
+    HelpGuide {
         id: "depot-sante",
         title: "Brancher une application de santé",
         steps: &[
