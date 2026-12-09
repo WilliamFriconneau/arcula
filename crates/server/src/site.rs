@@ -406,14 +406,18 @@ const SHELL_CSS: &str = r#"
     h1 { font-size: 1.65rem; }
     .mem, .settings { grid-template-columns: 1fr; gap: 1rem; }
     .tree-wrap, .side { position: static; }
-    .side { flex-direction: row; overflow-x: auto; padding-bottom: .4rem; }
+    .side { flex-direction: row; flex-wrap: wrap; padding-bottom: .4rem; }
     .side .group { display: none; }
-    .side a { white-space: nowrap; border: 1px solid var(--line); }
+    .side a { border: 1px solid var(--line); }
     .tree { max-height: 50vh; }
     .find { order: 3; flex: 1 1 100%; max-width: none; margin-left: 0; }
     .who { margin-left: auto; }
-    nav.tabs { flex-wrap: nowrap; overflow-x: auto; }
-    nav.tabs a { white-space: nowrap; }
+  }
+  /* Téléphone : le menu passe sur plusieurs lignes, icône au-dessus du nom, rien ne sort de l'écran. */
+  @media (max-width: 40rem) {
+    nav.tabs { display: grid; grid-template-columns: repeat(auto-fit, minmax(5.4rem, 1fr)); gap: .3rem; padding: .2rem .75rem .6rem; }
+    nav.tabs a { flex-direction: column; justify-content: center; gap: .15rem; min-height: 52px; padding: .35rem .25rem; font-size: .8rem; line-height: 1.15; text-align: center; border-radius: 14px; }
+    .side a { flex: 1 1 auto; justify-content: center; text-align: center; padding: .4rem .7rem; min-height: 44px; }
   }
   @media (prefers-reduced-motion: no-preference) { a, button, .chip { transition: background-color .12s, border-color .12s, color .12s, opacity .12s; } }
 "#;
