@@ -160,8 +160,6 @@ impl ListError {
     }
 }
 
-const MAX_MODELS: usize = 2000;
-
 fn agent() -> ureq::Agent {
     ureq::Agent::config_builder()
         .timeout_global(Some(std::time::Duration::from_secs(12)))
@@ -225,7 +223,7 @@ pub fn list_models(api: Api, base_url: &str, secret: &str) -> Result<Vec<String>
     let url = models_url(api, base_url);
     let mut all: Vec<String> = Vec::new();
     let mut after: Option<String> = None;
-    for _ in 0..5 {
+    loop {
         let page_url = match (api, &after) {
             (Api::Anthropic, Some(cursor)) => format!("{url}?limit=1000&after_id={cursor}"),
             (Api::Anthropic, None) => format!("{url}?limit=1000"),
@@ -234,13 +232,13 @@ pub fn list_models(api: Api, base_url: &str, secret: &str) -> Result<Vec<String>
         let (ids, next) = fetch_page(api, &page_url, secret)?;
         all.extend(ids);
         match next {
-            Some(cursor) if all.len() < MAX_MODELS => after = Some(cursor),
+            // A cursor that does not move would loop forever: stop there.
+            Some(cursor) if after.as_deref() != Some(cursor.as_str()) => after = Some(cursor),
             _ => break,
         }
     }
     all.sort();
     all.dedup();
-    all.truncate(MAX_MODELS);
     Ok(all)
 }
 
@@ -268,7 +266,6 @@ pub struct Pending {
 }
 
 const PENDING_TTL: i64 = 15 * 60;
-const MAX_PENDING: usize = 20;
 
 fn pending_map() -> &'static std::sync::Mutex<std::collections::HashMap<String, Pending>> {
     static MAP: std::sync::OnceLock<std::sync::Mutex<std::collections::HashMap<String, Pending>>> = std::sync::OnceLock::new();
@@ -280,11 +277,6 @@ pub fn pending_put(account: &str, name: &str, base_url: &str, cipher: String, mo
     let token = uuid::Uuid::new_v4().simple().to_string();
     let mut map = pending_map().lock().unwrap_or_else(|e| e.into_inner());
     map.retain(|_, p| p.expires > now);
-    if map.len() >= MAX_PENDING {
-        if let Some(oldest) = map.iter().min_by_key(|(_, p)| p.expires).map(|(k, _)| k.clone()) {
-            map.remove(&oldest);
-        }
-    }
     map.insert(
         token.clone(),
         Pending {

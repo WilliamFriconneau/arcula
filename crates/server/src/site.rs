@@ -4033,8 +4033,8 @@ pub async fn providers_discover(
     }
     let name = form.name.trim().to_string();
     let key = form.key.trim().to_string();
-    if name.is_empty() || name.chars().count() > 80 || key.is_empty() || key.len() > 4096 || key.chars().any(char::is_control) {
-        return provider_problem(StatusCode::BAD_REQUEST, "Donnez un nom (80 caractères au plus) et une clé.");
+    if name.is_empty() || key.is_empty() || key.chars().any(char::is_control) {
+        return provider_problem(StatusCode::BAD_REQUEST, "Donnez un nom et une clé.");
     }
     let api = crate::providers::Api::choose(form.kind.trim(), &form.base_url);
     let base_url = match crate::providers::normalize_base(api, &form.base_url) {
@@ -4127,7 +4127,7 @@ pub async fn providers_add(
         return StatusCode::FORBIDDEN.into_response();
     }
     let model = if form.model_free.trim().is_empty() { form.model_pick.trim() } else { form.model_free.trim() }.to_string();
-    if model.is_empty() || model.chars().count() > 200 || model.chars().any(char::is_control) {
+    if model.is_empty() || model.chars().any(char::is_control) {
         return match crate::providers::pending_view(&form.token, &account) {
             Some((name, base_url, models, verified)) => {
                 render_model_choice(&form.token, &name, &base_url, &models, verified, "", "Choisissez ou saisissez un modèle.")
