@@ -5,6 +5,7 @@ pub mod civil;
 pub mod cli;
 pub mod dash_web;
 pub mod dashboards;
+pub mod dedup;
 pub mod daily;
 pub mod compat;
 pub mod guard;

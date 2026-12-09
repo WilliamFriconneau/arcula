@@ -20,7 +20,7 @@ pub struct Report {
     pub applied: usize,
 }
 
-fn signature(title: &str, body: &str) -> String {
+pub(crate) fn signature(title: &str, body: &str) -> String {
     let title = title
         .split_whitespace()
         .collect::<Vec<_>>()

@@ -103,19 +103,19 @@ pub fn tools() -> Vec<Value> {
         tool("read", "Lit une note par identifiant, préfixe ou @alias.", json!({ "id": id_schema() }), &["id"]),
         tool(
             "remember",
-            "Écrit une note dans un espace ; origin [app, id] rend l'appel idempotent ; also_in écrit des copies liées.",
+            "Write a note in a space. An identical note in the same space is not written again (outcome duplicate, with the id of the existing note); a very close one is written and reported (outcome similar: use supersede to update it instead). force true writes anyway. origin [app, id] makes the call idempotent; also_in writes linked copies.",
             json!({
                 "space": { "type": "string" }, "text": { "type": "string" }, "tags": tags,
                 "also_in": { "type": "array", "items": { "type": "string" } },
                 "origin": { "type": "array", "items": { "type": "string" } }, "at": { "type": "integer" },
-                "allow_personal": { "type": "boolean" }
+                "allow_personal": { "type": "boolean" }, "force": { "type": "boolean" }
             }),
             &["space", "text"],
         ),
         tool(
             "remember_many",
-            "Écrit plusieurs notes dans un espace en un appel.",
-            json!({ "space": { "type": "string" }, "notes": { "type": "array", "items": { "type": "object" } }, "allow_personal": { "type": "boolean" } }),
+            "Write several notes in a space in one call. Each note gets its own outcome (created, duplicate, similar or replayed), as with remember; force true writes them all.",
+            json!({ "space": { "type": "string" }, "notes": { "type": "array", "items": { "type": "object" } }, "allow_personal": { "type": "boolean" }, "force": { "type": "boolean" } }),
             &["space", "notes"],
         ),
         tool(
@@ -1091,6 +1091,9 @@ fn run(app: &App, auth: &KeyAuth, name: &str, args: &Value) -> Result<Value, Fai
             }
             let mut batch = Vec::new();
             let mut results = Vec::new();
+            let call_force = args.get("force").and_then(Value::as_bool).unwrap_or(false);
+            // A key that only deposits cannot read the space: it gets no hint about what is in it.
+            let mut index = auth.allows_space(&space).then(|| crate::dedup::SpaceIndex::build(&state, &account, &space));
             for item in &items {
                 let text = str_arg(item, "text")?.to_string();
                 let tags = tags_arg(item, "tags").unwrap_or_default();
@@ -1112,6 +1115,19 @@ fn run(app: &App, auth: &KeyAuth, name: &str, args: &Value) -> Result<Value, Fai
                         results.push(json!({ "fact": fact, "outcome": "replayed" }));
                         continue;
                     }
+                }
+                let force = item.get("force").and_then(Value::as_bool).unwrap_or(call_force);
+                let mut similar: Vec<String> = Vec::new();
+                if let (false, Some(index)) = (force, index.as_ref()) {
+                    if let Some(existing) = index.duplicate(&title_of(&text), &text) {
+                        results.push(json!({
+                            "fact": { "id": existing, "space": space },
+                            "outcome": "duplicate",
+                            "existing_id": existing,
+                        }));
+                        continue;
+                    }
+                    similar = index.similar(&title_of(&text), &text, &tags);
                 }
                 let mut spaces = vec![space.clone()];
                 if let Some(extra) = item.get("also_in").and_then(Value::as_array) {
@@ -1149,7 +1165,15 @@ fn run(app: &App, auth: &KeyAuth, name: &str, args: &Value) -> Result<Value, Fai
                     };
                     batch.push(event_for(&account, target, EventKind::NoteCreated, at, &payload)?);
                 }
+                if let Some(index) = index.as_mut() {
+                    index.add(&id, &title_of(&text), &text, &tags);
+                }
                 let mut result = json!({ "fact": { "id": id, "space": space }, "outcome": "created" });
+                if !similar.is_empty() {
+                    result["outcome"] = json!("similar");
+                    result["similar"] = json!(similar);
+                    result["advice"] = json!("use supersede to update the existing note instead of keeping both");
+                }
                 if links.len() > 1 {
                     result["links"] = json!(links);
                 }
