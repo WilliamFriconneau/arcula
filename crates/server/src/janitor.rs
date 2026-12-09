@@ -348,7 +348,7 @@ pub fn should_run_after_ingest(enabled: bool, last_ingest: i64, last_run: i64, n
     enabled
         && last_ingest > last_run
         && now.saturating_sub(last_ingest) >= INGEST_QUIET
-        && now.saturating_sub(last_run) >= INGEST_MIN_GAP
+        && now.saturating_sub(last_run.min(now)) >= INGEST_MIN_GAP
 }
 
 impl App {
@@ -363,7 +363,9 @@ impl App {
             let enabled = meta.setting("janitor_enabled").ok().flatten().as_deref() == Some("1");
             (enabled, meta.accounts().unwrap_or_default())
         };
-        for account in accounts {
+        // Same scope as the inactivity trigger: the owner account only; the janitor setting is global.
+        let owner = self.store.lock().ok().and_then(|meta| meta.owner().ok().flatten());
+        for account in accounts.into_iter().filter(|account| Some(account) == owner.as_ref()) {
             let (last_ingest, last_run) = {
                 let Ok(meta) = self.store.lock() else {
                     return;
@@ -376,9 +378,13 @@ impl App {
             if !should_run_after_ingest(enabled, last_ingest, last_run, now()) {
                 continue;
             }
+            // Stamp the start, not the end: a batch that lands during the run stays pending.
+            let started = now();
             let _ = propose(self, &KeyAuth::local(&account));
             if let Ok(meta) = self.store.lock() {
-                let _ = meta.set_setting(&format!("janitor_ingest_run:{account}"), &now().to_string());
+                let _ = meta.set_setting(&format!("janitor_ingest_run:{account}"), &started.to_string());
+                // The inactivity trigger must not redo the same work right after.
+                let _ = meta.set_setting("janitor_last_run", &started.to_string());
             }
         }
     }

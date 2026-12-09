@@ -604,7 +604,9 @@ async fn serve(
         loop {
             interval.tick().await;
             arcula_server::markdown::tick(&ticker);
-            ticker.janitor_tick();
+            // The janitor replays the journal: keep it off the async workers.
+            let janitor = ticker.clone();
+            let _ = tokio::task::spawn_blocking(move || janitor.janitor_tick()).await;
         }
     });
     let mut handles = Vec::new();

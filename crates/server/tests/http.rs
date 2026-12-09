@@ -2709,9 +2709,22 @@ async fn health_status_gives_ranges_and_counts_never_a_value() {
     assert_eq!(reply["kinds"]["vitals_day"], json!({ "first": "2026-01-01", "last": "2026-01-09", "days": 4, "gaps": [["2026-01-06", "2026-01-08"], ["2026-01-03", "2026-01-04"]], "gaps_total": 2 }));
     assert_eq!(reply["kinds"]["symptom"], json!({ "first": "2026-01-03", "last": "2026-01-03", "count": 1 }));
     // No stored value comes back, whatever the shape of the answer.
-    for secret in ["987654", "libelle-secret", "note-secrete", "calme", "etat_d_esprit", "7.25"] {
+    for secret in ["987654", "libelle-secret", "note-secrete", "mood_note", "etat_d_esprit", "leger", "apple-sante"] {
         assert!(!reply.to_string().contains(secret), "{secret}: {reply}");
     }
+    // Exact shape: nothing but first, last, days, gaps and gaps_total / count.
+    let mut keys: Vec<&String> = reply["kinds"]["vitals_day"].as_object().unwrap().keys().collect();
+    keys.sort();
+    assert_eq!(keys, vec!["days", "first", "gaps", "gaps_total", "last"]);
+    // More than 100 gaps: the 100 most recent are listed, the total is exact.
+    let many: Vec<Value> = (1..=12).flat_map(|month| (1..=27).step_by(2).map(move |day| vitals(&format!("2025-{month:02}-{day:02}"), json!(1)))).collect();
+    let (error, reply) = tool(&h.app, &key, "health_ingest", json!({ "space": "health", "source": "apple-sante", "records": many })).await;
+    assert!(!error, "{reply}");
+    let (error, reply) = tool(&h.app, &key, "health_status", json!({ "space": "health" })).await;
+    assert!(!error, "{reply}");
+    assert_eq!(reply["kinds"]["vitals_day"]["gaps"].as_array().unwrap().len(), 100);
+    assert!(reply["kinds"]["vitals_day"]["gaps_total"].as_u64().unwrap() > 100);
+    assert_eq!(reply["kinds"]["vitals_day"]["gaps"][0], json!(["2026-01-06", "2026-01-08"]));
     // Without argument: every writable space of the key, and only those.
     let (error, reply) = tool(&h.app, &key, "health_status", json!({})).await;
     assert!(!error, "{reply}");

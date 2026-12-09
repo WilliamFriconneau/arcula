@@ -31,3 +31,12 @@ fn ingest_trigger_waits_for_the_end_of_a_batch_and_is_rate_limited() {
     assert!(!should_run_after_ingest(true, now - INGEST_QUIET, now - INGEST_QUIET - 1, now));
     assert!(should_run_after_ingest(true, now - INGEST_QUIET, now - INGEST_MIN_GAP, now));
 }
+
+#[test]
+fn ingest_trigger_survives_a_clock_that_goes_back() {
+    use arcula_server::janitor::{should_run_after_ingest, INGEST_QUIET};
+    let now = 1_000_000i64;
+    // A last run stamped in the future must not block the trigger for ever.
+    assert!(!should_run_after_ingest(true, now - INGEST_QUIET, now + 5_000, now));
+    assert!(should_run_after_ingest(true, now + 5_000 - INGEST_QUIET, 0, now + 5_000));
+}

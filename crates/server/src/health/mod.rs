@@ -425,8 +425,10 @@ pub fn call(app: &App, auth: &KeyAuth, name: &str, args: &Value) -> Result<Value
                 run(&mut ctx, &records).map_err(written)?,
             ))?;
             // The end of a batch arms the janitor (see `janitor_ingest_tick`); no right needed.
-            if let Ok(meta) = app.store.lock() {
-                let _ = meta.set_setting(&format!("janitor_ingest_at:{}", auth.account), &arcula_core::now().to_string());
+            if value["records_ok"].as_u64().unwrap_or(0) > 0 {
+                if let Ok(meta) = app.store.lock() {
+                    let _ = meta.set_setting(&format!("janitor_ingest_at:{}", auth.account), &arcula_core::now().to_string());
+                }
             }
             // A deposit-only key must not read stored values back through the summary.
             if auth.scope == arcula_core::KeyScope::Health {
