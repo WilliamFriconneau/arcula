@@ -136,11 +136,12 @@ fn rpc_error(id: Value, code: i64, message: &str) -> Response {
 /// Tools visible for this key: admin tools are hidden from a memory key.
 pub fn tools_for(auth: &KeyAuth) -> Vec<Value> {
     if auth.scope == arcula_core::KeyScope::Health {
+        // The targets tool is offered, like it is callable, only with a space list.
         return commands::COMMANDS
             .iter()
             .filter(|spec| spec.name == "health_ingest")
             .map(commands::tool_json)
-            .chain(std::iter::once(crate::health::targets_tool()))
+            .chain(auth.spaces.is_some().then(crate::health::targets_tool))
             .collect();
     }
     commands::COMMANDS
@@ -271,7 +272,7 @@ fn call_tool_inner(app: &App, auth: &KeyAuth, params: &Value) -> Value {
         return text(guides::payload("unknown_tool", Some(name)), true);
     }
     if name == "health_targets" {
-        // Only a health key gets here: any other key falls through to unknown_tool.
+        // Another scope is not a health key: the tool does not exist for it.
         if auth.scope != arcula_core::KeyScope::Health {
             return text(guides::payload("unknown_tool", Some(name)), true);
         }

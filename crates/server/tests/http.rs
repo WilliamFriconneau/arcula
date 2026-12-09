@@ -2664,6 +2664,24 @@ async fn a_health_key_deposits_vitals_days_only_in_its_space() {
     assert_eq!(reply["spaces"], json!(["apple-health-export", "health"]));
     let (error, reply) = tool(&h.app, &key, "health_targets", json!({})).await;
     assert!(!error && reply["default"].is_null(), "{reply}");
+    // Not listed: a deposit-only grant, a granted space that does not exist, a retired space,
+    // and a space of another account; and the tool is not even offered without a space list.
+    let (error, reply) = tool(&h.app, &h.admin, "space_create", json!({ "name": "gone" })).await;
+    assert!(!error, "{reply}");
+    let (error, _) = tool(&h.app, &h.admin, "space_retire", json!({ "space": "gone" })).await;
+    assert!(!error);
+    let (odd, _) = meta.create_key_full("alice", "autres", "health", None, Some("health:deposit,apple-health-export:deposit,gone,missing")).unwrap();
+    let (error, reply) = tool(&h.app, &odd, "health_targets", json!({})).await;
+    assert!(!error, "{reply}");
+    assert_eq!(reply["spaces"], json!([]), "{reply}");
+    assert!(reply["default"].is_null());
+    let (error, reply) = tool(&h.app, &odd, "health_ingest", json!({ "space": "health", "source": "apple-sante", "records": one })).await;
+    assert!(error, "{reply}");
+    let (error, _) = tool(&h.app, &key, "health_targets", json!("x")).await;
+    assert!(error, "un argument non objet est refus\u{e9}");
+    let (_, listed) = call(h.app.clone(), &open, json!({ "jsonrpc": "2.0", "id": 3, "method": "tools/list" })).await;
+    let names: Vec<&str> = listed["result"]["tools"].as_array().unwrap().iter().filter_map(|tool| tool["name"].as_str()).collect();
+    assert!(!names.contains(&"health_targets"), "{names:?}");
     let (readonly, _) = meta.create_key_full("alice", "lecture", "health", None, Some("health:read")).unwrap();
     let (error, reply) = tool(&h.app, &readonly, "health_targets", json!({})).await;
     assert!(!error, "{reply}");

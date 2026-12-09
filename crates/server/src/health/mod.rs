@@ -230,7 +230,7 @@ const DEFAULT_SPACE: &str = "apple-health-export";
 pub fn targets_tool() -> Value {
     json!({
         "name": "health_targets",
-        "description": "Liste les espaces où cette clé peut déposer des relevés (même règle que health_ingest) l'espace par défaut (apple-health-export, s'il est autorisé) et les kinds acceptés. Lecture seule, sans argument, ne renvoie aucune valeur stockée.",
+        "description": "Liste les espaces où cette clé peut déposer des relevés (même règle que health_ingest), l'espace par défaut (apple-health-export, s'il est autorisé) et les kinds acceptés. Lecture seule, sans argument, ne renvoie aucune valeur stockée.",
         "inputSchema": { "type": "object", "properties": {}, "required": [], "additionalProperties": false }
     })
 }
@@ -238,7 +238,7 @@ pub fn targets_tool() -> Value {
 /// `health_targets`: names only, never a stored value. A space is listed when
 /// `health_ingest` would accept it (it exists, is not retired, is writable by the key).
 pub fn targets(app: &App, auth: &KeyAuth, args: &Value) -> Result<Value, Fail> {
-    if args.as_object().is_some_and(|object| !object.is_empty()) {
+    if !(args.is_null() || args.as_object().is_some_and(|object| object.is_empty())) {
         return Err(invalid("health_targets ne prend aucun argument"));
     }
     let store = app
