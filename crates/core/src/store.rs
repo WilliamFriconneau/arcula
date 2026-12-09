@@ -205,6 +205,7 @@ impl KeyScope {
     }
 
     pub fn parse(value: &str) -> Self {
+        let value = value.trim();
         if value.eq_ignore_ascii_case("admin") {
             KeyScope::Admin
         } else if value.eq_ignore_ascii_case("health") {

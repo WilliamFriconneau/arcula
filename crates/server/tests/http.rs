@@ -2577,6 +2577,16 @@ async fn a_health_key_deposits_vitals_days_only_in_its_space() {
     let (error, reply) = tool(&h.app, &key, "health_ingest", json!({ "space": "health", "source": "apple-sante", "records": one })).await;
     assert!(!error, "{reply}");
     assert_eq!(reply["records_ok"], 1);
+    // The reply never gives back a stored value, and a null cannot erase one.
+    let other = json!([vitals("2026-01-05", json!(2))]);
+    let (error, reply) = tool(&h.app, &key, "health_ingest", json!({ "space": "health", "source": "apple-sante", "records": other })).await;
+    assert!(!error, "{reply}");
+    assert!(reply.get("overwrites").is_none() && reply.get("identical").is_none() && reply.get("overwritten").is_none(), "{reply}");
+    assert!(!reply.to_string().contains("\"old\""), "{reply}");
+    let mut erase = vitals("2026-01-05", json!(1));
+    erase["data"]["steps"] = serde_json::Value::Null;
+    let (error, _) = tool(&h.app, &key, "health_ingest", json!({ "space": "health", "source": "apple-sante", "records": [erase] })).await;
+    assert!(error);
     // Another kind, another space, and any other tool are refused.
     let (error, _) = tool(&h.app, &key, "health_ingest", json!({ "space": "health", "source": "apple-sante", "records": [workout("w1")] })).await;
     assert!(error);

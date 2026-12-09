@@ -236,6 +236,14 @@ pub fn call(app: &App, auth: &KeyAuth, name: &str, args: &Value) -> Result<Value
         {
             return Err(invalid("cette clé ne dépose que des relevés vitals_day"));
         }
+        if auth.scope == arcula_core::KeyScope::Health
+            && input
+                .records
+                .iter()
+                .any(|record| record.data.values().any(serde_json::Value::is_null))
+        {
+            return Err(invalid("cette clé ne peut pas effacer de valeur (null refusé)"));
+        }
         (input.space, input.source, false, Some(input.records))
     } else {
         let input: IngestNotes = parse(args)?;
@@ -265,9 +273,20 @@ pub fn call(app: &App, auth: &KeyAuth, name: &str, args: &Value) -> Result<Value
         value.map_err(|_| ("internal_error", "Internal error".to_string()))
     };
     match records {
-        Some(records) => out(serde_json::to_value(
-            run(&mut ctx, &records).map_err(written)?,
-        )),
+        Some(records) => {
+            let mut value = out(serde_json::to_value(
+                run(&mut ctx, &records).map_err(written)?,
+            ))?;
+            // A deposit-only key must not read stored values back through the summary.
+            if auth.scope == arcula_core::KeyScope::Health {
+                if let Some(map) = value.as_object_mut() {
+                    for field in ["overwrites", "overwritten", "identical"] {
+                        map.remove(field);
+                    }
+                }
+            }
+            Ok(value)
+        }
         None => {
             let found = notes::run_notes(&mut ctx, dry_run).map_err(written)?;
             let mut result = json!({"dry_run": dry_run, "notes": out(serde_json::to_value(found.scan))?});
