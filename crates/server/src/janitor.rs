@@ -4,7 +4,7 @@
 
 use std::collections::BTreeMap;
 
-use arcula_core::{now, EventKind, KeyAuth, NotePayload, NoteStatus, State};
+use arcula_core::{now, EventKind, KeyAuth, NewEvent, NotePayload, NoteStatus, State};
 use serde_json::{json, Value};
 
 use crate::App;
@@ -399,13 +399,153 @@ pub fn decide(app: &App, auth: &KeyAuth, id: &str, accept: bool) -> Result<Value
     Ok(json!({ "status": "accepte" }))
 }
 
+/// Actor of the events written by the tag-synonym pass: `janitor:tag-synonym:<batch>`. The
+/// journal alone is enough to find, list and revert a batch; nothing is ever erased.
+const SYNONYM_ACTOR: &str = "janitor:tag-synonym:";
+
+fn is_live(note: &arcula_core::Note) -> bool {
+    matches!(note.status, NoteStatus::Active | NoteStatus::Confirmed)
+}
+
+fn payload_with_tags(note: &arcula_core::Note, tags: Vec<String>) -> NotePayload {
+    NotePayload {
+        note_id: Some(note.id.clone()),
+        title: note.title.clone(),
+        body: note.body.clone(),
+        tags,
+        links: note.links.clone(),
+        source: note.source.clone(),
+        pinned: note.pinned,
+        replaces: note.replaces.clone(),
+    }
+}
+
+fn tag_event(note: &arcula_core::Note, batch: &str, tags: Vec<String>) -> Result<NewEvent, String> {
+    Ok(NewEvent {
+        account: note.account.clone(),
+        space: note.space.clone(),
+        kind: EventKind::NoteUpdated,
+        at: now(),
+        actor: format!("{SYNONYM_ACTOR}{batch}"),
+        payload: serde_json::to_value(payload_with_tags(note, tags)).map_err(|e| e.to_string())?,
+    })
+}
+
+/// Tags to rewrite: those the review classifies as a known synonym (variant to name).
+fn synonym_plan(app: &App, state: &State, account: &str) -> BTreeMap<String, String> {
+    tag_findings(app, state, account)
+        .into_iter()
+        .filter(|f| f["kind"] == "tag_synonym")
+        .filter_map(|f| Some((f["tag"].as_str()?.to_string(), f["canonical"].as_str()?.to_string())))
+        .collect()
+}
+
+/// New tag list with `from` replaced by `to`, in place, without duplicates.
+fn swapped(tags: &[String], plan: &BTreeMap<String, String>) -> Vec<String> {
+    let mut out: Vec<String> = Vec::new();
+    for tag in tags {
+        let tag = plan.get(tag).unwrap_or(tag);
+        if !out.contains(tag) {
+            out.push(tag.clone());
+        }
+    }
+    out
+}
+
+/// Rewrites the synonym tags of live notes, as one atomic batch of ordinary update events.
+fn apply_synonyms(store: &mut arcula_core::Store, state: &State, plan: &BTreeMap<String, String>, account: &str) -> Result<Value, String> {
+    if plan.is_empty() {
+        return Ok(json!({ "batch": null, "notes": 0, "tags": [] }));
+    }
+    let batch = now().to_string();
+    let mut events = Vec::new();
+    for note in state.notes.values().filter(|n| n.account == account && is_live(n)) {
+        let tags = swapped(&note.tags, plan);
+        if tags != note.tags {
+            events.push(tag_event(note, &batch, tags)?);
+        }
+    }
+    let notes = events.len();
+    if notes > 0 {
+        store.append_batch(events).map_err(|e| e.to_string())?;
+    }
+    let tags: Vec<Value> = plan.iter().map(|(from, to)| json!({ "from": from, "to": to })).collect();
+    Ok(json!({ "batch": (notes > 0).then_some(batch), "notes": notes, "tags": tags }))
+}
+
+/// Reverts tag-synonym batches from the journal. `which` is a batch id or an old tag name
+/// (every batch that rewrote it). A note edited since keeps its other changes: only the
+/// swapped tag goes back. Notes that are not live are left alone.
+fn undo_synonyms(store: &mut arcula_core::Store, account: &str, which: &str) -> Result<Value, String> {
+    let events = store.events().map_err(|e| e.to_string())?;
+    let state = store.state().map_err(|e| e.to_string())?;
+    let mut last: BTreeMap<String, Vec<String>> = BTreeMap::new();
+    // note id -> (batch, tags before, tags after) of its latest matching rewrite
+    let mut rewrites: BTreeMap<String, (String, Vec<String>, Vec<String>)> = BTreeMap::new();
+    for event in events.iter().filter(|e| e.account == account) {
+        if !matches!(event.kind, EventKind::NoteCreated | EventKind::NoteUpdated) {
+            continue;
+        }
+        let Ok(payload) = serde_json::from_value::<NotePayload>(event.payload.clone()) else { continue };
+        let Some(id) = payload.note_id.clone() else { continue };
+        if let Some(batch) = event.actor.strip_prefix(SYNONYM_ACTOR) {
+            let before = last.get(&id).cloned().unwrap_or_default();
+            let swapped_out = before.iter().any(|t| !payload.tags.contains(t));
+            let removed: Vec<&String> = before.iter().filter(|t| !payload.tags.contains(t)).collect();
+            if swapped_out && (batch == which || removed.iter().any(|t| t.as_str() == which)) {
+                rewrites.insert(id.clone(), (batch.to_string(), before, payload.tags.clone()));
+            }
+        }
+        last.insert(id, payload.tags);
+    }
+    let mut out = Vec::new();
+    let (mut reverted, mut skipped) = (0, 0);
+    let batch = format!("undo-{}", now());
+    for (id, (_, before, after)) in &rewrites {
+        let Some(note) = state.notes.values().find(|n| n.account == account && n.id == *id) else { continue };
+        if !is_live(note) {
+            skipped += 1;
+            continue;
+        }
+        let restored: Vec<String> = if note.tags == *after {
+            before.clone()
+        } else {
+            // Edited since: put back the old tags that the pass removed, drop the ones it added.
+            let mut tags: Vec<String> = note.tags.iter().filter(|t| !after.contains(t) || before.contains(t)).cloned().collect();
+            for old in before {
+                if !tags.contains(old) {
+                    tags.push(old.clone());
+                }
+            }
+            tags
+        };
+        if restored != note.tags {
+            out.push(tag_event(note, &batch, restored)?);
+            reverted += 1;
+        }
+    }
+    if !out.is_empty() {
+        store.append_batch(out).map_err(|e| e.to_string())?;
+    }
+    Ok(json!({ "undone": reverted, "skipped_not_live": skipped, "matched": rewrites.len() }))
+}
+
 pub fn run(app: &App, auth: &KeyAuth, apply: bool) -> Result<Value, String> {
+    run_with(app, auth, apply, None)
+}
+
+/// `undo`: a batch id or an old tag name; reverts the tag-synonym pass instead of running it.
+pub fn run_with(app: &App, auth: &KeyAuth, apply: bool, undo: Option<&str>) -> Result<Value, String> {
     let mut store = app
         .memory(&auth.account)
         .ok_or_else(|| "store busy".to_string())?;
+    if let Some(which) = undo.map(str::trim).filter(|w| !w.is_empty()) {
+        return undo_synonyms(&mut store, &auth.account, which);
+    }
     let state = store.state().map_err(|error| error.to_string())?;
     let report = review(&state, &auth.account);
     let mut applied = 0;
+    let mut synonyms = json!(null);
     if apply {
         for candidate in &report.candidates {
             let note_id = candidate["note_id"].as_str().unwrap_or_default();
@@ -426,10 +566,18 @@ pub fn run(app: &App, auth: &KeyAuth, apply: bool) -> Result<Value, String> {
                 .map_err(|error| error.to_string())?;
             applied += 1;
         }
+        // Tags after the duplicates, on the fresh state: a retracted duplicate is not rewritten.
+        let fresh = store.state().map_err(|error| error.to_string())?;
+        let plan = synonym_plan(app, &fresh, &auth.account);
+        synonyms = apply_synonyms(&mut store, &fresh, &plan, &auth.account)?;
         let at = now().to_string();
         if let Ok(meta) = app.store.lock() {
             let _ = meta.set_setting("janitor_last_run", &at);
         }
+    } else {
+        let plan = synonym_plan(app, &state, &auth.account);
+        let notes = state.notes.values().filter(|n| n.account == auth.account && is_live(n) && swapped(&n.tags, &plan) != n.tags).count();
+        synonyms = json!({ "batch": null, "notes": notes, "dry_run": true });
     }
     Ok(json!({
         "applied": applied,
@@ -438,6 +586,7 @@ pub fn run(app: &App, auth: &KeyAuth, apply: bool) -> Result<Value, String> {
         "duplicate_notes": report.duplicate_notes,
         "empty_notes": report.empty_notes,
         "candidates": report.candidates.len(),
+        "tag_synonyms": synonyms,
     }))
 }
 

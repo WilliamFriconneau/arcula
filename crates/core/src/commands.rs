@@ -257,7 +257,12 @@ pub const COMMANDS: &[CommandSpec] = &[
             "apply",
             ParamKind::Boolean,
             false,
-            "Appliquer les retraits ; false pour une simulation.",
+            "Appliquer les retraits et la normalisation des étiquettes ; false pour une simulation.",
+        ), param(
+            "undo",
+            ParamKind::Text,
+            false,
+            "Annule une normalisation d'étiquettes : identifiant de lot ou ancienne étiquette (rien n'est effacé).",
         )],
         admin_only: true,
     },

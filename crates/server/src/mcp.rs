@@ -379,7 +379,7 @@ fn call_tool_inner(app: &App, auth: &KeyAuth, params: &Value) -> Value {
         "janitor_review" => janitor::reverify(app, auth).map_err(Failure::internal),
         "janitor_run" => {
             let apply = args.get("apply").and_then(Value::as_bool).unwrap_or(true);
-            janitor::run(app, auth, apply)
+            janitor::run_with(app, auth, apply, args.get("undo").and_then(Value::as_str))
                 .map_err(|error| Failure::new("janitor_failed", error))
         }
         "health_ingest" | "health_ingest_notes" | "anomalies" => {
