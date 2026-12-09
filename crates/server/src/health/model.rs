@@ -5,6 +5,7 @@ use arcula_core::BaseColumn;
 pub(super) const DAILY: &str = "Sant\u{e9} quotidienne";
 pub(super) const DAILY_VIEW: &str = "Sant\u{e9} quotidienne (priorit\u{e9})";
 pub(super) const ACTIVITIES: &str = "Activit\u{e9}s";
+pub(super) const SYMPTOMS: &str = "Sympt\u{f4}mes";
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(super) enum ColumnKind {
@@ -75,6 +76,19 @@ pub(super) const ACTIVITY_COLUMNS: &ColumnTable = &[
     ("kcal", Number, false),
     ("fc_moy", Number, false),
     ("fc_max", Number, false),
+    ("source", Text, true),
+    ("origine", Text, false),
+    ("extra", Text, false),
+];
+
+pub(super) const SYMPTOM_COLUMNS: &ColumnTable = &[
+    ("id_entree", Text, true),
+    ("date", Date, true),
+    ("instant", Text, true),
+    ("categorie", Text, true),
+    ("intensite", Text, true),
+    ("libelle", Text, false),
+    ("note", Text, false),
     ("source", Text, true),
     ("origine", Text, false),
     ("extra", Text, false),

@@ -195,7 +195,7 @@ enum KeyCmd {
         /// Comma-separated space grants: `space` (lecture + écriture), `space:deposit` (écriture sans lecture), `space:read` (lecture seule).
         #[arg(long)]
         spaces: Option<String>,
-        /// `memory` (mémoire seulement), `admin` ou `health` (dépôt de relevés `vitals_day` seulement, exige --spaces). Par défaut : `memory` avec --spaces, `admin` sinon.
+        /// `memory` (mémoire seulement), `admin` ou `health` (dépôt de relevés `vitals_day` et `symptom` seulement, exige --spaces). Par défaut : `memory` avec --spaces, `admin` sinon.
         #[arg(long)]
         scope: Option<String>,
         /// Durée de validité en jours (sans valeur : la clé n'expire pas).

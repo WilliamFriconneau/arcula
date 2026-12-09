@@ -3,12 +3,13 @@
 use super::model::{self, ColumnKind};
 use serde_json::{Map, Number, Value};
 
-pub(super) const KINDS: [&str; 4] = ["vitals_day", "sleep_night", "body", "workout"];
+pub(super) const KINDS: [&str; 5] = ["vitals_day", "sleep_night", "body", "workout", "symptom"];
 
-#[derive(Clone, Copy, PartialEq, Eq)]
+#[derive(Clone, Copy, PartialEq, Eq, Hash)]
 pub(super) enum Target {
     Daily,
     Activity,
+    Symptom,
 }
 
 /// Why a record was refused: a stable reason code (the key of `errors_by_kind`) and a message.
@@ -94,6 +95,7 @@ pub(super) fn normalize(kind: &str, id: &str, data: &Map<String, Value>) -> Resu
         "sleep_night" => daily("sleep_night", id, data, &[SLEEP]),
         "body" => daily("body", id, data, &[BODY]),
         "workout" => workout(id, data),
+        "symptom" => symptom(id, data),
         other => Err(reject("unknown_type", format!("Unknown kind \"{other}\""))),
     }
 }
@@ -153,6 +155,68 @@ fn daily(
                 delta.extra.insert(name, value.clone());
             }
         }
+    }
+    Ok(delta)
+}
+
+/// Intensity levels of a symptom, from none to severe.
+pub(super) const INTENSITIES: [&str; 4] = ["absent", "leger", "modere", "severe"];
+
+fn symptom(id: &str, data: &Map<String, Value>) -> Result<Delta, Reject> {
+    for (key, value) in data {
+        if !matches!(key.as_str(), "at" | "category" | "intensity" | "label" | "note") {
+            return Err(reject("unknown_field", format!("Unknown field \"{key}\" for a symptom")));
+        }
+        if value.is_null() {
+            return Err(reject("null_not_allowed", format!("{key} must not be null")));
+        }
+    }
+    let required = |key: &str| -> Result<&str, Reject> {
+        text(data, key)?.ok_or_else(|| reject("missing_field", format!("{key} is required")))
+    };
+    let at = required("at")?;
+    let (date, _) = parse_instant(at).map_err(|message| reject("bad_timestamp", message))?;
+    let category = required("category")?;
+    let slug = !category.is_empty()
+        && category.chars().count() <= 40
+        && category.chars().all(|c| c.is_ascii_lowercase() || c.is_ascii_digit() || c == '_');
+    if !slug {
+        return Err(reject("bad_category", "category is 1 to 40 characters of [a-z0-9_]"));
+    }
+    let intensity = required("intensity")?;
+    if !INTENSITIES.contains(&intensity) {
+        return Err(reject("bad_intensity", "intensity is absent, leger, modere or severe"));
+    }
+    let short = |key: &str, max: usize| -> Result<Option<String>, Reject> {
+        match text(data, key)? {
+            Some(value) if value.chars().count() > max || value.chars().any(|c| c.is_control() && c != '\n') => {
+                Err(reject("bad_text", format!("{key} is at most {max} characters, no control characters")))
+            }
+            Some(value) => Ok(Some(value.to_owned())),
+            None => Ok(None),
+        }
+    };
+    let label = short("label", 100)?;
+    let note = short("note", 500)?;
+    let mut delta = Delta {
+        target: Target::Symptom,
+        key: id.to_owned(),
+        kind: "symptom",
+        values: Map::new(),
+        extra: Map::new(),
+        unknown: Vec::new(),
+        rounded: 0,
+    };
+    delta.values.insert("id_entree".into(), id.into());
+    delta.values.insert("date".into(), date.into());
+    delta.values.insert("instant".into(), at.into());
+    delta.values.insert("categorie".into(), category.into());
+    delta.values.insert("intensite".into(), intensity.into());
+    if let Some(label) = label {
+        delta.values.insert("libelle".into(), label.into());
+    }
+    if let Some(note) = note {
+        delta.values.insert("note".into(), note.into());
     }
     Ok(delta)
 }
@@ -324,6 +388,24 @@ pub(super) fn midnight(date: &str) -> Option<i64> {
 #[cfg(test)]
 #[allow(clippy::unwrap_used)]
 mod tests {
+    #[test]
+    fn a_symptom_needs_its_fields_and_refuses_the_rest() {
+        let data = |value: serde_json::Value| value.as_object().unwrap().clone();
+        let ok = data(serde_json::json!({"at":"2026-01-05T08:30:00+01:00","category":"douleur","intensity":"modere"}));
+        let delta = super::normalize("symptom", "a", &ok).unwrap();
+        assert_eq!(delta.values["date"], "2026-01-05");
+        assert_eq!(delta.values["intensite"], "modere");
+        for bad in [
+            serde_json::json!({"at":"2026-01-05T08:30:00+01:00","category":"douleur"}),
+            serde_json::json!({"at":"2026-01-05T08:30:00+01:00","category":"douleur","intensity":"fort"}),
+            serde_json::json!({"at":"2026-01-05T08:30:00+01:00","category":"Dou leur","intensity":"leger"}),
+            serde_json::json!({"at":"2026-01-05T08:30:00+01:00","category":"x","intensity":"leger","note":null}),
+            serde_json::json!({"at":"2026-01-05T08:30:00+01:00","category":"x","intensity":"leger","autre":1}),
+        ] {
+            assert!(super::normalize("symptom", "a", &data(bad)).is_err());
+        }
+    }
+
     use super::*;
 
     fn vitals(steps: Value) -> Result<Delta, Reject> {

@@ -2587,6 +2587,28 @@ async fn a_health_key_deposits_vitals_days_only_in_its_space() {
     erase["data"]["steps"] = serde_json::Value::Null;
     let (error, _) = tool(&h.app, &key, "health_ingest", json!({ "space": "health", "source": "apple-sante", "records": [erase] })).await;
     assert!(error);
+    // A symptom goes in, a replay changes nothing, and bad entries are refused.
+    let entry = json!({ "kind": "symptom", "id": "s1", "data": { "at": "2026-01-05T08:30:00+01:00", "category": "etat_d_esprit", "intensity": "leger", "label": "calme" } });
+    let put = |records: serde_json::Value| tool(&h.app, &key, "health_ingest", json!({ "space": "health", "source": "apple-sante", "records": records }));
+    let (error, reply) = put(json!([entry.clone()])).await;
+    assert!(!error, "{reply}");
+    assert_eq!(reply["records_ok"], 1);
+    assert_eq!(reply["created"], 1, "{reply}");
+    let (error, reply) = put(json!([entry.clone()])).await;
+    assert!(!error, "{reply}");
+    assert_eq!(reply["unchanged"], 1, "{reply}");
+    let mut changed = entry.clone();
+    changed["data"]["intensity"] = json!("severe");
+    let (error, reply) = put(json!([changed])).await;
+    assert!(!error, "{reply}");
+    assert!(reply.get("overwrites").is_none() && !reply.to_string().contains("leger"), "{reply}");
+    for (field, value) in [("intensity", json!("fort")), ("category", json!("Fatigue")), ("at", json!("2026-01-05")), ("label", json!(null)), ("extra", json!("x"))] {
+        let mut bad = entry.clone();
+        bad["id"] = json!("s2");
+        bad["data"][field] = value;
+        let (error, reply) = put(json!([bad])).await;
+        assert!(error || reply["records_ok"] == 0, "{field}: {reply}");
+    }
     // Another kind, another space, and any other tool are refused.
     let (error, _) = tool(&h.app, &key, "health_ingest", json!({ "space": "health", "source": "apple-sante", "records": [workout("w1")] })).await;
     assert!(error);
