@@ -231,6 +231,11 @@ pub fn call(app: &App, auth: &KeyAuth, name: &str, args: &Value) -> Result<Value
     let (space, source, dry_run, records) = if name == "health_ingest" {
         let input: Ingest = parse(args)?;
         check_source(&input.source)?;
+        if auth.scope == arcula_core::KeyScope::Health
+            && input.records.iter().any(|record| record.kind != "vitals_day")
+        {
+            return Err(invalid("cette clé ne dépose que des relevés vitals_day"));
+        }
         (input.space, input.source, false, Some(input.records))
     } else {
         let input: IngestNotes = parse(args)?;

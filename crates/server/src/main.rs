@@ -195,7 +195,7 @@ enum KeyCmd {
         /// Comma-separated space grants: `space` (lecture + écriture), `space:deposit` (écriture sans lecture), `space:read` (lecture seule).
         #[arg(long)]
         spaces: Option<String>,
-        /// `memory` (mémoire seulement) ou `admin`. Par défaut : `memory` avec --spaces, `admin` sinon.
+        /// `memory` (mémoire seulement), `admin` ou `health` (dépôt de relevés `vitals_day` seulement, exige --spaces). Par défaut : `memory` avec --spaces, `admin` sinon.
         #[arg(long)]
         scope: Option<String>,
         /// Durée de validité en jours (sans valeur : la clé n'expire pas).
@@ -258,8 +258,14 @@ async fn run(cli: Cli) -> Result<(), Box<dyn std::error::Error>> {
                     let scope = match scope.as_deref() {
                         Some("memory") => "memory",
                         Some("admin") => "admin",
+                        Some("health") => {
+                            if spaces.is_none() {
+                                return Err("la portée health exige --spaces (un espace en écriture)".into());
+                            }
+                            "health"
+                        }
                         Some(other) => {
-                            return Err(format!("portée inconnue : {other} (memory ou admin)").into())
+                            return Err(format!("portée inconnue : {other} (memory, admin ou health)").into())
                         }
                         None if spaces.is_some() => "memory",
                         None => "admin",

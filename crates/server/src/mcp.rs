@@ -135,6 +135,13 @@ fn rpc_error(id: Value, code: i64, message: &str) -> Response {
 
 /// Tools visible for this key: admin tools are hidden from a memory key.
 pub fn tools_for(auth: &KeyAuth) -> Vec<Value> {
+    if auth.scope == arcula_core::KeyScope::Health {
+        return commands::COMMANDS
+            .iter()
+            .filter(|spec| spec.name == "health_ingest")
+            .map(commands::tool_json)
+            .collect();
+    }
     commands::COMMANDS
         .iter()
         .filter(|spec| !spec.admin_only || auth.is_admin())
@@ -255,6 +262,11 @@ fn record_refusal(app: &App, auth: &KeyAuth, params: &Value, result: &Value) {
 fn call_tool_inner(app: &App, auth: &KeyAuth, params: &Value) -> Value {
     let name = params.get("name").and_then(Value::as_str).unwrap_or("");
     let args = params.get("arguments").cloned().unwrap_or(json!({}));
+
+    // A health key reaches one tool only, and only in the spaces it was granted.
+    if auth.scope == arcula_core::KeyScope::Health && (name != "health_ingest" || auth.spaces.is_none()) {
+        return text(guides::payload("unknown_tool", Some(name)), true);
+    }
 
     if matches!(
         name,

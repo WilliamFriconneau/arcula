@@ -2550,3 +2550,46 @@ async fn anomalies_parameter_errors() {
     let (error, _) = tool(&h.app, &h.admin, "anomalies", json!({ "limit": 200, "since": 0 })).await;
     assert!(!error);
 }
+
+#[tokio::test]
+async fn a_health_key_deposits_vitals_days_only_in_its_space() {
+    let h = health_setup().await;
+    let meta = arcula_core::Store::open(h.dir.join("arcula.db")).unwrap();
+    let (key, _) = meta
+        .create_key_full("alice", "client-sante", "health", None, Some("health"))
+        .unwrap();
+    // Only one tool is offered.
+    let (_, listed) = call(
+        h.app.clone(),
+        &key,
+        json!({ "jsonrpc": "2.0", "id": 1, "method": "tools/list" }),
+    )
+    .await;
+    let names: Vec<&str> = listed["result"]["tools"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .filter_map(|tool| tool["name"].as_str())
+        .collect();
+    assert_eq!(names, vec!["health_ingest"]);
+    // A day of vitals goes in.
+    let one = json!([vitals("2026-01-05", json!(1))]);
+    let (error, reply) = tool(&h.app, &key, "health_ingest", json!({ "space": "health", "source": "apple-sante", "records": one })).await;
+    assert!(!error, "{reply}");
+    assert_eq!(reply["records_ok"], 1);
+    // Another kind, another space, and any other tool are refused.
+    let (error, _) = tool(&h.app, &key, "health_ingest", json!({ "space": "health", "source": "apple-sante", "records": [workout("w1")] })).await;
+    assert!(error);
+    let (error, reply) = tool(&h.app, &key, "health_ingest", json!({ "space": "other", "source": "apple-sante", "records": one })).await;
+    assert!(error);
+    assert_eq!(reply["error"]["code"], "space_not_allowed");
+    for name in ["memory_read", "memory_write", "spaces_list", "base_rows", "health_ingest_notes", "keys_list", "file_get"] {
+        let (error, reply) = tool(&h.app, &key, name, json!({ "space": "health", "from_space": "health", "source": "x", "id": "x", "note_id": "x", "body": "x" })).await;
+        assert!(error, "{name} doit être refusé");
+        assert_eq!(reply["error"]["code"], "unknown_tool", "{name}");
+    }
+    // A health key without a space grant does nothing, even on the ingest tool.
+    let (open, _) = meta.create_key_full("alice", "sans-espace", "health", None, None).unwrap();
+    let (error, _) = tool(&h.app, &open, "health_ingest", json!({ "space": "health", "source": "apple-sante", "records": one })).await;
+    assert!(error);
+}

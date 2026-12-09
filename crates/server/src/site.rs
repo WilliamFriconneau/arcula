@@ -1596,6 +1596,9 @@ fn key_access_label(scope: &str, spaces: Option<&str>) -> String {
     if scope == "admin" {
         return "Administration".to_string();
     }
+    if scope == "health" {
+        return "Dépôt de relevés de santé".to_string();
+    }
     match spaces {
         None => "Toute la mémoire".to_string(),
         Some(list) => {

@@ -190,6 +190,9 @@ pub enum KeyScope {
     Memory,
     /// Memory plus the administration tools.
     Admin,
+    /// Health ingestion only: the `health_ingest` tool, `vitals_day` records, in the
+    /// spaces the key is granted. Nothing else, no reading.
+    Health,
 }
 
 impl KeyScope {
@@ -197,12 +200,15 @@ impl KeyScope {
         match self {
             KeyScope::Memory => "memory",
             KeyScope::Admin => "admin",
+            KeyScope::Health => "health",
         }
     }
 
     pub fn parse(value: &str) -> Self {
         if value.eq_ignore_ascii_case("admin") {
             KeyScope::Admin
+        } else if value.eq_ignore_ascii_case("health") {
+            KeyScope::Health
         } else {
             KeyScope::Memory
         }
