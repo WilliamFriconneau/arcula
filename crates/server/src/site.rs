@@ -4033,7 +4033,7 @@ pub async fn providers_discover(
     }
     let name = form.name.trim().to_string();
     let key = form.key.trim().to_string();
-    if name.is_empty() || key.is_empty() || key.chars().any(char::is_control) {
+    if name.is_empty() || name.chars().any(char::is_control) || key.is_empty() || key.chars().any(char::is_control) {
         return provider_problem(StatusCode::BAD_REQUEST, "Donnez un nom et une clé.");
     }
     let api = crate::providers::Api::choose(form.kind.trim(), &form.base_url);
@@ -4191,7 +4191,9 @@ pub async fn providers_test(
     let Some(secret) = crate::providers::decrypt(&crate::providers::base_dir(&app.db_path), &cipher) else {
         return unavailable();
     };
-    let outcome = crate::providers::test(&base_url, &secret);
+    let outcome = tokio::task::spawn_blocking(move || crate::providers::test(&base_url, &secret))
+        .await
+        .unwrap_or_else(|_| Err("vérification interrompue".to_string()));
     if let Ok(store) = app.store.lock() {
         match &outcome {
             Ok(()) => {

@@ -182,6 +182,12 @@ fn short(text: &str) -> String {
 }
 
 /// One page of the model list; returns the ids and, for Anthropic, the next cursor.
+fn url_encode(text: &str) -> String {
+    text.bytes()
+        .map(|b| if b.is_ascii_alphanumeric() || b"-_.~".contains(&b) { (b as char).to_string() } else { format!("%{b:02X}") })
+        .collect()
+}
+
 fn fetch_page(api: Api, url: &str, secret: &str) -> Result<(Vec<String>, Option<String>), ListError> {
     let mut request = agent().get(url).header("Accept", "application/json");
     request = match api {
@@ -225,7 +231,7 @@ pub fn list_models(api: Api, base_url: &str, secret: &str) -> Result<Vec<String>
     let mut after: Option<String> = None;
     loop {
         let page_url = match (api, &after) {
-            (Api::Anthropic, Some(cursor)) => format!("{url}?limit=1000&after_id={cursor}"),
+            (Api::Anthropic, Some(cursor)) => format!("{url}?limit=1000&after_id={}", url_encode(cursor)),
             (Api::Anthropic, None) => format!("{url}?limit=1000"),
             _ => url.clone(),
         };
@@ -245,8 +251,16 @@ pub fn list_models(api: Api, base_url: &str, secret: &str) -> Result<Vec<String>
 /// Probe a provider; returns Ok(()) or a short error.
 pub fn test(base_url: &str, secret: &str) -> Result<(), String> {
     let api = Api::choose("", base_url);
+    // Providers saved before the discovery step were probed on {base}/models: keep that
+    // address first, then fall back to the discovery address.
+    let direct = format!("{}/models", base_url.trim_end_matches('/'));
     call_with_backoff(
-        || list_models(api, base_url, secret).map(|_| ()).map_err(|e| e.message()),
+        || {
+            if fetch_page(api, &direct, secret).is_ok() {
+                return Ok(());
+            }
+            list_models(api, base_url, secret).map(|_| ()).map_err(|e| e.message())
+        },
         |seconds| std::thread::sleep(std::time::Duration::from_secs(seconds)),
     )
 }
