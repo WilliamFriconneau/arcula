@@ -1,0 +1,208 @@
+// SPDX-License-Identifier: AGPL-3.0-only
+//! Public page « Brancher Arcula à votre IA » : readable without signing in.
+//! Third-party steps come from each vendor's documentation, read on the date shown on the page.
+
+use axum::{
+    extract::State,
+    http::{header, HeaderMap},
+    response::{IntoResponse, Response},
+};
+
+use crate::site::{escape, external_base, page_public};
+use crate::App;
+
+const CONSENT: &[u8] = include_bytes!("tutorial/autorisation.png");
+const GRANTS: &[u8] = include_bytes!("tutorial/acces.png");
+
+const BODY: &str = r##"<h1>Brancher Arcula à votre IA</h1>
+<p>Quatre étapes : avoir une mémoire, y mettre des données, la relier à votre assistant, garder la main sur ses accès.</p>
+<p><a href="#compte">1. Votre mémoire</a> · <a href="#donnees">2. Vos données</a> · <a href="#assistant">3. Votre assistant</a> · <a href="#acces">4. Les accès</a></p>
+
+<h2 id="compte">1. Avoir une mémoire Arcula</h2>
+<div class="card">
+  <h3>Avec un compte Loculus</h3>
+  <p>Le compte Loculus se crée <strong>sur invitation</strong> : l'inscription n'est pas ouverte à tous. Si vous avez reçu un lien d'invitation, ouvrez-le et suivez les écrans. Si vous avez déjà un compte, choisissez <strong>Se connecter avec Loculus</strong> sur la <a href="/">page de connexion</a>.</p>
+</div>
+<div class="card">
+  <h3>Sur votre propre serveur</h3>
+  <p>Arcula est un logiciel libre. Il vous faut un ordinateur sous Linux qui reste allumé, avec Git et Rust.</p>
+  <pre>git clone https://github.com/WilliamFriconneau/arcula
+cd arcula
+cargo build --release
+sudo ARCULA_BIN=./target/release/arcula sh scripts/install-linux.sh</pre>
+  <p>Ouvrez ensuite <code>http://127.0.0.1:8791</code> sur cet ordinateur et créez le premier compte.</p>
+  <p class="muted">Par défaut, seul cet ordinateur peut s'y connecter : les outils installés dessus (Claude Code, Codex…) fonctionnent. Les assistants en ligne (Claude, ChatGPT, Gemini, Mistral) demandent une adresse publique en HTTPS. La suite de cette page utilise l'adresse de l'instance que vous lisez : remplacez-la par la vôtre.</p>
+</div>
+
+<h2 id="donnees">2. Y faire entrer des données</h2>
+<div class="card">
+  <ul>
+    <li><strong>Des notes :</strong> écrivez dans le <a href="/journal">Journal</a>, ou demandez à votre assistant, une fois branché : « Note dans Arcula que la révision du vélo est prévue en mars. »</li>
+    <li><strong>Des fichiers :</strong> ouvrez <a href="/app/files">Fichiers</a>, choisissez un espace, puis <strong>Ajouter un fichier</strong> (PDF, CSV, OFX, image ou tableur, 8 Mo au maximum). L'espace doit déjà exister : une première note le crée.</li>
+    <li><strong>Une ancienne mémoire :</strong> seul le propriétaire de l'instance peut reprendre un export déposé sur le serveur. L'envoi d'un fichier zip depuis le navigateur n'est pas encore possible.</li>
+    <li><strong>Relevés d'un iPhone (activité, sommeil) :</strong> l'application qui les envoie n'est pas encore proposée au public.</li>
+  </ul>
+</div>
+
+<h2 id="assistant">3. Brancher votre assistant</h2>
+<p>L'adresse à donner à chaque assistant (le « serveur MCP », c'est-à-dire la prise sur laquelle il se branche) :</p>
+<pre>@@URL@@</pre>
+<p>La première fois, une page Arcula s'ouvre. Connectez-vous, vérifiez le nom de l'application, cochez les droits voulus, puis <strong>Autoriser</strong>.</p>
+<p><img src="/brancher/autorisation.png" alt="Écran Arcula « Autoriser l'accès » avec les cases lire, écrire et déposer" style="max-width:100%;border:1px solid var(--line);border-radius:12px"></p>
+<p class="muted">Capture d'une instance d'essai avec un compte inventé. Seuls Claude Code et Codex ont été essayés de bout en bout avec Arcula. Pour les autres, les étapes viennent de la documentation officielle de chaque éditeur, consultée le 10 décembre 2026, sans capture de leurs écrans. Les questions sont des exemples à adapter.</p>
+
+<div class="card">
+  <h3>Claude (web et application de bureau)</h3>
+  <ol>
+    <li>Ouvrez <code>claude.ai/customize/connectors</code>.</li>
+    <li>Choisissez <strong>Add</strong>, puis <strong>Add custom connector</strong>.</li>
+    <li>Collez l'adresse, puis <strong>Continue</strong>. Gardez les réglages détectés.</li>
+    <li>Choisissez <strong>Add</strong>, puis <strong>Connect</strong> et autorisez sur la page Arcula.</li>
+  </ol>
+  <p class="muted">L'offre gratuite permet un seul connecteur personnalisé. En Team et Enterprise, un propriétaire l'ajoute d'abord pour l'organisation.</p>
+  <p><strong>À demander :</strong> « Que dit ma todo dans Arcula ? »</p>
+  <p class="muted"><a href="https://claude.com/docs/connectors/custom/add-unlisted">Documentation officielle</a></p>
+</div>
+
+<div class="card">
+  <h3>Claude Code (essayé)</h3>
+  <pre>claude mcp add --transport http arcula @@URL@@
+claude mcp login arcula
+claude mcp get arcula</pre>
+  <p>Résultat obtenu sur l'instance d'essai :</p>
+  <pre>Authenticated with "arcula". Its tools are now available in Claude Code.
+arcula:
+  Status: ✔ Connected
+  Type: http</pre>
+  <p><strong>À demander :</strong> « Cherche dans Arcula ce que j'ai noté sur ce projet. »</p>
+  <p class="muted"><a href="https://code.claude.com/docs/en/mcp">Documentation officielle</a></p>
+</div>
+
+<div class="card">
+  <h3>ChatGPT (sur le web)</h3>
+  <ol>
+    <li>Ouvrez <code>chatgpt.com/plugins</code>, choisissez le bouton <strong>+</strong>, puis <strong>Add custom MCP server</strong>.</li>
+    <li>Donnez un nom, puis collez l'adresse dans <strong>Server URL</strong>, sous <strong>Connection</strong>.</li>
+    <li>Choisissez l'authentification <strong>OAuth</strong>.</li>
+    <li>Lisez l'avertissement, choisissez <strong>I understand and want to continue</strong>, puis <strong>Create as a plugin</strong>.</li>
+    <li>Installez le plugin, puis appelez-le avec <code>@</code> dans la zone de saisie.</li>
+  </ol>
+  <p class="muted">ChatGPT demande confirmation avant d'écrire. La page consultée ne précise pas quels abonnements y ont droit.</p>
+  <p><strong>À demander :</strong> « @Arcula résume mes notes de cette semaine. »</p>
+  <p class="muted"><a href="https://developers.openai.com/api/docs/guides/custom-mcp-server">Documentation officielle</a></p>
+</div>
+
+<div class="card">
+  <h3>Codex, en ligne de commande (essayé)</h3>
+  <pre>codex mcp add arcula --url @@URL@@
+codex mcp list</pre>
+  <p>L'ajout ouvre de lui-même la page d'autorisation. Résultat obtenu sur l'instance d'essai :</p>
+  <pre>Successfully logged in.
+Name    Url                 Bearer Token Env Var  Status   Auth
+arcula  @@URL@@  -  enabled  OAuth</pre>
+  <p><strong>À demander :</strong> « Ajoute dans Arcula une note qui résume ce que nous venons de décider. »</p>
+  <p class="muted"><a href="https://learn.chatgpt.com/docs/extend/mcp?surface=cli">Documentation officielle</a></p>
+</div>
+
+<div class="card">
+  <h3>Gemini (sur le web)</h3>
+  <p class="warn"><strong>Pas disponible depuis la France :</strong> Google réserve les applications personnalisées aux personnes majeures situées aux États-Unis, avec un compte Google personnel, en anglais.</p>
+  <ol>
+    <li>Sur <code>gemini.google.com</code>, ouvrez <strong>Settings</strong>, puis <strong>Connected Apps</strong>.</li>
+    <li>Sous <strong>Custom apps</strong>, choisissez <strong>Add a custom app</strong>.</li>
+    <li>Collez l'adresse, choisissez <strong>Next</strong> et suivez les écrans.</li>
+  </ol>
+  <p><strong>À demander :</strong> « What is on my to-do list in Arcula? »</p>
+  <p class="muted"><a href="https://support.google.com/gemini/answer/17209137?hl=en">Documentation officielle</a></p>
+</div>
+
+<div class="card">
+  <h3>Gemini CLI</h3>
+  <pre>gemini mcp add --transport http arcula @@URL@@</pre>
+  <p>Puis, dans Gemini CLI :</p>
+  <pre>/mcp auth arcula</pre>
+  <p><strong>À demander :</strong> « Liste les espaces de ma mémoire Arcula. »</p>
+  <p class="muted"><a href="https://github.com/google-gemini/gemini-cli/blob/main/docs/tools/mcp-server.md">Documentation officielle</a></p>
+</div>
+
+<div class="card">
+  <h3>Mistral Vibe (mode Work, sur le web)</h3>
+  <ol>
+    <li>Ouvrez la page <strong>Connectors</strong>, puis <strong>+ Add Connector</strong>, onglet <strong>Custom MCP Connector</strong>.</li>
+    <li>Donnez un nom sans espace (<code>arcula</code>) et collez l'adresse dans <strong>Server URL</strong>.</li>
+    <li>Choisissez <strong>Connect</strong>, puis autorisez sur la page Arcula.</li>
+  </ol>
+  <p class="muted">L'ajout est réservé à l'administrateur. En offre gratuite ou Pro, c'est par défaut le titulaire du compte.</p>
+  <p><strong>À demander :</strong> « Retrouve dans Arcula mes notes sur la maison. »</p>
+  <p class="muted"><a href="https://docs.mistral.ai/vibe/work/web/connectors/mcp-connectors">Documentation officielle</a></p>
+</div>
+
+<div class="card">
+  <h3>Mistral Vibe, en ligne de commande</h3>
+  <pre>vibe mcp add arcula --url @@URL@@</pre>
+  <p><strong>À demander :</strong> « Quelles décisions sont notées dans Arcula pour ce projet ? »</p>
+  <p class="muted"><a href="https://docs.mistral.ai/vibe/code/cli/mcp-servers">Documentation officielle</a></p>
+</div>
+
+<div class="card">
+  <h3>VS Code (Copilot)</h3>
+  <ol>
+    <li>Ouvrez la palette de commandes et lancez <strong>MCP: Add Server</strong>.</li>
+    <li>Choisissez <strong>HTTP</strong>, collez l'adresse, puis donnez le nom <code>arcula</code>.</li>
+    <li>Acceptez la demande de confiance et autorisez sur la page Arcula.</li>
+  </ol>
+  <p><strong>À demander :</strong> « Cherche dans Arcula les notes liées à ce dépôt. »</p>
+  <p class="muted"><a href="https://code.visualstudio.com/docs/agent-customization/mcp-servers">Documentation officielle</a></p>
+</div>
+
+<div class="card">
+  <h3>OpenCode</h3>
+  <pre>opencode mcp add arcula --url @@URL@@
+opencode mcp auth arcula
+opencode mcp list</pre>
+  <p><strong>À demander :</strong> « Lis ma todo dans Arcula. »</p>
+  <p class="muted"><a href="https://opencode.ai/docs/mcp-servers/">Documentation officielle</a></p>
+</div>
+
+<div class="card">
+  <h3>Un autre outil</h3>
+  <p>S'il accepte un serveur MCP distant, donnez-lui l'adresse ci-dessus. S'il ne sait pas ouvrir la page d'autorisation, créez une clé dans <a href="/account">Compte</a>, section Clés API, et ajoutez l'en-tête <code>Authorization: Bearer votre-clé</code>. La clé n'est affichée qu'une fois : ne la partagez pas.</p>
+</div>
+
+<h2 id="acces">4. Ce que l'IA peut faire, et comment l'arrêter</h2>
+<div class="card">
+  <ul>
+    <li><strong>Lire</strong> (<code>read</code>) : lire vos notes et vos bases.</li>
+    <li><strong>Écrire</strong> (<code>write</code>) : écrire, modifier et organiser.</li>
+    <li><strong>Déposer</strong> (<code>deposit</code>) : ajouter des notes sans les relire.</li>
+  </ul>
+  <p>Ne cochez que le nécessaire : pour de simples questions, <strong>Lire</strong> suffit. Un droit à part, réservé aux applications d'envoi santé, permet de déposer des relevés dans un seul espace sans lire aucune valeur.</p>
+  <p class="muted">Ce que l'assistant lit lui est transmis : les règles de son éditeur s'appliquent alors à ces données.</p>
+</div>
+<div class="card">
+  <h3>Retirer un accès</h3>
+  <p>Ouvrez <a href="/account">Compte</a>, section <strong>Applications connectées</strong>, puis <strong>Retirer l'accès</strong> sur la ligne de l'application. Pour une clé API, révoquez-la dans la section Clés API.</p>
+  <p><img src="/brancher/acces.png" alt="Section Applications connectées avec le bouton Retirer l'accès" style="max-width:100%;border:1px solid var(--line);border-radius:12px"></p>
+</div>
+<p><a href="/">Retour à l'accueil</a> · <a href="/account">Mon compte</a></p>"##;
+
+pub async fn page(State(app): State<App>, headers: HeaderMap) -> Response {
+    let address = format!("{}/mcp", external_base(&app, &headers));
+    page_public(
+        "Brancher Arcula à votre IA",
+        &BODY.replace("@@URL@@", &escape(&address)),
+    )
+    .into_response()
+}
+
+fn png(bytes: &'static [u8]) -> Response {
+    ([(header::CONTENT_TYPE, "image/png")], bytes).into_response()
+}
+
+pub async fn consent_image() -> Response {
+    png(CONSENT)
+}
+
+pub async fn grants_image() -> Response {
+    png(GRANTS)
+}

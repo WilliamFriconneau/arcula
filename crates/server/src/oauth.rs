@@ -337,9 +337,12 @@ fn parse(params: &HashMap<String, String>) -> Result<Request, String> {
         .get("scope")
         .map(|raw| clean_scopes(raw))
         .unwrap_or_default();
-    let health = params
-        .get("scope")
-        .is_some_and(|raw| raw.split_whitespace().any(|scope| scope == HEALTH_SCOPE));
+    // `health` is a grant of its own, given only when asked alone: many assistants ask for every
+    // advertised scope, and must then get the usual rights, not the health sender ones.
+    let health = requested.is_empty()
+        && params
+            .get("scope")
+            .is_some_and(|raw| raw.split_whitespace().any(|scope| scope == HEALTH_SCOPE));
     let scopes = if health {
         vec![HEALTH_SCOPE.to_string()]
     } else if requested.is_empty() {

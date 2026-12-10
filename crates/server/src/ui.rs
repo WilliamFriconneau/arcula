@@ -134,7 +134,7 @@ fn nav_html(account: &str, admin: bool, path: &str, query: &str) -> String {
         Some("/app/bases")
     } else if path.starts_with("/app/dashboard/") {
         Some("/app/dashboards")
-    } else if path == "/aide" {
+    } else if path == "/aide" || path == "/brancher" {
         Some("/connexions")
     } else {
         links
@@ -325,6 +325,7 @@ pub async fn connections_page(State(app): State<App>, headers: HeaderMap) -> Res
 </div>
 <div class="card">
   <h2>Guides pas à pas</h2>
+  <p><a href="/brancher">Brancher Arcula à votre IA</a> : les étapes pour Claude, ChatGPT, Gemini, Mistral et les autres.</p>
   <p>Des guides plus détaillés (stockage, application sur ordinateur, etc.) sont dans <a href="/aide">l'aide</a>.</p>
 </div>"#,
         address = escape(&address)

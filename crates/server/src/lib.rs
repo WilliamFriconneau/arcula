@@ -5,6 +5,7 @@ pub mod civil;
 pub mod cli;
 pub mod apps;
 mod dash_web;
+mod tutorial;
 pub mod dashboards;
 mod words;
 pub mod dedup;
@@ -316,6 +317,9 @@ pub fn router_with_app(app: App) -> Router {
         .route("/app/base/{space}/{id}/export.csv", get(apps::table_export))
         .route("/app/dashboards", get(site::dashboards_page))
         .route("/connexions", get(ui::connections_page))
+        .route("/brancher", get(tutorial::page))
+        .route("/brancher/autorisation.png", get(tutorial::consent_image))
+        .route("/brancher/acces.png", get(tutorial::grants_image))
         .route("/admin", get(ui::admin_page))
         .route("/regles", get(site::rules_page))
         .route("/app/dashboard/{space}/{id}", get(dash_web::dashboard_page))

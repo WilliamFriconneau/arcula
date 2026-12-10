@@ -585,3 +585,22 @@ async fn a_native_health_sender_gets_one_space_and_can_revoke() {
     let (status, _) = rpc(&app, access, json!({ "jsonrpc": "2.0", "id": 1, "method": "tools/list" })).await;
     assert_eq!(status, StatusCode::UNAUTHORIZED);
 }
+
+/// An assistant that asks for every advertised scope gets the memory rights, not the health grant.
+#[tokio::test]
+async fn asking_for_every_scope_offers_the_memory_rights() {
+    let (app, _key, _dir) = app_with_user();
+    let (status, client) = post_json(&app, "/register", json!({ "client_name": "Assistant", "redirect_uris": [REDIRECT] })).await;
+    assert!(status.is_success(), "{client}");
+    let url = format!(
+        "/authorize?response_type=code&client_id={}&redirect_uri={}&code_challenge={CHALLENGE}&code_challenge_method=S256&scope={}",
+        client["client_id"].as_str().unwrap(),
+        urlencode(REDIRECT),
+        urlencode("read write deposit health")
+    );
+    let response = app.clone().oneshot(Request::get(url).body(Body::empty()).unwrap()).await.unwrap();
+    let (status, html) = read_body(response).await;
+    assert_eq!(status, StatusCode::OK);
+    assert!(html.contains("read write deposit"), "{html}");
+    assert!(!html.contains("health"), "{html}");
+}
