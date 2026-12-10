@@ -9,13 +9,14 @@ use std::collections::HashMap;
 use axum::{
     extract::{rejection::JsonRejection, Form, Query, State},
     http::{header, HeaderMap, StatusCode},
-    response::{IntoResponse, Redirect, Response},
+    response::{IntoResponse, Response},
     Json,
 };
 use base64::Engine;
 use serde_json::{json, Value};
 use sha2::{Digest, Sha256};
 
+use arcula_core::EventKind;
 use crate::site::{self, csrf_ok, csrf_token, current_account, escape, external_base};
 use crate::App;
 
@@ -25,6 +26,14 @@ const CODE_TTL: i64 = 300;
 
 /// Rights the consent screen can grant.
 pub const SCOPES: [&str; 3] = ["read", "write", "deposit"];
+
+/// Scope of a health sender: deposits health records in one space and reads dates only. It is asked
+/// alone and is never part of the default rights.
+const HEALTH_SCOPE: &str = "health";
+
+fn advertised_scopes() -> Vec<&'static str> {
+    SCOPES.iter().copied().chain([HEALTH_SCOPE]).collect()
+}
 
 fn known_scope(name: &str) -> bool {
     SCOPES.contains(&name)
@@ -53,7 +62,7 @@ pub async fn protected_resource(State(app): State<App>, headers: HeaderMap) -> J
     Json(json!({
         "resource": format!("{base}/mcp"),
         "authorization_servers": [base],
-        "scopes_supported": SCOPES,
+        "scopes_supported": advertised_scopes(),
         "bearer_methods_supported": ["header"],
         "resource_name": "Arcula",
         "resource_documentation": format!("{base}/aide")
@@ -67,7 +76,8 @@ pub async fn authorization_server(State(app): State<App>, headers: HeaderMap) ->
         "authorization_endpoint": format!("{base}/authorize"),
         "token_endpoint": format!("{base}/token"),
         "registration_endpoint": format!("{base}/register"),
-        "scopes_supported": SCOPES,
+        "revocation_endpoint": format!("{base}/revoke"),
+        "scopes_supported": advertised_scopes(),
         "response_types_supported": ["code"],
         "grant_types_supported": ["authorization_code", "refresh_token"],
         "token_endpoint_auth_methods_supported": ["none", "client_secret_post", "client_secret_basic"],
@@ -77,6 +87,7 @@ pub async fn authorization_server(State(app): State<App>, headers: HeaderMap) ->
 }
 
 fn json_error(status: StatusCode, error: &str, description: &str) -> Response {
+    eprintln!("oauth: refus {} {error} : {description}", status.as_u16());
     (
         status,
         Json(json!({ "error": error, "error_description": description })),
@@ -95,14 +106,57 @@ fn page_error(message: &str) -> Response {
     .into_response()
 }
 
+/// Autorite (hote[:port]) d'une adresse de retour, sans l'analyser davantage.
+fn redirect_authority(uri: &str) -> Option<&str> {
+    let rest = uri.strip_prefix("https://").or_else(|| uri.strip_prefix("http://"))?;
+    let end = rest.find(['/', '?']).unwrap_or(rest.len());
+    Some(&rest[..end])
+}
+
+/// Private-use scheme of a native application (RFC 8252 section 7.1): a reversed domain name,
+/// so it holds a dot, which keeps `javascript:`, `data:` and the like out.
+fn private_scheme(uri: &str) -> Option<&str> {
+    let (scheme, rest) = uri.split_once(':')?;
+    let ok = scheme.contains('.')
+        && scheme.starts_with(|c: char| c.is_ascii_alphabetic())
+        && scheme.chars().all(|c| c.is_ascii_alphanumeric() || c == '.' || c == '-')
+        && rest.starts_with('/');
+    ok.then_some(scheme)
+}
+
+/// Adresse de retour acceptee : https avec un nom d'hote, ou http uniquement vers la boucle locale
+/// (127.0.0.1, localhost, [::1] exacts). Pas d'identifiants dans l'adresse, pas de fragment.
 fn valid_redirect(uri: &str) -> bool {
-    if uri.len() > 2000 || uri.contains('#') || uri.chars().any(char::is_whitespace) {
+    if uri.len() > 2000 || uri.contains('#') || uri.chars().any(|c| c.is_whitespace() || c.is_control() || c == '\\') {
         return false;
     }
-    uri.starts_with("https://")
-        || uri.starts_with("http://127.0.0.1")
-        || uri.starts_with("http://localhost")
-        || uri.starts_with("http://[::1]")
+    if private_scheme(uri).is_some() {
+        return true;
+    }
+    let Some(authority) = redirect_authority(uri) else { return false };
+    if authority.is_empty() || authority.contains('@') {
+        return false;
+    }
+    let secure = uri.starts_with("https://");
+    let host = if authority.starts_with('[') {
+        match authority.find(']') {
+            Some(i) => &authority[..=i],
+            None => return false,
+        }
+    } else {
+        authority.split(':').next().unwrap_or("")
+    };
+    let port = &authority[host.len()..];
+    let port_ok = port.is_empty()
+        || (port.len() > 1 && port.starts_with(':') && port[1..].chars().all(|c| c.is_ascii_digit()));
+    if !port_ok || host.is_empty() {
+        return false;
+    }
+    if secure {
+        host.chars().all(|c| c.is_ascii_alphanumeric() || c == '.' || c == '-')
+    } else {
+        matches!(host, "127.0.0.1" | "localhost" | "[::1]")
+    }
 }
 
 pub async fn register(
@@ -149,6 +203,16 @@ pub async fn register(
         .chars()
         .take(80)
         .collect::<String>();
+    {
+        let store = match app.store.lock() {
+            Ok(store) => store,
+            Err(_) => return json_error(StatusCode::INTERNAL_SERVER_ERROR, "server_error", "Base indisponible."),
+        };
+        let _ = store.oauth_purge_unused_clients(arcula_core::now() - 7 * 86400);
+        if store.oauth_client_count().unwrap_or(0) >= 300 {
+            return json_error(StatusCode::TOO_MANY_REQUESTS, "temporarily_unavailable", "Trop de clients enregistres. Reessayez plus tard.");
+        }
+    }
     let method = body
         .get("token_endpoint_auth_method")
         .and_then(Value::as_str)
@@ -247,7 +311,12 @@ fn parse(params: &HashMap<String, String>) -> Result<Request, String> {
         .get("scope")
         .map(|raw| clean_scopes(raw))
         .unwrap_or_default();
-    let scopes = if requested.is_empty() {
+    let health = params
+        .get("scope")
+        .is_some_and(|raw| raw.split_whitespace().any(|scope| scope == HEALTH_SCOPE));
+    let scopes = if health {
+        vec![HEALTH_SCOPE.to_string()]
+    } else if requested.is_empty() {
         SCOPES.iter().map(|scope| scope.to_string()).collect()
     } else {
         requested
@@ -295,6 +364,23 @@ fn hidden_request(request: &Request) -> String {
     ])
 }
 
+/// Adresse a rouvrir apres la connexion Loculus : la meme demande d'autorisation.
+fn authorize_next(request: &Request) -> String {
+    let enc = |v: &str| -> String {
+        v.bytes()
+            .map(|b| if b.is_ascii_alphanumeric() || b"-._~".contains(&b) { (b as char).to_string() } else { format!("%{b:02X}") })
+            .collect()
+    };
+    format!(
+        "/authorize?response_type=code&client_id={}&redirect_uri={}&code_challenge={}&code_challenge_method=S256&state={}&scope={}",
+        enc(&request.client_id),
+        enc(&request.redirect_uri),
+        enc(&request.challenge),
+        enc(&request.state),
+        enc(&request.scopes.join(" "))
+    )
+}
+
 fn login_page(request: &Request, message: &str, csrf: &str) -> Response {
     let error = if message.is_empty() {
         String::new()
@@ -305,6 +391,7 @@ fn login_page(request: &Request, message: &str, csrf: &str) -> Response {
         r#"<h1>Connexion à Arcula</h1>
 <p class="muted"><strong>{client}</strong> demande l'accès à votre mémoire.</p>
 {error}
+{loculus}
 <form method="post" action="/authorize">
   {hidden}
   <input type="hidden" name="_csrf" value="{csrf}">
@@ -321,12 +408,65 @@ fn login_page(request: &Request, message: &str, csrf: &str) -> Response {
         client = escape(&request.client_name),
         hidden = hidden_request(request),
         error = error,
-        csrf = csrf
+        csrf = csrf,
+        loculus = crate::loculus::button_html(&authorize_next(request))
     );
     site::page_public("Connexion", &body).into_response()
 }
 
-fn consent_page(account: &str, request: &Request, message: &str, csrf: &str) -> Response {
+/// Live spaces of an account, for the choice of a health destination.
+fn live_spaces(app: &App, account: &str) -> Vec<String> {
+    let Some(store) = app.memory(account) else { return Vec::new() };
+    let Ok(state) = store.state() else { return Vec::new() };
+    let mut names: Vec<String> = state
+        .spaces
+        .keys()
+        .filter(|(owner, space)| owner == account && !state.is_retired(account, space))
+        .map(|(_, space)| space.clone())
+        .collect();
+    names.sort_unstable();
+    names
+}
+
+/// Checks the chosen destination and creates the default one when it does not exist yet.
+fn health_space(app: &App, account: &str, space: &str) -> bool {
+    let Some(mut store) = app.memory(account) else { return false };
+    let Ok(state) = store.state() else { return false };
+    let key = (account.to_string(), space.to_string());
+    if state.is_retired(account, space) {
+        return false;
+    }
+    if state.spaces.contains_key(&key) {
+        return !space.contains([',', ':', ' ']);
+    }
+    space == HEALTH_SCOPE
+        && store
+            .append(account, space, EventKind::SpaceCreated, "oauth", json!({}))
+            .is_ok()
+}
+
+fn health_choice(app: &App, account: &str) -> String {
+    let mut names = live_spaces(app, account);
+    if !names.iter().any(|name| name == HEALTH_SCOPE) {
+        names.insert(0, HEALTH_SCOPE.to_string());
+    }
+    let options: String = names
+        .iter()
+        .filter(|name| !name.contains([',', ':', ' ']))
+        .map(|name| {
+            let selected = if name == HEALTH_SCOPE { "selected" } else { "" };
+            format!(r#"<option value="{0}" {selected}>{0}</option>"#, escape(name))
+        })
+        .collect();
+    format!(
+        r#"<h2>Envoi des données de santé</h2>
+<p>L'application pourra ajouter des relevés (sommeil, activité, séances, poids, symptômes) dans l'espace choisi et savoir jusqu'à quelle date ils sont arrivés. Elle ne lit aucune valeur.</p>
+<p><label for="space">Espace</label> <select id="space" name="space">{options}</select></p>"#
+    )
+}
+
+fn consent_page(app: &App, account: &str, request: &Request, message: &str, csrf: &str) -> Response {
+    let health = request.scopes == [HEALTH_SCOPE];
     let mut boxes = String::new();
     for (scope, label) in [
         ("read", "Lire les notes et les bases"),
@@ -342,6 +482,11 @@ fn consent_page(account: &str, request: &Request, message: &str, csrf: &str) -> 
             r#"<p><label style="font-weight:400"><input type="checkbox" name="scope_{scope}" value="yes" {checked}> {label} <span class="muted">({scope})</span></label></p>"#
         ));
     }
+    let rights = if health {
+        health_choice(app, account)
+    } else {
+        format!("<h2>Droits accordés</h2>\n    {boxes}")
+    };
     let error = if message.is_empty() {
         String::new()
     } else {
@@ -350,22 +495,27 @@ fn consent_page(account: &str, request: &Request, message: &str, csrf: &str) -> 
     let body = format!(
         r#"<h1>Autoriser l'accès</h1>
 <p><strong>{client}</strong> demande l'accès à la mémoire de <strong>{account}</strong>.</p>
+<p class="muted">Après votre choix, vous serez renvoyé vers <strong>{host}</strong>.</p>
 {error}
 <form method="post" action="/authorize/consent">
   {hidden}
   <input type="hidden" name="_csrf" value="{csrf}">
   <div class="card">
-    <h2>Droits accordés</h2>
-    {boxes}
+    {rights}
   </div>
   <p><button type="submit" name="decision" value="allow">Autoriser</button>
   <button type="submit" name="decision" value="deny" formnovalidate>Refuser</button></p>
 </form>
 <p class="muted">Vous pouvez retirer cet accès à tout moment depuis la page Compte.</p>"#,
         client = escape(&request.client_name),
+        host = escape(
+            redirect_authority(&request.redirect_uri)
+                .or_else(|| private_scheme(&request.redirect_uri))
+                .unwrap_or("?")
+        ),
         account = escape(account),
         hidden = hidden_request(request),
-        boxes = boxes,
+        rights = rights,
         error = error,
         csrf = escape(csrf)
     );
@@ -382,7 +532,12 @@ pub async fn authorize(
         Err(message) => return page_error(&message),
     };
     match current_account(&app, &headers) {
-        Some(account) => consent_page(&account, &request, "", &csrf_token(&headers)),
+        Some(account) => consent_page(&app, &account, &request, "", &csrf_token(&headers)),
+        // The sender may ask to go straight to the Loculus sign-in.
+        None if params.get("idp").is_some_and(|idp| idp == "loculus") && crate::loculus::enabled() => {
+            axum::response::Redirect::to(&format!("/auth/loculus/start?next={}", url_encode(&authorize_next(&request))))
+                .into_response()
+        }
         None => login_page(&request, "", &csrf_token(&headers)),
     }
 }
@@ -399,7 +554,7 @@ pub async fn authorize_submit(
         Err(message) => return page_error(&message),
     };
     if let Some(account) = current_account(&app, &headers) {
-        return consent_page(&account, &request, "", &csrf_token(&headers));
+        return consent_page(&app, &account, &request, "", &csrf_token(&headers));
     }
     let csrf = csrf_token(&headers);
     if !csrf_ok(&headers, form.get("_csrf").map(String::as_str).unwrap_or("")) {
@@ -445,7 +600,7 @@ pub async fn authorize_submit(
         return login_page(&request, "Identifiant ou mot de passe incorrect.", &csrf_token(&headers));
     };
     site::clear_failures(&app, &account);
-    let response = consent_page(&account, &request, "", &csrf);
+    let response = consent_page(&app, &account, &request, "", &csrf);
     site::attach_session(&app, response, &token)
 }
 
@@ -475,7 +630,7 @@ pub async fn consent(
                 url_encode(&request.state)
             ));
         }
-        return Redirect::to(&redirect).into_response();
+        return back_to_client(&redirect);
     }
     let mut scopes: Vec<String> = Vec::new();
     for scope in SCOPES {
@@ -483,10 +638,17 @@ pub async fn consent(
             scopes.push(scope.to_string());
         }
     }
-    if scopes.is_empty() {
-        return consent_page(&account, &request, "Choisissez au moins un droit.", &csrf_token(&headers));
-    }
-    let scopes = scopes.join(" ");
+    let scopes = if request.scopes == [HEALTH_SCOPE] {
+        let space = form.get("space").map(String::as_str).unwrap_or(HEALTH_SCOPE);
+        if !health_space(&app, &account, space) {
+            return consent_page(&app, &account, &request, "Choisissez un autre espace.", &csrf_token(&headers));
+        }
+        format!("{HEALTH_SCOPE}:{space}")
+    } else if scopes.is_empty() {
+        return consent_page(&app, &account, &request, "Choisissez au moins un droit.", &csrf_token(&headers));
+    } else {
+        scopes.join(" ")
+    };
     let code = {
         let store = match app.store.lock() {
             Ok(store) => store,
@@ -508,7 +670,34 @@ pub async fn consent(
     if !request.state.is_empty() {
         redirect.push_str(&format!("&state={}", url_encode(&request.state)));
     }
-    Redirect::to(&redirect).into_response()
+    back_to_client(&redirect)
+}
+
+/// Sends the browser back to the client after the consent form. A plain HTTP
+/// redirect would follow the form submission and be blocked by the
+/// `form-action 'self'` policy when the client listens on another origin
+/// (loopback callback of a desktop or server MCP client), so the return goes
+/// through a page that navigates on its own.
+fn back_to_client(target: &str) -> Response {
+    let url = escape(target);
+    let body = format!(
+        "<!doctype html><html lang=\"fr\"><head><meta charset=\"utf-8\">\
+         <meta http-equiv=\"refresh\" content=\"0;url={url}\">\
+         <meta name=\"viewport\" content=\"width=device-width, initial-scale=1\">\
+         <title>Retour à l’application</title></head><body>\
+         <p>Autorisation enregistrée. Retour à l’application…</p>\
+         <p><a href=\"{url}\">Continuer</a></p></body></html>"
+    );
+    let mut response = (
+        [(axum::http::header::CACHE_CONTROL, "no-store")],
+        axum::response::Html(body),
+    )
+        .into_response();
+    // Kept for non-browser clients and tests; browsers ignore it on a 200.
+    if let Ok(value) = axum::http::HeaderValue::from_str(target) {
+        response.headers_mut().insert(axum::http::header::LOCATION, value);
+    }
+    response
 }
 
 fn url_encode(value: &str) -> String {
@@ -552,13 +741,33 @@ fn issue_pair(
     let refresh = store
         .oauth_issue_token(client_id, account, scopes, "refresh", REFRESH_TTL)
         .map_err(|_| json_error(StatusCode::INTERNAL_SERVER_ERROR, "server_error", "Jeton impossible."))?;
-    Ok(json!({
+    let mut reply = json!({
         "access_token": access,
         "token_type": "Bearer",
         "expires_in": ACCESS_TTL,
         "refresh_token": refresh,
         "scope": scopes
-    }))
+    });
+    if let Some(space) = scopes.strip_prefix("health:") {
+        reply["space"] = json!(space);
+    }
+    Ok(reply)
+}
+
+/// Token revocation (RFC 7009): the client gives one of its tokens and its whole grant ends.
+/// The answer is the same whether the token was known or not.
+pub async fn revoke(
+    State(app): State<App>,
+    headers: HeaderMap,
+    Form(form): Form<HashMap<String, String>>,
+) -> Response {
+    let (client_id, _) = client_credentials(&headers, &form);
+    let token = form.get("token").map(String::as_str).unwrap_or("");
+    let Ok(store) = app.store.lock() else { return site::unavailable() };
+    match store.oauth_revoke_token(&client_id, token) {
+        Ok(_) => StatusCode::OK.into_response(),
+        Err(_) => site::unavailable(),
+    }
 }
 
 /// Client credentials from the form or from HTTP Basic.
@@ -593,8 +802,9 @@ fn percent_decode(value: &str) -> String {
     let mut index = 0;
     while index < bytes.len() {
         if bytes[index] == b'%' && index + 2 < bytes.len() {
-            if let Ok(byte) =
-                u8::from_str_radix(&value[index + 1..index + 3], 16)
+            if let Some(byte) = std::str::from_utf8(&bytes[index + 1..index + 3])
+                .ok()
+                .and_then(|hex| u8::from_str_radix(hex, 16).ok())
             {
                 out.push(byte);
                 index += 3;
@@ -611,7 +821,20 @@ fn percent_decode(value: &str) -> String {
     String::from_utf8_lossy(&out).to_string()
 }
 
+/// Point d'echange des jetons, avec un journal (jamais de code, verifier, secret ni jeton).
 pub async fn token(
+    State(app): State<App>,
+    headers: HeaderMap,
+    Form(form): Form<HashMap<String, String>>,
+) -> Response {
+    let grant = form.get("grant_type").cloned().unwrap_or_default();
+    let (client, _) = client_credentials(&headers, &form);
+    let response = token_inner(State(app), headers, Form(form)).await;
+    eprintln!("oauth: /token grant={grant} client={client} -> {}", response.status().as_u16());
+    response
+}
+
+async fn token_inner(
     State(app): State<App>,
     headers: HeaderMap,
     Form(form): Form<HashMap<String, String>>,
@@ -743,7 +966,7 @@ pub async fn token(
                         )
                     }
                 };
-                store.oauth_take_refresh(token).ok().flatten()
+                store.oauth_take_refresh(token, &client_id).ok().flatten()
             };
             let Some((token_client, account, scopes)) = taken else {
                 return json_error(
@@ -769,5 +992,51 @@ pub async fn token(
             "unsupported_grant_type",
             &format!("grant_type non pris en charge : {other}"),
         ),
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn redirect_uris_are_parsed_not_prefix_matched() {
+        for good in [
+            "https://claude.ai/api/mcp/auth_callback",
+            "https://app.example.com/cb?x=1",
+            "http://127.0.0.1:28417/mcp-auth",
+            "http://localhost/cb",
+            "http://localhost:8080/cb",
+            "http://[::1]:9/cb",
+        ] {
+            assert!(valid_redirect(good), "{good}");
+        }
+        for bad in [
+            "http://localhostevil.com/cb",
+            "http://127.0.0.1.evil.com/cb",
+            "http://127.0.0.1%40evil.example/cb",
+            "http://127.0.0.1:80@evil/cb",
+            "http://evil.com/cb",
+            "https://name:pw@evil/cb",
+            "https:///cb",
+            "https://evil.com/cb#frag",
+            "https://evil.com/c b",
+            "https://evil.com\\@x/cb",
+            "javascript:alert(1)",
+            "http://localhost:abc/cb",
+            "ftp://localhost/cb",
+            "",
+        ] {
+            assert!(!valid_redirect(bad), "{bad}");
+        }
+    }
+
+    #[test]
+    fn percent_decode_never_panics_on_multibyte_input() {
+        assert_eq!(percent_decode("a%41+b"), "aA b");
+        let _ = percent_decode("%é");
+        let _ = percent_decode("%é9");
+        let _ = percent_decode("é%");
+        let _ = percent_decode("%a");
     }
 }

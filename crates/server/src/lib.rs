@@ -3,7 +3,12 @@ pub mod admin;
 pub mod bases;
 pub mod civil;
 pub mod cli;
+pub mod apps;
+mod dash_web;
 pub mod dashboards;
+mod words;
+pub mod dedup;
+pub mod daily;
 pub mod compat;
 pub mod guard;
 pub mod health;
@@ -11,17 +16,22 @@ pub mod import;
 pub mod markdown;
 pub mod keyring;
 pub mod janitor;
+pub mod loculus;
 pub mod files;
 pub mod mcp;
 pub mod oauth;
 pub mod paths;
 pub mod providers;
 pub mod ratelimit;
+pub mod rules;
 pub mod service;
+pub mod setup;
 pub mod stats;
 pub mod site;
 pub mod stdio;
 pub mod tpm;
+pub mod vaults;
+pub mod ui;
 
 use std::collections::HashMap;
 use std::path::PathBuf;
@@ -59,6 +69,8 @@ pub struct App {
     pub login_failures: Arc<Mutex<HashMap<String, (u32, i64)>>>,
     /// SQLCipher keys held in memory only, per account.
     pub unlock_keys: Arc<Mutex<HashMap<String, String>>>,
+    /// One write lock per account: "read the state, then write" must not interleave.
+    pub account_locks: Arc<Mutex<HashMap<String, Arc<Mutex<()>>>>>,
     /// Recovery key waiting for its four-character check, per account, with
     /// the character positions asked for.
     pub pending_recovery: Arc<Mutex<HashMap<String, (String, Vec<usize>)>>>,
@@ -72,7 +84,36 @@ pub struct App {
     pub guard: crate::guard::ContentGuard,
 }
 
+/// How long a write waits for the account lock before answering "busy" (under the 10 s a
+/// client tolerates). Reads never take it.
+pub const ACCOUNT_LOCK_WAIT: std::time::Duration = std::time::Duration::from_secs(8);
+
 impl App {
+    /// Run a write that reads the state then appends, alone for this account. `None` when the
+    /// lock stayed taken for `ACCOUNT_LOCK_WAIT`: the caller answers "busy", nothing was done.
+    pub fn with_account_lock<T>(&self, account: &str, work: impl FnOnce() -> T) -> Option<T> {
+        let lock = {
+            let mut map = self.account_locks.lock().unwrap_or_else(|poisoned| poisoned.into_inner());
+            map.entry(account.to_string()).or_default().clone()
+        };
+        let deadline = std::time::Instant::now() + ACCOUNT_LOCK_WAIT;
+        loop {
+            match lock.try_lock() {
+                Ok(_guard) => return Some(work()),
+                Err(std::sync::TryLockError::Poisoned(poisoned)) => {
+                    let _guard = poisoned.into_inner();
+                    return Some(work());
+                }
+                Err(std::sync::TryLockError::WouldBlock) => {
+                    if std::time::Instant::now() >= deadline {
+                        return None;
+                    }
+                    std::thread::sleep(std::time::Duration::from_millis(2));
+                }
+            }
+        }
+    }
+
     pub fn new(store: Store) -> Self {
         App::with_public(store, public_from_env())
     }
@@ -87,6 +128,7 @@ impl App {
             import: Arc::new(Mutex::new(ImportProgress::default())),
             login_failures: Arc::new(Mutex::new(HashMap::new())),
             unlock_keys: Arc::new(Mutex::new(HashMap::new())),
+            account_locks: Arc::new(Mutex::new(HashMap::new())),
             pending_recovery: Arc::new(Mutex::new(HashMap::new())),
             passkey_reg: Arc::new(Mutex::new(HashMap::new())),
             passkey_auth: Arc::new(Mutex::new(HashMap::new())),
@@ -148,6 +190,7 @@ pub fn app_full(
         import: Arc::new(Mutex::new(ImportProgress::default())),
         login_failures: Arc::new(Mutex::new(HashMap::new())),
         unlock_keys: Arc::new(Mutex::new(HashMap::new())),
+        account_locks: Arc::new(Mutex::new(HashMap::new())),
         pending_recovery: Arc::new(Mutex::new(HashMap::new())),
         passkey_reg: Arc::new(Mutex::new(HashMap::new())),
         passkey_auth: Arc::new(Mutex::new(HashMap::new())),
@@ -171,12 +214,18 @@ pub fn router_full(
 pub fn router_with_app(app: App) -> Router {
     Router::new()
         .route("/healthz", get(healthz))
+        .route("/logo.svg", get(site::logo_svg))
+        .route("/favicon-32.png", get(site::favicon_32))
+        .route("/apple-touch-icon.png", get(site::apple_touch_icon))
+        .route("/auth/loculus/start", get(loculus::start))
+        .route("/auth/loculus/callback", get(loculus::callback))
         .route(
             "/mcp",
             post(mcp::handle)
                 .layer(axum::extract::DefaultBodyLimit::max(100 * 1024 * 1024))
-                .get(mcp::describe),
+                .get(mcp::get_mcp),
         )
+        .route("/mcp/info", get(mcp::describe))
         .route(
             "/.well-known/oauth-protected-resource",
             get(oauth::protected_resource),
@@ -197,6 +246,7 @@ pub fn router_with_app(app: App) -> Router {
         .route("/authorize", get(oauth::authorize).post(oauth::authorize_submit))
         .route("/authorize/consent", post(oauth::consent))
         .route("/token", post(oauth::token))
+        .route("/revoke", post(oauth::revoke))
         .route("/", get(site::index))
         .route("/onboarding", post(site::onboarding))
         .route("/login", post(site::login))
@@ -211,17 +261,22 @@ pub fn router_with_app(app: App) -> Router {
         .route("/account/2fa/confirm", post(site::two_factor_confirm))
         .route("/users", get(site::users_page))
         .route("/providers", get(site::providers_page))
+        .route("/providers/models", post(site::providers_models))
         .route("/providers/add", post(site::providers_add))
         .route("/providers/test", post(site::providers_test))
         .route("/providers/delete", post(site::providers_delete))
+        .route("/journal", get(daily::web::journal_page).post(daily::web::journal_save))
+        .route("/journal/alias", post(daily::web::journal_alias))
         .route("/janitor", get(site::janitor_page))
         .route("/janitor/run", post(site::janitor_run_web))
         .route("/janitor/decide", post(site::janitor_decide))
         .route("/janitor/settings", post(site::janitor_settings))
         .route("/users/invite", post(site::users_invite))
+        .route("/loculus/invitation", post(site::users_loculus_invite))
         .route("/join", get(site::join_page).post(site::join_submit))
         .route("/logout", post(site::logout))
         .route("/app", get(site::app_home))
+        .route("/app/validate", get(setup::setup_page).post(setup::setup_save))
         .route("/aide", get(site::help_page))
         .route("/account", get(site::account_page))
         .route("/account/email", post(site::account_email))
@@ -254,15 +309,31 @@ pub fn router_with_app(app: App) -> Router {
         .route("/app/note/{space}/{id}", get(site::note_page))
         .route("/app/search", get(site::search_page))
         .route("/app/bases", get(site::bases_page))
-        .route("/app/base/{space}/{id}", get(site::base_page))
+        .route("/app/base/{space}/{id}", get(apps::table_page))
+        .route("/app/base/{space}/{id}/grille", get(apps::table_content))
+        .route("/app/base/{space}/{id}/api", post(apps::table_api))
+        .route("/app/base/{space}/{id}/export.csv", get(apps::table_export))
         .route("/app/dashboards", get(site::dashboards_page))
-        .route("/app/dashboard/{space}/{id}", get(site::dashboard_page))
+        .route("/connexions", get(ui::connections_page))
+        .route("/admin", get(ui::admin_page))
+        .route("/regles", get(site::rules_page))
+        .route("/app/dashboard/{space}/{id}", get(dash_web::dashboard_page))
+        .route("/app/dashboard/{space}/{id}/saisie", post(dash_web::dashboard_entry))
+        .route("/app/page/{space}/{id}", get(apps::page))
+        .route("/app/page/{space}/{id}/contenu", get(apps::content))
+        .route("/app/page/{space}/{id}/api", post(apps::api).layer(axum::extract::DefaultBodyLimit::max(apps::MAX_BODY)))
+        .route("/app/files", get(apps::files_list))
+        .route("/app/files/{space}", get(apps::files_page))
+        .route("/app/files/{space}/depot", get(apps::files_content))
+        .route("/app/files/{space}/api", post(apps::files_api).layer(axum::extract::DefaultBodyLimit::max(apps::MAX_BODY)))
         .fallback(site::not_found)
+        .layer(axum::middleware::from_fn_with_state(app.clone(), ui::nav_middleware))
         .layer(axum::middleware::from_fn_with_state(
             app.clone(),
             ensure_csrf_cookie,
         ))
         .layer(axum::middleware::from_fn(no_store))
+        .layer(axum::middleware::from_fn(cors))
         .layer(axum::middleware::from_fn(security_headers))
         .layer(axum::middleware::from_fn_with_state(
             Arc::new(ratelimit::RateLimiter::default()),
@@ -276,6 +347,15 @@ impl App {
     /// account's events from the legacy single database on first use.
     pub fn memory(&self, account: &str) -> Option<MemoryStore> {
         if self.accounts_dir.as_os_str().is_empty() {
+            return None;
+        }
+        if account.is_empty()
+            || account == "."
+            || account == ".."
+            || account.contains('/')
+            || account.contains('\\')
+            || account.contains('\0')
+        {
             return None;
         }
         let dir = self.accounts_dir.join(account);
@@ -398,6 +478,8 @@ async fn security_headers(request: Request, next: Next) -> Response {
         }
     }
     let mut response = next.run(request).await;
+    let isolated = response.extensions().get::<apps::Isolated>().is_some();
+    let downloads = response.extensions().get::<apps::Downloads>().is_some();
     let headers = response.headers_mut();
     headers.insert(
         header::STRICT_TRANSPORT_SECURITY,
@@ -406,7 +488,7 @@ async fn security_headers(request: Request, next: Next) -> Response {
     if let Ok(value) = header::HeaderValue::from_str(&format!(
         "default-src 'none'; script-src 'nonce-{nonce}'; style-src 'unsafe-inline'; \
          img-src 'self' data:; connect-src 'self'; form-action 'self'; \
-         base-uri 'none'; frame-ancestors 'none'; object-src 'none'"
+         base-uri 'none'; frame-ancestors 'none'; frame-src 'self'; object-src 'none'"
     )) {
         headers.insert(header::CONTENT_SECURITY_POLICY, value);
     }
@@ -422,6 +504,15 @@ async fn security_headers(request: Request, next: Next) -> Response {
         header::X_FRAME_OPTIONS,
         header::HeaderValue::from_static("DENY"),
     );
+    // Contenu d'une page applicative : sa propre politique, plus stricte, et aucun nonce.
+    if isolated {
+        headers.remove(header::X_FRAME_OPTIONS);
+        let policy = if downloads { apps::downloads_csp() } else { apps::ISOLATED_CSP.to_string() };
+        if let Ok(value) = header::HeaderValue::from_str(&policy) {
+            headers.insert(header::CONTENT_SECURITY_POLICY, value);
+        }
+        return response;
+    }
     if response
         .headers()
         .get(header::CONTENT_TYPE)
@@ -442,4 +533,56 @@ async fn security_headers(request: Request, next: Next) -> Response {
 
 async fn healthz() -> axum::Json<serde_json::Value> {
     axum::Json(serde_json::json!({ "status": "ok", "service": "arcula" }))
+}
+
+/// CORS pour les clients web des assistants (claude.ai) sur les points d'entree OAuth et MCP.
+/// L'origine est reprise telle quelle si elle est dans la liste, jamais `*` : les requetes portent Authorization.
+async fn cors(request: Request, next: Next) -> Response {
+    const ALLOWED: [&str; 1] = ["https://claude.ai"];
+    let path = request.uri().path().to_string();
+    let applies = path == "/mcp"
+        || path == "/token"
+        || path == "/revoke"
+        || path == "/register"
+        || path.starts_with("/.well-known/");
+    let origin = request
+        .headers()
+        .get(header::ORIGIN)
+        .and_then(|value| value.to_str().ok())
+        .filter(|origin| ALLOWED.contains(origin))
+        .map(str::to_string);
+    let preflight = request.method() == axum::http::Method::OPTIONS;
+    let mut response = if applies && preflight {
+        StatusCode::NO_CONTENT.into_response()
+    } else {
+        next.run(request).await
+    };
+    if applies {
+        if let Some(origin) = origin {
+            let headers = response.headers_mut();
+            if let Ok(value) = header::HeaderValue::from_str(&origin) {
+                headers.insert(header::ACCESS_CONTROL_ALLOW_ORIGIN, value);
+            }
+            headers.append(header::VARY, header::HeaderValue::from_static("Origin"));
+            headers.insert(
+                header::ACCESS_CONTROL_ALLOW_METHODS,
+                header::HeaderValue::from_static("GET, POST, OPTIONS"),
+            );
+            headers.insert(
+                header::ACCESS_CONTROL_ALLOW_HEADERS,
+                header::HeaderValue::from_static(
+                    "Authorization, Content-Type, Mcp-Protocol-Version, Mcp-Session-Id",
+                ),
+            );
+            headers.insert(
+                header::ACCESS_CONTROL_EXPOSE_HEADERS,
+                header::HeaderValue::from_static("WWW-Authenticate, Mcp-Session-Id"),
+            );
+            headers.insert(
+                header::ACCESS_CONTROL_MAX_AGE,
+                header::HeaderValue::from_static("600"),
+            );
+        }
+    }
+    response
 }

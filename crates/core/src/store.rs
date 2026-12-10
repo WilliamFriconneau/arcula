@@ -140,6 +140,12 @@ CREATE TABLE IF NOT EXISTS anomalies (
     hash TEXT NOT NULL,
     PRIMARY KEY (account, seq)
 );
+CREATE TABLE IF NOT EXISTS identities (
+    sub TEXT PRIMARY KEY,
+    account TEXT NOT NULL REFERENCES accounts(id),
+    email TEXT,
+    created_at INTEGER NOT NULL
+);
 CREATE TABLE IF NOT EXISTS anomaly_tips (
     account TEXT PRIMARY KEY,
     seq INTEGER NOT NULL,
@@ -184,6 +190,9 @@ pub enum KeyScope {
     Memory,
     /// Memory plus the administration tools.
     Admin,
+    /// Health ingestion only: the `health_ingest` tool, `vitals_day` records, in the
+    /// spaces the key is granted. Nothing else, no reading.
+    Health,
 }
 
 impl KeyScope {
@@ -191,12 +200,16 @@ impl KeyScope {
         match self {
             KeyScope::Memory => "memory",
             KeyScope::Admin => "admin",
+            KeyScope::Health => "health",
         }
     }
 
     pub fn parse(value: &str) -> Self {
+        let value = value.trim();
         if value.eq_ignore_ascii_case("admin") {
             KeyScope::Admin
+        } else if value.eq_ignore_ascii_case("health") {
+            KeyScope::Health
         } else {
             KeyScope::Memory
         }
@@ -301,6 +314,11 @@ impl KeyAuth {
 
     pub fn is_admin(&self) -> bool {
         self.scope == KeyScope::Admin
+    }
+
+    /// A genuine write right (not a deposit, not a health-ingest key, not read only).
+    pub fn has_write_right(&self) -> bool {
+        self.scope != KeyScope::Health && self.has_right(&["write"])
     }
 
     fn has_right(&self, names: &[&str]) -> bool {
@@ -478,6 +496,8 @@ impl Store {
     }
 
     fn from_connection(conn: Connection) -> Result<Self> {
+        // Wait for a competing writer instead of failing at once with "database is locked".
+        conn.busy_timeout(std::time::Duration::from_secs(5))?;
         conn.execute_batch(SCHEMA)?;
         let version: Option<i64> = conn
             .query_row("SELECT version FROM schema_version LIMIT 1", [], |row| {
@@ -861,6 +881,18 @@ impl Store {
         Ok(out)
     }
 
+    /// Administrators: the owner, plus every account the owner promoted.
+    pub fn account_is_admin(&self, account: &str) -> Result<bool> {
+        if self.owner()?.as_deref() == Some(account) {
+            return Ok(true);
+        }
+        Ok(self.setting(&format!("admin:{account}"))?.as_deref() == Some("1"))
+    }
+
+    pub fn set_admin(&self, account: &str, admin: bool) -> Result<()> {
+        self.set_setting(&format!("admin:{account}"), if admin { "1" } else { "0" })
+    }
+
     /// The first account created is the owner of the instance.
     pub fn owner(&self) -> Result<Option<String>> {
         self.conn
@@ -933,6 +965,34 @@ impl Store {
     pub fn delete_session(&self, token: &str) -> Result<()> {
         self.conn
             .execute("DELETE FROM sessions WHERE token = ?1", params![token])?;
+        Ok(())
+    }
+
+    /// Compte Arcula lie a un identifiant Loculus (le `sub` du jeton d'identite).
+    pub fn identity_account(&self, sub: &str) -> Result<Option<String>> {
+        self.conn
+            .query_row("SELECT account FROM identities WHERE sub = ?1", params![sub], |row| row.get(0))
+            .optional()
+            .map_err(Error::from)
+    }
+
+    /// Identifiant Loculus lie a un compte, s'il y en a un.
+    pub fn account_identity(&self, account: &str) -> Result<Option<String>> {
+        self.conn
+            .query_row("SELECT sub FROM identities WHERE account = ?1", params![account], |row| row.get(0))
+            .optional()
+            .map_err(Error::from)
+    }
+
+    /// Lie un identifiant Loculus a un compte. Refuse si l'un ou l'autre est deja lie.
+    pub fn bind_identity(&self, sub: &str, account: &str, email: Option<&str>) -> Result<()> {
+        if self.account_identity(account)?.is_some() {
+            return Err(Error::Invalid("account already linked".into()));
+        }
+        self.conn.execute(
+            "INSERT INTO identities (sub, account, email, created_at) VALUES (?1, ?2, ?3, ?4)",
+            params![sub, account, email, now()],
+        )?;
         Ok(())
     }
 
@@ -1291,37 +1351,81 @@ impl Store {
             .oauth_client(&client_id)?
             .map(|client| client.name)
             .unwrap_or_else(|| "OAuth".to_string());
+        // `health:<space>` is a health sender: same limits as a health key of that one space.
+        let (scope, spaces, rights) = match scopes.strip_prefix("health:") {
+            Some(space) => (
+                KeyScope::Health,
+                Some(vec![SpaceGrant { name: space.to_string(), write: true, deposit: false }]),
+                None,
+            ),
+            None => (KeyScope::Memory, None, Some(scopes)),
+        };
         Ok(Some(KeyAuth {
             account,
             key_id: format!("oauth:{client_id}"),
             name,
-            scope: KeyScope::Memory,
+            scope,
             expires_at: Some(expires_at),
-            spaces: None,
-            rights: Some(scopes),
+            spaces,
+            rights,
         }))
+    }
+
+    /// End the grant a token belongs to, when that token was issued to this client.
+    pub fn oauth_revoke_token(&self, client_id: &str, token: &str) -> Result<usize> {
+        let account: Option<String> = self
+            .conn
+            .query_row(
+                "SELECT account FROM oauth_tokens WHERE token_hash = ?1 AND client_id = ?2",
+                params![hash_key(token), client_id],
+                |row| row.get(0),
+            )
+            .optional()?;
+        match account {
+            Some(account) => self.oauth_revoke_client(&account, client_id),
+            None => Ok(0),
+        }
     }
 
     /// Redeem a refresh token: it is revoked and its client, account and scopes
     /// are returned so the caller can issue a fresh pair.
-    pub fn oauth_take_refresh(&self, token: &str) -> Result<Option<(String, String, String)>> {
+    pub fn oauth_take_refresh(
+        &self,
+        token: &str,
+        client_id: &str,
+    ) -> Result<Option<(String, String, String)>> {
         if !token.starts_with("arr_") {
             return Ok(None);
         }
         let hash = hash_key(token);
-        let row: Option<(String, String, String)> = self
+        let row: Option<(String, String, String, Option<i64>)> = self
             .conn
             .query_row(
-                "SELECT client_id, account, scopes FROM oauth_tokens
-                 WHERE token_hash = ?1 AND kind = 'refresh' AND revoked_at IS NULL
+                "SELECT client_id, account, scopes, revoked_at FROM oauth_tokens
+                 WHERE token_hash = ?1 AND kind = 'refresh'
                    AND (expires_at IS NULL OR expires_at > ?2)",
                 params![hash, now()],
-                |row| Ok((row.get(0)?, row.get(1)?, row.get(2)?)),
+                |row| Ok((row.get(0)?, row.get(1)?, row.get(2)?, row.get(3)?)),
             )
             .optional()?;
-        let Some((client_id, account, scopes)) = row else {
+        let Some((owner_client, account, scopes, revoked)) = row else {
             return Ok(None);
         };
+        // Le client est verifie avant de consommer le jeton.
+        if owner_client != client_id {
+            return Ok(None);
+        }
+        if revoked.is_some() {
+            // Jeton deja utilise ou revoque presente a nouveau : on suspecte un vol
+            // et on revoque toute la famille (meme client, meme compte).
+            self.conn.execute(
+                "UPDATE oauth_tokens SET revoked_at = ?3
+                 WHERE client_id = ?1 AND account = ?2 AND revoked_at IS NULL",
+                params![client_id, account, now()],
+            )?;
+            eprintln!("oauth: jeton de rafraichissement reutilise, famille revoquee (client {client_id})");
+            return Ok(None);
+        }
         let changed = self.conn.execute(
             "UPDATE oauth_tokens SET revoked_at = ?2 WHERE token_hash = ?1 AND revoked_at IS NULL",
             params![hash, now()],
@@ -1329,7 +1433,25 @@ impl Store {
         if changed == 0 {
             return Ok(None);
         }
-        Ok(Some((client_id, account, scopes)))
+        Ok(Some((owner_client, account, scopes)))
+    }
+
+    pub fn oauth_client_count(&self) -> Result<i64> {
+        self.conn
+            .query_row("SELECT COUNT(*) FROM oauth_clients", [], |row| row.get(0))
+            .map_err(Error::from)
+    }
+
+    /// Supprime les clients enregistres avant `older_than` qui n'ont jamais obtenu ni code ni jeton.
+    pub fn oauth_purge_unused_clients(&self, older_than: i64) -> Result<usize> {
+        self.conn
+            .execute(
+                "DELETE FROM oauth_clients WHERE created_at < ?1
+                   AND client_id NOT IN (SELECT client_id FROM oauth_tokens)
+                   AND client_id NOT IN (SELECT client_id FROM oauth_codes)",
+                params![older_than],
+            )
+            .map_err(Error::from)
     }
 
     /// Revoke every OAuth token of an account, used when its password changes.
@@ -1442,7 +1564,9 @@ impl Store {
 
     /// Insert many events in one transaction, keeping the hash chain.
     pub fn append_batch(&mut self, batch: Vec<NewEvent>) -> Result<usize> {
-        let tx = self.conn.transaction()?;
+        // IMMEDIATE: the write lock is taken first, so the chain tip read below cannot go stale
+        // and a second writer waits (busy timeout) instead of failing with "database is locked".
+        let tx = self.conn.transaction_with_behavior(rusqlite::TransactionBehavior::Immediate)?;
         let mut previous: String = tx
             .query_row(
                 "SELECT hash FROM events ORDER BY seq DESC LIMIT 1",

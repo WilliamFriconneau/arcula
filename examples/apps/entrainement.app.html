@@ -1,0 +1,488 @@
+<!doctype html>
+<html lang="fr">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Entraînement</title>
+<style>
+:root{color-scheme:light dark;--bg:#f9f7f1;--card:#fffdf8;--ink:#2a261f;--muted:#6b665b;--line:#e2ddd0;--btn:#2e2a22;--btn-ink:#fffdf8;--hl:#f8e08e;--hl-ink:#2a261f;--ok:#15803d;--bad:#b42318}
+@media(prefers-color-scheme:dark){:root{--bg:#151412;--card:#1e1c19;--ink:#f1ede4;--muted:#aaa595;--line:#3a362e;--btn:#f1ede4;--btn-ink:#151412;--hl:#e9c46a;--hl-ink:#201a08;--ok:#4ade80;--bad:#f87171}}
+*{box-sizing:border-box}
+body{margin:0;font:16px/1.45 system-ui,-apple-system,sans-serif;background:var(--bg);color:var(--ink);-webkit-tap-highlight-color:transparent}
+main{max-width:72rem;margin:0 auto;padding:0 .75rem 6rem}
+nav.tabs{position:sticky;top:0;z-index:3;display:flex;gap:.4rem;background:var(--bg);padding:.5rem 0}
+nav.tabs button{flex:1 1 auto;min-width:0;min-height:44px;padding-left:.25rem;padding-right:.25rem;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+h2{font-size:1.05rem;margin:0 0 .4rem}
+section{scroll-margin-top:60px}
+.tiles{display:grid;grid-template-columns:repeat(auto-fit,minmax(9rem,1fr));gap:.5rem}
+.tiles .card{margin:0;padding:.55rem;text-align:center}
+.tiles strong{display:block;font-size:1.45rem;font-variant-numeric:tabular-nums}
+.tiles span{font-size:.75rem;color:var(--muted)}
+.grid{display:grid;align-items:start;gap:.6rem;margin:.6rem 0;grid-template-columns:minmax(0,1fr)}
+.grid>.card{margin:0}
+svg{display:block;width:100%;height:auto;overflow:visible}
+svg text{fill:var(--muted);font-size:11px}
+.goal{margin:.45rem 0}.goal div{display:flex;justify-content:space-between;gap:.5rem;font-size:.9rem}
+.bar{height:8px;border-radius:4px;background:var(--line);overflow:hidden}.bar i{display:block;height:100%;background:var(--hl)}
+.line{display:flex;gap:.4rem;align-items:center;border-top:1px solid var(--line);padding:.3rem 0}.line>span{flex:1;min-width:0}.line button{min-height:44px;min-width:44px}
+summary{cursor:pointer;min-height:44px;font-weight:650}label.field{display:block;margin:.4rem 0}input[type=number]{width:100%;min-height:48px;border:1px solid var(--line);border-radius:12px;background:var(--bg);padding:.4rem .7rem;appearance:textfield}
+.log{border-top:1px solid var(--line);padding:.4rem 0}.log b{display:block}
+@media(min-width:56rem){.grid{grid-template-columns:repeat(3,minmax(0,1fr))}.cols{display:grid;grid-template-columns:minmax(0,1fr) minmax(0,1fr);gap:1rem;align-items:start}}
+@media(max-width:56rem){.cols{display:block}.cols[hidden]{display:none}section[hidden]{display:none}nav.tabs button.on{background:var(--hl);color:var(--hl-ink);border-color:var(--hl);font-weight:650}}
+h1{font-size:1.45rem;line-height:1.2;margin:.4rem 0}
+p{margin:.35rem 0}
+.muted{color:var(--muted);font-size:.9rem}
+.card{background:var(--card);border:1px solid var(--line);border-radius:14px;padding:.75rem;margin:.6rem 0}
+button,select,input{font:inherit;color:inherit}
+button{min-height:48px;border:1px solid var(--line);border-radius:12px;background:var(--card);padding:.4rem .8rem;touch-action:manipulation;cursor:pointer}
+button.primary{background:var(--btn);color:var(--btn-ink);border-color:var(--btn);font-weight:650}
+button.on{background:var(--hl);color:var(--hl-ink);border-color:var(--hl);font-weight:650}
+button.big{width:100%;min-height:60px;font-size:1.15rem}
+select,input[type=text],input[type=search]{width:100%;min-height:48px;border:1px solid var(--line);border-radius:12px;background:var(--bg);padding:.4rem .7rem}
+.nav{display:flex;align-items:center;gap:.5rem;justify-content:space-between}
+.nav button{min-width:56px}
+.step{display:grid;grid-template-columns:64px 1fr 64px;align-items:center;gap:.5rem;margin:.5rem 0}
+.step button{min-height:60px;font-size:1.7rem}
+.step div{text-align:center}
+.step strong{font-size:2rem;font-variant-numeric:tabular-nums}
+.rpe{display:grid;grid-template-columns:repeat(5,1fr);gap:.4rem}
+.sets{display:flex;flex-wrap:wrap;gap:.4rem;margin:.5rem 0}
+.sets button{flex:1 1 4.5rem;font-size:.9rem}
+.sets button.done{border-color:var(--ok);color:var(--ok)}
+.sets button.cur{outline:3px solid var(--hl)}
+.row{display:flex;gap:.5rem;flex-wrap:wrap}
+.row>*{flex:1}
+#rest{position:fixed;left:0;right:0;bottom:0;background:var(--hl);color:var(--hl-ink);padding:.6rem .75rem;display:flex;gap:.5rem;align-items:center;justify-content:center}
+#rest[hidden]{display:none}
+#rest strong{font-size:1.8rem;font-variant-numeric:tabular-nums;margin-right:auto}
+#rest button{background:transparent;border-color:currentColor;color:inherit}
+.err{border-color:var(--bad);color:var(--bad)}
+label.check{display:flex;gap:.6rem;align-items:center;min-height:44px}
+label.check input{width:1.4rem;height:1.4rem}
+</style>
+</head>
+<body>
+<main>
+<nav class="tabs" aria-label="Sections"><button data-go="stats">Progrès</button><button data-go="today">Séance</button><button data-go="journal">Journal</button><button data-go="manage">Banque</button></nav>
+<section id="stats" aria-label="Progrès"></section>
+<div class="cols" id="cols">
+<section id="today" aria-label="Séance du jour"><div id="app" aria-live="polite"><p class="muted">Chargement…</p></div></section>
+<section id="journal" aria-label="Journal des séances"></section>
+</div>
+<section id="manage" aria-label="Banque et programme"></section>
+</main>
+<div id="rest" hidden><strong id="left"></strong><button data-act="more">+30 s</button><button data-act="skip">Passer</button></div>
+<script>
+(()=>{
+const $=s=>document.querySelector(s), app=$('#app');
+const esc=v=>String(v??'').replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
+const num=v=>v==null?'–':esc(String(v).replace('.',','));
+const pad=n=>String(n).padStart(2,'0');
+const today=()=>{const d=new Date();return d.getFullYear()+'-'+pad(d.getMonth()+1)+'-'+pad(d.getDate())};
+const clock=()=>{const d=new Date();return pad(d.getHours())+':'+pad(d.getMinutes())};
+const day=s=>new Date(s+'T12:00').toLocaleDateString('fr-FR',{weekday:'long',day:'numeric',month:'long'});
+const uid=()=>Date.now().toString(36)+Math.random().toString(36).slice(2,8);
+const TODO='prévu', DONE='fait';
+let night=null, bankRows=[], planRows=[], form=null, openBank=false, openPlan=false, trimp=null, B={}, bank=[], programme=[], rows=[], log=[], goals=[], chosen='', filter={ex:'',days:30}, shown=8, date=today(), idx=0, cur=null, draft=null, view='session', busy=false, error='', last={}, pain=false;
+
+const call=(op,args)=>arcula.call(op,args);
+async function all(base,filters){let out=[],cursor;do{const r=await call('rows',{base,filters,limit:200,cursor});out=out.concat(r.items);cursor=r.next_cursor}while(cursor&&out.length<5000);return out}
+const has=(b,...c)=>c.every(n=>b.columns.some(x=>x.name===n));
+// Une base n'accepte que ses colonnes : tout le reste est écarté avant l'envoi.
+const fit=(base,values)=>Object.fromEntries(Object.entries(values).filter(([k,v])=>v!==''&&v!=null&&has(base,k)));
+
+async function load(){
+  const bases=await call('bases');
+  const list=Array.isArray(bases)?bases:bases.bases||bases.items||[];
+  B.log=list.find(b=>has(b,'date','exercice','serie','charge_prevue','statut'));
+  B.bank=list.find(b=>has(b,'exercice','repos_s','variantes','actif'));
+  B.plan=list.find(b=>has(b,'seance','exercice','regle_arret'));
+  B.goals=list.find(b=>has(b,'groupe','objectif_series'));
+  if(!B.log) throw new Error("Le carnet d'entraînement est introuvable dans cet espace.");
+  if(B.bank) bankRows=await all(B.bank.id);
+  if(B.plan) planRows=await all(B.plan.id);
+  sync();
+  if(B.goals) goals=(await all(B.goals.id)).map(r=>r.values);
+  log=await all(B.log.id);
+  const signs=list.find(b=>has(b,'date','signe','sommeil_h'));
+  if(signs){
+    // La nuit dernière seulement : sommeil et énergie, sans interprétation.
+    const recent=await all(signs.id);
+    night=recent.map(r=>r.values).filter(v=>v.date>=ago(2)&&(v.sommeil_h!=null||v.energie_pct!=null))
+      .sort((a,b)=>String(b.date).localeCompare(String(a.date))||String(b.heure||'').localeCompare(String(a.heure||'')))[0]||null;
+  }
+  const daily=list.find(b=>has(b,'date','charge_trimp_7j'));
+  if(daily) trimp=(await all(daily.id)).map(r=>r.values).filter(v=>v.charge_trimp_7j!=null).sort((a,b)=>b.date.localeCompare(a.date))[0]||null;
+  const on=d=>log.filter(r=>r.values.date===d);
+  rows=on(date);
+  if(!rows.length){const next=log.filter(r=>r.values.statut===TODO&&r.values.date>date).map(r=>r.values.date).sort()[0];if(next){date=next;rows=on(date)}}
+  const first=groups().findIndex(g=>g.sets.some(r=>r.values.statut===TODO));
+  idx=Math.max(0,first);
+  await show();
+  setPanel(panel);
+  // Une séance commencée reprend là où on en est.
+  if(rows.some(r=>r.values.statut===DONE)&&rows.some(r=>r.values.statut===TODO)) $('#today').scrollIntoView();
+}
+
+function groups(){
+  const map=new Map();
+  for(const r of [...rows].sort((a,b)=>(a.values.ordre??0)-(b.values.ordre??0)||(a.values.serie??0)-(b.values.serie??0)||a.created_at-b.created_at)){
+    const key=(r.values.ordre??0)+'|'+r.values.exercice;
+    if(!map.has(key)) map.set(key,{name:r.values.exercice,sets:[]});
+    map.get(key).sets.push(r);
+  }
+  return [...map.values()];
+}
+const info=name=>bank.find(b=>b.exercice===name)||{};
+const planLine=g=>programme.find(p=>p.exercice===g.name&&p.seance===g.sets[0].values.seance)||programme.find(p=>p.exercice===g.name)||{};
+
+async function history(name){
+  if(!(name in last)){
+    const done=(await call('rows',{base:B.log.id,filters:{exercice:name,statut:DONE},limit:200})).items.map(r=>r.values).filter(v=>v.date<date&&!v.echauffement).sort((a,b)=>b.date.localeCompare(a.date)||(a.serie??0)-(b.serie??0));
+    last[name]=done.filter(v=>v.date===done[0]?.date);
+  }
+  return last[name];
+}
+
+function pick(set){
+  cur=set?set.id:null;
+  if(!set){draft=null;return}
+  const v=set.values;
+  draft={charge:v.charge??v.charge_prevue??null,reps:v.reps??v.reps_prevues??null,rpe:v.rpe??null};
+  pain=!!v.douleur;
+}
+
+async function show(){
+  const g=groups()[idx];
+  if(g){
+    if(!g.sets.some(r=>r.id===cur)) pick(g.sets.find(r=>r.values.statut!==DONE)||g.sets[g.sets.length-1]);
+    await history(g.name);
+  }
+  render();
+  stats();journal();manage();
+}
+
+// Sur un téléphone, une section à la fois : les onglets deviennent de vrais onglets.
+let panel='today';
+function setPanel(name){
+  panel=name;
+  const narrow=matchMedia('(max-width:56rem)').matches;
+  for(const id of ['stats','today','journal','manage']){const el=document.getElementById(id);if(el)el.hidden=narrow&&id!==name}
+  const cols=document.getElementById('cols');if(cols)cols.hidden=narrow&&name!=='today'&&name!=='journal';
+  document.querySelectorAll('nav.tabs button').forEach(b=>b.classList.toggle('on',b.dataset.go===name));
+  if(narrow)scrollTo({top:0,behavior:'smooth'});
+}
+addEventListener('resize',()=>setPanel(panel));
+
+function render(){
+  const warn=error?`<div class="card err" role="alert">${esc(error)}</div>`:'';
+  app.innerHTML=warn+(view==='session'?session():view==='add'?adder():view==='swap'?swapper():finished());
+}
+
+function stepper(key,label,value){
+  return `<div class="step"><button data-act="minus" data-k="${key}" aria-label="Moins : ${label}">−</button><div><strong data-v="${key}">${num(value)}</strong><br><span class="muted">${label}</span></div><button data-act="plus" data-k="${key}" aria-label="Plus : ${label}">+</button></div>`;
+}
+
+function session(){
+  const list=groups(), g=list[idx];
+  if(!g) return `<h1>Pas de séance prévue</h1><p class="muted">Rien n'est préparé pour le ${esc(day(date))}.</p><button class="big primary" data-act="add">Ajouter un exercice</button>`;
+  const set=g.sets.find(r=>r.id===cur), v=set.values, b=info(g.name), p=planLine(g), h=last[g.name]||[];
+  const labelOf=r=>r.values.echauffement?'Échauff.':'Série '+(r.values.serie??'');
+  const consigne=p.consigne||b.consigne;
+  return `<div class="nav"><button data-act="prev" aria-label="Exercice précédent" ${idx?'':'disabled'}>‹</button><span class="muted">${v.seance?'Séance '+esc(v.seance)+' · ':''}${esc(day(date))}<br>Exercice ${idx+1} sur ${list.length}</span><button data-act="next" aria-label="Exercice suivant" ${idx<list.length-1?'':'disabled'}>›</button></div>
+<h1>${esc(g.name)}</h1>
+${consigne?`<p>${esc(consigne)}</p>`:''}
+${p.regle_arret?`<p><strong>Arrêt :</strong> ${esc(p.regle_arret)}</p>`:''}
+${b.precaution?`<p><strong>Attention :</strong> ${esc(b.precaution)}</p>`:''}
+${h.length?`<p class="muted">La dernière fois : ${h.map(x=>`${num(x.reps)} × ${num(x.charge)} kg`).join(', ')}</p>`:''}
+<div class="sets">${g.sets.map(r=>`<button data-act="set" data-id="${r.id}" class="${r.values.statut===DONE?'done':''} ${r.id===cur?'cur':''}">${esc(labelOf(r))}${r.values.statut===DONE?' ✓':''}</button>`).join('')}<button data-act="addset">+ Série</button></div>
+<div class="card">
+${v.charge_prevue!=null||v.reps_prevues!=null?`<p class="muted">Prévu : ${num(v.reps_prevues)} répétitions × ${num(v.charge_prevue)} kg${v.rpe_prevu!=null?' · effort '+num(v.rpe_prevu):''}</p>`:''}
+${stepper('charge','kg',draft.charge)}
+${stepper('reps','répétitions',draft.reps)}
+<p class="muted">Effort ressenti (10 = maximum)</p>
+<div class="rpe">${[6,7,8,9,10].map(n=>`<button data-act="rpe" data-n="${n}" class="${draft.rpe===n?'on':''}">${n}</button>`).join('')}</div>
+<label class="check"><input type="checkbox" id="pain" ${pain?'checked':''}> Douleur sur cette série</label>
+<input type="text" id="zone" placeholder="Où ? (zone)" value="${esc(v.douleur_zone)}" ${pain?'':'hidden'}>
+<button class="big primary" data-act="done" ${busy?'disabled':''}>${v.statut===DONE?'Corriger la série':'Série faite'}</button>
+</div>
+<div class="row"><button data-act="swap">Machine prise</button><button data-act="add">Ajouter un exercice</button></div>
+<p></p><button class="big" data-act="finish">Fini</button>`;
+}
+
+function swapper(){
+  const g=groups()[idx], p=planLine(g), b=info(g.name);
+  const options=[...new Set([p.variante_1,p.variante_2,...String(b.variantes||'').split(/\s*[\/;\n]\s*/)].filter(Boolean))].filter(n=>n!==g.name);
+  return `<h1>Machine prise</h1><p class="muted">À la place de « ${esc(g.name)} », pour les séries restantes.</p>
+${options.map(n=>`<button class="big" data-act="variant" data-name="${esc(n)}">${esc(n)}</button><p></p>`).join('')||'<p>Aucune variante connue pour cet exercice.</p>'}
+<button data-act="back">Retour</button>`;
+}
+
+function adder(){
+  const groupsList=[...new Set(bank.map(b=>b.groupe).filter(Boolean))].sort();
+  const gear=[...new Set(bank.map(b=>b.materiel||b.type).filter(Boolean))].sort();
+  const opts=(l,t)=>`<option value="">${t}</option>`+l.map(x=>`<option>${esc(x)}</option>`).join('');
+  return `<h1>Ajouter un exercice</h1><div class="row"><select id="fg" aria-label="Groupe">${opts(groupsList,'Tous les groupes')}</select><select id="fm" aria-label="Matériel">${opts(gear,'Tout le matériel')}</select></div><p></p><input type="search" id="fq" placeholder="Chercher" aria-label="Chercher"><p></p><div id="found">${found('','','')}</div><button data-act="back">Retour</button>`;
+}
+function found(g,m,q){
+  const l=bank.filter(b=>(!g||b.groupe===g)&&(!m||(b.materiel||b.type)===m)&&b.exercice.toLowerCase().includes(q.toLowerCase()));
+  return l.map(b=>`<button class="big" data-act="choose" data-name="${esc(b.exercice)}">${esc(b.exercice)}</button><p></p>`).join('')||'<p class="muted">Aucun exercice trouvé.</p>';
+}
+
+function finished(){
+  const done=rows.filter(r=>r.values.statut===DONE), left=rows.filter(r=>r.values.statut===TODO).length;
+  const sets=done.filter(r=>!r.values.echauffement).length;
+  return `<h1>Séance terminée</h1><p>${sets} série${sets>1?'s':''} faite${sets>1?'s':''}${left?`, ${left} restante${left>1?'s':''}`:''}.</p><button class="big" data-act="back">Revenir à la séance</button>`;
+}
+
+const put=(list,r)=>{const i=list.findIndex(x=>x.id===r.replaced);if(i>=0)list[i]=r.row;else list.push(r.row)};
+const keep=r=>{put(rows,r);put(log,r)};
+async function save(row,changes,drop=[]){
+  const values={...row.values,...changes};
+  for(const k of drop) delete values[k];
+  const next=await call('update',{row:row.id,values:fit(B.log,values)});
+  keep({replaced:row.id,row:next});
+  if(cur===row.id) cur=next.id;
+  return next;
+}
+async function add(values){
+  const out=await call('add',{base:B.log.id,values:fit(B.log,values),origin:['app',uid()]});
+  const row=out[0].row;keep({row});return row;
+}
+
+async function done(){
+  const row=rows.find(r=>r.id===cur), was=row.values.statut===DONE, zone=$('#zone').value.trim();
+  const changes={statut:DONE,charge:draft.charge,reps:draft.reps,rpe:draft.rpe,douleur:pain?1:null,douleur_zone:pain?zone:null};
+  if(!rows.some(r=>r.values.heure_debut)) changes.heure_debut=clock();
+  const drop=Object.keys(changes).filter(k=>changes[k]==null||changes[k]==='');
+  const saved=await save(row,changes,drop);
+  if(was) return;
+  const g=groups()[idx], rest=saved.values.repos_s??info(g.name).repos_s??90;
+  const todo=g.sets.find(r=>r.values.statut!==DONE);
+  if(todo){
+    pick(todo);
+    // La charge réellement choisie vaut pour la série suivante prévue à la même charge.
+    if(!todo.values.echauffement&&todo.values.charge_prevue===saved.values.charge_prevue&&saved.values.charge!=null) draft.charge=saved.values.charge;
+  }
+  else if(idx<groups().length-1){idx++;cur=null}
+  if(groups().some(x=>x.sets.some(r=>r.values.statut!==DONE))) timer(rest);
+}
+
+async function addSet(){
+  const g=groups()[idx], ref=g.sets[g.sets.length-1].values;
+  const row=await add({date,seance:ref.seance,ordre:ref.ordre,exercice:ref.exercice,type:ref.type,serie:Math.max(0,...g.sets.map(r=>r.values.serie??0))+1,charge_prevue:ref.charge_prevue,reps_prevues:ref.reps_prevues,rpe_prevu:ref.rpe_prevu,charge:ref.charge,reps:ref.reps,statut:TODO,source:'application'});
+  pick(row);
+}
+
+async function choose(name){
+  const h=await history(name), b=info(name), plan=planLine({name,sets:[{values:{}}]});
+  const sample=rows[0]?.values||{};
+  const ordre=Math.max(0,...rows.map(r=>r.values.ordre??0))+1;
+  const row=await add({date,seance:sample.seance,ordre,exercice:name,type:sample.type||'Musculation',serie:1,charge:h[0]?.charge,reps:h[0]?.reps??plan.reps_min??b.reps_min,repos_s:b.repos_s,statut:TODO,source:'application'});
+  idx=groups().findIndex(g=>g.sets.some(r=>r.id===row.id));pick(row);view='session';
+}
+
+async function variant(name){
+  const g=groups()[idx], h=await history(name), b=info(name);
+  for(const row of g.sets.filter(r=>r.values.statut!==DONE)){
+    const note=[row.values.remarque,`Machine prise : à la place de ${g.name}`].filter(Boolean).join(' · ');
+    // La charge ne se transpose pas d'un appareil à l'autre : reprise de la dernière fois, sinon vide.
+    const drop=['charge_prevue','repos_s'];if(h[0]?.charge==null)drop.push('charge');
+    const changes={exercice:name,remarque:note};
+    if(h[0]?.charge!=null&&!row.values.echauffement) changes.charge=h[0].charge;
+    if(b.repos_s!=null) changes.repos_s=b.repos_s;
+    await save(row,changes,drop.filter(k=>!(k in changes)));
+  }
+  idx=groups().findIndex(x=>x.name===name&&x.sets.some(r=>r.values.statut!==DONE));idx=Math.max(0,idx);cur=null;view='session';
+}
+
+async function finish(){
+  const done=rows.filter(r=>r.values.statut===DONE);
+  if(done.length&&!done.some(r=>r.values.heure_fin)) await save(done.sort((a,b)=>a.created_at-b.created_at)[done.length-1],{heure_fin:clock()});
+  stop();view='end';
+}
+
+const iso=d=>d.getFullYear()+'-'+pad(d.getMonth()+1)+'-'+pad(d.getDate());
+const ago=n=>{const d=new Date();d.setDate(d.getDate()-n);return iso(d)};
+const monday=s=>{const d=new Date(s+'T12:00');d.setDate(d.getDate()-(d.getDay()+6)%7);return iso(d)};
+const short=s=>new Date(s+'T12:00').toLocaleDateString('fr-FR',{day:'numeric',month:'short'});
+const nice=n=>Math.round(n*10)/10;
+const doneSets=()=>log.map(r=>r.values).filter(v=>v.statut===DONE&&!v.echauffement);
+const volume=l=>l.reduce((t,v)=>t+(v.charge||0)*(v.reps||0),0);
+const mean=l=>l.length?l.reduce((a,b)=>a+b,0)/l.length:null;
+
+// Un graphique en SVG : barres ou courbe, les valeurs aux extrémités suffisent.
+function chart(points,label,bars){
+  if(!points.length) return '<p class="muted">Pas encore de séries enregistrées.</p>';
+  const W=320,H=110,top=16,base=H-18,max=Math.max(...points.map(p=>p.y),1),min=bars?0:Math.min(...points.map(p=>p.y))*.9;
+  const y=v=>base-(base-top)*((v-min)/((max-min)||1)), step=W/points.length, x=i=>step*(i+.5);
+  const marks=bars?points.map((p,i)=>`<rect x="${x(i)-step*.35}" y="${y(p.y)}" width="${step*.7}" height="${base-y(p.y)}" rx="3" fill="var(--hl)"><title>${esc(p.x)} : ${num(nice(p.y))}</title></rect>`).join('')
+    :`<polyline fill="none" stroke="var(--hl)" stroke-width="3" stroke-linejoin="round" points="${points.map((p,i)=>x(i)+','+y(p.y)).join(' ')}"/>`+points.map((p,i)=>`<circle cx="${x(i)}" cy="${y(p.y)}" r="3.5" fill="var(--ink)"><title>${esc(p.x)} : ${num(p.y)}</title></circle>`).join('');
+  const end=points.length-1, tag=i=>`<text x="${x(i)}" y="${y(points[i].y)-7}" text-anchor="middle">${num(Math.round(points[i].y))}</text>`;
+  return `<svg viewBox="0 0 ${W} ${H}" role="img" aria-label="${esc(label)}">${marks}<line x1="0" x2="${W}" y1="${base}" y2="${base}" stroke="var(--line)"/>${points[end].y?tag(end):''}${end&&points[0].y?tag(0):''}<text x="0" y="${H-4}">${esc(points[0].x)}</text>${end?`<text x="${W}" y="${H-4}" text-anchor="end">${esc(points[end].x)}</text>`:''}</svg>`;
+}
+
+const plain=g=>String(g||'').toLowerCase().replace(/\(.*?\)/g,'').trim();
+function objectives(recent){
+  const latest=new Map();
+  for(const g of [...goals].sort((a,b)=>String(a.date).localeCompare(String(b.date)))) latest.set(g.groupe,g);
+  return [...latest.values()].filter(g=>g.objectif_series).map(g=>{
+    const parts=plain(g.groupe).split('/').map(p=>p.trim());
+    const known=bank.some(b=>parts.includes(plain(b.groupe)));
+    const n=known?recent.filter(v=>parts.includes(plain(info(v.exercice).groupe))).length:(g.series_semaine||0);
+    return `<div class="goal"><div><span>${esc(g.groupe)}</span><span>${n} / ${num(g.objectif_series)} séries</span></div><div class="bar"><i style="width:${Math.min(100,100*n/g.objectif_series)}%"></i></div>${g.pret_le&&g.pret_le>today()?`<p class="muted">Prêt le ${esc(short(g.pret_le))}</p>`:''}</div>`;
+  }).join('')||'<p class="muted">Aucun objectif enregistré.</p>';
+}
+
+function stats(){
+  const done=doneSets(), week=done.filter(v=>v.date>ago(7)), rpe=mean(week.map(v=>v.rpe).filter(x=>x!=null));
+  const sessions=new Set(done.filter(v=>v.date>ago(30)).map(v=>v.date)).size;
+  const loaded=done.filter(v=>v.charge>0);
+  const names=[...new Set([...loaded].sort((a,b)=>b.date.localeCompare(a.date)).map(v=>v.exercice))];
+  if(!names.includes(chosen)) chosen=names[0]||'';
+  const best=new Map();
+  for(const v of loaded.filter(v=>v.exercice===chosen).sort((a,b)=>a.date.localeCompare(b.date))) best.set(v.date,Math.max(v.charge,best.get(v.date)||0));
+  const curve=[...best].slice(-20).map(([d,c])=>({x:short(d),y:c}));
+  const mine=loaded.filter(v=>v.exercice===chosen), dates=[...best.keys()];
+  const work=dates.slice(-20).map(d=>({x:short(d),y:volume(mine.filter(v=>v.date===d))}));
+  const last=dates.slice(-3).reverse().map(d=>`<p>${esc(short(d))} <span class="muted">${mine.filter(v=>v.date===d).sort((a,b)=>(a.serie??0)-(b.serie??0)).map(v=>`${num(v.reps)} × ${num(v.charge)} kg`).join(', ')}</span></p>`).join('');
+  const weeks=[...Array(8)].map((_,i)=>monday(ago(7*(7-i))));
+  const perWeek=weeks.map(w=>({x:short(w),y:volume(done.filter(v=>monday(v.date)===w))}));
+  const effort=weeks.map(w=>({x:short(w),y:mean(done.filter(v=>monday(v.date)===w&&v.rpe!=null).map(v=>v.rpe))})).filter(p=>p.y!=null).map(p=>({x:p.x,y:nice(p.y)}));
+  const tile=(v,t)=>`<div class="card"><strong>${v}</strong><span>${t}</span></div>`;
+  $('#stats').innerHTML=`<div class="tiles">${tile(week.length,'séries sur 7 jours')}${tile(num(Math.round(volume(week))),'kg soulevés sur 7 jours')}${tile(rpe==null?'–':num(nice(rpe)),'effort moyen sur 10')}${tile(sessions,'séances sur 30 jours')}${trimp?tile(num(Math.round(trimp.charge_trimp_7j)),'charge sur 7 jours (TRIMP, effort cardiaque cumulé) au '+esc(short(trimp.date))):''}${night?`<div class="card"><strong>${night.sommeil_h!=null?num(night.sommeil_h)+' h':num(night.energie_pct)+' %'}</strong><span>${night.sommeil_h!=null?'sommeil':'énergie'} la nuit dernière${night.sommeil_h!=null&&night.energie_pct!=null?' · énergie '+num(night.energie_pct)+' %':''}</span></div>`:''}</div>
+<div class="grid"><div class="card"><h2>Charge par exercice</h2><select id="ex" aria-label="Exercice suivi">${names.map(n=>`<option ${n===chosen?'selected':''}>${esc(n)}</option>`).join('')}</select>${chart(curve,'Charge maximale par séance : '+chosen)}${best.size?`<p class="muted">Record : ${num(Math.max(...best.values()))} kg</p><h2>Charge × répétitions par séance (kg)</h2>${chart(work,'Charge fois répétitions : '+chosen,true)}<h2>Dernières séries</h2>${last}`:''}</div>
+<div class="card"><h2>Volume par semaine (kg)</h2>${chart(perWeek,'Volume par semaine',true)}<h2>Effort moyen</h2>${chart(effort,'Effort moyen par semaine')}</div>
+<div class="card"><h2>Objectifs de la semaine</h2>${objectives(week)}</div></div>`;
+}
+
+function journal(){
+  const done=log.map(r=>r.values).filter(v=>v.statut===DONE&&(!filter.ex||v.exercice===filter.ex)&&(!filter.days||v.date>ago(filter.days)));
+  const days=[...new Set(done.map(v=>v.date))].sort().reverse();
+  const names=[...new Set(log.filter(r=>r.values.statut===DONE).map(r=>r.values.exercice))].sort((a,b)=>a.localeCompare(b,'fr'));
+  const line=v=>v.charge!=null||v.reps!=null?`${num(v.reps)} × ${num(v.charge??0)} kg`:[v.duree_min!=null?num(v.duree_min)+' min':'',v.distance_km!=null?num(v.distance_km)+' km':''].filter(Boolean).join(' · ')||'fait';
+  const entry=d=>{const of=done.filter(v=>v.date===d).sort((a,b)=>(a.ordre??0)-(b.ordre??0)||(a.serie??0)-(b.serie??0)), seance=of.find(v=>v.seance)?.seance;
+    return `<div class="log"><b>${esc(day(d))}${seance?' · séance '+esc(seance):''}</b>${[...new Set(of.map(v=>v.exercice))].map(n=>`<p>${esc(n)} <span class="muted">${of.filter(v=>v.exercice===n).map(v=>(v.echauffement?'(éch.) ':'')+line(v)).join(', ')}</span></p>`).join('')}</div>`};
+  $('#journal').innerHTML=`<div class="card"><h2>Journal des séances</h2><div class="row"><select id="jx" aria-label="Filtrer par exercice"><option value="">Tous les exercices</option>${names.map(n=>`<option ${n===filter.ex?'selected':''}>${esc(n)}</option>`).join('')}</select><select id="jd" aria-label="Filtrer par période">${[[30,'30 jours'],[90,'3 mois'],[365,'1 an'],[0,'Tout']].map(([v,t])=>`<option value="${v}" ${v===filter.days?'selected':''}>${t}</option>`).join('')}</select></div>
+${days.slice(0,shown).map(entry).join('')||'<p class="muted">Aucune séance sur cette période.</p>'}${days.length>shown?'<button class="big" data-act="older">Voir plus</button>':''}</div>`;
+}
+document.addEventListener('change',e=>{
+  if(e.target.id==='ex'){chosen=e.target.value;stats()}
+  if(e.target.id==='jx'){filter.ex=e.target.value;shown=8;journal()}
+  if(e.target.id==='jd'){filter.days=+e.target.value;shown=8;journal()}
+});
+
+function sync(){
+  bank=bankRows.map(r=>r.values).filter(v=>v.actif!==false).sort((a,b)=>a.exercice.localeCompare(b.exercice,'fr'));
+  programme=planRows.map(r=>r.values).filter(v=>v.actif!==false).sort((a,b)=>(a.ordre??0)-(b.ordre??0));
+}
+// Les champs d'une fiche : colonne, libellé, nombre ou non.
+const FIELDS=[['groupe','Groupe'],['materiel','Matériel'],['increment_kg','Cran de charge (kg)',1],['repos_s','Repos (secondes)',1],['reps_min','Répétitions minimum',1],['reps_max','Répétitions maximum',1],['variantes','Variantes (séparées par /)'],['consigne','Consigne'],['precaution','Précaution']];
+
+function sheet(){
+  const v=form.row?.values||{};
+  return `<div class="card"><h2>${form.row?esc(v.exercice):'Nouvel exercice'}</h2>${form.row?'':'<label class="field">Nom<input type="text" data-f="exercice"></label>'}${FIELDS.filter(([k])=>has(B.bank,k)).map(([k,t,n])=>`<label class="field">${t}<input type="${n?'number':'text'}" ${n?'inputmode="decimal" step="any"':''} data-f="${k}" value="${esc(v[k])}"></label>`).join('')}
+<div class="row"><button class="primary" data-act="savecard">Enregistrer la fiche</button><button data-act="closecard">Annuler</button></div>
+${form.row?`<p></p><button class="big" data-act="toggle">${v.actif===false?'Réactiver':'Désactiver'} l'exercice</button>`:''}</div>`;
+}
+function manage(){
+  // Une fiche en cours de saisie n'est jamais redessinée sous les doigts.
+  if(form&&$('#manage [data-f]')) return;
+  const list=[...bankRows].sort((a,b)=>a.values.exercice.localeCompare(b.values.exercice,'fr'));
+  const seances=[...new Set(planRows.map(r=>r.values.seance))].sort();
+  const exercises=(s)=>planRows.filter(r=>r.values.seance===s&&r.values.actif!==false).sort((a,b)=>(a.values.ordre??0)-(b.values.ordre??0));
+  const bankBox=B.bank?`<details id="dbank" ${openBank?'open':''}><summary>Banque d'exercices (${bank.length})</summary>${form?sheet():'<button class="big" data-act="newcard">Créer un exercice</button>'}${list.map(r=>`<div class="line"><span>${esc(r.values.exercice)} <span class="muted">${esc(r.values.groupe||'')}${r.values.actif===false?' · désactivé':''}</span></span><button data-act="card" data-id="${r.id}" aria-label="Fiche : ${esc(r.values.exercice)}">Fiche</button></div>`).join('')}</details>`:'';
+  const planBox=B.plan?`<details id="dplan" ${openPlan?'open':''}><summary>Programme</summary>${seances.map(s=>`<h2>Séance ${esc(s)}</h2>${exercises(s).map((r,i,all)=>`<div class="line"><span>${esc(r.values.exercice)}</span><button data-act="up" data-id="${r.id}" aria-label="Monter : ${esc(r.values.exercice)}" ${i?'':'disabled'}>↑</button><button data-act="down" data-id="${r.id}" aria-label="Descendre : ${esc(r.values.exercice)}" ${i<all.length-1?'':'disabled'}>↓</button><button data-act="drop" data-id="${r.id}" aria-label="Retirer : ${esc(r.values.exercice)}">✕</button></div>`).join('')}<select data-plan="${esc(s)}" aria-label="Ajouter à la séance ${esc(s)}"><option value="">+ Ajouter un exercice…</option>${bank.map(b=>`<option>${esc(b.exercice)}</option>`).join('')}</select>`).join('')}</details>`:'';
+  $('#manage').innerHTML=bankBox||planBox?`<div class="card">${bankBox}${planBox}</div>`:'';
+}
+async function rewrite(base,list,row,changes){
+  const values={...row.values,...changes};
+  const next=await call('update',{row:row.id,values:fit(base,values)});
+  list[list.findIndex(x=>x.id===row.id)]=next;
+}
+async function saveCard(){
+  const values={};
+  for(const input of document.querySelectorAll('#manage [data-f]')){const v=input.value.trim();values[input.dataset.f]=input.type==='number'&&v!==''?+v:v}
+  if(form.row) await rewrite(B.bank,bankRows,form.row,values);
+  else{
+    if(!values.exercice) throw new Error("Donnez un nom à l'exercice.");
+    if(bankRows.some(r=>r.values.exercice.toLowerCase()===values.exercice.toLowerCase())) throw new Error('Cet exercice existe déjà.');
+    const out=await call('add',{base:B.bank.id,values:fit(B.bank,{...values,actif:true}),origin:['app',uid()]});
+    bankRows.push(out[0].row);
+  }
+  form=null;sync();
+}
+async function toggle(){await rewrite(B.bank,bankRows,form.row,{actif:form.row.values.actif===false});form=null;sync()}
+async function move(id,way){
+  const row=planRows.find(r=>r.id===id);
+  const list=planRows.filter(r=>r.values.seance===row.values.seance&&r.values.actif!==false).sort((a,b)=>(a.values.ordre??0)-(b.values.ordre??0));
+  const at=list.indexOf(row);list.splice(at,1);list.splice(at+way,0,row);
+  for(const [i,r] of list.entries()) if(r.values.ordre!==i+1) await rewrite(B.plan,planRows,r,{ordre:i+1});
+  sync();
+}
+async function drop(id){await call('retire',{row:id});planRows=planRows.filter(r=>r.id!==id);sync()}
+async function include(seance,name){
+  const b=info(name), same=planRows.filter(r=>r.values.seance===seance), ordre=Math.max(same.length,...same.map(r=>r.values.ordre??0))+1;
+  const out=await call('add',{base:B.plan.id,values:fit(B.plan,{seance,exercice:name,ordre,series:3,reps_min:b.reps_min,reps_max:b.reps_max,increment_kg:b.increment_kg,actif:true}),origin:['app',uid()]});
+  planRows.push(out[0].row);sync();
+}
+document.addEventListener('toggle',e=>{if(e.target.id==='dbank')openBank=e.target.open;if(e.target.id==='dplan')openPlan=e.target.open},true);
+document.addEventListener('change',e=>{
+  const s=e.target.dataset.plan;
+  if(s!==undefined&&e.target.value){const name=e.target.value;run(()=>include(s,name))}
+});
+
+let end=0,tick=0;
+function timer(s){end=Date.now()+s*1000;$('#rest').hidden=false;clearInterval(tick);tick=setInterval(count,250);count()}
+function count(){const s=Math.max(0,Math.ceil((end-Date.now())/1000));$('#left').textContent=s?`Repos ${Math.floor(s/60)}:${pad(s%60)}`:'Repos terminé';if(!s)clearInterval(tick)}
+function stop(){clearInterval(tick);$('#rest').hidden=true}
+
+async function run(work){
+  if(busy) return;
+  busy=true;error='';
+  try{await work()}catch(e){error=e.message}
+  busy=false;await show().catch(e=>{error=e.message;render()});
+}
+
+document.addEventListener('click',e=>{
+  const go=e.target.closest('[data-go]');if(go){setPanel(go.dataset.go);if(!matchMedia('(max-width:56rem)').matches)document.getElementById(go.dataset.go).scrollIntoView({behavior:'smooth'});return}
+  const t=e.target.closest('[data-act]');if(!t)return;
+  const a=t.dataset.act;
+  if(a==='older'){shown+=12;return journal()}
+  if(a==='newcard'||a==='card'){form={row:bankRows.find(r=>r.id===t.dataset.id)};openBank=true;$('#manage').innerHTML='';manage();return $('#manage h2').scrollIntoView()}
+  if(a==='closecard'){form=null;return manage()}
+  if(a==='more'){end=Math.max(end,Date.now())+30000;clearInterval(tick);tick=setInterval(count,250);return count()}
+  if(a==='skip') return stop();
+  if(a==='plus'||a==='minus'){
+    const k=t.dataset.k, g=groups()[idx];
+    const step=k==='reps'?1:(planLine(g).increment_kg||info(g.name).increment_kg||2.5);
+    draft[k]=Math.max(0,Math.round(((draft[k]??0)+(a==='plus'?step:-step))*100)/100);
+    document.querySelector(`[data-v="${k}"]`).textContent=num(draft[k]);return;
+  }
+  if(a==='rpe'){draft.rpe=draft.rpe===+t.dataset.n?null:+t.dataset.n;for(const b of document.querySelectorAll('[data-act=rpe]'))b.classList.toggle('on',+b.dataset.n===draft.rpe);return}
+  if(busy) return;
+  error='';
+  if(a==='prev'||a==='next'){idx+=a==='next'?1:-1;cur=null;return show()}
+  if(a==='set'){pick(rows.find(r=>r.id===t.dataset.id));return render()}
+  if(a==='swap'||a==='add'){view=a;return render()}
+  if(a==='back'){view='session';return show()}
+  if(a==='done') return run(done);
+  if(a==='addset') return run(addSet);
+  if(a==='choose') return run(()=>choose(t.dataset.name));
+  if(a==='variant') return run(()=>variant(t.dataset.name));
+  if(a==='finish') return run(finish);
+  if(a==='savecard') return run(saveCard);
+  if(a==='toggle') return run(toggle);
+  if(a==='up'||a==='down') return run(()=>move(t.dataset.id,a==='up'?-1:1));
+  if(a==='drop') return run(()=>drop(t.dataset.id));
+});
+document.addEventListener('input',e=>{
+  if(e.target.id==='pain'){pain=e.target.checked;$('#zone').hidden=!pain}
+  if(['fg','fm','fq'].includes(e.target.id)) $('#found').innerHTML=found($('#fg').value,$('#fm').value,$('#fq').value);
+});
+
+load().catch(e=>{app.innerHTML=`<div class="card err" role="alert">${esc(e.message)}</div>`});
+})();
+</script>
+</body>
+</html>

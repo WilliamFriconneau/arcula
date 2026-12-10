@@ -1,0 +1,360 @@
+// SPDX-License-Identifier: AGPL-3.0-only
+//! Pages applicatives : un fichier `*.app.html` rangé dans un espace, affiché dans un
+//! cadre isolé. La page n'a ni cookie ni réseau : elle demande ses données à la page
+//! Arcula qui l'entoure, qui ne les sert que pour l'espace du fichier, avec les droits du
+//! compte connecté et les mêmes règles d'écriture que les assistants.
+
+use arcula_core::{Base, FileStatus, KeyAuth, RowStatus};
+use axum::extract::{Path, State};
+use axum::http::{header, HeaderMap, StatusCode};
+use axum::response::{Html, IntoResponse, Redirect, Response};
+use axum::Json;
+use serde_json::{json, Value};
+
+use crate::site::{csrf_ok, csrf_token, current_account, escape};
+use crate::App;
+
+pub const SUFFIX: &str = ".app.html";
+const MAX_BYTES: u64 = 1024 * 1024;
+const MAX_UPLOAD: usize = 8_000_000;
+/// Corps d'une requête de page : un fichier de 8 Mo en base64, et son enveloppe.
+pub const MAX_BODY: usize = 12_000_000;
+const FILE_KINDS: &[&str] = &["pdf", "csv", "tsv", "txt", "ofx", "qif", "png", "jpg", "jpeg", "webp", "heic", "xlsx", "ods"];
+const FILES: &str = include_str!("files.html");
+
+/// Marque une réponse qui garde sa propre politique de sécurité (contenu isolé).
+#[derive(Clone, Copy)]
+pub struct Isolated;
+
+/// Pas de réseau, pas de formulaire envoyé, origine opaque : la page ne peut rien sortir.
+pub const ISOLATED_CSP: &str = "sandbox allow-scripts allow-forms; default-src 'none'; \
+     script-src 'unsafe-inline'; style-src 'unsafe-inline'; img-src data:; font-src data:; \
+     webrtc 'block'; form-action 'none'; base-uri 'none'; frame-ancestors 'self'";
+
+/// Le dépôt de fichiers, écrit par Arcula, peut en plus faire télécharger un fichier.
+#[derive(Clone, Copy)]
+pub struct Downloads;
+
+pub fn downloads_csp() -> String {
+    ISOLATED_CSP.replacen("allow-forms", "allow-forms allow-downloads", 1)
+}
+
+/// Petit client injecté dans chaque page : `await arcula.call(op, arguments)`.
+const CLIENT: &str = "<script>(()=>{let n=0;const w=new Map();addEventListener('message',e=>{if(e.source!==parent)return;const p=w.get(e.data&&e.data.id);if(!p)return;w.delete(e.data.id);e.data.ok?p.ok(e.data.data):p.ko(new Error(e.data.error))});window.arcula={call(op,args){return new Promise((ok,ko)=>{const id=++n;w.set(id,{ok,ko});parent.postMessage({id,op,args:args||{}},'*')})}}})()</script>";
+
+const BRIDGE: &str = "<script>(()=>{const f=document.getElementById('page-app');addEventListener('message',async e=>{if(e.source!==f.contentWindow)return;const m=e.data||{};let out;try{const r=await fetch(f.dataset.api,{method:'POST',credentials:'same-origin',headers:{'content-type':'application/json'},body:JSON.stringify({csrf:f.dataset.csrf,op:m.op,args:m.args})});const b=await r.json();out=r.ok?{id:m.id,ok:true,data:b}:{id:m.id,ok:false,error:b.error}}catch(_){out={id:m.id,ok:false,error:'Connexion interrompue. Réessayez.'}}f.contentWindow.postMessage(out,'*')})})()</script>";
+
+pub struct Page {
+    pub id: String,
+    pub space: String,
+    pub title: String,
+}
+
+fn read_title(html: &str, name: &str) -> String {
+    html.split_once("<title>")
+        .and_then(|(_, rest)| rest.split_once("</title>"))
+        .map(|(title, _)| title.trim().to_string())
+        .filter(|title| !title.is_empty())
+        .unwrap_or_else(|| crate::words::label(&name.trim_end_matches(SUFFIX).replace('-', " ")))
+}
+
+fn find(app: &App, account: &str, id: &str) -> Option<(Page, String)> {
+    let state = app.memory(account)?.state().ok()?;
+    let file = state.files.values().find(|f| {
+        f.account == account && f.id == id && f.status == FileStatus::Active && f.name.ends_with(SUFFIX) && f.size <= MAX_BYTES && !state.is_retired(account, &f.space)
+    })?;
+    let html = String::from_utf8(crate::files::read_blob(app, account, &file.sha256).ok()?).ok()?;
+    let page = Page { id: file.id.clone(), space: file.space.clone(), title: read_title(&html, &file.name) };
+    Some((page, html))
+}
+
+/// Les pages du compte, pour l'accueil des tableaux de bord.
+pub fn listing(app: &App, account: &str) -> Vec<Page> {
+    let ids: Vec<String> = {
+        let Some(store) = app.memory(account) else { return Vec::new() };
+        let Ok(state) = store.state() else { return Vec::new() };
+        state.files.values().filter(|f| f.account == account && f.status == FileStatus::Active && f.name.ends_with(SUFFIX)).map(|f| f.id.clone()).collect()
+    };
+    let mut pages: Vec<Page> = ids.iter().filter_map(|id| find(app, account, id).map(|(page, _)| page)).collect();
+    pages.sort_by(|a, b| a.title.cmp(&b.title));
+    pages
+}
+
+/// La vue tableur d'une base : la même page isolée et le même pont qu'une page applicative.
+const TABLE: &str = include_str!("table.html");
+
+fn host(title: &str, back: (&str, &str), extra: &str, content: &str, api: &str, csrf: &str) -> Response {
+    let (shown, back_url, back_label) = (escape(title), back.0, back.1);
+    let body = format!(
+        "<p class=\"crumbs page-bar\"><a href=\"{back_url}\">‹ {back_label}</a> <span>{shown}</span>{extra}</p><iframe id=\"page-app\" class=\"page-app\" title=\"{shown}\" sandbox=\"allow-scripts allow-forms allow-downloads\" src=\"{content}\" data-api=\"{api}\" data-csrf=\"{}\"></iframe>{BRIDGE}",
+        escape(csrf)
+    );
+    crate::site::page_public(title, &body).into_response()
+}
+
+fn isolated(html: String) -> Response {
+    let mut response = ([(header::CACHE_CONTROL, "no-store")], Html(html)).into_response();
+    response.extensions_mut().insert(Isolated);
+    response
+}
+
+fn live_base(app: &App, account: &str, space: &str, id: &str) -> Option<Base> {
+    let state = app.memory(account)?.state().ok()?;
+    let found = state.live_bases(account).find(|b| b.space == space && b.id == id && !state.is_retired(account, space)).cloned();
+    found
+}
+
+fn no_base() -> Response {
+    (StatusCode::NOT_FOUND, crate::site::page("Base introuvable", "<h1>Base introuvable</h1><p>Cette base n'existe pas ou a été retirée.</p><p><a href=\"/app/bases\">Retour aux bases</a></p>")).into_response()
+}
+
+pub async fn table_page(State(app): State<App>, headers: HeaderMap, Path((space, id)): Path<(String, String)>) -> Response {
+    let Some(account) = current_account(&app, &headers) else { return Redirect::to("/").into_response() };
+    let Some(base) = live_base(&app, &account, &space, &id) else { return no_base() };
+    let url = format!("/app/base/{}/{}", escape(&base.space), escape(&base.id));
+    let export = format!(" <a href=\"{url}/export.csv\" download>Exporter en CSV</a>");
+    host(&base.name, ("/app/bases", "Tables"), &export, &format!("{url}/grille"), &format!("{url}/api"), &csrf_token(&headers))
+}
+
+pub async fn table_content(State(app): State<App>, headers: HeaderMap, Path((space, id)): Path<(String, String)>) -> Response {
+    let Some(account) = current_account(&app, &headers) else { return no_base() };
+    let Some(base) = live_base(&app, &account, &space, &id) else { return no_base() };
+    let columns: Vec<Value> = base.columns.iter().map(|c| json!({ "name": c.name, "label": crate::words::label(&c.name), "kind": c.kind, "required": c.required })).collect();
+    // « < » échappé : un nom de colonne ne peut pas fermer la balise script.
+    let meta = json!({ "columns": columns, "readonly": base.is_view }).to_string().replace('<', "\\u003c");
+    isolated(TABLE.replacen("<head>", &format!("<head>{CLIENT}<script>const TABLE={meta}</script>"), 1))
+}
+
+pub async fn table_api(State(app): State<App>, headers: HeaderMap, Path((space, id)): Path<(String, String)>, Json(mut request): Json<Value>) -> Response {
+    let refuse = |status: StatusCode, text: &str| (status, Json(json!({ "error": text }))).into_response();
+    if !csrf_ok(&headers, request["csrf"].as_str().unwrap_or("")) {
+        return refuse(StatusCode::FORBIDDEN, "Session expirée. Rechargez la page.");
+    }
+    let Some(account) = current_account(&app, &headers) else { return refuse(StatusCode::FORBIDDEN, "Session expirée. Rechargez la page.") };
+    let Some(base) = live_base(&app, &account, &space, &id) else { return refuse(StatusCode::NOT_FOUND, "Base introuvable.") };
+    let op = request["op"].as_str().unwrap_or("").to_string();
+    let mut args = request["args"].take();
+    if !args.is_object() || !["rows", "add", "update", "retire", "files", "file"].contains(&op.as_str()) {
+        return refuse(StatusCode::BAD_REQUEST, "Opération inconnue.");
+    }
+    // La grille n'agit que sur sa base.
+    args["base"] = json!(base.id);
+    if (op == "update" || op == "retire") && !base.active_rows().any(|row| args["row"] == json!(row.id)) {
+        return refuse(StatusCode::BAD_REQUEST, "Cette ligne a changé. Rechargez la page.");
+    }
+    // Ce que la personne saisit est signé de son compte.
+    let mut auth = KeyAuth::local(&account);
+    auth.name = account.clone();
+    answer(operate(&app, &auth, &space, &op, &args))
+}
+
+fn csv_field(text: &str) -> String {
+    format!("\"{}\"", arcula_core::csv_safe_cell(text).replace('"', "\"\""))
+}
+
+pub async fn table_export(State(app): State<App>, headers: HeaderMap, Path((space, id)): Path<(String, String)>) -> Response {
+    let Some(account) = current_account(&app, &headers) else { return Redirect::to("/").into_response() };
+    let Some(base) = live_base(&app, &account, &space, &id) else { return no_base() };
+    let line = |cells: Vec<String>| cells.iter().map(|c| csv_field(c)).collect::<Vec<_>>().join(";") + "\r\n";
+    let mut csv = String::from("\u{feff}") + &line(base.columns.iter().map(|c| c.name.clone()).collect());
+    for row in base.active_rows() {
+        csv += &line(base.columns.iter().map(|c| row.values.get(&c.name).map_or_else(String::new, arcula_core::cell_text)).collect());
+    }
+    let name: String = base.name.chars().map(|c| if c.is_ascii_alphanumeric() { c } else { '-' }).collect();
+    ([(header::CONTENT_TYPE, "text/csv; charset=utf-8".to_string()), (header::CACHE_CONTROL, "no-store".to_string()), (header::CONTENT_DISPOSITION, format!("attachment; filename=\"{name}.csv\""))], csv).into_response()
+}
+
+fn answer(done: Result<Value, String>) -> Response {
+    match done {
+        Ok(done) => Json(done).into_response(),
+        Err(detail) => {
+            eprintln!("arcula: page, opération refusée : {detail}");
+            (StatusCode::BAD_REQUEST, Json(json!({ "error": "Rien n'a été enregistré. Vérifiez les valeurs, puis réessayez." }))).into_response()
+        }
+    }
+}
+
+/// Les pages et tableaux de bord ne sont pas des fichiers déposés : on ne les retire pas d'ici.
+fn is_page(name: &str) -> bool {
+    name.ends_with(SUFFIX) || name.ends_with(".dashboard.json")
+}
+
+fn live_space(app: &App, account: &str, space: &str) -> bool {
+    let Some(state) = app.memory(account).and_then(|s| s.state().ok()) else { return false };
+    state.spaces.contains_key(&(account.to_string(), space.to_string())) && !state.is_retired(account, space)
+}
+
+fn no_space() -> Response {
+    (StatusCode::NOT_FOUND, crate::site::page("Espace introuvable", "<h1>Espace introuvable</h1><p><a href=\"/app/files\">Retour aux fichiers</a></p>")).into_response()
+}
+
+pub async fn files_list(State(app): State<App>, headers: HeaderMap) -> Response {
+    let Some(account) = current_account(&app, &headers) else { return Redirect::to("/").into_response() };
+    let Some(state) = app.memory(&account).and_then(|s| s.state().ok()) else { return no_space() };
+    let mut body = String::from("<h1>Fichiers</h1><p class=\"muted\">Un dépôt par espace. Vos assistants voient les fichiers déposés.</p><ul>");
+    for (_, space) in state.spaces.keys().filter(|(owner, space)| owner == &account && !state.is_retired(&account, space)) {
+        let count = state.files.values().filter(|f| f.account == account && &f.space == space && f.status == FileStatus::Active && !is_page(&f.name)).count();
+        body += &format!("<li><a href=\"/app/files/{}\">{}</a> <span class=\"muted\">{count} fichier{}</span></li>", escape(space), escape(&crate::words::label(space)), if count > 1 { "s" } else { "" });
+    }
+    body += "</ul>";
+    crate::site::page("Fichiers", &body).into_response()
+}
+
+pub async fn files_page(State(app): State<App>, headers: HeaderMap, Path(space): Path<String>) -> Response {
+    let Some(account) = current_account(&app, &headers) else { return Redirect::to("/").into_response() };
+    if !live_space(&app, &account, &space) {
+        return no_space();
+    }
+    let url = format!("/app/files/{}", escape(&space));
+    host(&crate::words::label(&space), ("/app/files", "Fichiers"), "", &format!("{url}/depot"), &format!("{url}/api"), &csrf_token(&headers))
+}
+
+pub async fn files_content(State(app): State<App>, headers: HeaderMap, Path(space): Path<String>) -> Response {
+    let Some(account) = current_account(&app, &headers) else { return no_space() };
+    if !live_space(&app, &account, &space) {
+        return no_space();
+    }
+    let mut response = isolated(FILES.replacen("<head>", &format!("<head>{CLIENT}"), 1));
+    response.extensions_mut().insert(Downloads);
+    response
+}
+
+pub async fn files_api(State(app): State<App>, headers: HeaderMap, Path(space): Path<String>, Json(request): Json<Value>) -> Response {
+    let refuse = |status: StatusCode, text: &str| (status, Json(json!({ "error": text }))).into_response();
+    if !csrf_ok(&headers, request["csrf"].as_str().unwrap_or("")) {
+        return refuse(StatusCode::FORBIDDEN, "Session expirée. Rechargez la page.");
+    }
+    let Some(account) = current_account(&app, &headers) else { return refuse(StatusCode::FORBIDDEN, "Session expirée. Rechargez la page.") };
+    let op = request["op"].as_str().unwrap_or("");
+    if !live_space(&app, &account, &space) || !["files", "file", "put_file", "retire_file"].contains(&op) {
+        return refuse(StatusCode::BAD_REQUEST, "Opération inconnue.");
+    }
+    let mut auth = KeyAuth::local(&account);
+    auth.name = account.clone();
+    answer(operate(&app, &auth, &space, op, &request["args"]))
+}
+
+fn not_found() -> Response {
+    (StatusCode::NOT_FOUND, crate::site::page("Page introuvable", "<h1>Page introuvable</h1><p>Cette page n'existe pas ou a été retirée.</p><p><a href=\"/app/dashboards\">Retour aux tableaux de bord</a></p>")).into_response()
+}
+
+pub async fn page(State(app): State<App>, headers: HeaderMap, Path((space, id)): Path<(String, String)>) -> Response {
+    let Some(account) = current_account(&app, &headers) else { return Redirect::to("/").into_response() };
+    let Some((found, _)) = find(&app, &account, &id).filter(|(p, _)| p.space == space) else { return not_found() };
+    let csrf = csrf_token(&headers);
+    let (space, id, title) = (escape(&found.space), escape(&found.id), escape(&found.title));
+    let body = format!(
+        "<p class=\"crumbs page-bar\"><a href=\"/app/dashboards\">‹ Tableaux de bord</a> <span>{title}</span></p><iframe id=\"page-app\" class=\"page-app\" title=\"{title}\" sandbox=\"allow-scripts allow-forms\" src=\"/app/page/{space}/{id}/contenu\" data-api=\"/app/page/{space}/{id}/api\" data-csrf=\"{}\"></iframe>{BRIDGE}",
+        escape(&csrf)
+    );
+    crate::site::page_public(&found.title, &body).into_response()
+}
+
+pub async fn content(State(app): State<App>, headers: HeaderMap, Path((space, id)): Path<(String, String)>) -> Response {
+    let Some(account) = current_account(&app, &headers) else { return not_found() };
+    let Some((_, html)) = find(&app, &account, &id).filter(|(p, _)| p.space == space) else { return not_found() };
+    let html = match html.find("<head>") {
+        Some(at) => format!("{}{CLIENT}{}", &html[..at + 6], &html[at + 6..]),
+        None => format!("<!doctype html><meta charset=\"utf-8\">{CLIENT}{html}"),
+    };
+    let mut response = ([(header::CACHE_CONTROL, "no-store")], Html(html)).into_response();
+    response.extensions_mut().insert(Isolated);
+    response
+}
+
+/// Les seules opérations offertes à une page, toutes bornées à son espace.
+fn operate(app: &App, auth: &KeyAuth, space: &str, op: &str, args: &Value) -> Result<Value, String> {
+    let run = |name: &str, args: Value| crate::mcp::run_tool(app, auth, name, args);
+    let text = |field: &str| args[field].as_str().unwrap_or("").to_string();
+    let outside = || "Cette donnée n'appartient pas à l'espace de la page.".to_string();
+    // Identifiants complets seulement : ni préfixe ni nom, pour rester dans l'espace.
+    let base_here = |wanted: &str| -> Result<(), String> {
+        let state = app.memory(&auth.account).and_then(|s| s.state().ok()).ok_or_else(outside)?;
+        state.bases.values().any(|b| b.account == auth.account && b.space == space && b.id == wanted).then_some(()).ok_or_else(outside)
+    };
+    let row_here = |wanted: &str| -> Result<(), String> {
+        let state = app.memory(&auth.account).and_then(|s| s.state().ok()).ok_or_else(outside)?;
+        state.bases.values().any(|b| b.account == auth.account && b.space == space && b.row_log.iter().any(|r| r.id == wanted && r.status == RowStatus::Active)).then_some(()).ok_or_else(outside)
+    };
+    // Les pages applicatives et les tableaux de bord eux-mêmes restent hors de portée.
+    let file_here = |wanted: &str| -> Result<(), String> {
+        let state = app.memory(&auth.account).and_then(|s| s.state().ok()).ok_or_else(outside)?;
+        state.files.values().any(|f| f.account == auth.account && f.space == space && f.id == wanted && f.status == FileStatus::Active && !is_page(&f.name)).then_some(()).ok_or_else(outside)
+    };
+    match op {
+        "bases" => run("base_list", json!({ "space": space })),
+        "rows" => {
+            base_here(&text("base"))?;
+            let mut wanted = json!({ "base": text("base") });
+            for field in ["filters", "limit", "cursor", "oldest_first"] {
+                if !args[field].is_null() {
+                    wanted[field] = args[field].clone();
+                }
+            }
+            run("base_rows", wanted)
+        }
+        "add" => {
+            base_here(&text("base"))?;
+            let mut row = json!({ "values": args["values"] });
+            // Une origine rend l'envoi rejouable sans doublon.
+            if args["origin"].is_array() {
+                row["origin"] = args["origin"].clone();
+            }
+            run("base_add", json!({ "base": text("base"), "rows": [row] }))
+        }
+        "update" => {
+            row_here(&text("row"))?;
+            run("base_update", json!({ "row": text("row"), "values": args["values"], "reason": "Modifié depuis une page" }))
+        }
+        "retire" => {
+            row_here(&text("row"))?;
+            run("base_retire", json!({ "row": text("row"), "reason": "Retiré depuis une page" }))
+        }
+        // Les fichiers déposés dans l'espace : lus et rendus en base64, jamais servis tels quels.
+        "files" => {
+            let mut wanted = json!({ "space": space });
+            if args["cursor"].is_string() {
+                wanted["cursor"] = args["cursor"].clone();
+            }
+            let mut found = run("file_list", wanted)?;
+            if let Some(items) = found["items"].as_array_mut() {
+                items.retain(|f| !f["name"].as_str().is_some_and(is_page));
+            }
+            Ok(found)
+        }
+        "file" => {
+            file_here(&text("id"))?;
+            run("file_get", json!({ "id": text("id") }))
+        }
+        "put_file" => {
+            let name = text("name");
+            let kind = name.rsplit_once('.').map(|(_, ext)| ext.to_ascii_lowercase()).unwrap_or_default();
+            // Une page applicative (.html) ne se dépose jamais par ici : elle s'exécuterait.
+            if !FILE_KINDS.contains(&kind.as_str()) {
+                return Err("Ce type de fichier n'est pas accepté.".to_string());
+            }
+            if text("base64").len() > MAX_UPLOAD / 3 * 4 + 4 {
+                return Err("Fichier trop gros (8 Mo au maximum).".to_string());
+            }
+            run("file_put", json!({ "space": space, "name": name, "mime": text("mime"), "base64": text("base64"), "if_absent": true }))
+        }
+        "retire_file" => {
+            file_here(&text("id"))?;
+            run("file_retire", json!({ "id": text("id"), "reason": "Retiré depuis une page" }))
+        }
+        _ => Err("Opération inconnue.".to_string()),
+    }
+}
+
+pub async fn api(State(app): State<App>, headers: HeaderMap, Path((space, id)): Path<(String, String)>, Json(request): Json<Value>) -> Response {
+    let refuse = |status: StatusCode, text: &str| (status, Json(json!({ "error": text }))).into_response();
+    if !csrf_ok(&headers, request["csrf"].as_str().unwrap_or("")) {
+        return refuse(StatusCode::FORBIDDEN, "Session expirée. Rechargez la page.");
+    }
+    let Some(account) = current_account(&app, &headers) else { return refuse(StatusCode::FORBIDDEN, "Session expirée. Rechargez la page.") };
+    if find(&app, &account, &id).filter(|(p, _)| p.space == space).is_none() {
+        return refuse(StatusCode::NOT_FOUND, "Page introuvable.");
+    }
+    let auth = KeyAuth::local(&account);
+    answer(operate(&app, &auth, &space, request["op"].as_str().unwrap_or(""), &request["args"]))
+}

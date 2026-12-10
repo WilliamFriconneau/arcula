@@ -59,6 +59,7 @@ fn fields(name: &str) -> &'static [Field] {
             ("source", Kind::Text, true),
             ("records", Kind::Records, true),
         ],
+        "health_status" => &[("space", Kind::Text, false)],
         "health_ingest_notes" => &[
             ("from_space", Kind::Text, true),
             ("source", Kind::Text, true),
@@ -223,6 +224,187 @@ fn written(error: WriteError) -> Fail {
     }
 }
 
+/// Default destination of a health export, named like the folder Apple Health exports.
+const DEFAULT_SPACE: &str = "apple-health-export";
+
+/// Tool offered to a health key only: where it may deposit and what it may deposit.
+pub fn targets_tool() -> Value {
+    json!({
+        "name": "health_targets",
+        "description": "Liste les espaces où cette clé peut déposer des relevés (même règle que health_ingest), l'espace par défaut (apple-health-export, s'il est autorisé) et les kinds acceptés. Lecture seule, sans argument, ne renvoie aucune valeur stockée.",
+        "inputSchema": { "type": "object", "properties": {}, "required": [], "additionalProperties": false }
+    })
+}
+
+/// `health_targets`: names only, never a stored value. A space is listed when
+/// `health_ingest` would accept it (it exists, is not retired, is writable by the key).
+pub fn targets(app: &App, auth: &KeyAuth, args: &Value) -> Result<Value, Fail> {
+    if !(args.is_null() || args.as_object().is_some_and(|object| object.is_empty())) {
+        return Err(invalid("health_targets ne prend aucun argument"));
+    }
+    let store = app
+        .memory(&auth.account)
+        .ok_or(("store_unavailable", "magasin occupé".to_string()))?;
+    let state = store
+        .state()
+        .map_err(|_| ("internal_error", "Internal error".to_string()))?;
+    let mut spaces: Vec<&str> = state
+        .spaces
+        .keys()
+        .filter(|(owner, _)| owner == &auth.account)
+        .map(|(_, space)| space.as_str())
+        .filter(|space| writable(auth, &state, space).is_ok())
+        .collect();
+    spaces.sort_unstable();
+    // The default destination is only offered when the key can really write there.
+    let default = spaces.iter().find(|space| **space == DEFAULT_SPACE);
+    let kinds: &[&str] = if auth.key_id.starts_with("oauth:") {
+        &normalize::KINDS
+    } else {
+        &["vitals_day", "symptom"]
+    };
+    Ok(json!({ "spaces": spaces, "default": default, "kinds": kinds }))
+}
+
+/// Most recent gaps listed by `health_status`; older ones are counted only.
+const STATUS_GAP_LIMIT: usize = 100;
+
+/// Tool offered to a health key only (with `health_targets`).
+pub fn status_tool() -> Value {
+    json!({
+        "name": "health_status",
+        "description": "Plage déjà reçue par kind (première et dernière date, jours présents, trous, dernière date de chaque mesure dans series) dans un espace autorisé, ou dans tous. Lecture seule : uniquement des dates et des comptes, jamais une valeur stockée.",
+        "inputSchema": {
+            "type": "object",
+            "properties": { "space": { "type": "string" } },
+            "required": [],
+            "additionalProperties": false
+        }
+    })
+}
+
+fn find_base<'a>(state: &'a State, account: &'a str, space: &str, name: &str) -> Option<&'a arcula_core::Base> {
+    state
+        .live_bases(account)
+        .find(|base| base.space == space && base.name.to_lowercase() == name.to_lowercase())
+}
+
+/// Days (sorted, distinct) of the `date` column of a base.
+fn base_days(base: &arcula_core::Base) -> Vec<chrono::NaiveDate> {
+    let Some(column) = base.columns.iter().position(|column| column.name == "date") else {
+        return Vec::new();
+    };
+    let mut days: Vec<chrono::NaiveDate> = base
+        .rows
+        .iter()
+        .filter_map(|row| row.get(column))
+        .filter_map(|text| chrono::NaiveDate::parse_from_str(text, "%Y-%m-%d").ok())
+        .collect();
+    days.sort_unstable();
+    days.dedup();
+    days
+}
+
+/// Range of what is stored in one kind: dates and counts only, never a value.
+fn kind_status(state: &State, account: &str, space: &str, kind: &str) -> Value {
+    let name = match kind {
+        "vitals_day" => model::DAILY,
+        "workout" => model::ACTIVITIES,
+        _ => model::SYMPTOMS,
+    };
+    let Some(base) = find_base(state, account, space, name) else {
+        return Value::Null;
+    };
+    let days = base_days(base);
+    let (Some(first), Some(last)) = (days.first(), days.last()) else {
+        return Value::Null;
+    };
+    let mut out = json!({ "first": first.to_string(), "last": last.to_string() });
+    if kind != "vitals_day" {
+        out["count"] = json!(base.rows.len());
+        return out;
+    }
+    let mut gaps = Vec::new();
+    for pair in days.windows(2) {
+        let (before, after) = (pair[0], pair[1]);
+        if (after - before).num_days() > 1 {
+            gaps.push((before + chrono::Duration::days(1), after - chrono::Duration::days(1)));
+        }
+    }
+    let total = gaps.len();
+    // Most recent first: an export that goes back in time wants those first.
+    let listed: Vec<Value> = gaps
+        .iter()
+        .rev()
+        .take(STATUS_GAP_LIMIT)
+        .map(|(from, to)| json!([from.to_string(), to.to_string()]))
+        .collect();
+    out["days"] = json!(days.len());
+    out["gaps"] = json!(listed);
+    out["gaps_total"] = json!(total);
+    out["series"] = series_last(base);
+    out
+}
+
+/// Last date holding a value for each measured column, so a sender knows what is still missing.
+fn series_last(base: &arcula_core::Base) -> Value {
+    let mut out = serde_json::Map::new();
+    let Some(date) = base.columns.iter().position(|column| column.name == "date") else {
+        return Value::Object(out);
+    };
+    for (index, column) in base.columns.iter().enumerate() {
+        if index == date || matches!(column.name.as_str(), "source" | "origine" | "extra") {
+            continue;
+        }
+        let last = base
+            .rows
+            .iter()
+            .filter(|row| row.get(index).is_some_and(|value| !value.is_empty()))
+            .filter_map(|row| row.get(date))
+            .filter_map(|text| chrono::NaiveDate::parse_from_str(text, "%Y-%m-%d").ok())
+            .max();
+        if let Some(last) = last {
+            out.insert(column.name.clone(), json!(last.to_string()));
+        }
+    }
+    Value::Object(out)
+}
+
+/// `health_status`: what a health key already deposited, as ranges and counts.
+pub fn status(app: &App, auth: &KeyAuth, args: &Value) -> Result<Value, Fail> {
+    check_object(fields("health_status"), args, "").map_err(|detail| invalid(&detail))?;
+    let store = app
+        .memory(&auth.account)
+        .ok_or(("store_unavailable", "magasin occupé".to_string()))?;
+    let state = store
+        .state()
+        .map_err(|_| ("internal_error", "Internal error".to_string()))?;
+    let one = |space: &str| {
+        json!({
+            "vitals_day": kind_status(&state, &auth.account, space, "vitals_day"),
+            "symptom": kind_status(&state, &auth.account, space, "symptom"),
+            "workout": kind_status(&state, &auth.account, space, "workout"),
+        })
+    };
+    if let Some(space) = args.get("space").and_then(Value::as_str) {
+        writable(auth, &state, space)?;
+        return Ok(json!({ "space": space, "kinds": one(space) }));
+    }
+    let mut names: Vec<&str> = state
+        .spaces
+        .keys()
+        .filter(|(owner, _)| owner == &auth.account)
+        .map(|(_, space)| space.as_str())
+        .filter(|space| writable(auth, &state, space).is_ok())
+        .collect();
+    names.sort_unstable();
+    let spaces: serde_json::Map<String, Value> = names
+        .into_iter()
+        .map(|space| (space.to_string(), json!({ "kinds": one(space) })))
+        .collect();
+    Ok(json!({ "spaces": spaces }))
+}
+
 pub fn call(app: &App, auth: &KeyAuth, name: &str, args: &Value) -> Result<Value, Fail> {
     check_object(fields(name), args, "").map_err(|detail| invalid(&detail))?;
     if name == "anomalies" {
@@ -231,6 +413,21 @@ pub fn call(app: &App, auth: &KeyAuth, name: &str, args: &Value) -> Result<Value
     let (space, source, dry_run, records) = if name == "health_ingest" {
         let input: Ingest = parse(args)?;
         check_source(&input.source)?;
+        // A signed-in sender consented to every health kind; a deposit key keeps its two.
+        if auth.scope == arcula_core::KeyScope::Health
+            && !auth.key_id.starts_with("oauth:")
+            && input.records.iter().any(|record| !matches!(record.kind.as_str(), "vitals_day" | "symptom"))
+        {
+            return Err(invalid("cette clé ne dépose que des relevés vitals_day et symptom"));
+        }
+        if auth.scope == arcula_core::KeyScope::Health
+            && input
+                .records
+                .iter()
+                .any(|record| record.data.values().any(serde_json::Value::is_null))
+        {
+            return Err(invalid("cette clé ne peut pas effacer de valeur (null refusé)"));
+        }
         (input.space, input.source, false, Some(input.records))
     } else {
         let input: IngestNotes = parse(args)?;
@@ -260,9 +457,33 @@ pub fn call(app: &App, auth: &KeyAuth, name: &str, args: &Value) -> Result<Value
         value.map_err(|_| ("internal_error", "Internal error".to_string()))
     };
     match records {
-        Some(records) => out(serde_json::to_value(
-            run(&mut ctx, &records).map_err(written)?,
-        )),
+        Some(records) => {
+            let mut value = out(serde_json::to_value(
+                run(&mut ctx, &records).map_err(written)?,
+            ))?;
+            // The end of a batch arms the janitor (see `janitor_ingest_tick`); no right needed.
+            if value["records_ok"].as_u64().unwrap_or(0) > 0 {
+                if let Ok(meta) = app.store.lock() {
+                    let _ = meta.set_setting(&format!("janitor_ingest_at:{}", auth.account), &arcula_core::now().to_string());
+                }
+            }
+            // A deposit-only key must not read stored values back through the summary.
+            if auth.scope == arcula_core::KeyScope::Health {
+                if let Some(map) = value.as_object_mut() {
+                    // Counters that tell new from existing or equal from different would let the
+                    // key probe stored values: keep one total.
+                    let total: u64 = ["created", "updated", "unchanged"]
+                        .iter()
+                        .filter_map(|field| map.get(*field).and_then(Value::as_u64))
+                        .sum();
+                    for field in ["overwrites", "overwritten", "identical", "duplicates", "created", "updated", "unchanged", "view"] {
+                        map.remove(field);
+                    }
+                    map.insert("stored".into(), total.into());
+                }
+            }
+            Ok(value)
+        }
         None => {
             let found = notes::run_notes(&mut ctx, dry_run).map_err(written)?;
             let mut result = json!({"dry_run": dry_run, "notes": out(serde_json::to_value(found.scan))?});

@@ -561,10 +561,10 @@ async fn pages_offer_a_skip_link_and_a_visible_focus_ring() {
     assert!(text.contains(r##"<main id="contenu">"##));
     // The focus ring is drawn by the stylesheet instead of the browser default,
     // which had a 1.13:1 contrast on the dark buttons.
-    assert!(text.contains(":focus-visible { outline: 3px solid #0b5cad;"));
+    assert!(text.contains(":focus-visible { outline: 3px solid var(--accent);"));
     assert!(text.contains("nav.tabs a[aria-current=\"page\"]"));
     // Inline links in lists keep a usable touch target on a phone.
-    assert!(text.contains("min-height: 28px"));
+    assert!(text.contains("min-height: 44px"));
 }
 
 #[tokio::test]
@@ -588,11 +588,10 @@ async fn dark_mode_has_its_own_palette() {
     // The page must not claim a dark scheme while only the native widgets
     // follow it: the palette itself switches.
     assert!(text.contains("@media (prefers-color-scheme: dark) {"));
-    assert!(text.contains("body { background: #111214; color: #ececee; }"));
-    assert!(text.contains(".card, .bento-card, nav.tabs { background: #1a1c20;"));
-    // Disabled cards used to fade their text to 2.2:1 with opacity .55.
+    assert!(text.contains("--bg:#151412; --surface:#1e1c19; --ink:#f1ede4;"));
+        // Disabled cards used to fade their text to 2.2:1 with opacity .55.
     assert!(!text.contains("opacity: .55"));
-    assert!(text.contains(".bento-card.disabled { background: #f7f6f4; border-style: dashed; }"));
+    assert!(text.contains(".bento-card.disabled { background: var(--soft); border-style: dashed;"));
 }
 
 #[tokio::test]
@@ -638,10 +637,10 @@ async fn counts_use_french_plurals() {
         }
     };
     let space = text("/app/space/inbox").await;
-    assert!(space.contains("1 élément ·"), "{space}");
-    assert!(!space.contains("1 éléments"), "{space}");
+    assert!(space.contains("1 note active"), "{space}");
+    assert!(!space.contains("1 notes actives"), "{space}");
     let home = text("/app").await;
-    assert!(home.contains("— 1 note</li>"), "{home}");
+    assert!(home.contains("<strong>1</strong>note<"), "{home}");
     assert!(!home.contains("note(s)"), "{home}");
 }
 
@@ -1242,7 +1241,7 @@ async fn missing_dashboard_base_and_note_render_the_shared_error_page() {
         let bytes = response.into_body().collect().await.unwrap().to_bytes();
         let html = String::from_utf8(bytes.to_vec()).unwrap();
         assert!(html.contains("<html"), "route {route}: raw body {html}");
-        assert!(html.contains("<nav class=\"tabs\">"), "route {route}: no navigation");
+        assert!(html.contains("<nav class=\"tabs\" aria-label=\"Menu principal\">"), "route {route}: no navigation");
         assert!(html.contains(heading), "route {route}: missing heading");
         assert!(html.contains(backlink), "route {route}: missing back link");
     }
@@ -2550,4 +2549,210 @@ async fn anomalies_parameter_errors() {
     }
     let (error, _) = tool(&h.app, &h.admin, "anomalies", json!({ "limit": 200, "since": 0 })).await;
     assert!(!error);
+}
+
+#[tokio::test]
+async fn a_health_key_deposits_vitals_days_only_in_its_space() {
+    let h = health_setup().await;
+    let meta = arcula_core::Store::open(h.dir.join("arcula.db")).unwrap();
+    let (key, _) = meta
+        .create_key_full("alice", "client-sante", "health", None, Some("health"))
+        .unwrap();
+    // Only one tool is offered.
+    let (_, listed) = call(
+        h.app.clone(),
+        &key,
+        json!({ "jsonrpc": "2.0", "id": 1, "method": "tools/list" }),
+    )
+    .await;
+    let names: Vec<&str> = listed["result"]["tools"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .filter_map(|tool| tool["name"].as_str())
+        .collect();
+    assert_eq!(names, vec!["health_ingest", "health_targets", "health_status"]);
+    // The targets list names the granted spaces and the accepted kinds, nothing stored.
+    let (error, reply) = tool(&h.app, &key, "health_targets", json!({})).await;
+    assert!(!error, "{reply}");
+    assert_eq!(reply, json!({ "spaces": ["health"], "default": null, "kinds": ["vitals_day", "symptom"] }));
+    let (error, _) = tool(&h.app, &key, "health_targets", json!({ "space": "health" })).await;
+    assert!(error, "un argument est refus\u{e9}");
+    // A day of vitals goes in.
+    let one = json!([vitals("2026-01-05", json!(1))]);
+    let (error, reply) = tool(&h.app, &key, "health_ingest", json!({ "space": "health", "source": "apple-sante", "records": one })).await;
+    assert!(!error, "{reply}");
+    assert_eq!(reply["records_ok"], 1);
+    // The reply never gives back a stored value, and a null cannot erase one.
+    let other = json!([vitals("2026-01-05", json!(2))]);
+    let (error, reply) = tool(&h.app, &key, "health_ingest", json!({ "space": "health", "source": "apple-sante", "records": other })).await;
+    assert!(!error, "{reply}");
+    assert!(reply.get("overwrites").is_none() && reply.get("identical").is_none() && reply.get("overwritten").is_none(), "{reply}");
+    assert!(!reply.to_string().contains("\"old\""), "{reply}");
+    let mut erase = vitals("2026-01-05", json!(1));
+    erase["data"]["steps"] = serde_json::Value::Null;
+    let (error, _) = tool(&h.app, &key, "health_ingest", json!({ "space": "health", "source": "apple-sante", "records": [erase] })).await;
+    assert!(error);
+    // A symptom goes in, a replay changes nothing, and bad entries are refused.
+    let entry = json!({ "kind": "symptom", "id": "s1", "data": { "at": "2026-01-05T08:30:00+01:00", "category": "etat_d_esprit", "intensity": "leger", "label": "calme" } });
+    let put = |records: serde_json::Value| tool(&h.app, &key, "health_ingest", json!({ "space": "health", "source": "apple-sante", "records": records }));
+    let (error, reply) = put(json!([entry.clone()])).await;
+    assert!(!error, "{reply}");
+    assert_eq!(reply["records_ok"], 1);
+    assert_eq!(reply["stored"], 1, "{reply}");
+    for hidden in ["created", "updated", "unchanged", "duplicates", "view", "identical"] {
+        assert!(reply.get(hidden).is_none(), "{hidden}: {reply}");
+    }
+    let (error, reply) = put(json!([entry.clone()])).await;
+    assert!(!error, "{reply}");
+    assert_eq!(reply["stored"], 1, "{reply}");
+    // A replay without the label replaces the entry whole.
+    let mut bare = entry.clone();
+    bare["data"].as_object_mut().unwrap().remove("label");
+    let (error, reply) = put(json!([bare])).await;
+    assert!(!error, "{reply}");
+    // The stored row now has no label: read it back with the account store, not the key.
+    let state = h.store.state().unwrap();
+    let base = state.bases.values().find(|base| base.name == "Sympt\u{f4}mes").unwrap();
+    let label = base.columns.iter().position(|column| column.name == "libelle").unwrap();
+    let live: Vec<_> = base.active_rows().zip(base.rows.iter()).filter(|(_, cells)| cells.iter().any(|cell| cell == "etat_d_esprit")).collect();
+    assert_eq!(live.len(), 1);
+    assert!(live[0].1[label].is_empty(), "le libelle doit etre efface");
+    let mut changed = entry.clone();
+    changed["data"]["intensity"] = json!("severe");
+    let (error, reply) = put(json!([changed])).await;
+    assert!(!error, "{reply}");
+    assert!(reply.get("overwrites").is_none() && !reply.to_string().contains("leger"), "{reply}");
+    for (field, value) in [("intensity", json!("fort")), ("category", json!("Fatigue")), ("at", json!("2026-01-05")), ("label", json!(null)), ("extra", json!("x"))] {
+        let mut bad = entry.clone();
+        bad["id"] = json!("s2");
+        bad["data"][field] = value;
+        let (error, reply) = put(json!([bad])).await;
+        assert!(error || reply["records_ok"] == 0, "{field}: {reply}");
+    }
+    // Another kind, another space, and any other tool are refused.
+    let (error, _) = tool(&h.app, &key, "health_ingest", json!({ "space": "health", "source": "apple-sante", "records": [workout("w1")] })).await;
+    assert!(error);
+    let (error, reply) = tool(&h.app, &key, "health_ingest", json!({ "space": "other", "source": "apple-sante", "records": one })).await;
+    assert!(error);
+    assert_eq!(reply["error"]["code"], "space_not_allowed");
+    for name in ["memory_read", "memory_write", "spaces_list", "base_rows", "health_ingest_notes", "keys_list", "file_get"] {
+        let (error, reply) = tool(&h.app, &key, name, json!({ "space": "health", "from_space": "health", "source": "x", "id": "x", "note_id": "x", "body": "x" })).await;
+        assert!(error, "{name} doit être refusé");
+        assert_eq!(reply["error"]["code"], "unknown_tool", "{name}");
+    }
+    // A health key without a space grant does nothing, even on the ingest tool.
+    let (open, _) = meta.create_key_full("alice", "sans-espace", "health", None, None).unwrap();
+    let (error, _) = tool(&h.app, &open, "health_ingest", json!({ "space": "health", "source": "apple-sante", "records": one })).await;
+    assert!(error);
+    // The targets tool is hidden from a key without grant, from a memory key, and lists nothing
+    // for a read-only grant (health_ingest would refuse it too).
+    let (error, reply) = tool(&h.app, &open, "health_targets", json!({})).await;
+    assert!(error);
+    assert_eq!(reply["error"]["code"], "unknown_tool");
+    let (memory, _) = meta.create_key_full("alice", "assistant", "memory", None, None).unwrap();
+    let (error, reply) = tool(&h.app, &memory, "health_targets", json!({})).await;
+    assert!(error);
+    assert_eq!(reply["error"]["code"], "unknown_tool");
+    // The default space shows only when it exists and the key may write there.
+    let (error, reply) = tool(&h.app, &h.admin, "space_create", json!({ "name": "apple-health-export" })).await;
+    assert!(!error, "{reply}");
+    let (both, _) = meta.create_key_full("alice", "deux", "health", None, Some("health,apple-health-export")).unwrap();
+    let (error, reply) = tool(&h.app, &both, "health_targets", json!({})).await;
+    assert!(!error, "{reply}");
+    assert_eq!(reply["default"], "apple-health-export");
+    assert_eq!(reply["spaces"], json!(["apple-health-export", "health"]));
+    let (error, reply) = tool(&h.app, &key, "health_targets", json!({})).await;
+    assert!(!error && reply["default"].is_null(), "{reply}");
+    // Not listed: a deposit-only grant, a granted space that does not exist, a retired space,
+    // and a space of another account; and the tool is not even offered without a space list.
+    let (error, reply) = tool(&h.app, &h.admin, "space_create", json!({ "name": "gone" })).await;
+    assert!(!error, "{reply}");
+    let (error, _) = tool(&h.app, &h.admin, "space_retire", json!({ "space": "gone" })).await;
+    assert!(!error);
+    let (odd, _) = meta.create_key_full("alice", "autres", "health", None, Some("health:deposit,apple-health-export:deposit,gone,missing")).unwrap();
+    let (error, reply) = tool(&h.app, &odd, "health_targets", json!({})).await;
+    assert!(!error, "{reply}");
+    assert_eq!(reply["spaces"], json!([]), "{reply}");
+    assert!(reply["default"].is_null());
+    let (error, reply) = tool(&h.app, &odd, "health_ingest", json!({ "space": "health", "source": "apple-sante", "records": one })).await;
+    assert!(error, "{reply}");
+    let (error, _) = tool(&h.app, &key, "health_targets", json!("x")).await;
+    assert!(error, "un argument non objet est refus\u{e9}");
+    let (_, listed) = call(h.app.clone(), &open, json!({ "jsonrpc": "2.0", "id": 3, "method": "tools/list" })).await;
+    let names: Vec<&str> = listed["result"]["tools"].as_array().unwrap().iter().filter_map(|tool| tool["name"].as_str()).collect();
+    assert!(!names.contains(&"health_targets"), "{names:?}");
+    let (readonly, _) = meta.create_key_full("alice", "lecture", "health", None, Some("health:read")).unwrap();
+    let (error, reply) = tool(&h.app, &readonly, "health_targets", json!({})).await;
+    assert!(!error, "{reply}");
+    assert_eq!(reply["spaces"], json!([]));
+}
+
+#[tokio::test]
+async fn health_status_gives_ranges_and_counts_never_a_value() {
+    let h = health_setup().await;
+    let meta = arcula_core::Store::open(h.dir.join("arcula.db")).unwrap();
+    let (key, _) = meta.create_key_full("alice", "client-sante", "health", None, Some("health")).unwrap();
+    // Nothing stored yet: both kinds are null.
+    let (error, reply) = tool(&h.app, &key, "health_status", json!({ "space": "health" })).await;
+    assert!(!error, "{reply}");
+    assert_eq!(reply, json!({ "space": "health", "kinds": { "vitals_day": null, "symptom": null, "workout": null } }));
+    let days = json!([vitals("2026-01-01", json!(987654)), vitals("2026-01-02", json!(987654)), vitals("2026-01-05", json!(987654)), vitals("2026-01-09", json!(987654))]);
+    let (error, reply) = tool(&h.app, &key, "health_ingest", json!({ "space": "health", "source": "apple-sante", "records": days })).await;
+    assert!(!error, "{reply}");
+    let entry = json!({ "kind": "symptom", "id": "s1", "data": { "at": "2026-01-03T08:30:00+01:00", "category": "etat_d_esprit", "intensity": "leger", "label": "libelle-secret", "note": "note-secrete" } });
+    let (error, reply) = tool(&h.app, &key, "health_ingest", json!({ "space": "health", "source": "apple-sante", "records": [entry] })).await;
+    assert!(!error, "{reply}");
+    let (error, reply) = tool(&h.app, &key, "health_status", json!({ "space": "health" })).await;
+    assert!(!error, "{reply}");
+    // Gaps are most recent first.
+    assert_eq!(reply["kinds"]["vitals_day"], json!({ "first": "2026-01-01", "last": "2026-01-09", "days": 4, "gaps": [["2026-01-06", "2026-01-08"], ["2026-01-03", "2026-01-04"]], "gaps_total": 2, "series": reply["kinds"]["vitals_day"]["series"] }));
+    // One date per measured column that holds a value, nothing else.
+    let series = reply["kinds"]["vitals_day"]["series"].as_object().unwrap();
+    assert!(!series.is_empty());
+    assert!(series.values().all(|last| last == "2026-01-09"), "{series:?}");
+    assert_eq!(reply["kinds"]["symptom"], json!({ "first": "2026-01-03", "last": "2026-01-03", "count": 1 }));
+    // No stored value comes back, whatever the shape of the answer.
+    for secret in ["987654", "libelle-secret", "note-secrete", "mood_note", "etat_d_esprit", "leger", "apple-sante"] {
+        assert!(!reply.to_string().contains(secret), "{secret}: {reply}");
+    }
+    // Exact shape: nothing but first, last, days, gaps and gaps_total / count.
+    let mut keys: Vec<&String> = reply["kinds"]["vitals_day"].as_object().unwrap().keys().collect();
+    keys.sort();
+    assert_eq!(keys, vec!["days", "first", "gaps", "gaps_total", "last", "series"]);
+    // More than 100 gaps: the 100 most recent are listed, the total is exact.
+    let many: Vec<Value> = (1..=12).flat_map(|month| (1..=27).step_by(2).map(move |day| vitals(&format!("2025-{month:02}-{day:02}"), json!(1)))).collect();
+    let (error, reply) = tool(&h.app, &key, "health_ingest", json!({ "space": "health", "source": "apple-sante", "records": many })).await;
+    assert!(!error, "{reply}");
+    let (error, reply) = tool(&h.app, &key, "health_status", json!({ "space": "health" })).await;
+    assert!(!error, "{reply}");
+    assert_eq!(reply["kinds"]["vitals_day"]["gaps"].as_array().unwrap().len(), 100);
+    assert!(reply["kinds"]["vitals_day"]["gaps_total"].as_u64().unwrap() > 100);
+    assert_eq!(reply["kinds"]["vitals_day"]["gaps"][0], json!(["2026-01-06", "2026-01-08"]));
+    // Without argument: every writable space of the key, and only those.
+    let (error, reply) = tool(&h.app, &key, "health_status", json!({})).await;
+    assert!(!error, "{reply}");
+    let spaces: Vec<&String> = reply["spaces"].as_object().unwrap().keys().collect();
+    assert_eq!(spaces, vec!["health"]);
+    // A space outside the grant, an unknown argument and a read-only grant are refused.
+    let (error, reply) = tool(&h.app, &key, "health_status", json!({ "space": "other" })).await;
+    assert!(error);
+    assert_eq!(reply["error"]["code"], "space_not_allowed");
+    let (error, _) = tool(&h.app, &key, "health_status", json!({ "since": 1 })).await;
+    assert!(error);
+    let (readonly, _) = meta.create_key_full("alice", "lecture", "health", None, Some("health:read")).unwrap();
+    let (error, reply) = tool(&h.app, &readonly, "health_status", json!({ "space": "health" })).await;
+    assert!(error, "{reply}");
+    // Offered to a health key with a space list only; other scopes do not have it.
+    let (open, _) = meta.create_key_full("alice", "sans-espace", "health", None, None).unwrap();
+    let (error, reply) = tool(&h.app, &open, "health_status", json!({})).await;
+    assert!(error);
+    assert_eq!(reply["error"]["code"], "unknown_tool");
+    let (memory, _) = meta.create_key_full("alice", "assistant", "memory", None, None).unwrap();
+    let (error, reply) = tool(&h.app, &memory, "health_status", json!({})).await;
+    assert!(error);
+    assert_eq!(reply["error"]["code"], "unknown_tool");
+    let (_, listed) = call(h.app.clone(), &key, json!({ "jsonrpc": "2.0", "id": 4, "method": "tools/list" })).await;
+    let names: Vec<&str> = listed["result"]["tools"].as_array().unwrap().iter().filter_map(|tool| tool["name"].as_str()).collect();
+    assert_eq!(names, vec!["health_ingest", "health_targets", "health_status"]);
 }

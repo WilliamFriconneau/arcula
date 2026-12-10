@@ -167,9 +167,37 @@ pub struct Base {
     origins: HashMap<(String, String), usize>,
     #[serde(skip)]
     successor: HashMap<usize, usize>,
+    /// True for a computed view (never stored in the journal; read only).
+    #[serde(skip)]
+    pub is_view: bool,
 }
 
 /// The text of a value as kept in `Base::rows`.
+/// A text cell made safe for a spreadsheet export (CSV, TSV): a text that starts with `=`, `+`,
+/// `-`, `@`, a tab or a carriage return would be read as a formula, so it gets a leading
+/// apostrophe. For the export only: what is stored is never changed.
+pub fn csv_safe_cell(text: &str) -> String {
+    match text.chars().next() {
+        Some('=' | '+' | '-' | '@' | '\t' | '\r') => format!("'{text}"),
+        _ => text.to_owned(),
+    }
+}
+
+#[cfg(test)]
+mod csv_safe_tests {
+    use super::csv_safe_cell;
+
+    #[test]
+    fn formula_starts_get_an_apostrophe_and_other_text_is_kept() {
+        for text in ["=1+1", "+1", "-2", "@SUM(A1)", "\tx", "\rx"] {
+            assert_eq!(csv_safe_cell(text), format!("'{text}"));
+        }
+        for text in ["", "calme", "a=b", "'=déjà", "12"] {
+            assert_eq!(csv_safe_cell(text), text);
+        }
+    }
+}
+
 pub fn cell_text(value: &Value) -> String {
     match value {
         Value::Null => String::new(),
@@ -229,6 +257,31 @@ fn imported_row_id(account: &str, space: &str, base: &str, occurrence: usize, ce
 }
 
 impl Base {
+    /// A computed base: never stored in the journal, built at read time from other data (a view).
+    /// Its rows are active rows in the given order.
+    pub fn computed(id: String, account: &str, space: &str, name: &str, columns: Vec<BaseColumn>, rows: Vec<BaseRow>, created_at: i64) -> Base {
+        let mut base = Base {
+            id,
+            account: account.to_string(),
+            space: space.to_string(),
+            name: name.to_string(),
+            columns,
+            rows: Vec::new(),
+            created_at,
+            row_log: Vec::new(),
+            dropped: None,
+            active: Vec::new(),
+            by_id: HashMap::new(),
+            origins: HashMap::new(),
+            successor: HashMap::new(),
+            is_view: true,
+        };
+        for row in rows {
+            base.add_row(row);
+        }
+        base
+    }
+
     /// Whether `base_dropped` hid the base.
     pub fn is_dropped(&self) -> bool {
         self.dropped.is_some()
@@ -640,6 +693,7 @@ impl State {
                                 by_id: HashMap::new(),
                                 origins: HashMap::new(),
                                 successor: HashMap::new(),
+                                is_view: false,
                             },
                         );
                     }
@@ -876,6 +930,22 @@ impl State {
 
     pub fn is_retired(&self, account: &str, space: &str) -> bool {
         self.retired_spaces.contains(&(account.to_string(), space.to_string()))
+    }
+
+    /// A space and all its descendants through `parent` (the space itself comes first).
+    pub fn subtree(&self, account: &str, space: &str) -> Vec<String> {
+        let mut found = vec![space.to_string()];
+        let mut index = 0;
+        while index < found.len() {
+            let current = found[index].clone();
+            for ((owner, name), info) in &self.spaces {
+                if owner == account && info.parent.as_deref() == Some(current.as_str()) && !found.contains(name) {
+                    found.push(name.clone());
+                }
+            }
+            index += 1;
+        }
+        found
     }
 }
 

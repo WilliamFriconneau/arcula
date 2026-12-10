@@ -1,0 +1,399 @@
+// SPDX-License-Identifier: AGPL-3.0-only
+// Bout en bout des pages applicatives, au format téléphone, avec des données inventées :
+// l'entraînement (progrès, séance, journal), les signes (feuille de saisie) et l'isolement d'une page.
+//
+//   node apps.mjs ../../target/debug/arcula      (SHOTS=dossier garde des captures)
+import { spawn, execFileSync } from "node:child_process";
+import { mkdtempSync, mkdirSync, readFileSync, rmSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join, resolve } from "node:path";
+import { createRequire } from "node:module";
+import assert from "node:assert/strict";
+
+const require = createRequire(import.meta.url);
+const { chromium } = require(process.env.PLAYWRIGHT_PATH || "playwright");
+
+const binary = resolve(process.argv[2] || "../../target/debug/arcula");
+const port = Number(process.env.E2E_PORT || 18798);
+const url = `http://127.0.0.1:${port}`;
+const shots = process.env.SHOTS;
+const dir = mkdtempSync(join(tmpdir(), "arcula-e2e-"));
+const env = { ...process.env, ARCULA_DB: join(dir, "arcula.db"), ARCULA_DATA_DIR: dir };
+const cli = (...args) => execFileSync(binary, args, { env, encoding: "utf8" });
+cli("init");
+const server = spawn(binary, ["serve", "--bind", `127.0.0.1:${port}`], { env, stdio: ["ignore", "ignore", "inherit"] });
+
+let key;
+async function tool(name, args) {
+  const response = await fetch(url + "/mcp", {
+    method: "POST",
+    headers: { authorization: `Bearer ${key}`, "content-type": "application/json" },
+    body: JSON.stringify({ jsonrpc: "2.0", id: 1, method: "tools/call", params: { name, arguments: args } }),
+  });
+  const { result } = await response.json();
+  if (result.isError) throw new Error(`${name}: ${result.content[0].text}`);
+  return JSON.parse(result.content[0].text);
+}
+const col = (name, kind = "text", required = false) => ({ name, kind, required });
+const put = (space, name, text, mime) => tool("file_put", { space, name, mime, base64: Buffer.from(text).toString("base64"), replace: true });
+const now = new Date();
+const today = [now.getFullYear(), now.getMonth() + 1, now.getDate()].map((n) => String(n).padStart(2, "0")).join("-");
+
+const ids = {};
+async function base(id, space, name, columns, rows) {
+  ids[id] = (await tool("base_create", { space, name, columns })).id;
+  if (rows.length) await tool("base_add", { base: ids[id], rows: rows.map((values) => ({ values })) });
+}
+const rowsOf = async (id) => (await tool("base_rows", { base: ids[id], limit: 200 })).items.map((r) => r.values);
+
+async function seed() {
+  for (const space of ["health", "ailleurs"]) await tool("space_create", { name: space });
+  await base("carnet", "health", "Carnet", [
+    col("date", "date", true), col("seance"), col("ordre", "integer"), col("exercice", "text", true), col("serie", "integer"),
+    col("charge_prevue", "number"), col("reps_prevues", "integer"), col("rpe_prevu", "number"), col("charge", "number"), col("reps", "integer"), col("rpe", "number"),
+    col("remarque"), col("type"), col("statut"), col("heure_debut"), col("heure_fin"), col("echauffement", "bool"), col("repos_s", "integer"), col("douleur", "integer"), col("douleur_zone"), col("source"),
+  ], [
+    { date: "2026-01-05", ordre: 1, exercice: "Presse d'exemple", serie: 1, charge: 40, reps: 10, statut: "fait" },
+    ...["Presse d'exemple", "Tirage d'exemple"].flatMap((exercice, i) =>
+      [1, 2].map((serie) => ({ date: today, seance: "A", ordre: i + 1, exercice, serie, charge_prevue: 40, reps_prevues: 10, rpe_prevu: 8, charge: 40, reps: 10, statut: "prévu", type: "Musculation" }))),
+  ]);
+  await base("banque", "health", "Banque", [
+    col("exercice", "text", true), col("groupe"), col("materiel"), col("type"), col("increment_kg", "number"), col("repos_s", "integer"),
+    col("reps_min", "integer"), col("variantes"), col("consigne"), col("precaution"), col("actif", "bool"),
+  ], [
+    { exercice: "Presse d'exemple", groupe: "Jambes", materiel: "Machine", increment_kg: 5, repos_s: 90, variantes: "Fente d'exemple / Squat d'exemple", consigne: "Mouvement régulier.", actif: true },
+    { exercice: "Tirage d'exemple", groupe: "Dos", materiel: "Poulie", increment_kg: 2.5, repos_s: 60, actif: true },
+    { exercice: "Curl d'exemple", groupe: "Bras", materiel: "Haltères", repos_s: 60, reps_min: 8, actif: true },
+  ]);
+  await base("programme", "health", "Programme", [col("seance", "text", true), col("exercice", "text", true), col("regle_arret"), col("variante_1"), col("variante_2"), col("consigne"), col("increment_kg", "number"), col("ordre", "integer"), col("series", "integer"), col("actif", "bool")], [
+    { seance: "A", exercice: "Presse d'exemple", regle_arret: "S'arrêter avant l'échec.", variante_1: "Fente d'exemple" },
+  ]);
+  await base("objectifs", "health", "Objectifs", [col("date", "date", true), col("groupe", "text", true), col("objectif_series", "number")], [{ date: today, groupe: "Jambes", objectif_series: 6 }]);
+  const before = (n) => { const d = new Date(now); d.setDate(d.getDate() - n); return [d.getFullYear(), d.getMonth() + 1, d.getDate()].map((x) => String(x).padStart(2, "0")).join("-"); };
+  await base("signes", "health", "Signes", [col("date", "date", true), col("heure"), col("signe", "text", true), col("nature"), col("intensite", "number"), col("zone"), col("duree"), col("contexte"), col("remarque"), col("fatigue", "number"), col("stress", "number"), col("humeur", "number"), col("energie_pct", "number"), col("sommeil_h", "number"), col("source")],
+    Array.from({ length: 12 }, (_, i) => ({ date: before(i * 2 + 1), heure: "09:00", signe: ["Signe d'essai", "Autre essai"][i % 2], intensite: (i % 8) + 1, fatigue: (i % 5) + 3, humeur: 8 - (i % 4), sommeil_h: 6 + (i % 3) / 2 })));
+  await base("secret", "ailleurs", "Autre", [col("exercice", "text", true)], [{ exercice: "Hors de portée" }]);
+}
+
+// Les polices diffèrent d'une machine à l'autre : le message nomme ce qui dépasse.
+const noOverflow = async (frame) => assert.deepEqual(await frame.evaluate(() => {
+  const root = document.documentElement;
+  if (root.scrollWidth <= root.clientWidth) return [];
+  return [...document.querySelectorAll("body *")].filter((e) => e.getBoundingClientRect().right > root.clientWidth + 0.5).slice(0, 6)
+    .map((e) => `${e.tagName}.${e.className} ${Math.round(e.getBoundingClientRect().right)}/${root.clientWidth}`);
+}), [], "la page déborde");
+
+try {
+  for (let i = 0; i < 100; i++) {
+    try { await fetch(url + "/"); break; } catch { await new Promise((r) => setTimeout(r, 100)); }
+  }
+  if (shots) mkdirSync(shots, { recursive: true });
+  const browser = await chromium.launch({ headless: true });
+  const context = await browser.newContext({ viewport: { width: 390, height: 844 }, locale: "fr-FR", colorScheme: "dark", deviceScaleFactor: 2, hasTouch: true });
+  const page = await context.newPage();
+  await page.goto(url + "/");
+  await page.fill('form[action="/onboarding"] input[name="account"]', "essai");
+  const accept = page.locator('form[action="/onboarding"] input[name="accept"]');
+  if (await accept.count()) await accept.check();
+  await page.click('form[action="/onboarding"] button[type="submit"]');
+  await page.waitForLoadState("networkidle");
+  key = cli("key", "create", "essai", "--label", "e2e").match(/\b[A-Za-z0-9_-]{32,}\b/)[0];
+  await seed();
+  const source = readFileSync(new URL("../../examples/apps/entrainement.app.html", import.meta.url), "utf8");
+  await put("health", "entrainement.app.html", source, "text/html");
+  await put("health", "signes.app.html", readFileSync(new URL("../../examples/apps/signes.app.html", import.meta.url), "utf8"), "text/html");
+
+  await page.goto(url + "/app/dashboards");
+  await page.locator("a.dtile", { hasText: "Entraînement" }).click();
+  const app = page.frameLocator("iframe.page-app");
+  const shoot = async (name) => { if (shots) await page.screenshot({ path: join(shots, `${name}.png`) }); };
+  await app.getByRole("heading", { name: "Presse d'exemple" }).waitFor();
+  await app.getByText("La dernière fois").waitFor();
+  await noOverflow(page.frames()[1]);
+  await shoot("seance-1-exercice");
+
+  // Série 1 : une répétition de plus, un cran de charge, effort 8, signalement.
+  await app.getByRole("button", { name: "Plus : répétitions" }).click();
+  await app.getByRole("button", { name: "Plus : kg" }).click();
+  await app.getByRole("button", { name: "8", exact: true }).click();
+  await app.getByRole("checkbox").check();
+  await app.getByPlaceholder("Où ? (zone)").fill("zone d'essai");
+  await app.getByRole("button", { name: "Série faite" }).click();
+  await app.getByRole("button", { name: "Série 1 ✓" }).waitFor();
+  await app.getByText(/Repos 1:/).waitFor();
+  await shoot("seance-2-repos");
+  let done = (await rowsOf("carnet")).find((v) => v.date === today && v.statut === "fait");
+  assert.deepEqual([done.reps, done.charge, done.rpe, done.douleur, done.douleur_zone, done.charge_prevue], [11, 45, 8, 1, "zone d'essai", 40]);
+  assert.ok(done.heure_debut);
+
+  // Machine prise : la série restante passe sur la variante, sans charge inventée.
+  await app.getByRole("button", { name: "Machine prise" }).click();
+  await shoot("seance-3-variante");
+  await app.getByRole("button", { name: "Fente d'exemple" }).click();
+  await app.getByRole("heading", { name: "Fente d'exemple" }).waitFor();
+  const swapped = (await rowsOf("carnet")).filter((v) => v.exercice === "Fente d'exemple");
+  assert.equal(swapped.length, 1);
+  assert.equal(swapped[0].charge, undefined);
+  assert.match(swapped[0].remarque, /Machine prise : à la place de Presse/);
+
+  await app.getByRole("button", { name: "+ Série" }).click();
+  await app.getByRole("button", { name: "Série 3" }).waitFor();
+
+  await app.getByRole("button", { name: "Ajouter un exercice" }).click();
+  await app.getByRole("combobox", { name: "Groupe" }).selectOption("Bras");
+  await shoot("seance-4-ajout");
+  await app.getByRole("button", { name: "Curl d'exemple" }).click();
+  await app.getByRole("heading", { name: "Curl d'exemple" }).waitFor();
+  await app.getByRole("button", { name: "Série faite" }).click();
+  // La série est enregistrée avant « Fini » : un appui pendant l'envoi est ignoré.
+  await app.getByText(/Repos \d/).waitFor();
+  await app.getByRole("button", { name: "Passer" }).click();
+  await app.getByRole("button", { name: "Fini" }).click();
+  await app.getByRole("heading", { name: "Séance terminée" }).waitFor();
+  await shoot("seance-5-fin");
+  const all = await rowsOf("carnet");
+  assert.equal(all.filter((v) => v.statut === "fait" && v.date === today).length, 2);
+  assert.equal(all.filter((v) => v.heure_fin).length, 1);
+
+  // Au rechargement, tout est retrouvé.
+  await page.reload();
+  await app.getByRole("heading", { name: "Fente d'exemple" }).waitFor();
+
+  // Les signes : rien de saisi en permanence ; une feuille, des curseurs, une ligne par signe.
+  await page.goto(url + "/app/dashboards");
+  await page.locator("a.dtile", { hasText: "Suivi des signes" }).click();
+  await app.getByRole("heading", { name: "Frise des signes" }).waitFor();
+  assert.equal(await app.locator("input, textarea").filter({ visible: true }).count(), 0);
+  await noOverflow(page.frames()[1]);
+  await shoot("signes-1-accueil");
+  await app.getByRole("button", { name: "+ Noter" }).click();
+  await app.getByRole("textbox", { name: "Texte" }).fill("Ligne d'essai");
+  await app.getByRole("button", { name: "Signe d'essai", exact: true }).click();
+  await app.getByRole("slider", { name: "Intensité : Signe d'essai" }).fill("6");
+  await app.getByRole("textbox", { name: "Autre signe" }).fill("Troisième essai");
+  await app.getByRole("button", { name: "Ajouter", exact: true }).click();
+  await app.getByRole("slider", { name: "Stress" }).fill("4");
+  await shoot("signes-2-feuille");
+  await app.getByRole("button", { name: "Enregistrer" }).click();
+  await app.getByRole("dialog").waitFor({ state: "hidden" });
+  let noted = (await rowsOf("signes")).filter((v) => v.date === today);
+  assert.equal(noted.length, 2);
+  const first = noted.find((v) => v.signe === "Signe d'essai");
+  assert.deepEqual([first.intensite, first.stress, first.remarque, first.fatigue], [6, 4, "Ligne d'essai", undefined]);
+  assert.equal(noted.find((v) => v.signe === "Troisième essai").intensite, undefined);
+  await app.getByRole("button", { name: /Troisième essai/ }).first().click();
+  await app.getByRole("button", { name: "Retirer cette entrée" }).click();
+  await app.getByRole("dialog").waitFor({ state: "hidden" });
+  await app.getByRole("button", { name: "✓ Rien à signaler" }).click();
+  await app.getByRole("button", { name: /✓ Rien à signaler [0-9]/ }).waitFor();
+  noted = (await rowsOf("signes")).filter((v) => v.date === today);
+  assert.deepEqual(noted.map((v) => v.signe).sort(), ["Rien à signaler", "Signe d'essai"]);
+
+  // Grand écran : les deux pages tiennent sans débordement.
+  await page.setViewportSize({ width: 1440, height: 900 });
+  await page.waitForTimeout(300);
+  await noOverflow(page.frames()[1]);
+  await page.frames()[1].evaluate(() => window.scrollTo(0, 0));
+  await shoot("signes-3-ordinateur");
+  await page.goto(url + "/app/dashboards");
+  await shoot("accueil-ordinateur");
+  await page.locator("a.dtile", { hasText: "Entraînement" }).click();
+  await app.getByRole("heading", { name: "Charge par exercice" }).waitFor();
+  await app.getByText(/3 \/ 6 séries|\d+ \/ 6 séries/).waitFor();
+  await noOverflow(page.frames()[1]);
+  await shoot("entrainement-ordinateur");
+  await page.setViewportSize({ width: 390, height: 844 });
+  await app.getByRole("button", { name: "Journal", exact: true }).click();
+  await app.getByRole("combobox", { name: "Filtrer par exercice" }).selectOption("Presse d'exemple");
+  await page.waitForTimeout(600);
+  await shoot("entrainement-journal-telephone");
+
+  // Sur téléphone, un onglet à la fois : on revient à Progrès avant de lire la courbe.
+  await app.getByRole("button", { name: "Progrès", exact: true }).click();
+  await app.getByRole("heading", { name: "Dernières séries" }).waitFor();
+  // Banque et programme : créer, désactiver, ajouter à une séance, réordonner, retirer.
+  await app.getByRole("button", { name: "Banque", exact: true }).click();
+  await app.getByText("Banque d'exercices (3)").click();
+  await app.getByRole("button", { name: "Créer un exercice" }).click();
+  await app.getByRole("textbox", { name: "Nom" }).fill("Gainage d'exemple");
+  await app.getByRole("spinbutton", { name: "Repos (secondes)" }).fill("45");
+  await shoot("entrainement-fiche");
+  await app.getByRole("button", { name: "Enregistrer la fiche" }).click();
+  await app.getByText("Banque d'exercices (4)").waitFor();
+  await app.getByRole("button", { name: "Fiche : Gainage d'exemple" }).click();
+  await app.getByRole("button", { name: "Désactiver l'exercice" }).click();
+  await app.getByText("Banque d'exercices (3)").waitFor();
+  const card = (await rowsOf("banque")).find((v) => v.exercice === "Gainage d'exemple");
+  assert.deepEqual([card.repos_s, card.actif], [45, false]);
+  await app.getByText("Programme", { exact: true }).click();
+  await app.getByRole("combobox", { name: "Ajouter à la séance A" }).selectOption("Curl d'exemple");
+  await app.getByRole("button", { name: "Monter : Curl d'exemple" }).click();
+  await app.getByRole("button", { name: "Descendre : Presse d'exemple" }).waitFor();
+  await page.waitForTimeout(300);
+  const order = async () => (await rowsOf("programme")).sort((a, b) => a.ordre - b.ordre).map((v) => v.exercice);
+  assert.deepEqual(await order(), ["Curl d'exemple", "Presse d'exemple"]);
+  await shoot("entrainement-programme");
+  await app.getByRole("button", { name: "Retirer : Curl d'exemple" }).click();
+  await app.getByRole("button", { name: "Retirer : Curl d'exemple" }).waitFor({ state: "detached" });
+  assert.deepEqual(await order(), ["Presse d'exemple"]);
+  await noOverflow(page.frames()[1]);
+
+  // Isolement : ni réseau, ni cookie, ni données d'un autre espace.
+  const probe = `<!doctype html><title>Essai d'isolement</title><body><pre id="out"></pre><script>(async()=>{
+    const out={};
+    try{await fetch('/healthz');out.network=true}catch{out.network=false}
+    try{out.cookie=document.cookie}catch{out.cookie='bloqué'}
+    for(const [k,op,args] of [['rows','rows',{base:'${ids.secret}'}],['add','add',{base:'${ids.secret}',values:{exercice:'x'}}],['tool','space_create',{name:'x'}]]){
+      try{await arcula.call(op,args);out[k]=true}catch(e){out[k]=false}}
+    out.bases=(await arcula.call('bases')).length;
+    document.getElementById('out').textContent=JSON.stringify(out)})()</script>`;
+  const stored = await put("health", "essai.app.html", probe, "text/html");
+  await page.goto(`${url}/app/page/health/${stored.id}`);
+  await app.getByText('"bases"').waitFor();
+  const seen = JSON.parse(await app.locator("#out").innerText());
+  assert.deepEqual(seen, { network: false, cookie: "bloqué", rows: false, add: false, tool: false, bases: 5 });
+  assert.equal((await rowsOf("secret")).length, 1);
+
+  const content = await context.request.get(`${url}/app/page/health/${stored.id}/contenu`);
+  assert.match(content.headers()["content-security-policy"], /^sandbox allow-scripts allow-forms; default-src 'none'/);
+  const forged = await context.request.post(`${url}/app/page/health/${stored.id}/api`, { data: { csrf: "faux", op: "bases" } });
+  assert.equal(forged.status(), 403);
+  // Tables : liste, ajout, modification, collage, annulation, retrait, import et export.
+  await page.goto(`${url}/app/bases`);
+  await page.getByRole("link", { name: "Objectifs", exact: true }).click();
+  const cell = (name) => app.getByRole("textbox", { name, exact: true });
+  const status = (text) => app.getByRole("status").filter({ hasText: text }).waitFor();
+  const goals = async () => (await rowsOf("objectifs")).map((v) => `${v.groupe}:${v.objectif_series ?? ""}`).sort();
+  await app.locator('#new [data-col="date"]').fill(today);
+  await app.locator('#new [data-col="groupe"]').fill("Dos");
+  await app.locator('#new [data-col="objectif_series"]').fill("8,5");
+  await app.getByRole("button", { name: "Ajouter", exact: true }).click();
+  await status("1 ligne ajoutée");
+  await cell("Objectif séries, ligne 2").or(app.locator('tbody tr:nth-child(2) [data-col="objectif_series"]')).fill("9");
+  await app.locator('tbody tr:nth-child(2) [data-col="groupe"]').click();
+  await status("Enregistré");
+  assert.deepEqual(await goals(), ["Dos:9", "Jambes:6"]);
+  await app.locator('#new [data-col="groupe"]').evaluate((input) => {
+    const data = new DataTransfer();
+    data.setData("text/plain", "Bras\t4\nÉpaules\t5\n");
+    input.dispatchEvent(new ClipboardEvent("paste", { clipboardData: data, bubbles: true, cancelable: true }));
+  });
+  await status("Ligne 1");
+  await app.locator('#new [data-col="date"]').evaluate((input) => {
+    const data = new DataTransfer();
+    data.setData("text/plain", "01/02/2026\tBras\t4\n02/02/2026\tPectoraux\t5\n");
+    input.dispatchEvent(new ClipboardEvent("paste", { clipboardData: data, bubbles: true, cancelable: true }));
+  });
+  await status("2 lignes ajoutées");
+  assert.deepEqual(await goals(), ["Bras:4", "Dos:9", "Jambes:6", "Pectoraux:5"]);
+  await app.getByRole("button", { name: "Annuler", exact: true }).click();
+  await status("Annulé");
+  assert.deepEqual(await goals(), ["Dos:9", "Jambes:6"]);
+  await app.getByRole("checkbox", { name: "Sélectionner la ligne 2" }).check();
+  await app.getByRole("button", { name: "Retirer la sélection" }).click();
+  await app.getByRole("button", { name: "Confirmer le retrait (1)" }).click();
+  await status("retirée");
+  assert.deepEqual(await goals(), ["Jambes:6"]);
+  await app.locator("#csv").setInputFiles({ name: "demo.csv", mimeType: "text/csv", buffer: Buffer.from("date;groupe;objectif_series\n2026-03-01;=Mollets;3\n") });
+  await app.getByRole("button", { name: "Ajouter 1 ligne" }).click();
+  await status("1 ligne ajoutée");
+  const csv = await (await context.request.get(page.url() + "/export.csv")).text();
+  assert.match(csv, /"date";"groupe";"objectif_series"/);
+  assert.match(csv, /"'=Mollets";"3"/);
+  await noOverflow(page);
+  await shoot("table-telephone");
+  await page.setViewportSize({ width: 1440, height: 900 });
+  await shoot("table-ordinateur");
+  await page.goto(`${url}/app/bases`);
+  await shoot("tables-liste");
+  // Fichiers : dépôt, aperçu, refus d'une page, téléchargement, import dans une table, retrait.
+  await page.setViewportSize({ width: 390, height: 844 });
+  await page.goto(`${url}/app/files/health`);
+  const demo = { name: "releve-demo.csv", mimeType: "text/csv", buffer: Buffer.from("date;groupe;objectif_series\n2026-04-01;Trapèzes;2\n") };
+  await app.locator("#pick").setInputFiles(demo);
+  await app.getByText("releve-demo.csv", { exact: true }).waitFor();
+  await app.getByRole("button", { name: "Aperçu : releve-demo.csv" }).click();
+  await app.getByRole("cell", { name: "Trapèzes" }).waitFor();
+  await noOverflow(page.frames()[1]);
+  await shoot("fichiers-telephone");
+  const download = page.waitForEvent("download");
+  await app.getByRole("button", { name: "Télécharger : releve-demo.csv" }).click();
+  assert.equal((await download).suggestedFilename(), "releve-demo.csv");
+  await app.locator("#pick").setInputFiles({ name: "piege.app.html", mimeType: "text/html", buffer: Buffer.from("<script></script>") });
+  await app.getByRole("status").filter({ hasText: "Rien n'a été enregistré" }).waitFor();
+  await page.goto(`${url}/app/bases`);
+  await page.getByRole("link", { name: "Objectifs", exact: true }).click();
+  await app.getByRole("combobox", { name: "Importer un fichier déposé" }).selectOption({ label: "releve-demo.csv" });
+  await app.getByRole("button", { name: "Ajouter 1 ligne" }).click();
+  await status("1 ligne ajoutée");
+  assert.ok((await goals()).includes("Trapèzes:2"));
+  await page.goto(`${url}/app/files/health`);
+  await app.getByRole("button", { name: "Retirer : releve-demo.csv" }).click();
+  await app.getByRole("button", { name: "Retirer : releve-demo.csv" }).click();
+  await app.getByText("releve-demo.csv", { exact: true }).waitFor({ state: "detached" });
+  // Finances : trajectoire simulée, saisie rapide, import d'un relevé sans perdre le sens des montants.
+  await tool("space_create", { name: "finances" });
+  const later = (n) => { const d = new Date(now.getFullYear(), now.getMonth() + n, 1); return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, "0")}`; };
+  await base("operations", "finances", "Opérations", [col("date", "date", true), col("libelle", "text", true), col("categorie"), col("montant_eur", "number")], []);
+  await base("soldes", "finances", "Soldes", [col("date", "date", true), col("compte", "text", true), col("solde_eur", "number")], [{ date: today, compte: "Compte d'essai", solde_eur: 1200 }]);
+  await base("trajectoire", "finances", "Trajectoire", [col("mois", "text", true), col("objectif"), col("trajectoire_eur", "number")], [0, 1, 2].flatMap((n) => [{ mois: later(n), objectif: "Coussin d'essai", trajectoire_eur: 1000 + 100 * n }, { mois: later(n), objectif: "Autre but d'essai", trajectoire_eur: -500 + 10 * n }]));
+  await tool("file_put", { space: "finances", name: "banque-essai.csv", mime: "text/csv", base64: Buffer.from(`Date;Libellé;Débit;Crédit\n${today};Achat d'essai;12,50;\n${today};Rentrée d'essai;;300,00\n`).toString("base64") });
+  const money = await put("finances", "finances.app.html", readFileSync(new URL("../../examples/apps/finances.app.html", import.meta.url), "utf8"), "text/html");
+  await page.goto(`${url}/app/page/finances/${money.id}`);
+  await app.getByRole("button", { name: "Trajectoire", exact: true }).click();
+  await app.getByRole("button", { name: "Autre but d'essai" }).click();
+  await app.getByRole("heading", { name: "Autre but d'essai" }).waitFor();
+  await app.getByRole("button", { name: "Coussin d'essai" }).click();
+  await app.getByRole("button", { name: "Plus 50 euros par mois" }).click();
+  await app.getByText("d'écart").waitFor();
+  await shoot("finances-trajectoire");
+  await app.getByRole("button", { name: "Dépenses", exact: true }).click();
+  await app.locator("#spend").getByRole("button", { name: "+ Dépense" }).click();
+  await app.getByRole("textbox", { name: "Montant" }).fill("4,20");
+  await app.getByRole("textbox", { name: "Libellé" }).fill("Café d'essai");
+  await app.getByRole("button", { name: "Enregistrer" }).click();
+  await app.locator("#spend").getByText("Café d'essai").waitFor();
+  await app.getByRole("button", { name: "Import", exact: true }).click();
+  await app.getByRole("button", { name: "banque-essai.csv" }).click();
+  await app.getByRole("cell", { name: "Rentrée d'essai" }).waitFor();
+  await shoot("finances-import");
+  await app.getByRole("button", { name: "Importer les lignes cochées" }).click();
+  await app.getByRole("heading", { name: "Importer un relevé" }).waitFor();
+  assert.equal(await app.getByRole("dialog").filter({ visible: true }).count(), 0);
+  assert.deepEqual((await rowsOf("operations")).map((v) => v.montant_eur).sort((a, b) => a - b), [-12.5, -4.2, 300]);
+  await app.getByRole("button", { name: "Aperçu", exact: true }).click();
+  await noOverflow(page.frames()[1]);
+  await shoot("finances-apercu-telephone");
+  await page.setViewportSize({ width: 1440, height: 900 });
+  await shoot("finances-apercu-ordinateur");
+  await page.setViewportSize({ width: 390, height: 844 });
+  // Tableau générique : cartes d'un manifeste, ajout, modification et retrait.
+  const board = { cards: [{ type: "kpi", title: "Groupes suivis", base: ids.objectifs, aggregate: "count" }, { type: "table", title: "Objectifs", base: ids.objectifs, columns: ["groupe", "objectif_series"], sort: "groupe" }] };
+  const template = readFileSync(new URL("../../examples/apps/cartes.app.html", import.meta.url), "utf8");
+  assert.ok(template.includes("const BOARD=null;"));
+  const cartes = await put("health", "cartes.app.html", template.replace("const BOARD=null;", () => `const BOARD=${JSON.stringify(board)};`), "text/html");
+  await page.goto(`${url}/app/page/health/${cartes.id}`);
+  await app.getByText("Groupes suivis").waitFor();
+  await app.getByRole("button", { name: "Ajouter : Objectifs" }).click();
+  await app.getByLabel("Date").fill(today);
+  await app.getByLabel("Groupe").fill("Avant-bras");
+  await app.getByLabel("Objectif series").fill("7");
+  await app.getByRole("button", { name: "Enregistrer" }).click();
+  await app.getByRole("button", { name: "Avant-bras" }).click();
+  await app.getByLabel("Objectif series").fill("2");
+  await app.getByRole("button", { name: "Enregistrer" }).click();
+  await status("Enregistré");
+  assert.ok((await goals()).includes("Avant-bras:2"));
+  await noOverflow(page.frames()[1]);
+  await shoot("cartes-telephone");
+  await app.getByRole("button", { name: "Avant-bras" }).click();
+  await app.getByRole("button", { name: "Retirer" }).click();
+  await app.getByRole("button", { name: "Confirmer le retrait" }).click();
+  await app.getByRole("button", { name: "Avant-bras" }).waitFor({ state: "detached" });
+  assert.ok(!(await goals()).includes("Avant-bras:2"));
+  await browser.close();
+  console.log("ok : entraînement, séance, journal, signes, finances, isolement");
+} finally {
+  server.kill();
+  rmSync(dir, { recursive: true, force: true });
+}

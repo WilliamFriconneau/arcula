@@ -1,6 +1,6 @@
 //! Idempotent upsert of normalized records into the health bases.
 
-use super::model::{self, ACTIVITIES, ACTIVITY_COLUMNS, DAILY, DAILY_COLUMNS, DAILY_VIEW};
+use super::model::{self, ACTIVITIES, ACTIVITY_COLUMNS, DAILY, DAILY_COLUMNS, DAILY_VIEW, SYMPTOMS, SYMPTOM_COLUMNS};
 use super::normalize::{normalize, Delta, Reject, Target, KINDS};
 use super::table::{same, Change, Table, WriteError};
 use arcula_core::{Base, State, Store};
@@ -199,10 +199,10 @@ pub(super) fn run_all(
     summary: &mut Summary,
 ) -> Result<Written, WriteError> {
     let mut groups: Vec<Group> = Vec::new();
-    let mut positions: HashMap<(bool, String), usize> = HashMap::new();
+    let mut positions: HashMap<(Target, String), usize> = HashMap::new();
     // The identity of a record is its kind and the key of its row: the date of a day, the id of
     // a workout. Two records with the same one are the same record, whatever their `id`.
-    let mut seen: HashSet<(&'static str, bool, String)> = HashSet::new();
+    let mut seen: HashSet<(&'static str, Target, String)> = HashSet::new();
     for (index, record) in records.iter().enumerate() {
         if !KINDS.contains(&record.kind.as_str()) {
             *summary
@@ -223,10 +223,9 @@ pub(super) fn run_all(
         for key in &delta.unknown {
             *summary.unknown_keys.entry(key.clone()).or_default() += 1;
         }
-        let daily = delta.target == Target::Daily;
-        let repeat = !seen.insert((delta.kind, daily, delta.key.clone()));
+        let repeat = !seen.insert((delta.kind, delta.target, delta.key.clone()));
         let position = *positions
-            .entry((daily, delta.key.clone()))
+            .entry((delta.target, delta.key.clone()))
             .or_insert_with(|| {
                 groups.push(Group::new(&delta));
                 groups.len() - 1
@@ -237,10 +236,12 @@ pub(super) fn run_all(
     // Read before any write: what the bases held when the call started.
     let found_daily = find_base(ctx.state, ctx.account, ctx.space, DAILY);
     let found_activities = find_base(ctx.state, ctx.account, ctx.space, ACTIVITIES);
+    let found_symptoms = find_base(ctx.state, ctx.account, ctx.space, SYMPTOMS);
     for group in &mut groups {
         let base = match group.target {
             Target::Daily => found_daily.as_ref(),
             Target::Activity => found_activities.as_ref(),
+            Target::Symptom => found_symptoms.as_ref(),
         };
         let stored = base.and_then(|base| stored_row(base, group, ctx.source));
         group.stats = group.analyze(stored.as_ref(), records);
@@ -256,6 +257,7 @@ pub(super) fn run_all(
     // Created, or checked against the model, when first written.
     let mut daily: Option<Table> = None;
     let mut activities: Option<Table> = None;
+    let mut symptoms: Option<Table> = None;
     let mut view: Option<Table> = None;
     for slice in groups.chunks_mut(GROUP_SLICE) {
         let mut dates = BTreeSet::new();
@@ -263,6 +265,7 @@ pub(super) fn run_all(
             let (slot, name, model_columns, key_column) = match group.target {
                 Target::Daily => (&mut daily, DAILY, DAILY_COLUMNS, "date"),
                 Target::Activity => (&mut activities, ACTIVITIES, ACTIVITY_COLUMNS, "id_seance"),
+                Target::Symptom => (&mut symptoms, SYMPTOMS, SYMPTOM_COLUMNS, "id_entree"),
             };
             let table = lazy(slot, ctx, name, model_columns)?;
             let change = table.upsert(
@@ -280,6 +283,7 @@ pub(super) fn run_all(
         }
         flush(ctx, daily.as_mut())?;
         flush(ctx, activities.as_mut())?;
+        flush(ctx, symptoms.as_mut())?;
         if let Some(daily) = &daily {
             refresh_view(ctx, daily, &mut view, &dates, &mut written.view)?;
             flush(ctx, view.as_mut())?;
@@ -306,6 +310,7 @@ fn stored_row(base: &Base, group: &Group, source: &str) -> Option<Map<String, Va
     let column = match group.target {
         Target::Daily => "date",
         Target::Activity => "id_seance",
+        Target::Symptom => "id_entree",
     };
     let table = Table::from_base(base);
     let found = table.rows().find(|row| {
@@ -354,6 +359,12 @@ impl Group {
     fn analyze(&self, stored: Option<&Map<String, Value>>, records: &[Record]) -> Stats {
         let mut stats = Stats::default();
         let mut state = stored.cloned().unwrap_or_default();
+        // A symptom is replaced whole: a stored label or note that the record omits is dropped,
+        // which counts as a change for the first record of the group.
+        let mut dropped = self.target == Target::Symptom
+            && ["libelle", "note"]
+                .iter()
+                .any(|column| state.contains_key(*column) && !self.values.contains_key(*column));
         let mut extra: Map<String, Value> = state
             .remove("extra")
             .and_then(|text| {
@@ -369,7 +380,7 @@ impl Group {
             .unwrap_or_default();
         for member in &self.members {
             let record = &records[member.index];
-            let mut changed = false;
+            let mut changed = std::mem::take(&mut dropped);
             for (target, fields) in [(&mut state, &member.values), (&mut extra, &member.extra)] {
                 for (field, new) in fields {
                     let old = target.get(field).cloned();
@@ -422,7 +433,12 @@ impl Group {
 
     /// The full row after applying this group on the current row, if any.
     fn apply(&self, existing: Option<&Map<String, Value>>, source: &str) -> Map<String, Value> {
-        let mut values = existing.cloned().unwrap_or_default();
+        // A symptom entry is replaced whole: an omitted label or note is cleared, not kept.
+        let mut values = if self.target == Target::Symptom {
+            Map::new()
+        } else {
+            existing.cloned().unwrap_or_default()
+        };
         for (column, value) in &self.values {
             if value.is_null() {
                 values.remove(column);

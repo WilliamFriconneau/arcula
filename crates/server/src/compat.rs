@@ -39,6 +39,14 @@ pub fn is_write(name: &str) -> bool {
     WRITES.contains(&name)
 }
 
+/// True when another note that is not retired replaces `id`.
+fn has_live_successor(state: &arcula_core::State, account: &str, id: &str) -> bool {
+    state
+        .notes
+        .values()
+        .any(|n| n.account == account && n.replaces.as_deref() == Some(id) && n.status != NoteStatus::Retracted)
+}
+
 fn tool(name: &str, description: &str, properties: Value, required: &[&str]) -> Value {
     json!({
         "name": name,
@@ -55,16 +63,16 @@ fn id_schema() -> Value {
 pub fn tools() -> Vec<Value> {
     let tags = json!({ "type": "array", "items": { "type": "string" } });
     vec![
-        tool("access", "Droits de la connexion : compte, portée, espaces visibles.", json!({}), &[]),
+        tool("access", "Show what this connection may do: account, scope, and the spaces it can see or write. Read only. Call it when a write fails with forbidden, to see which spaces are allowed.", json!({}), &[]),
         tool(
             "start",
-            "Tout ce qu'un agent a besoin pour commencer une conversation : droits, todo, instructions, journal, notes pour lui, états à vérifier.",
+            "Call once at the start of a conversation. Returns the rights of the connection, the todo list, standing instructions, the journal, notes addressed to the agent and state notes to verify. Read only.",
             json!({ "agent": { "type": "string" } }),
             &[],
         ),
         tool(
             "spaces",
-            "Liste les espaces visibles avec nombre de notes actives, épinglées, tables et todo.",
+            "List the spaces this key can see, with their counts of active notes, pinned notes, tables and todos. Read only. Call it to pick the right space before writing, instead of inventing a space name.",
             json!({
                 "parent": { "type": "string" }, "writable": { "type": "boolean" },
                 "short": { "type": "boolean" }, "cursor": { "type": "string" }
@@ -72,11 +80,17 @@ pub fn tools() -> Vec<Value> {
             &[],
         ),
         tool(
+            "tags",
+            "List the tags in use with the number of notes that carry each one, most used first. Call it before tagging a note, to reuse an existing tag instead of inventing a variant. space counts one space only; query keeps tags containing the text (case and accents ignored); limit caps the list (default 100, maximum 500): the response says total, returned and truncated, so a cut list is never silent. aliases maps each alias to the canonical tag that replaces it at write time. Read only.",
+            json!({ "space": { "type": "string" }, "query": { "type": "string" }, "limit": { "type": "integer" } }),
+            &[],
+        ),
+        tool(
             "list",
-            "Liste les notes d'un espace ou de tous les espaces, les plus récentes d'abord.",
+            "List notes of one space (with its sub-spaces) or of all readable spaces, newest first. Filter with pinned, tags (tags_mode all, the default, needs every tag; any needs at least one), since (unix seconds: created or updated at or after), until (unix seconds: created at or before) or status. Use since and until together for a period. Use limit and cursor to page; full true returns whole texts instead of excerpts. Read only. To find a note by its words, use recall.",
             json!({
                 "space": { "type": "string" }, "pinned": { "type": "boolean" },
-                "tags": tags, "since": { "type": "integer" },
+                "tags": tags, "since": { "type": "integer" }, "until": { "type": "integer" }, "tags_mode": { "type": "string", "enum": ["all", "any"] },
                 "status": { "type": "string", "enum": ["active", "retired", "superseded"] },
                 "limit": { "type": "integer" }, "cursor": { "type": "string" }, "full": { "type": "boolean" }
             }),
@@ -84,86 +98,88 @@ pub fn tools() -> Vec<Value> {
         ),
         tool(
             "recall",
-            "Cherche des notes : tous les mots de la requête doivent s'y trouver.",
+            "Search notes: every word of the query must appear in the note. Narrow with space, tags (tags_mode all or any), since, until (unix seconds, creation date at or before) or pinned. Read only. If nothing comes back, try fewer or shorter words, drop the filters, or call tags to see the vocabulary in use.",
             json!({
                 "query": { "type": "string" }, "space": { "type": "string" }, "pinned": { "type": "boolean" },
-                "tags": tags, "since": { "type": "integer" }, "limit": { "type": "integer" },
+                "tags": tags, "since": { "type": "integer" }, "until": { "type": "integer" }, "tags_mode": { "type": "string", "enum": ["all", "any"] }, "limit": { "type": "integer" },
                 "cursor": { "type": "string" }, "full": { "type": "boolean" }
             }),
             &["query"],
         ),
-        tool("read", "Lit une note par identifiant, préfixe ou @alias.", json!({ "id": id_schema() }), &["id"]),
+        tool("read", "Read one note in full by id, hexadecimal prefix of at least 8 characters, or @alias. Read only. On not_found, find the id again with recall or list.", json!({ "id": id_schema() }), &["id"]),
         tool(
             "remember",
-            "Écrit une note dans un espace ; origin [app, id] rend l'appel idempotent ; also_in écrit des copies liées.",
+            "Write ONE fact per note, with a clear first line as title, in the right space (see spaces). Before writing, recall to check the fact is not already there; to correct or update a known note, use supersede, never a second note. Outcomes: created; duplicate (an identical note exists, nothing written, existing_id says which: read it, do not retry); similar (written, but matches lists close notes with scores: if it restates one, supersede that note and retire the new one); replayed (same origin already written). force true writes anyway. origin [app, id] makes the call safe to retry; also_in writes linked copies in other spaces. row {base, values, origin} writes a base row in the same call, all or nothing: some spaces carry write rules (start and regles_lire list them) that REFUSE a note of a given kind (for example tagged signe/*) unless its row is sent with it; the refusal names the base, the columns and an example call. Tags go through the account tag registry: aliases are replaced (tags_normalized) and look-alike new tags are reported in warnings (reuse the suggested tag). If a warning mentions personal data, rewrite without it or set allow_personal only when it is intended.",
             json!({
                 "space": { "type": "string" }, "text": { "type": "string" }, "tags": tags,
                 "also_in": { "type": "array", "items": { "type": "string" } },
                 "origin": { "type": "array", "items": { "type": "string" } }, "at": { "type": "integer" },
-                "allow_personal": { "type": "boolean" }
+                "allow_personal": { "type": "boolean" }, "force": { "type": "boolean" },
+                "row": { "type": "object", "description": "A row to write in a base together with the note, all or nothing: {base (name or id), values {column: value}, origin [app, id] (optional, makes a retry safe), at (optional)}. Required when a write rule of the space matches the tags of the note (see start or regles_lire)." },
+                "rows": { "type": "array", "items": { "type": "object" }, "description": "Several rows, same shape as row." }
             }),
             &["space", "text"],
         ),
         tool(
             "remember_many",
-            "Écrit plusieurs notes dans un espace en un appel.",
-            json!({ "space": { "type": "string" }, "notes": { "type": "array", "items": { "type": "object" } }, "allow_personal": { "type": "boolean" } }),
+            "Write several notes in one space in one call, one fact per note. Each note gets its own outcome and messages (created, duplicate, similar or replayed), exactly as with remember, and a duplicate does not stop the others. force true writes them all anyway. Use remember for a single note.",
+            json!({ "space": { "type": "string" }, "notes": { "type": "array", "items": { "type": "object" } }, "allow_personal": { "type": "boolean" }, "force": { "type": "boolean" } }),
             &["space", "notes"],
         ),
         tool(
             "supersede",
-            "Remplace une note par une nouvelle version dans le même espace ; l'ancienne reste dans l'historique, l'épingle et les étiquettes suivent.",
-            json!({ "id": id_schema(), "text": { "type": "string" }, "reason": { "type": "string" }, "tags": tags, "allow_personal": { "type": "boolean" } }),
+            "Correct or update a note: replaces it with a new version in the same space. Use it whenever a fact changes, instead of writing a second note. The old version stays in history (see history); pin and tags follow unless tags are given, and given tags go through the tag registry like in remember. reason says why it changed. expected_version (the version field of the note as you read it) makes the update safe against concurrent edits: if the note changed or was already replaced, nothing is written and outcome conflict returns the current version to merge with, then retry on it. On not_found, find the id again with recall; the note must still be active.",
+            json!({ "id": id_schema(), "text": { "type": "string" }, "reason": { "type": "string" }, "tags": tags, "allow_personal": { "type": "boolean" }, "expected_version": { "type": "integer", "description": "Version of the note as last read; on mismatch nothing is written and the current version is returned." } }),
             &["id", "text", "reason"],
         ),
-        tool("retire", "Retire une note, avec la raison.", json!({ "id": id_schema(), "reason": { "type": "string" } }), &["id", "reason"]),
-        tool("restore", "Rend active une note retirée.", json!({ "id": id_schema() }), &["id"]),
+        tool("retire", "Retire a note that is wrong or no longer relevant, with the reason. The note disappears from list and recall but stays in history and can be brought back with restore. To correct a note rather than drop it, use supersede.", json!({ "id": id_schema(), "reason": { "type": "string" } }), &["id", "reason"]),
+        tool("restore", "Bring back a retired note so it is active again. Safe to repeat.", json!({ "id": id_schema() }), &["id"]),
         tool(
             "pin",
-            "Épingle une note active ; pinned false la désépingle.",
+            "Pin an active note so it comes first and is shown at the start of conversations; pinned false unpins it. Safe to repeat. Pin only what must always be known.",
             json!({ "id": id_schema(), "pinned": { "type": "boolean" } }),
             &["id"],
         ),
-        tool("tags_set", "Remplace les étiquettes d'une note.", json!({ "id": id_schema(), "tags": tags }), &["id", "tags"]),
+        tool("tags_set", "Replace the whole tag list of a note (send the complete final list, not just the new tag). Call tags first to reuse existing tags. A tag that is an alias in the account's tag registry is replaced by its canonical tag (reported in tags_normalized); a new tag close to an existing one is kept and reported in warnings.", json!({ "id": id_schema(), "tags": tags }), &["id", "tags"]),
         tool(
             "move",
-            "Déplace des notes vers un autre espace.",
+            "Move notes to another space when they were written in the wrong one. Give the ids and to_space; the notes keep their history.",
             json!({ "ids": { "type": "array", "items": { "type": "string" } }, "to_space": { "type": "string" }, "allow_personal": { "type": "boolean" } }),
             &["ids", "to_space"],
         ),
-        tool("history", "Versions d'une note, de la plus ancienne à la plus récente.", json!({ "id": id_schema() }), &["id"]),
-        tool("confirm", "Confirme qu'une note d'état (étiquette etat) est toujours vraie.", json!({ "id": id_schema() }), &["id"]),
+        tool("history", "List the versions of a note, oldest first, with reasons. Read only. Use it to see what a supersede changed.", json!({ "id": id_schema() }), &["id"]),
+        tool("confirm", "Confirm that a state note (tag etat) is still true, without rewriting it. Safe to repeat. If it is no longer true, use supersede instead.", json!({ "id": id_schema() }), &["id"]),
         tool(
             "review",
-            "Notes d'état non écrites ni confirmées depuis des jours (30 par défaut), les plus anciennes d'abord.",
+            "List state notes (tag etat) neither written nor confirmed for a number of days (30 by default), oldest first. Read only. For each one, confirm it if still true or supersede it.",
             json!({ "space": { "type": "string" }, "days": { "type": "integer" } }),
             &[],
         ),
         tool(
             "space_create",
-            "Crée un espace avec son libellé et son parent.",
+            "Create a space with a short name, a human label and an optional parent space. Check spaces first: do not create a space that already exists.",
             json!({ "name": { "type": "string" }, "label": { "type": "string" }, "parent": { "type": "string" } }),
             &["name", "label"],
         ),
         tool(
             "space_move",
-            "Change le libellé ou le parent d'un espace.",
+            "Change the label or the parent of a space. Notes stay where they are.",
             json!({ "name": { "type": "string" }, "label": { "type": "string" }, "parent": { "type": ["string", "null"] } }),
             &["name"],
         ),
         tool(
             "space_retire",
-            "Retire un espace qui ne contient plus de note active (hors todo), de base ni de sous-espace actif ; il est masqué, pas effacé.",
+            "Retire a space that no longer holds active notes (except todos), tables or active sub-spaces; it is hidden, not erased. If it refuses, move or retire what it still holds first.",
             json!({ "space": { "type": "string" } }),
             &["space"],
         ),
         tool(
             "alias_set",
-            "Donne un nom stable (@nom) à une note.",
+            "Give a note a stable name (@name) usable in place of its id. Safe to repeat with the same target.",
             json!({ "name": { "type": "string" }, "id": id_schema() }),
             &["name", "id"],
         ),
-        tool("alias_remove", "Retire un alias ; la note ne change pas.", json!({ "name": { "type": "string" } }), &["name"]),
+        tool("alias_remove", "Remove an alias; the note itself does not change.", json!({ "name": { "type": "string" } }), &["name"]),
     ]
 }
 
@@ -187,7 +203,7 @@ fn fact(note: &Note) -> Value {
     value
 }
 
-fn title_of(text: &str) -> String {
+pub(crate) fn title_of(text: &str) -> String {
     text.lines()
         .map(str::trim)
         .find(|line| !line.is_empty())
@@ -199,7 +215,7 @@ fn title_of(text: &str) -> String {
         .collect()
 }
 
-fn new_id() -> String {
+pub(crate) fn new_id() -> String {
     uuid::Uuid::new_v4().simple().to_string()
 }
 
@@ -209,6 +225,9 @@ fn str_arg<'a>(args: &'a Value, name: &str) -> Result<&'a str, Fail> {
         None => fail("invalid_argument", format!("paramètre « {name} » manquant")),
     }
 }
+
+const TAGS_DEFAULT_LIMIT: u64 = 100;
+const TAGS_MAX_LIMIT: u64 = 500;
 
 fn tags_arg(args: &Value, name: &str) -> Option<Vec<String>> {
     args.get(name).and_then(Value::as_array).map(|items| {
@@ -359,6 +378,7 @@ fn fact_output(note: &Note) -> Value {
         "status": status_name(note.status),
         "reason": null,
         "pinned": note.pinned,
+        "version": note.version,
     })
 }
 
@@ -667,7 +687,7 @@ fn run(app: &App, auth: &KeyAuth, name: &str, args: &Value) -> Result<Value, Fai
                 None => false,
                 Some(grants) => !grants.iter().any(|g| g.write || g.deposit),
             };
-            Ok(json!({
+            let mut access_result = json!({
                 "account": account,
                 "alias": account,
                 "connection": auth.name,
@@ -681,7 +701,13 @@ fn run(app: &App, auth: &KeyAuth, name: &str, args: &Value) -> Result<Value, Fai
                 "spaces": auth.spaces,
                 "expires_at": auth.expires_at,
                 "version": env!("CARGO_PKG_VERSION"),
-            }))
+            });
+            let rules_all = crate::rules::load(app, &account);
+            access_result["regles_administration"] = crate::rules::overview(app, &account, |s| auth.allows_space(s) && !state.is_retired(&account, s));
+            if !rules_all.is_empty() {
+                crate::rules::attach_debt(app, &state, auth, None, &mut access_result);
+            }
+            Ok(access_result)
         },
         "start" => {
             const JOURNAL_NOTES: usize = 5;
@@ -877,6 +903,11 @@ fn run(app: &App, auth: &KeyAuth, name: &str, args: &Value) -> Result<Value, Fai
                     result = build(&short_todo, &short, &journal, &for_agent);
                 }
             }
+            let rules_all = crate::rules::load(app, &account);
+            result["regles_administration"] = crate::rules::overview(app, &account, |s| auth.allows_space(s) && !state.is_retired(&account, s));
+            if !rules_all.is_empty() {
+                crate::rules::attach_debt(app, &state, auth, None, &mut result);
+            }
             Ok(result)
         },
         "spaces" => {
@@ -939,14 +970,62 @@ fn run(app: &App, auth: &KeyAuth, name: &str, args: &Value) -> Result<Value, Fai
                 (offset + kept < total).then(|| cursor_make(&scope, offset + kept))
             }, &assemble))
         }
+        "tags" => {
+            let wanted = args.get("space").and_then(Value::as_str).filter(|s| !s.trim().is_empty());
+            if let Some(space) = wanted {
+                require_space(auth, space)?;
+                require_known_space(&state, &account, space)?;
+            }
+            let mut counts: std::collections::BTreeMap<&str, usize> = std::collections::BTreeMap::new();
+            for note in state.notes.values() {
+                if note.account != account
+                    || !matches!(note.status, NoteStatus::Active | NoteStatus::Confirmed)
+                    || !auth.allows_space(&note.space)
+                    || wanted.is_some_and(|space| note.space != space)
+                {
+                    continue;
+                }
+                for tag in &note.tags {
+                    *counts.entry(tag.as_str()).or_default() += 1;
+                }
+            }
+            let query = args.get("query").and_then(Value::as_str).map(crate::dedup::fold).unwrap_or_default();
+            let limit = args.get("limit").and_then(Value::as_u64).unwrap_or(TAGS_DEFAULT_LIMIT).clamp(1, TAGS_MAX_LIMIT) as usize;
+            let mut ordered: Vec<(&str, usize)> = counts
+                .into_iter()
+                .filter(|(tag, _)| query.is_empty() || crate::dedup::fold(tag).contains(&query))
+                .collect();
+            ordered.sort_by(|a, b| b.1.cmp(&a.1).then_with(|| a.0.cmp(b.0)));
+            let total = ordered.len();
+            ordered.truncate(limit);
+            let registry = crate::dedup::Registry::load(app, &account);
+            Ok(json!({
+                "space": wanted,
+                "query": if query.is_empty() { Value::Null } else { json!(query) },
+                "total": total,
+                "returned": ordered.len(),
+                "limit": limit,
+                "max_limit": TAGS_MAX_LIMIT,
+                "truncated": total > ordered.len(),
+                "tags": ordered.iter().map(|(tag, count)| json!({ "tag": tag, "count": count })).collect::<Vec<_>>(),
+                "aliases": registry.aliases(),
+            }))
+        }
         "list" | "recall" => {
             let space = args.get("space").and_then(Value::as_str);
             if let Some(space) = space {
                 require_space(auth, space)?;
             }
+            let subtree = space.map(|space| state.subtree(&account, space));
             let want_status = args.get("status").and_then(Value::as_str).unwrap_or("active");
             let pinned = args.get("pinned").and_then(Value::as_bool);
             let since = args.get("since").and_then(Value::as_i64);
+            let until = args.get("until").and_then(Value::as_i64);
+            let tags_any = match args.get("tags_mode").and_then(Value::as_str) {
+                None | Some("all") => false,
+                Some("any") => true,
+                Some(_) => return fail("invalid_argument", "tags_mode must be \"all\" or \"any\"".to_string()),
+            };
             let tags = tags_arg(args, "tags").unwrap_or_default();
             let full = args.get("full").and_then(Value::as_bool).unwrap_or(false);
             let limit = args.get("limit").and_then(Value::as_u64).unwrap_or(if name == "list" { 200 } else { 50 }).clamp(1, 200) as usize;
@@ -960,7 +1039,7 @@ fn run(app: &App, auth: &KeyAuth, name: &str, args: &Value) -> Result<Value, Fai
                 .split_whitespace()
                 .map(str::to_string)
                 .collect();
-            let scope = json!([query, space, tags, since, pinned, limit]);
+            let scope = json!([query, space, tags, since, pinned, limit, until, tags_any]);
             let offset = match args.get("cursor").and_then(Value::as_str) {
                 Some(cursor) => cursor_read(cursor, &scope)
                     .ok_or_else(|| ("invalid_argument", "curseur invalide ou d'une autre recherche".to_string()))?,
@@ -971,14 +1050,18 @@ fn run(app: &App, auth: &KeyAuth, name: &str, args: &Value) -> Result<Value, Fai
                 .notes
                 .values()
                 .filter(|n| n.account == account && auth.allows_space(&n.space))
-                .filter(|n| match space {
-                    Some(s) => n.space == s,
+                .filter(|n| match &subtree {
+                    Some(spaces) => spaces.contains(&n.space) && (Some(n.space.as_str()) == space || !state.is_retired(&account, &n.space)),
                     None => !state.is_retired(&account, &n.space),
                 })
                 .filter(|n| status_name(n.status) == want_status)
                 .filter(|n| pinned.is_none_or(|p| n.pinned == p))
                 .filter(|n| since.is_none_or(|s| n.created_at >= s || n.updated_at >= s))
-                .filter(|n| tags.iter().all(|t| n.tags.contains(t)))
+                .filter(|n| until.is_none_or(|u| n.created_at <= u))
+                .filter(|n| {
+                    tags.is_empty()
+                        || if tags_any { tags.iter().any(|t| n.tags.contains(t)) } else { tags.iter().all(|t| n.tags.contains(t)) }
+                })
                 .filter(|n| {
                     words.is_empty() || {
                         let hay = format!("{} {} {} {}", n.title, n.body, n.tags.join(" "), n.space).to_lowercase();
@@ -1038,9 +1121,21 @@ fn run(app: &App, auth: &KeyAuth, name: &str, args: &Value) -> Result<Value, Fai
                     json!({ "items": items, "next_cursor": next })
                 }
             };
-            Ok(paginate_entries(entries, &|kept| {
+            let mut out = paginate_entries(entries, &|kept| {
                 (offset + kept < total).then(|| cursor_make(&scope, offset + kept))
-            }, &assemble))
+            }, &assemble);
+            if name == "recall" {
+                let mut probe = json!({});
+                crate::rules::attach_debt(app, &state, auth, args.get("space").and_then(Value::as_str), &mut probe);
+                if probe.get("write_debt").is_some() {
+                    // A debt turns the bare list into the paged form, which has room for it.
+                    if out.is_array() {
+                        out = json!({ "items": out, "next_cursor": null });
+                    }
+                    out["write_debt"] = probe["write_debt"].clone();
+                }
+            }
+            Ok(out)
         }
         "read" => {
             let note = resolve(&state, auth, str_arg(args, "id")?)?;
@@ -1082,9 +1177,17 @@ fn run(app: &App, auth: &KeyAuth, name: &str, args: &Value) -> Result<Value, Fai
             }
             let mut batch = Vec::new();
             let mut results = Vec::new();
+            let registry = crate::dedup::Registry::load(app, &account);
+            let rules_cfg = crate::rules::load(app, &account);
+            let mut tag_book = crate::dedup::TagBook::build(&state, &account, &registry);
+            let general_rules = crate::rules::load_general(app, &account);
+            let mut forced_log: Vec<(String, &str)> = Vec::new();
+            let call_force = args.get("force").and_then(Value::as_bool).unwrap_or(false);
+            // A key that only deposits cannot read the space: it gets no hint about what is in it.
+            let mut index = auth.allows_space(&space).then(|| crate::dedup::SpaceIndex::build(&state, &account, &space));
             for item in &items {
                 let text = str_arg(item, "text")?.to_string();
-                let tags = tags_arg(item, "tags").unwrap_or_default();
+                let (tags, tags_normalized) = registry.normalize(&tags_arg(item, "tags").unwrap_or_default());
                 let at = item.get("at").and_then(Value::as_i64).unwrap_or(now);
                 let origin = item.get("origin").and_then(Value::as_array).and_then(|o| {
                     Some(format!("mcp origin {}:{}", o.first()?.as_str()?, o.get(1)?.as_str()?))
@@ -1104,6 +1207,47 @@ fn run(app: &App, auth: &KeyAuth, name: &str, args: &Value) -> Result<Value, Fai
                         continue;
                     }
                 }
+                let force = item.get("force").and_then(Value::as_bool).unwrap_or(call_force);
+                let mut similar: Vec<(String, f64, &str)> = Vec::new();
+                let mut forced_what: Option<&str> = None;
+                if let Some(index) = index.as_ref() {
+                    let dup = index.duplicate(&title_of(&text), &text).map(str::to_string);
+                    let close = index.similar(&title_of(&text), &text, &tags);
+                    if force && (dup.is_some() || !close.is_empty()) {
+                        // force true is allowed only by the general rule, and every use is traced in the rules history.
+                        if general_rules.force == "forbidden" {
+                            results.push(json!({
+                                "fact": { "id": dup.clone().or_else(|| close.first().map(|c| c.0.clone())).unwrap_or_default(), "space": space },
+                                "outcome": "refused",
+                                "code": "force_not_allowed",
+                                "message": "Not written: the general rules (Règles d'administration) forbid force true. To write anyway, change the rule first, visibly, with a reason: regles_modifier (without space, force traced), then write. Otherwise supersede the existing note.",
+                            }));
+                            continue;
+                        }
+                        forced_what = Some(if dup.is_some() { "duplicate" } else { "similar" });
+                    } else if let Some(existing) = dup {
+                        results.push(json!({
+                            "fact": { "id": existing, "space": space },
+                            "outcome": "duplicate",
+                            "existing_id": existing,
+                            "skipped": [{ "id": existing, "reason": "identical" }],
+                            "message": "Not written: an identical note already exists in this space (existing_id). Read it, or supersede it. force true bypasses this only if the general rules allow it, and the use is traced.",
+                        }));
+                        continue;
+                    } else if !close.is_empty() && crate::rules::effective_similar(&general_rules, rules_cfg.get(&space)) == "refuse" {
+                        results.push(json!({
+                            "fact": { "id": close[0].0, "space": space },
+                            "outcome": "refused",
+                            "code": "similar_refused",
+                            "matches": close.iter().map(|(id, score, reason)| json!({ "id": id, "score": score, "reason": reason })).collect::<Vec<_>>(),
+                            "advice": "supersede the closest note with the new text, or change the rule visibly (regles_modifier, with a reason) before writing",
+                            "message": "Not written: a close note exists and the rules in force refuse similar notes (matches, with scores). If this restates one of them, call supersede on that id.",
+                        }));
+                        continue;
+                    } else {
+                        similar = close;
+                    }
+                }
                 let mut spaces = vec![space.clone()];
                 if let Some(extra) = item.get("also_in").and_then(Value::as_array) {
                     for other in extra.iter().filter_map(Value::as_str) {
@@ -1113,7 +1257,7 @@ fn run(app: &App, auth: &KeyAuth, name: &str, args: &Value) -> Result<Value, Fai
                     }
                 }
                 let allow = item.get("allow_personal").and_then(Value::as_bool).unwrap_or(allow);
-                let warnings = guard_text(
+                let mut warnings = guard_text(
                     app,
                     &state,
                     auth,
@@ -1121,7 +1265,32 @@ fn run(app: &App, auth: &KeyAuth, name: &str, args: &Value) -> Result<Value, Fai
                     &text,
                     allow,
                 )?;
+                if auth.allows_space(&space) {
+                    warnings.extend(tag_book.check(&tags));
+                }
                 let id = new_id();
+                if let Some(what) = forced_what {
+                    forced_log.push((id.clone(), what));
+                }
+                // Write rules of the space: the row of the note is written in the same batch, or the call fails.
+                let specs = crate::rules::specs_of(item);
+                let mut consumed = vec![false; specs.len()];
+                let space_rules = if auth.allows_space(&space) { rules_cfg.get(&space) } else { None };
+                let row_plan = crate::rules::plan(
+                    &state,
+                    auth,
+                    &space,
+                    space_rules,
+                    &tags,
+                    &specs,
+                    &mut consumed,
+                    true,
+                    &id,
+                    crate::rules::note_origin_of(origin.as_deref()),
+                    at,
+                    now,
+                )?;
+                warnings.extend(row_plan.warnings.clone());
                 let mut links: Vec<Value> = vec![json!({ "space": space, "id": id })];
                 for target in &spaces {
                     let note_id = if target == &space { id.clone() } else { new_id() };
@@ -1140,9 +1309,32 @@ fn run(app: &App, auth: &KeyAuth, name: &str, args: &Value) -> Result<Value, Fai
                     };
                     batch.push(event_for(&account, target, EventKind::NoteCreated, at, &payload)?);
                 }
+                batch.extend(row_plan.events);
+                if let Some(index) = index.as_mut() {
+                    index.add(&id, &title_of(&text), &text, &tags);
+                }
                 let mut result = json!({ "fact": { "id": id, "space": space }, "outcome": "created" });
+                if let Some(what) = forced_what {
+                    result["forced"] = json!(what);
+                }
+                if !tags_normalized.is_empty() {
+                    result["tags_normalized"] = json!(tags_normalized);
+                }
+                if !similar.is_empty() {
+                    result["outcome"] = json!("similar");
+                    result["similar"] = json!(similar.iter().map(|(id, _, _)| id).collect::<Vec<_>>());
+                    result["matches"] = json!(similar
+                        .iter()
+                        .map(|(id, score, reason)| json!({ "id": id, "score": score, "reason": reason }))
+                        .collect::<Vec<_>>());
+                    result["advice"] = json!("use supersede to update the existing note instead of keeping both");
+                    result["message"] = json!("The note was written, but close notes exist (matches, with scores). If it restates one of them, call supersede on that id and retire the new note; otherwise ignore this.");
+                }
                 if links.len() > 1 {
                     result["links"] = json!(links);
+                }
+                if !row_plan.rows.is_empty() {
+                    result["rows"] = json!(row_plan.rows);
                 }
                 if !warnings.is_empty() {
                     result["warnings"] = json!(warnings);
@@ -1150,6 +1342,9 @@ fn run(app: &App, auth: &KeyAuth, name: &str, args: &Value) -> Result<Value, Fai
                 results.push(result);
             }
             store.append_batch(batch).map_err(internal)?;
+            for (note_id, what) in &forced_log {
+                crate::rules::record_force(app, auth, &space, note_id, what);
+            }
             let fresh = store.state().map_err(internal)?;
             let readable = auth.allows_space(&space);
             for result in results.iter_mut() {
@@ -1172,17 +1367,51 @@ fn run(app: &App, auth: &KeyAuth, name: &str, args: &Value) -> Result<Value, Fai
         "supersede" => {
             let old = resolve(&state, auth, str_arg(args, "id")?)?;
             require_write_space(auth, &old.space)?;
+            if let Some(expected) = args.get("expected_version").and_then(Value::as_u64) {
+                // Optimistic lock: the caller names the version it read. A newer version is an answer, not an error.
+                let mut head = old;
+                let mut seen = BTreeSet::new();
+                while seen.insert(head.id.clone()) {
+                    match state.notes.values().find(|n| {
+                        n.account == account && n.replaces.as_deref() == Some(head.id.as_str()) && n.status != NoteStatus::Retracted
+                    }) {
+                        Some(next) => head = next,
+                        None => break,
+                    }
+                }
+                let replaced = head.id != old.id;
+                if replaced || old.version as u64 != expected {
+                    return Ok(json!({
+                        "outcome": "conflict",
+                        "reason": if replaced { "replaced" } else { "modified" },
+                        "expected_version": expected,
+                        "current": fact(head),
+                        "message": "Nothing was written: the note changed since you read it. Read current (its text and version), merge your change into it, then call supersede again on current.fact id with expected_version set to current.version.",
+                    }));
+                }
+            }
             if old.status != NoteStatus::Active && old.status != NoteStatus::Confirmed {
                 return fail("note_not_active", old.id.clone());
             }
+            if has_live_successor(&state, &account, &old.id) {
+                return fail("note_replaced", old.id.clone());
+            }
             let text = str_arg(args, "text")?.to_string();
             let allow = args.get("allow_personal").and_then(Value::as_bool).unwrap_or(false);
-            let warnings = guard_text(app, &state, auth, &[old.space.as_str()], &text, allow)?;
+            let mut warnings = guard_text(app, &state, auth, &[old.space.as_str()], &text, allow)?;
+            let registry = crate::dedup::Registry::load(app, &account);
+            let (new_tags, tags_normalized) = match tags_arg(args, "tags") {
+                Some(given) => registry.normalize(&given),
+                None => (old.tags.clone(), Vec::new()),
+            };
+            if tags_arg(args, "tags").is_some() {
+                warnings.extend(crate::dedup::TagBook::build(&state, &account, &registry).check(&new_tags));
+            }
             let payload = NotePayload {
                 note_id: Some(new_id()),
                 title: title_of(&text),
                 body: text,
-                tags: tags_arg(args, "tags").unwrap_or_else(|| old.tags.clone()),
+                tags: new_tags,
                 links: old.links.clone(),
                 source: Some("mcp".to_string()),
                 pinned: old.pinned,
@@ -1207,6 +1436,9 @@ fn run(app: &App, auth: &KeyAuth, name: &str, args: &Value) -> Result<Value, Fai
             let fresh = store.state().map_err(internal)?;
             let note = fresh.note(&account, &space, &new_note_id).ok_or(("internal_error", "note absente".to_string()))?;
             let mut result = json!({ "fact": fact(note), "replaces": old_id, "outcome": "superseded" });
+            if !tags_normalized.is_empty() {
+                result["tags_normalized"] = json!(tags_normalized);
+            }
             if !warnings.is_empty() {
                 result["warnings"] = json!(warnings);
             }
@@ -1217,6 +1449,8 @@ fn run(app: &App, auth: &KeyAuth, name: &str, args: &Value) -> Result<Value, Fai
             require_write_space(auth, &note.space)?;
             let (space, id) = (note.space.clone(), note.id.clone());
             let mut payload = payload_of(note);
+            let mut tags_normalized: Vec<Value> = Vec::new();
+            let mut tag_warnings: Vec<Value> = Vec::new();
             let kind = match name {
                 "retire" => {
                     if note.status == NoteStatus::Retracted {
@@ -1229,6 +1463,19 @@ fn run(app: &App, auth: &KeyAuth, name: &str, args: &Value) -> Result<Value, Fai
                     if note.status != NoteStatus::Retracted {
                         return fail("note_not_retired", id);
                     }
+                    // A note that already has a live successor stays in its history: bringing it
+                    // back would let a second version replace it (a fork in the chain).
+                    if has_live_successor(&state, &account, &id) {
+                        return fail("note_replaced", id);
+                    }
+                    // Same for a version whose predecessor already has another live version.
+                    if let Some(previous) = note.replaces.as_deref() {
+                        if state.notes.values().any(|n| {
+                            n.account == account && n.id != id && n.replaces.as_deref() == Some(previous) && n.status != NoteStatus::Retracted
+                        }) {
+                            return fail("note_replaced", id);
+                        }
+                    }
                     EventKind::NoteUpdated
                 }
                 "pin" => {
@@ -1239,7 +1486,16 @@ fn run(app: &App, auth: &KeyAuth, name: &str, args: &Value) -> Result<Value, Fai
                     EventKind::NoteUpdated
                 }
                 "tags_set" => {
-                    payload.tags = tags_arg(args, "tags").ok_or(("invalid_argument", "tags manquant".to_string()))?;
+                    // Rewriting a replaced note would bring it back as the current version.
+                    if has_live_successor(&state, &account, &id) {
+                        return fail("note_replaced", id);
+                    }
+                    let given = tags_arg(args, "tags").ok_or(("invalid_argument", "tags manquant".to_string()))?;
+                    let registry = crate::dedup::Registry::load(app, &account);
+                    let (normalized, changes) = registry.normalize(&given);
+                    tag_warnings = crate::dedup::TagBook::build(&state, &account, &registry).check(&normalized);
+                    tags_normalized = changes;
+                    payload.tags = normalized;
                     EventKind::NoteUpdated
                 }
                 _ => {
@@ -1253,7 +1509,14 @@ fn run(app: &App, auth: &KeyAuth, name: &str, args: &Value) -> Result<Value, Fai
             store.append_batch(vec![event_for(&account, &space, kind, now, &payload)?]).map_err(internal)?;
             let fresh = store.state().map_err(internal)?;
             let note = fresh.note(&account, &space, &id).ok_or(("internal_error", "note absente".to_string()))?;
-            Ok(json!({ "fact": fact(note), "outcome": "ok" }))
+            let mut result = json!({ "fact": fact(note), "outcome": "ok" });
+            if !tags_normalized.is_empty() {
+                result["tags_normalized"] = json!(tags_normalized);
+            }
+            if !tag_warnings.is_empty() {
+                result["warnings"] = json!(tag_warnings);
+            }
+            Ok(result)
         }
         "move" => {
             let target = str_arg(args, "to_space")?.to_string();

@@ -25,6 +25,30 @@ pub async fn describe(State(app): State<App>, headers: HeaderMap) -> Json<Value>
     }))
 }
 
+/// GET /mcp : sans jeton, 401 avec le defi OAuth (c'est ce qui lance la connexion chez le client) ;
+/// avec jeton, ce transport n'ouvre pas de flux serveur : 405.
+pub async fn get_mcp(State(app): State<App>, headers: HeaderMap) -> Response {
+    if auth_from(&app, &headers).is_none() {
+        let challenge = crate::oauth::challenge(&app, &headers);
+        return (
+            StatusCode::UNAUTHORIZED,
+            [(
+                header::WWW_AUTHENTICATE,
+                header::HeaderValue::from_str(&challenge)
+                    .unwrap_or_else(|_| header::HeaderValue::from_static("Bearer")),
+            )],
+            Json(json!({ "error": "unauthorized" })),
+        )
+            .into_response();
+    }
+    (
+        StatusCode::METHOD_NOT_ALLOWED,
+        [(header::ALLOW, header::HeaderValue::from_static("POST"))],
+        "Ce point d'entree n'accepte que POST.",
+    )
+        .into_response()
+}
+
 pub async fn handle(
     State(app): State<App>,
     headers: HeaderMap,
@@ -111,11 +135,64 @@ fn rpc_error(id: Value, code: i64, message: &str) -> Response {
 
 /// Tools visible for this key: admin tools are hidden from a memory key.
 pub fn tools_for(auth: &KeyAuth) -> Vec<Value> {
+    let mut tools = tools_unannotated(auth);
+    for tool in &mut tools {
+        annotate(tool);
+    }
+    tools
+}
+
+const READ_ONLY: &[&str] = &[
+    "aide", "status", "whoami", "stats", "spaces_list", "memory_search", "memory_read", "todo",
+    "keys_list", "storage_list", "import_status", "janitor_status", "janitor_review", "access",
+    "start", "spaces", "list", "recall", "read", "tags", "history", "review", "anomalies",
+    "dashboards", "daily_read", "base_rows", "base_list", "file_list", "file_get",
+    "dashboard_snapshot", "health_targets", "health_status", "regles_lire",
+];
+const DESTRUCTIVE: &[&str] = &[
+    "retire", "memory_retract", "space_retire", "base_drop", "base_retire", "file_retire",
+];
+const IDEMPOTENT: &[&str] = &[
+    "pin", "tags_set", "restore", "confirm", "alias_set", "alias_remove", "move", "retire",
+    "daily_alias_set", "space_move", "memory_retract", "space_retire", "base_retire", "file_retire",
+    "regles_modifier", "regles_annuler", "view_set",
+];
+
+/// MCP hints on every tool, so a client can tell reads from writes and
+/// destructive calls from safe ones without guessing from the name.
+fn annotate(tool: &mut Value) {
+    let name = tool["name"].as_str().unwrap_or_default().to_string();
+    let read_only = READ_ONLY.contains(&name.as_str());
+    let destructive = !read_only && DESTRUCTIVE.contains(&name.as_str());
+    let idempotent = read_only || IDEMPOTENT.contains(&name.as_str());
+    if !tool["annotations"].is_object() {
+        tool["annotations"] = json!({});
+    }
+    let annotations = &mut tool["annotations"];
+    annotations["readOnlyHint"] = json!(read_only);
+    annotations["destructiveHint"] = json!(destructive);
+    annotations["idempotentHint"] = json!(idempotent);
+    annotations["openWorldHint"] = json!(false);
+}
+
+fn tools_unannotated(auth: &KeyAuth) -> Vec<Value> {
+    if auth.scope == arcula_core::KeyScope::Health {
+        // The targets tool is offered, like it is callable, only with a space list.
+        return commands::COMMANDS
+            .iter()
+            .filter(|spec| spec.name == "health_ingest")
+            .map(commands::tool_json)
+            .chain(auth.spaces.is_some().then(crate::health::targets_tool))
+            .chain(auth.spaces.is_some().then(crate::health::status_tool))
+            .collect();
+    }
     commands::COMMANDS
         .iter()
         .filter(|spec| !spec.admin_only || auth.is_admin())
         .map(commands::tool_json)
         .chain(crate::compat::tools())
+        .chain(crate::daily::tools(auth))
+        .chain(crate::rules::tools(auth))
         .chain(crate::files::tools())
         .chain(crate::bases::tools())
         .chain(crate::dashboards::tools())
@@ -183,8 +260,36 @@ fn require_write_space(auth: &KeyAuth, space: &str) -> Result<(), Failure> {
     }
 }
 
+/// Appelle un outil depuis une page web (même verrou, mêmes contrôles qu'un appel MCP).
+/// Renvoie la valeur, ou le détail de l'erreur en clair.
+pub(crate) fn run_tool(app: &App, auth: &KeyAuth, name: &str, arguments: Value) -> Result<Value, String> {
+    let result = call_tool(app, auth, &json!({"name": name, "arguments": arguments}));
+    let body = result["content"][0]["text"].as_str().unwrap_or("");
+    let parsed: Value = serde_json::from_str(body).unwrap_or(Value::Null);
+    if result["isError"] == json!(true) {
+        let detail = parsed["error"]["detail"].as_str().or_else(|| parsed["error"]["message"].as_str()).unwrap_or("refusé");
+        return Err(detail.to_string());
+    }
+    Ok(parsed)
+}
+
 fn call_tool(app: &App, auth: &KeyAuth, params: &Value) -> Value {
-    let result = call_tool_inner(app, auth, params);
+    let aliases = crate::daily::aliases_of(app, &auth.account);
+    let (resolved_auth, resolved_params) = crate::vaults::canonical_request(&aliases, auth, params);
+    let name = resolved_params.get("name").and_then(Value::as_str).unwrap_or("");
+    let writes = crate::compat::is_write(name)
+        || crate::daily::is_write(name)
+        || crate::files::is_write(name)
+        || crate::bases::is_write(name)
+        || crate::rules::is_write(name)
+        || matches!(name, "memory_write" | "memory_retract" | "health_ingest" | "health_ingest_notes" | "janitor_run");
+    let result = if writes {
+        app.with_account_lock(&resolved_auth.account, || call_tool_inner(app, &resolved_auth, &resolved_params)).unwrap_or_else(|| {
+            text(guides::payload("store_unavailable", Some("écriture en cours sur ce compte, réessayez")), true)
+        })
+    } else {
+        call_tool_inner(app, &resolved_auth, &resolved_params)
+    };
     record_refusal(app, auth, params, &result);
     result
 }
@@ -232,6 +337,32 @@ fn call_tool_inner(app: &App, auth: &KeyAuth, params: &Value) -> Value {
     let name = params.get("name").and_then(Value::as_str).unwrap_or("");
     let args = params.get("arguments").cloned().unwrap_or(json!({}));
 
+    // A health key reaches one tool only, and only in the spaces it was granted.
+    if auth.scope == arcula_core::KeyScope::Health
+        && (!matches!(name, "health_ingest" | "health_targets" | "health_status") || auth.spaces.is_none())
+    {
+        return text(guides::payload("unknown_tool", Some(name)), true);
+    }
+    if name == "health_status" {
+        if auth.scope != arcula_core::KeyScope::Health {
+            return text(guides::payload("unknown_tool", Some(name)), true);
+        }
+        return match crate::health::status(app, auth, &args) {
+            Ok(value) => text(value, false),
+            Err((code, detail)) => text(guides::payload(code, Some(&detail)), true),
+        };
+    }
+    if name == "health_targets" {
+        // Another scope is not a health key: the tool does not exist for it.
+        if auth.scope != arcula_core::KeyScope::Health {
+            return text(guides::payload("unknown_tool", Some(name)), true);
+        }
+        return match crate::health::targets(app, auth, &args) {
+            Ok(value) => text(value, false),
+            Err((code, detail)) => text(guides::payload(code, Some(&detail)), true),
+        };
+    }
+
     if matches!(
         name,
         "memory_write"
@@ -243,7 +374,7 @@ fn call_tool_inner(app: &App, auth: &KeyAuth, params: &Value) -> Value {
             let _ = meta.set_setting("janitor_last_activity", &arcula_core::now().to_string());
         }
     }
-    if crate::compat::is_write(name) || crate::files::is_write(name) || crate::bases::is_write(name) {
+    if crate::compat::is_write(name) || crate::daily::is_write(name) || crate::files::is_write(name) || crate::bases::is_write(name) || crate::rules::is_write(name) {
         if let Ok(meta) = app.store.lock() {
             let _ = meta.set_setting("janitor_last_activity", &arcula_core::now().to_string());
         }
@@ -251,6 +382,8 @@ fn call_tool_inner(app: &App, auth: &KeyAuth, params: &Value) -> Value {
     if let Some(outcome) = crate::files::call(app, auth, name, &args)
         .or_else(|| crate::bases::call(app, auth, name, &args))
         .or_else(|| crate::dashboards::call(app, auth, name, &args))
+        .or_else(|| crate::daily::call(app, auth, name, &args))
+        .or_else(|| crate::rules::call(app, auth, name, &args))
         .or_else(|| crate::compat::call(app, auth, name, &args))
     {
         return match outcome {
@@ -278,7 +411,11 @@ fn call_tool_inner(app: &App, auth: &KeyAuth, params: &Value) -> Value {
     }
 
     let outcome = match name {
-        "aide" => Ok(admin::aide(app)),
+        "aide" => {
+            let mut value = admin::aide(app);
+            value["regles_administration"] = crate::rules::overview(app, &auth.account, |space| auth.allows_space(space));
+            Ok(value)
+        }
         "status" => admin::status(app, auth).map_err(Failure::internal),
         "whoami" => Ok(json!({
             "account": auth.account,
@@ -303,7 +440,7 @@ fn call_tool_inner(app: &App, auth: &KeyAuth, params: &Value) -> Value {
         "janitor_review" => janitor::reverify(app, auth).map_err(Failure::internal),
         "janitor_run" => {
             let apply = args.get("apply").and_then(Value::as_bool).unwrap_or(true);
-            janitor::run(app, auth, apply)
+            janitor::run_with(app, auth, apply, args.get("undo").and_then(Value::as_str))
                 .map_err(|error| Failure::new("janitor_failed", error))
         }
         "health_ingest" | "health_ingest_notes" | "anomalies" => {
@@ -331,7 +468,7 @@ fn stats(app: &App, auth: &KeyAuth, args: &Value) -> Result<Value, Failure> {
         .memory(&auth.account)
         .ok_or_else(|| Failure::new("store_unavailable", "magasin indisponible"))?;
     let state = store.state().map_err(Failure::internal)?;
-    Ok(json!(crate::stats::compute(&state, &auth.account, space)))
+    Ok(json!(crate::stats::compute_filtered(&state, &auth.account, space, &|name| auth.allows_space(name))))
 }
 
 fn strings(args: &Value, field: &str) -> Vec<String> {
@@ -444,6 +581,7 @@ fn memory_search(app: &App, auth: &KeyAuth, args: &Value) -> Result<Value, Failu
         .ok_or_else(|| Failure::new("store_unavailable", "magasin occupé"))?;
     let state = store.state().map_err(Failure::internal)?;
     let words: Vec<&str> = query.split_whitespace().collect();
+    let subtree = space_filter.map(|space| state.subtree(&auth.account, space));
 
     let mut hits: Vec<Value> = state
         .notes
@@ -451,7 +589,7 @@ fn memory_search(app: &App, auth: &KeyAuth, args: &Value) -> Result<Value, Failu
         .filter(|note| note.account == auth.account)
         .filter(|note| !matches!(note.status, NoteStatus::Retracted | NoteStatus::Replaced))
         .filter(|note| auth.allows_space(&note.space))
-        .filter(|note| space_filter.is_none_or(|space| note.space == space))
+        .filter(|note| subtree.as_ref().is_none_or(|spaces| spaces.contains(&note.space)))
         .filter(|note| {
             let haystack = format!(
                 "{} {} {} {}",

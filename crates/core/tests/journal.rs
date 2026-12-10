@@ -128,3 +128,21 @@ fn unknown_payload_is_rejected() {
     );
     assert!(result.is_err());
 }
+
+#[test]
+fn a_loculus_identity_is_linked_to_one_account_and_one_account_to_one_identity() {
+    let store = Store::in_memory().unwrap();
+    store.create_account("alice", Some("alice@example.org")).unwrap();
+    store.create_account("bob", None).unwrap();
+    assert!(store.identity_account("sub-1").unwrap().is_none());
+    store.bind_identity("sub-1", "alice", Some("alice@example.org")).unwrap();
+    assert_eq!(store.identity_account("sub-1").unwrap().as_deref(), Some("alice"));
+    assert_eq!(store.account_identity("alice").unwrap().as_deref(), Some("sub-1"));
+    // Un second compte Loculus ne peut pas reprendre la memoire d'alice.
+    assert!(store.bind_identity("sub-2", "alice", None).is_err());
+    // Un compte Loculus deja lie ne peut pas l'etre deux fois.
+    assert!(store.bind_identity("sub-1", "bob", None).is_err());
+    // Bob reste sans identite et n'est pas confondu avec alice.
+    assert!(store.account_identity("bob").unwrap().is_none());
+    assert!(store.identity_account("sub-2").unwrap().is_none());
+}

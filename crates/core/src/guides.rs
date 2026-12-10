@@ -18,7 +18,7 @@ pub const ERROR_SPECS: &[ErrorSpec] = &[
         message: "Outil réservé aux clés d'administration. Voir /aide sur l'instance.",
         guide: &[
             "Ouvrez /account sur votre instance Arcula.",
-            "Créez une clé avec la portée « Administration ».",
+            "Créez une clé d'administration (case réservée aux administrateurs).",
             "Reconnectez l'assistant avec cette clé : arcula login <adresse> --key <clé>.",
         ],
     },
@@ -161,47 +161,77 @@ pub struct HelpGuide {
 pub const HELP_GUIDES: &[HelpGuide] = &[
     HelpGuide {
         id: "recuperation",
-        title: "Récupération d'une instance",
+        title: "Le serveur ne répond plus",
         steps: &[
-            "Vérifiez que le service Arcula tourne et répond sur /healthz.",
-            "Ouvrez /aide et lisez l'état du stockage.",
-            "Si la mémoire est verrouillée, saisissez la phrase de passe depuis le service.",
+            "Vérifiez que le service Arcula est démarré : l'adresse /healthz de votre instance doit répondre.",
+            "Ouvrez la page Aide : elle indique si la mémoire est disponible ou verrouillée.",
+            "Si elle est verrouillée (stockage chiffré), saisissez votre phrase de passe sur la page de déverrouillage.",
         ],
     },
     HelpGuide {
         id: "migration",
-        title: "Migration vers une autre machine",
+        title: "Changer de machine",
         steps: &[
-            "Exportez vos espaces depuis l'application.",
+            "Sur l'ancienne machine, exportez vos espaces depuis l'application.",
             "Installez Arcula sur la nouvelle machine et créez le premier compte.",
-            "Importez l'export depuis /import, puis vérifiez les compteurs avec stats.",
+            "Dans Administration, page Import, importez l'export, puis comparez le nombre de notes avec l'ancienne machine.",
         ],
     },
     HelpGuide {
         id: "nouvel-appareil",
         title: "Brancher un nouvel appareil",
         steps: &[
-            "Ouvrez /account et créez une clé pour cet appareil.",
-            "Choisissez la portée adaptée : mémoire, ou administration pour les outils d'état.",
-            "Lancez arcula login <adresse> --key <clé> depuis l'appareil.",
+            "Ouvrez la page Compte et créez une clé pour cet appareil.",
+            "Choisissez ce que la clé peut voir (toute la mémoire ou certains espaces) et faire (lire et écrire, ou lecture seule).",
+            "Sur l'appareil, lancez : arcula login <adresse> --key <clé>.",
+        ],
+    },
+    HelpGuide {
+        id: "ecriture-sans-doublon",
+        title: "Écrire sans doublons ni étiquettes en double",
+        steps: &[
+            "Une note identique à une note déjà présente dans le même espace n'est pas écrite deux fois : la réponse porte outcome « duplicate » et l'identifiant de la note existante. Ce n'est pas une erreur.",
+            "Une note très proche (même titre ou presque les mêmes mots, mêmes étiquettes) est écrite et signalée par outcome « similar » avec les identifiants proches : pour la mettre à jour, utilisez supersede. Le paramètre force à vrai écrit sans ces contrôles.",
+            "Un alias d'étiquette du registre du compte est remplacé par l'étiquette canonique (tags_normalized dans la réponse) ; une nouvelle étiquette proche d'une existante est gardée avec un avertissement tag_similar qui propose l'existante. L'outil tags (lecture seule) liste les étiquettes d'un espace avec leur nombre et le registre des alias.",
+        ],
+    },
+    HelpGuide {
+        id: "depot-sante",
+        title: "Brancher une application de santé",
+        steps: &[
+            "Créez une clé de portée « health » limitée aux espaces de dépôt (par exemple apple-health-export) : elle ne sait que déposer des relevés vitals_day et symptom.",
+            "L'outil health_targets lui dit où elle peut écrire et quel espace est proposé par défaut ; il ne renvoie que des noms.",
+            "L'outil health_status lui dit ce qui est déjà reçu : par kind, la première et la dernière date, le nombre de jours et les trous (100 plus récents). La portée health ne lit que des dates et des comptes, jamais une valeur stockée.",
+            "Une fois un lot déposé et le calme revenu, le serveur lance seul la vérification de doublons du gardien (propositions uniquement), au plus une fois toutes les 10 minutes par compte, si le gardien est activé.",
+        ],
+    },
+    HelpGuide {
+        id: "page-du-jour",
+        title: "Écrire dans la page du jour",
+        steps: &[
+            "Ouvrez la page Journal : une page par date, créée à la première saisie dans l'espace privé « journal ». Écrivez librement ; un paragraphe ou une puce devient une note, gardée mot pour mot (seule la puce de début de ligne est retirée).",
+            "Un #mot qui est le nom d'un espace ou un alias envoie le bloc dans cet espace ; plusieurs espaces cités : le premier reçoit la note, les autres une copie. Un #mot inconnu est une simple étiquette : le bloc va dans l'espace inbox, rien ne se perd. Les alias (par exemple #sante vers un espace) se règlent sur la page Journal.",
+            "Arcula ajoute en fin de bloc un repère ^identifiant. Gardez-le : tant qu'il est là, modifier le bloc remplace sa note, supprimer le bloc la retire, enregistrer sans changement n'écrit rien. Sans le repère, le bloc est vu comme nouveau. La page est la source : une note dérivée retirée ou déplacée à la main est recréée au prochain enregistrement tant que le bloc existe ; retirez le bloc de la page.",
+            "Les assistants utilisent daily_append (ajoute du texte à la page, date facultative) et daily_read. Une clé limitée à d'autres espaces ne lit jamais la page du jour : elle voit seulement les notes routées vers ses espaces.",
+            "Les dates écrites dans le texte (« hier », « lundi ») ne sont pas interprétées : la note porte la date de la page. Les chiffres (« squat 80 kg ») restent du texte.",
         ],
     },
     HelpGuide {
         id: "mise-a-jour",
-        title: "Mise à jour",
+        title: "Mettre à jour Arcula",
         steps: &[
-            "Sauvegardez la base avant toute mise à jour.",
-            "Remplacez le binaire puis redémarrez le service.",
-            "Vérifiez version et état avec l'outil status.",
+            "Faites une copie de la base avant toute mise à jour.",
+            "Remplacez le programme Arcula, puis redémarrez le service.",
+            "Ouvrez la page Aide : la version et l'état de la mémoire s'affichent.",
         ],
     },
     HelpGuide {
         id: "restauration",
-        title: "Restauration d'une sauvegarde",
+        title: "Restaurer une sauvegarde",
         steps: &[
             "Arrêtez le service Arcula.",
-            "Replacez le fichier de sauvegarde à la place de la base courante.",
-            "Redémarrez le service et vérifiez le journal avec l'outil status.",
+            "Remplacez le fichier de la base par votre copie de sauvegarde.",
+            "Redémarrez le service, puis ouvrez la page Aide pour vérifier que la mémoire est de nouveau disponible.",
         ],
     },
 ];

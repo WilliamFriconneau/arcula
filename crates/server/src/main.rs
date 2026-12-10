@@ -157,6 +157,14 @@ enum AccountCmd {
         #[arg(long)]
         email: Option<String>,
     },
+    /// Autorise, une seule fois, la reprise d'un compte existant par un compte Loculus.
+    AllowClaim { id: String },
+    /// Donne (ou retire avec --remove) les droits d'administration de l'instance.
+    Admin {
+        id: String,
+        #[arg(long)]
+        remove: bool,
+    },
 }
 
 #[derive(Subcommand)]
@@ -187,7 +195,7 @@ enum KeyCmd {
         /// Comma-separated space grants: `space` (lecture + écriture), `space:deposit` (écriture sans lecture), `space:read` (lecture seule).
         #[arg(long)]
         spaces: Option<String>,
-        /// `memory` (mémoire seulement) ou `admin`. Par défaut : `memory` avec --spaces, `admin` sinon.
+        /// `memory` (mémoire seulement), `admin` ou `health` (dépôt de relevés `vitals_day` et `symptom` seulement, exige --spaces). Par défaut : `memory` avec --spaces, `admin` sinon.
         #[arg(long)]
         scope: Option<String>,
         /// Durée de validité en jours (sans valeur : la clé n'expire pas).
@@ -223,6 +231,20 @@ async fn run(cli: Cli) -> Result<(), Box<dyn std::error::Error>> {
                     store.create_account(&id, email.as_deref())?;
                     println!("account created: {id}");
                 }
+                AccountCmd::AllowClaim { id } => {
+                    if !store.account_exists(&id)? {
+                        return Err(format!("compte inconnu : {id}").into());
+                    }
+                    store.set_setting(&format!("loculus_claim_ok:{id}"), "ok")?;
+                    println!("reprise de {id} autorisee une fois");
+                }
+                AccountCmd::Admin { id, remove } => {
+                    if !store.account_exists(&id)? {
+                        return Err(format!("compte inconnu : {id}").into());
+                    }
+                    store.set_admin(&id, !remove)?;
+                    println!("{id} : administrateur = {}", !remove);
+                }
             }
         }
         Command::Key { cmd } => {
@@ -236,8 +258,14 @@ async fn run(cli: Cli) -> Result<(), Box<dyn std::error::Error>> {
                     let scope = match scope.as_deref() {
                         Some("memory") => "memory",
                         Some("admin") => "admin",
+                        Some("health") => {
+                            if spaces.is_none() {
+                                return Err("la portée health exige --spaces (un espace en écriture)".into());
+                            }
+                            "health"
+                        }
                         Some(other) => {
-                            return Err(format!("portée inconnue : {other} (memory ou admin)").into())
+                            return Err(format!("portée inconnue : {other} (memory, admin ou health)").into())
                         }
                         None if spaces.is_some() => "memory",
                         None => "admin",
@@ -261,7 +289,7 @@ async fn run(cli: Cli) -> Result<(), Box<dyn std::error::Error>> {
         }
         Command::Mcp { account } => {
             let store = Store::open(&path)?;
-            arcula_server::stdio::run(store, &account)?;
+            arcula_server::stdio::run(store, &account, path.clone())?;
         }
         Command::Login { url, key } => {
             arcula_server::cli::login(&url, key)?;
@@ -576,7 +604,9 @@ async fn serve(
         loop {
             interval.tick().await;
             arcula_server::markdown::tick(&ticker);
-            ticker.janitor_tick();
+            // The janitor replays the journal: keep it off the async workers.
+            let janitor = ticker.clone();
+            let _ = tokio::task::spawn_blocking(move || janitor.janitor_tick()).await;
         }
     });
     let mut handles = Vec::new();

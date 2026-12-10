@@ -1,0 +1,115 @@
+<!doctype html>
+<html lang="fr"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>Tableau</title>
+<style>
+:root{color-scheme:light dark;--bg:#fffdf8;--card:#f7f4ea;--ink:#2a261f;--muted:#6b665b;--line:#e2ddd0;--btn:#2e2a22;--btn-ink:#fffdf8;--bad:#b42318}
+@media (prefers-color-scheme:dark){:root{--bg:#171614;--card:#1f1d1a;--ink:#f1ede4;--muted:#aaa595;--line:#34312a;--btn:#f1ede4;--btn-ink:#151412;--bad:#f87171}}
+*{box-sizing:border-box}body{margin:0;padding:.6rem;font:15px/1.4 system-ui,sans-serif;background:var(--bg);color:var(--ink)}
+button,input,select{min-height:44px;border:1px solid var(--line);border-radius:10px;background:var(--bg);color:inherit;font:inherit;padding:0 .7rem}
+input,select{font-size:16px}input[type=checkbox]{width:24px;min-height:24px}button{cursor:pointer}button.primary{background:var(--btn);color:var(--btn-ink)}button.danger{color:var(--bad)}
+.tiles{display:grid;grid-template-columns:repeat(auto-fit,minmax(8rem,1fr));gap:.5rem;margin-bottom:.6rem}
+.card{background:var(--card);border:1px solid var(--line);border-radius:14px;padding:.7rem;margin-bottom:.6rem;min-width:0}
+.tiles .card{margin:0}.card strong{display:block;font-size:1.8rem}h2{font-size:1rem;margin:0 0 .4rem}.muted{color:var(--muted)}
+.head{display:flex;gap:.5rem;align-items:center;justify-content:space-between;flex-wrap:wrap}
+.scroll{overflow-x:auto}table{border-collapse:collapse;width:100%}th,td{border-bottom:1px solid var(--line);padding:.5rem .4rem;text-align:left;vertical-align:top}th{white-space:nowrap;font-size:.85rem;color:var(--muted)}tbody tr{cursor:pointer}
+td button{border:0;background:none;padding:0;min-height:0;text-align:left;text-decoration:underline}
+#sheet{position:fixed;inset:0;overflow:auto;background:var(--bg);padding:.7rem}#sheet[hidden]{display:none}#sheet label{display:block;margin:.5rem 0}#sheet label input:not([type=checkbox]){display:block;width:100%}
+.row{display:flex;gap:.5rem;flex-wrap:wrap;margin-top:.7rem}#status{min-height:1.4em;margin:0 0 .4rem;color:var(--muted)}#status.bad{color:var(--bad)}
+</style></head><body>
+<p id="status" role="status">Chargement…</p>
+<input type="search" id="find" placeholder="Rechercher" aria-label="Rechercher" style="width:100%;margin-bottom:.6rem">
+<main id="board"></main>
+<div id="sheet" hidden></div>
+<script>
+// Remplacé à la publication par le manifeste d'un tableau de bord : { cards: [...] }.
+// Sans manifeste, une carte par base de l'espace.
+const BOARD=null;
+const $=s=>document.querySelector(s);
+const el=(tag,props={},...kids)=>{const e=Object.assign(document.createElement(tag),props);e.append(...kids);return e};
+const say=(text,bad)=>{const s=(!$('#sheet').hidden&&$('#sheet-status'))||$('#status');s.textContent=text;s.className=bad?'bad':''};
+const run=task=>task().catch(e=>say(e.message,true));
+let bases=new Map(), rows=new Map(), cards=[], query='';
+const pretty=name=>(name[0].toUpperCase()+name.slice(1)).replace(/_eur$/,' (€)').replace(/_/g,' ');
+const label=(card,col)=>card.labels?.[col]||pretty(col);
+const show=(card,col,v)=>v==null?'':typeof v==='boolean'?(v?'Oui':'Non'):/^\d{4}-\d{2}-\d{2}$/.test(v)?v.split('-').reverse().join('/'):(typeof v==='number'?v.toLocaleString('fr-FR'):String(v))+(card.units?.[col]?' '+card.units[col]:'');
+const matching=card=>(rows.get(card.base)||[]).filter(r=>Object.entries(card.filter||{}).every(([k,v])=>r.values[k]===v));
+function shown(card){
+  let list=matching(card).filter(r=>!query||Object.values(r.values).join(' ').toLocaleLowerCase('fr').includes(query));
+  if(card.sort){const k=card.sort;list=[...list].sort((a,b)=>{const x=a.values[k],y=b.values[k];if(x==null||y==null)return (x==null)-(y==null);return typeof x==='number'?x-y:String(x).localeCompare(String(y),'fr',{numeric:true})})}
+  return list;
+}
+function render(){
+  const tiles=el('div',{className:'tiles'}), out=[tiles];
+  for(const card of cards){
+    const base=bases.get(card.base);
+    if(!base){out.push(el('div',{className:'card'},el('h2',{textContent:card.title}),el('p',{className:'muted',textContent:'Base introuvable.'})));continue}
+    if((card.type||card.kind)==='kpi'){
+      const list=matching(card), col=card.columns?.[0], nums=list.map(r=>r.values[col]).filter(v=>typeof v==='number');
+      const sum=nums.reduce((a,b)=>a+b,0), value=card.aggregate==='sum'?sum:card.aggregate==='avg'?(nums.length?Math.round(sum/nums.length*10)/10:0):card.aggregate==='max'?Math.max(0,...nums):card.aggregate==='min'?(nums.length?Math.min(...nums):0):list.length;
+      tiles.append(el('div',{className:'card'},el('strong',{textContent:value.toLocaleString('fr-FR')}),el('span',{textContent:card.title})));continue;
+    }
+    const cols=card.columns?.length?card.columns:base.columns.map(c=>c.name), list=shown(card), limit=card.limit||50;
+    const add=el('button',{type:'button',textContent:'+ Ajouter',onclick:()=>edit(card,null)});add.setAttribute('aria-label','Ajouter : '+card.title);
+    const body=el('tbody',{},...list.slice(0,card.all?undefined:limit).map(r=>{
+      const open=el('button',{type:'button',textContent:show(card,cols[0],r.values[cols[0]])||'(vide)'});
+      return el('tr',{onclick:()=>edit(card,r)},...cols.map((c,i)=>el('td',{},i?show(card,c,r.values[c]):open)));
+    }));
+    const box=el('div',{className:'card'},el('div',{className:'head'},el('h2',{textContent:card.title}),add),
+      list.length?el('div',{className:'scroll'},el('table',{},el('thead',{},el('tr',{},...cols.map(c=>el('th',{textContent:label(card,c)})))),body)):el('p',{className:'muted',textContent:'Rien à afficher.'}));
+    if(list.length>limit&&!card.all) box.append(el('button',{type:'button',textContent:`Voir les ${list.length} lignes`,onclick:()=>{card.all=true;render()}}));
+    out.push(box);
+  }
+  if(!cards.length) out.push(el('p',{className:'muted',textContent:'Aucune base dans cet espace.'}));
+  $('#board').replaceChildren(...out);
+}
+function edit(card,row){
+  const base=bases.get(card.base), sheet=$('#sheet'), values=row?row.values:{...(card.filter||{})};
+  const close=()=>sheet.hidden=true;
+  const fields=base.columns.map(c=>{
+    const input=el('input',{type:c.kind==='bool'?'checkbox':c.kind==='date'?'date':'text'});input.dataset.col=c.name;
+    if(c.kind==='bool') input.checked=values[c.name]===true; else input.value=values[c.name]??'';
+    if(c.kind==='number'||c.kind==='integer') input.inputMode='decimal';
+    return el('label',{},label(card,c.name),input);
+  });
+  const save=el('button',{type:'submit',className:'primary',textContent:'Enregistrer'});
+  const bar=el('div',{className:'row'},save,el('button',{type:'button',textContent:'Annuler',onclick:close}));
+  const form=el('form',{noValidate:true},el('h2',{textContent:(row?'Modifier : ':'Ajouter : ')+card.title}),...fields,bar);
+  const list=rows.get(card.base);
+  if(row){
+    const out=el('button',{type:'button',className:'danger',textContent:'Retirer'});
+    out.onclick=()=>run(async()=>{
+      if(out.textContent==='Retirer'){out.textContent='Confirmer le retrait';return}
+      await arcula.call('retire',{row:row.id});list.splice(list.indexOf(row),1);close();render();say('Ligne retirée.');
+    });
+    bar.append(out);
+  }
+  const origin=['app',Date.now()+'-'+Math.random()];
+  form.onsubmit=e=>{e.preventDefault();run(async()=>{
+    const next=row?{...row.values}:{};
+    for(const [i,c] of base.columns.entries()){
+      const input=fields[i].querySelector('input'), text=input.value.trim();
+      let v=c.kind==='bool'?(input.checked||(c.name in next||c.required?false:null)):text===''?null:text;
+      if(v!=null&&(c.kind==='number'||c.kind==='integer')){v=Number(text.replace(/\s/g,'').replace(',','.'));if(!Number.isFinite(v))throw new Error(`${label(card,c.name)} attend un nombre.`)}
+      if(v==null) delete next[c.name]; else next[c.name]=v;
+    }
+    save.disabled=true;
+    try{
+      if(row) list[list.indexOf(row)]=await arcula.call('update',{row:row.id,values:next});
+      else list.unshift((await arcula.call('add',{base:card.base,values:next,origin}))[0].row);
+    }finally{save.disabled=false}
+    close();render();say('Enregistré.');
+  })};
+  say('');sheet.replaceChildren(el('p',{id:'sheet-status'}),form);sheet.hidden=false;
+}
+$('#find').oninput=e=>{query=e.target.value.trim().toLocaleLowerCase('fr');render()};
+run(async()=>{
+  bases=new Map((await arcula.call('bases')).map(b=>[b.id,b]));
+  cards=BOARD?BOARD.cards:[...bases.values()].map(b=>({title:b.name,base:b.id,limit:25}));
+  for(const id of new Set(cards.map(c=>c.base))){
+    if(!bases.has(id)) continue;
+    const list=[];let cursor;
+    do{const page=await arcula.call('rows',{base:id,limit:200,...(cursor?{cursor}:{})});list.push(...page.items);cursor=page.next_cursor}while(cursor&&list.length<5000);
+    rows.set(id,list);
+  }
+  render();say('');
+});
+</script></body></html>

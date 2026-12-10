@@ -267,109 +267,268 @@ pub(crate) fn page_public(title: &str, body: &str) -> Html<String> {
     shell(title, body, false)
 }
 
+const SHELL_CSS: &str = r#"
+  :root { color-scheme: light dark; --bg:#f9f7f1; --surface:#fffdf8; --ink:#2a261f; --muted:#6b665b; --line:#e7e2d6; --soft:#f2eee3; --accent:#7a4b00; --hl:#f8e08e; --hl-ink:#2a261f; --btn:#2e2a22; --btn-ink:#fffdf8; --ok:#15803d; --bad:#b42318; --warn:#b45309; --radius:16px; --shadow:0 1px 2px rgba(60,45,10,.05), 0 6px 18px -10px rgba(60,45,10,.12); }
+  @media (prefers-color-scheme: dark) { :root { --bg:#151412; --surface:#1e1c19; --ink:#f1ede4; --muted:#aaa595; --line:#34312a; --soft:#191816; --accent:#e9c46a; --hl:#4a3d14; --hl-ink:#f6e7b0; --btn:#f1ede4; --btn-ink:#151412; --ok:#4ade80; --bad:#f87171; --warn:#fbbf24; --shadow:none; } }
+  * { box-sizing: border-box; }
+  body:has(.page-app) header { display: none; }
+  main:has(.page-app) { max-width: 76rem; padding: .4rem .5rem .5rem; }
+  .page-bar { display: flex; gap: .75rem; justify-content: space-between; margin: 0 0 .4rem; min-height: 2rem; align-items: center; }
+  .page-app { display: block; width: 100%; height: calc(100dvh - 3.4rem); min-height: 28rem; border: 1px solid var(--line); border-radius: var(--radius); background: var(--surface); }
+  .secret-row { display: flex; gap: .5rem; align-items: center; }
+  .secret-row input { flex: 1; min-width: 0; }
+  .secret-row button { margin-top: 0; }
+  .secret-field { -webkit-text-security: disc; text-security: disc; }
+  .secret-field.shown { -webkit-text-security: none; text-security: none; }
+  body { margin: 0; font: 16px/1.6 system-ui, -apple-system, "Segoe UI", sans-serif; background: var(--bg); color: var(--ink); -webkit-font-smoothing: antialiased; }
+  main { max-width: 46rem; margin: 0 auto; padding: 2.5rem 1.25rem 5rem; }
+  main:has(.mem), main:has(.settings) { max-width: 76rem; }
+  h1 { font-size: 2rem; line-height: 1.15; letter-spacing: -.02em; font-weight: 650; margin: 0 0 .6rem; }
+  h2 { font-size: 1.15rem; letter-spacing: -.01em; font-weight: 650; margin: 2.25rem 0 .6rem; }
+  h3 { font-size: 1rem; font-weight: 650; margin: 1.5rem 0 .4rem; }
+  p { margin: .65rem 0; }
+  a { color: var(--accent); text-underline-offset: .18em; }
+  hr { border: 0; border-top: 1px solid var(--line); margin: 1.5rem 0; }
+  .muted { color: var(--muted); }
+  .lead { font-size: 1.05rem; color: var(--muted); max-width: 40rem; }
+  .card { background: var(--surface); border: 1px solid var(--line); border-radius: var(--radius); padding: 1.5rem; margin: 1rem 0; box-shadow: var(--shadow); }
+  .card > :first-child { margin-top: 0; }
+  .card > :last-child { margin-bottom: 0; }
+  label { display: block; font-weight: 600; font-size: .95rem; margin: 1rem 0 .3rem; }
+  input[type=text], input[type=email], input[type=password], input[type=search], input[type=number], select, textarea { width: 100%; padding: .65rem .8rem; min-height: 46px; font: inherit; color: var(--ink); background: var(--bg); border: 1px solid var(--line); border-radius: 12px; }
+  input:focus, select:focus, textarea:focus { border-color: var(--accent); }
+  input[type=checkbox], input[type=radio] { width: 1.15rem; height: 1.15rem; margin: .32rem .6rem 0 0; accent-color: var(--btn); flex: none; }
+  label:has(> input[type=checkbox]), label:has(> input[type=radio]) { display: flex; align-items: flex-start; font-weight: 400; margin: .45rem 0; }
+  button, .btn { display: inline-flex; align-items: center; justify-content: center; gap: .5rem; margin-top: 1.1rem; padding: .65rem 1.35rem; min-height: 46px; font: inherit; font-weight: 600; color: var(--btn-ink); background: var(--btn); border: 1px solid transparent; border-radius: 999px; cursor: pointer; text-decoration: none; }
+  button:hover, .btn:hover { opacity: .88; }
+  button.secondary, .btn.quiet, .who .quiet { background: transparent; color: var(--ink); border-color: var(--line); font-weight: 500; }
+  button.secondary:hover, .btn.quiet:hover { background: var(--soft); opacity: 1; }
+  button.danger, .btn.danger { background: var(--bad); color: #fff; }
+  td button, td .btn, .btn.small, button.small { margin-top: 0; min-height: 36px; padding: .3rem .9rem; font-size: .9em; }
+  code, pre { font-family: ui-monospace, SFMono-Regular, Menlo, monospace; font-size: .9em; }
+  code { background: var(--soft); border-radius: 6px; padding: .1em .35em; overflow-wrap: anywhere; }
+  pre { background: var(--soft); padding: .9rem 1rem; border-radius: 12px; overflow-x: auto; }
+  pre code { background: none; padding: 0; }
+  .warn { border-left: 4px solid var(--warn); padding: .2rem 0 .2rem .9rem; }
+  ul { padding-left: 1.2rem; }
+  :focus-visible { outline: 3px solid var(--accent); outline-offset: 2px; border-radius: 6px; }
+  .skip { position: absolute; left: -999px; top: 0; }
+  .skip:focus { left: 1rem; top: 1rem; z-index: 10; background: var(--surface); color: var(--ink); padding: .5rem .75rem; border-radius: 12px; box-shadow: 0 2px 8px rgba(0,0,0,.2); }
+  .chips { display: flex; flex-wrap: wrap; gap: .4rem; margin: .6rem 0; }
+  .chip { display: inline-flex; align-items: center; min-height: 34px; padding: .1rem .8rem; border: 1px solid var(--line); border-radius: 999px; text-decoration: none; background: var(--surface); color: inherit; }
+  a.chip:hover { background: var(--soft); }
+  a.chip[aria-current="true"] { background: var(--hl); color: var(--hl-ink); border-color: transparent; font-weight: 600; }
+  ul.notes { list-style: none; padding: 0; margin: .5rem 0; }
+  ul.notes li { padding: .75rem 0; border-bottom: 1px solid var(--line); }
+  ul.notes a { font-weight: 600; text-decoration: none; color: var(--ink); }
+  ul.notes a:hover { text-decoration: underline; }
+  ul.notes .excerpt { display: block; color: var(--muted); font-size: .92em; }
+  a.touch { display: inline-flex; align-items: center; min-height: 44px; }
+  .bento { display: grid; grid-template-columns: repeat(auto-fit, minmax(16rem, 1fr)); gap: 1rem; }
+  .bento-card { display: block; border: 1px solid var(--line); border-radius: var(--radius); padding: 1.25rem; background: var(--surface); box-shadow: var(--shadow); }
+  a.tile { text-decoration: none; color: inherit; }
+  a.tile:hover { border-color: var(--accent); }
+  a.tile strong { display: flex; align-items: center; gap: .6rem; }
+  .bento-card.disabled { background: var(--soft); border-style: dashed; box-shadow: none; }
+  .bento-card.disabled strong, .bento-card.disabled p, .bento-card.disabled li, .bento-card.disabled .soon { color: var(--muted); }
+  .bento-card.chosen { outline: 2px solid var(--ink); }
+  .bento-wide { grid-column: 1 / -1; }
+  .badge { font-size: .72rem; font-weight: 600; background: var(--hl); color: var(--hl-ink); border-radius: 999px; padding: .1rem .6rem; }
+  .soon { font-size: .8rem; color: var(--muted); font-style: italic; }
+  .pros li::marker { content: "✓ "; color: var(--ok); }
+  .cons li::marker { content: "✗ "; color: var(--bad); }
+  .table-wrap { max-width: 100%; overflow-x: auto; }
+  table { width: 100%; border-collapse: collapse; font-size: .92em; }
+  table[border] { border: 0; }
+  th, td { text-align: left; vertical-align: top; padding: .65rem .6rem; border: 0; border-bottom: 1px solid var(--line); }
+  th { font-size: .8rem; font-weight: 600; color: var(--muted); text-transform: none; border-bottom: 2px solid var(--line); }
+  td form { margin: 0; }
+  td .key-edit form { display: flex; flex-wrap: wrap; gap: .4rem; align-items: center; margin: .4rem 0; }
+  td input[type=text] { min-height: 36px; width: 9rem; }
+  img, input, select, textarea, button { max-width: 100%; }
+  pre.note { white-space: pre-wrap; overflow-wrap: anywhere; word-break: break-word; background: var(--surface); border: 1px solid var(--line); padding: 1.25rem 1.5rem; font-family: inherit; font-size: 1.02rem; line-height: 1.7; border-radius: var(--radius); }
+  .empty { background: var(--surface); border: 1px dashed var(--line); border-radius: var(--radius); padding: 1.5rem; color: var(--muted); }
+  .empty strong { color: var(--ink); }
+  .alert { border: 1px solid var(--line); border-left-width: 4px; border-radius: 12px; padding: .7rem 1rem; background: var(--surface); margin: 1rem 0; }
+  .alert.ok { border-left-color: var(--ok); }
+  .alert.warn { border-left-color: var(--warn); }
+  .alert.bad { border-left-color: var(--bad); }
+  ::placeholder { color: var(--muted); opacity: .8; }
+  .ic { width: 1.15rem; height: 1.15rem; flex: none; fill: none; stroke: currentColor; stroke-width: 1.8; stroke-linecap: round; stroke-linejoin: round; }
+  /* En-tête et menu */
+  .top { background: var(--surface); border-bottom: 1px solid var(--line); }
+  .top .bar { display: flex; align-items: center; gap: 1rem; flex-wrap: wrap; max-width: 76rem; margin: 0 auto; padding: .7rem 1.25rem .3rem; }
+  .brand { display: inline-flex; align-items: center; gap: .55rem; font-weight: 700; font-size: 1.2rem; letter-spacing: -.01em; text-decoration: none; color: var(--ink); }
+  .brand .logo { width: 1.75rem; height: 1.75rem; image-rendering: pixelated; }
+  .brand .ic { width: 1.5rem; height: 1.5rem; stroke-width: 2.2; color: var(--accent); }
+  .find { flex: 1 1 14rem; display: flex; gap: .5rem; margin: 0; max-width: 32rem; margin-left: auto; }
+  .find input { min-height: 42px; border-radius: 999px; padding-left: 1.1rem; }
+  .find button, .who button { margin-top: 0; min-height: 42px; }
+  .who { display: flex; align-items: center; gap: .6rem; }
+  .who form { margin: 0; }
+  nav.tabs { display: flex; gap: .25rem; flex-wrap: wrap; max-width: 76rem; margin: 0 auto; padding: .2rem 1.25rem .7rem; }
+  nav.tabs a { display: inline-flex; align-items: center; gap: .5rem; min-height: 40px; padding: 0 1rem; text-decoration: none; font-weight: 600; color: var(--ink); border-radius: 999px; }
+  nav.tabs a:hover { background: var(--soft); }
+  nav.tabs a[aria-current="page"] { background: var(--hl); color: var(--hl-ink); }
+  /* Mémoire : arbre + contenu */
+  .mem { display: grid; grid-template-columns: 19rem minmax(0, 1fr); gap: 2.5rem; align-items: start; }
+  .tree-wrap { position: sticky; top: 1rem; }
+  .tree-box { background: var(--surface); border: 1px solid var(--line); border-radius: var(--radius); padding: .6rem .8rem; box-shadow: var(--shadow); }
+  .tree-title { font-weight: 650; min-height: 40px; display: flex; align-items: center; gap: .55rem; margin: 0; }
+  .tree { position: relative; max-height: 70vh; overflow-y: auto; padding-bottom: .5rem; }
+  .tree ul { list-style: none; padding-left: 0; margin: 0; }
+  .tree ul ul { padding-left: .9rem; border-left: 1px solid var(--line); margin-left: .45rem; }
+  .tree li { margin: 0; }
+  .tree a { text-decoration: none; color: var(--ink); display: inline-flex; align-items: center; min-height: 32px; overflow-wrap: anywhere; border-radius: 8px; padding: 0 .3rem; }
+  .tree a:hover { background: var(--soft); }
+  .tree a[aria-current="page"] { font-weight: 650; background: var(--hl); color: var(--hl-ink); }
+  .count { font-size: .72rem; color: var(--muted); background: var(--soft); border-radius: 999px; padding: 0 .5rem; margin-left: .35rem; }
+  .crumbs { font-size: .9rem; color: var(--muted); margin: 0 0 .5rem; }
+  .crumbs a { color: var(--muted); }
+  .stats { display: grid; grid-template-columns: repeat(auto-fit, minmax(8rem, 1fr)); gap: .75rem; margin: 1.25rem 0; }
+  .stat { background: var(--surface); border: 1px solid var(--line); border-radius: var(--radius); padding: .9rem 1.1rem; box-shadow: var(--shadow); color: var(--muted); }
+  .stat strong { display: block; font-size: 1.6rem; line-height: 1.2; color: var(--ink); letter-spacing: -.02em; }
+  .history li { margin: .3rem 0; }
+  /* Réglages : colonne de navigation à gauche */
+  .settings { display: grid; grid-template-columns: 15.5rem minmax(0, 1fr); gap: 2.5rem; align-items: start; }
+  .side { position: sticky; top: 1rem; display: flex; flex-direction: column; gap: .15rem; }
+  .side .group { font-size: .75rem; font-weight: 650; letter-spacing: .06em; text-transform: uppercase; color: var(--muted); padding: 0 .9rem; margin: 0 0 .4rem; }
+  .side a { display: flex; align-items: center; gap: .65rem; min-height: 42px; padding: 0 .9rem; border-radius: 999px; text-decoration: none; color: var(--ink); font-weight: 500; }
+  .side a:hover { background: var(--soft); }
+  .side a[aria-current="page"] { background: var(--hl); color: var(--hl-ink); font-weight: 650; }
+  .side-main { min-width: 0; }
+  .side-main > h1:first-child { margin-top: 0; }
+  fieldset { border: 0; padding: 0; margin: 1.1rem 0 .4rem; }
+  legend { font-weight: 600; font-size: .95rem; padding: 0; margin-bottom: .3rem; }
+  .scope-box { margin: .25rem 0 .75rem; }
+  .picker { display: none; max-height: 18rem; overflow-y: auto; border: 1px solid var(--line); border-radius: 12px; padding: .5rem .8rem; background: var(--bg); margin: .4rem 0 .8rem; }
+  .picker ul { list-style: none; padding-left: 1.1rem; margin: 0; }
+  .picker > ul { padding-left: 0; }
+  form:has(#access-some:checked) .picker { display: block; }
+  /* Tableaux de bord */
+  main:has(.dgrid), main:has(.dhome) { max-width: 76rem; }
+  input[type=date], input[type=time] { display: block; width: 100%; padding: .65rem .8rem; min-height: 46px; font: inherit; line-height: 1.4; color: var(--ink); background: var(--bg); border: 1px solid var(--line); border-radius: 12px; -webkit-appearance: none; appearance: none; }
+  input::-webkit-date-and-time-value { text-align: left; min-height: 1.4em; }
+  .dgrid { display: flex; flex-wrap: wrap; gap: 1rem; margin-top: 1.25rem; align-items: stretch; }
+  .dcard { flex: 1 1 100%; min-width: 0; margin: 0; background: var(--surface); border: 1px solid var(--line); border-radius: var(--radius); box-shadow: var(--shadow); padding: 1.1rem 1.25rem; scroll-margin-top: 1rem; }
+  .dcard h2, .dcard .sub, .dcard .tl-k + span { overflow-wrap: anywhere; }
+  .dcard .body { overflow-x: auto; }
+  .dcard th { overflow-wrap: normal; }
+  .dcard .body:has(table) { background: linear-gradient(to left, var(--surface) 30%, transparent) right / 2.5rem 100% no-repeat local, linear-gradient(to left, rgba(0,0,0,.35), transparent) right / 1rem 100% no-repeat scroll; }
+  @media (max-width: 47.99rem) { .dcard th, .dcard td { padding-left: .3rem; padding-right: .3rem; font-size: .85rem; } }
+  .dcard h2 { margin: 0 0 .15rem; font-size: 1.02rem; line-height: 1.35; }
+  .dcard .sub { margin: 0; color: var(--muted); font-size: .88rem; line-height: 1.5; }
+  .dcard .body { margin-top: .8rem; }
+  .dcard summary { cursor: pointer; list-style: none; display: block; min-height: 44px; position: relative; padding-right: 2rem; }
+  .dcard summary::-webkit-details-marker { display: none; }
+  .dcard summary::after { content: "+"; position: absolute; right: 0; top: -.15rem; font-size: 1.5rem; color: var(--accent); }
+  .dcard details[open] > summary::after { content: "−"; }
+  @media (min-width: 48rem) { .w3 { flex: 1 1 15rem; } .w6 { flex: 2 1 24rem; } .w8 { flex: 3 1 32rem; } }
+  .dhome { display: grid; grid-template-columns: repeat(auto-fill, minmax(min(17rem, 100%), 1fr)); grid-auto-flow: row dense; gap: 1rem; margin-top: 1.25rem; }
+  .dtile { display: flex; flex-direction: column; gap: .5rem; min-width: 0; min-height: 11rem; padding: 1.15rem 1.25rem; background: var(--surface); border: 1px solid var(--line); border-radius: var(--radius); box-shadow: var(--shadow); color: inherit; text-decoration: none; overflow-wrap: anywhere; }
+  .dtile:hover { border-color: var(--accent); }
+  .dtile-head { display: flex; align-items: center; gap: .6rem; }
+  .dtile-head .ic { color: var(--accent); width: 1.35rem; height: 1.35rem; }
+  .dtile-head strong { line-height: 1.3; }
+  .dtile .figure { font-size: 2.1rem; line-height: 1.1; font-weight: 650; letter-spacing: -.02em; }
+  .dtile .what { color: var(--muted); font-size: .88rem; display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; overflow: hidden; }
+  .dtile .when { margin-top: auto; color: var(--muted); font-size: .8rem; }
+  .spark { width: 100%; height: 3.5rem; fill: none; stroke: var(--accent); stroke-width: 2.5; stroke-linejoin: round; stroke-linecap: round; }
+  @media (min-width: 48rem) { .dtile.wide { grid-column: span 2; } }
+  .entry-form { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(10.5rem, 100%), 1fr)); gap: .75rem 1rem; align-items: end; }
+  .entry-form .field { display: flex; flex-direction: column; gap: .25rem; min-width: 0; }
+  .entry-form label { margin: 0; }
+  .entry-form input, .entry-form select { width: 100%; min-width: 0; height: 46px; margin: 0; }
+  .entry-form button { grid-column: 1 / -1; justify-self: start; }
+  .kpi { margin: 0; font-size: 2.2rem; line-height: 1.1; letter-spacing: -.02em; }
+  .kpi-u { font-size: 1rem; color: var(--muted); font-weight: 500; }
+  .chart { width: 100%; height: auto; }
+  .chart .grid { stroke: var(--line); stroke-width: 1; }
+  .chart .axis { fill: var(--muted); font-size: 11px; }
+  .chart .ln { stroke-width: 2.2; }
+  .chart .bar { stroke: none; }
+  .s0 { stroke: #2f6f9f; fill: #2f6f9f; } .s1 { stroke: #c4622d; fill: #c4622d; } .s2 { stroke: #3d8b5a; fill: #3d8b5a; } .s3 { stroke: #8a5fb0; fill: #8a5fb0; }
+  .s4 { stroke: #b08a1f; fill: #b08a1f; } .s5 { stroke: #b0475f; fill: #b0475f; } .s6 { stroke: #4a8f8f; fill: #4a8f8f; } .s7 { stroke: #6b6b6b; fill: #6b6b6b; }
+  .chart polyline.ln { fill: none; }
+  .legend { list-style: none; display: flex; flex-wrap: wrap; gap: .3rem 1rem; padding: 0; margin: .5rem 0; }
+  .legend .sw { display: inline-block; width: .8rem; height: .8rem; border-radius: 3px; margin-right: .4rem; vertical-align: -1px; stroke: none; }
+  .timeline { list-style: none; padding: 0; margin: 0; }
+  .timeline li:last-child { border-bottom: 0; }
+  .timeline li { padding: .55rem 0; border-bottom: 1px solid var(--line); }
+  .timeline .tl-d { color: var(--muted); }
+  .timeline .tl-k { font-weight: 600; color: var(--ink); }
+  .banner { padding: .6rem .9rem; border-radius: 12px; border: 1px solid var(--line); margin: .4rem 0 .8rem; }
+  .banner.ok { background: #e9f6ec; border-color: #a9d8b4; color: #1d5130; }
+  .banner.err { background: #fdeceb; border-color: #e7b1ac; color: #7a211a; }
+  @media (max-width: 60rem) {
+    main { padding-top: 1.5rem; }
+    h1 { font-size: 1.65rem; }
+    .mem, .settings { grid-template-columns: 1fr; gap: 1rem; }
+    .tree-wrap, .side { position: static; }
+    .side { flex-direction: row; flex-wrap: wrap; padding-bottom: .4rem; }
+    .side .group { display: none; }
+    .side a { border: 1px solid var(--line); }
+    .tree { max-height: 50vh; }
+    .find { order: 3; flex: 1 1 100%; max-width: none; margin-left: 0; }
+    .who { margin-left: auto; }
+  }
+  /* Téléphone : le menu passe sur plusieurs lignes, icône au-dessus du nom, rien ne sort de l'écran. */
+  @media (max-width: 40rem) {
+    nav.tabs { display: grid; grid-template-columns: repeat(auto-fit, minmax(5.4rem, 1fr)); gap: .3rem; padding: .2rem .75rem .6rem; }
+    nav.tabs a { flex-direction: column; justify-content: center; gap: .15rem; min-height: 52px; padding: .35rem .25rem; font-size: .8rem; line-height: 1.15; text-align: center; border-radius: 14px; }
+    .side a { flex: 1 1 auto; justify-content: center; text-align: center; padding: .4rem .7rem; min-height: 44px; }
+  }
+  @media (prefers-reduced-motion: no-preference) { a, button, .chip { transition: background-color .12s, border-color .12s, color .12s, opacity .12s; } }
+"#;
+
 fn shell(title: &str, body: &str, nav: bool) -> Html<String> {
-    let tabs = if nav {
-        r##"<a class="skip" href="#contenu">Aller au contenu</a>
-<nav class="tabs">
-  <a href="/app">Mémoire</a>
-  <a href="/app/dashboards">Tableaux de bord</a>
-  <a href="/account">Compte</a>
-  <a href="/storage">Stockage</a>
-  <a href="/settings">Paramètres</a>
-  <a href="/aide">Aide</a>
-</nav>"##
-    } else {
-        ""
-    };
-    Html(format!(
-        r#"<!doctype html>
+    let public_header = format!(
+        "<header class=\"top\"><div class=\"bar\"><span class=\"brand\">{}Arcula</span></div></header>",
+        crate::ui::LOGO
+    );
+    let tabs = if nav { crate::ui::NAV_MARKER } else { public_header.as_str() };
+    const TEMPLATE: &str = r#"<!doctype html>
 <html lang="fr">
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
-<title>{title} — Arcula</title>
-<style>
-  :root {{ color-scheme: light dark; }}
-  body {{ margin: 0; font: 16px/1.6 system-ui, -apple-system, Segoe UI, sans-serif; background: #faf9f7; color: #1d1d1f; }}
-  main {{ max-width: 44rem; margin: 0 auto; padding: 2.5rem 1.25rem 4rem; }}
-  h1 {{ font-size: 1.6rem; margin: 0 0 .5rem; }}
-  h2 {{ font-size: 1.1rem; margin: 2rem 0 .5rem; }}
-  p {{ margin: .6rem 0; }}
-  .muted {{ color: #6b6b70; }}
-  .card {{ background: #fff; border: 1px solid #e5e3df; border-radius: 12px; padding: 1.25rem; margin: 1rem 0; }}
-  label {{ display: block; font-weight: 600; margin: .9rem 0 .3rem; }}
-  input[type=text], input[type=email], input[type=password], select {{ width: 100%; box-sizing: border-box; padding: .6rem .7rem; min-height: 44px; font: inherit; border: 1px solid #cfccc6; border-radius: 8px; }}
-  button {{ margin-top: 1.1rem; padding: .65rem 1.1rem; min-height: 44px; font: inherit; font-weight: 600; color: #fff; background: #1d1d1f; border: 0; border-radius: 8px; cursor: pointer; }}
-  code, pre {{ font-family: ui-monospace, SFMono-Regular, Menlo, monospace; font-size: .9em; }}
-  pre {{ background: #f2f0ec; padding: .8rem; border-radius: 8px; overflow-x: auto; }}
-  .warn {{ border-left: 4px solid #b45309; padding: .2rem 0 .2rem .9rem; }}
-  ul {{ padding-left: 1.2rem; }}
-  a {{ color: #0b5cad; }}
-  :focus-visible {{ outline: 3px solid #0b5cad; outline-offset: 2px; box-shadow: 0 0 0 2px #faf9f7; border-radius: 4px; }}
-  .skip {{ position: absolute; left: -999px; top: 0; }}
-  .skip:focus {{ left: 1rem; top: 1rem; z-index: 10; background: #fff; color: #1d1d1f; padding: .5rem .75rem; border-radius: 8px; box-shadow: 0 2px 8px rgba(0,0,0,.2); }}
-  .chips {{ display: flex; flex-wrap: wrap; gap: .25rem .75rem; }}
-  .chip {{ display: inline-flex; align-items: center; min-height: 28px; padding: .1rem .6rem; border: 1px solid #cfccc6; border-radius: 999px; text-decoration: none; }}
-  .chips a, ul.notes a, main > p > a {{ display: inline-flex; align-items: center; min-height: 28px; }}
-  nav.tabs {{ display: flex; gap: 1rem; flex-wrap: wrap; padding: .8rem 1.25rem; border-bottom: 1px solid #e5e3df; background: #fff; }}
-  nav.tabs a {{ display: inline-flex; align-items: center; min-height: 44px; text-decoration: none; font-weight: 600; }}
-  nav.tabs a[aria-current="page"] {{ text-decoration: underline; text-underline-offset: .3em; }}
-  a.touch {{ display: inline-flex; align-items: center; min-height: 44px; }}
-  .bento {{ display: grid; grid-template-columns: repeat(auto-fit, minmax(16rem, 1fr)); gap: 1rem; }}
-  .bento-card {{ display: block; border: 1px solid #e5e3df; border-radius: 12px; padding: 1rem; background: #fff; }}
-  .bento-card.disabled {{ background: #f7f6f4; border-style: dashed; }}
-  .bento-card.disabled strong, .bento-card.disabled p, .bento-card.disabled li, .bento-card.disabled .soon {{ color: #6b6b70; }}
-  .bento-card.chosen {{ outline: 2px solid #1d1d1f; }}
-  .bento-wide {{ grid-column: 1 / -1; }}
-  .badge {{ font-size: .75rem; background: #1d1d1f; color: #fff; border-radius: 999px; padding: .1rem .5rem; }}
-  .soon {{ font-size: .8rem; color: #6b6b70; font-style: italic; }}
-  .pros li::marker {{ content: "✓ "; color: #15803d; }}
-  .cons li::marker {{ content: "✗ "; color: #b91c1c; }}
-  .table-wrap {{ max-width: 100%; overflow-x: auto; }}
-  table {{ border-collapse: collapse; font-size: .92em; }}
-  img, input, select, textarea, button {{ max-width: 100%; }}
-  code {{ overflow-wrap: anywhere; }}
-  pre.note {{ white-space: pre-wrap; overflow-wrap: anywhere; word-break: break-word; }}
-  @media (prefers-color-scheme: dark) {{
-    body {{ background: #111214; color: #ececee; }}
-    .muted, .soon {{ color: #a8a8b0; }}
-    .card, .bento-card, nav.tabs {{ background: #1a1c20; border-color: #2f333a; }}
-    .bento-card.disabled {{ background: #16181b; }}
-    .bento-card.disabled strong, .bento-card.disabled p, .bento-card.disabled li, .bento-card.disabled .soon {{ color: #a8a8b0; }}
-    pre {{ background: #1a1c20; }}
-    input[type=text], input[type=email], input[type=password], select {{ background: #14161a; color: #ececee; border-color: #3c414a; }}
-    button {{ background: #ececee; color: #111214; }}
-    .bento-card.chosen {{ outline-color: #ececee; }}
-    .chip {{ border-color: #3c414a; }}
-    .badge {{ background: #ececee; color: #111214; }}
-    a {{ color: #7fb6e8; }}
-  }}
-</style>
+<title>@@TITLE@@ — Arcula</title>
+<link rel="icon" type="image/svg+xml" href="/logo.svg">
+<link rel="icon" type="image/png" sizes="32x32" href="/favicon-32.png">
+<link rel="apple-touch-icon" sizes="180x180" href="/apple-touch-icon.png">
+<style>@@CSS@@</style>
 </head>
-<body>{tabs}<main id="contenu">{body}</main><script>
-document.querySelectorAll("form").forEach(function (form) {{
-  if (form.querySelector("input[name=csrf]")) {{ return; }}
+<body>@@TABS@@<main id="contenu"><!--arcula-side-open-->@@BODY@@<!--arcula-side-close--></main><script>
+document.querySelectorAll("form").forEach(function (form) {
+  if (form.querySelector("input[name=csrf]")) { return; }
   var match = document.cookie.match(/(?:^|; )arcula_csrf=([^;]+)/);
-  if (!match) {{ return; }}
+  if (!match) { return; }
   var input = document.createElement("input");
   input.type = "hidden"; input.name = "csrf"; input.value = decodeURIComponent(match[1]);
   form.appendChild(input);
-}});
-(function () {{
-  var path = location.pathname;
-  var best = null;
-  document.querySelectorAll("nav.tabs a").forEach(function (link) {{
-    var href = link.getAttribute("href");
-    if (path === href || path.indexOf(href + "/") === 0) {{
-      if (!best || href.length > best.getAttribute("href").length) {{ best = link; }}
-    }}
-  }});
-  if (best) {{ best.setAttribute("aria-current", "page"); }}
-}})();
+});
+document.querySelectorAll("[data-secret-toggle]").forEach(function (button) {
+  var field = document.getElementById(button.getAttribute("data-secret-toggle"));
+  if (!field) { return; }
+  var masks = window.CSS && CSS.supports && (CSS.supports("-webkit-text-security", "disc") || CSS.supports("text-security", "disc"));
+  if (!masks) { field.type = "password"; }
+  button.addEventListener("click", function () {
+    var shown = !button.hasAttribute("data-shown");
+    if (shown) { button.setAttribute("data-shown", ""); } else { button.removeAttribute("data-shown"); }
+    if (masks) { field.classList.toggle("shown", shown); } else { field.type = shown ? "text" : "password"; }
+    button.textContent = shown ? "Masquer" : "Afficher";
+    button.setAttribute("aria-pressed", shown ? "true" : "false");
+  });
+});
 </script></body>
-</html>"#,
-        tabs = tabs
-    ))
+</html>"#;
+    Html(
+        TEMPLATE
+            .replace("@@TITLE@@", &escape(title))
+            .replace("@@CSS@@", SHELL_CSS)
+            .replace("@@TABS@@", tabs)
+            .replace("@@BODY@@", body),
+    )
 }
 
 pub async fn not_found(State(app): State<App>, headers: HeaderMap) -> Response {
@@ -397,9 +556,11 @@ pub async fn index(State(app): State<App>, peer: Peer, headers: HeaderMap) -> Re
         if !onboarding_allowed(&app, &peer, &headers) {
             return page_public(
                 "Installation",
-                r#"<h1>Arcula</h1>
+                &(r#"<h1>Arcula</h1>
 <p>Cette instance est joignable depuis l'extérieur.</p>
-<p class="warn"><strong>Terminez l'installation depuis votre réseau local.</strong> Le premier compte ne peut être créé que depuis la machine elle-même, votre réseau local ou votre tailnet.</p>"#,
+<p class="warn"><strong>Terminez l'installation depuis votre réseau local.</strong> Le premier compte ne peut être créé que depuis la machine elle-même, votre réseau local ou votre tailnet.</p>"#
+                    .to_string()
+                    + &crate::loculus::button_html("/app")),
             )
             .into_response();
         }
@@ -412,7 +573,7 @@ pub async fn index(State(app): State<App>, peer: Peer, headers: HeaderMap) -> Re
   <h2>Avant de commencer</h2>
   <p>Arcula installe un <strong>serveur</strong> : cet ordinateur doit rester allumé pour que votre mémoire et votre assistant soient disponibles.</p>
   <p>La base reste sur cette machine. Rien n'est envoyé ailleurs.</p>
-  <p class="warn"><strong>Stockage :</strong> SQLite, en clair sur le disque. Le stockage chiffré SQLCipher arrive au jalon suivant ; il demandera de déverrouiller la mémoire après chaque redémarrage.</p>
+  <p class="warn"><strong>Stockage :</strong> SQLite, en clair sur le disque. Le stockage chiffré (SQLCipher) arrivera dans une prochaine version ; il demandera de déverrouiller la mémoire après chaque redémarrage.</p>
 </div>
 
 <form method="post" action="/onboarding">
@@ -429,10 +590,12 @@ pub async fn index(State(app): State<App>, peer: Peer, headers: HeaderMap) -> Re
         )
         .into_response();
     }
+    let loculus = crate::loculus::button_html("/app");
     page_public(
         "Connexion",
-        r#"<h1>Arcula</h1>
+        &r#"<h1>Arcula</h1>
 <p class="muted">Cette instance est déjà configurée.</p>
+LOCULUS_BUTTON
 <form method="post" action="/login">
   <div class="card">
     <label for="account">Identifiant</label>
@@ -505,7 +668,7 @@ pub async fn index(State(app): State<App>, peer: Peer, headers: HeaderMap) -> Re
     }
   });
 })();
-</script>"#,
+</script>"#.replace("LOCULUS_BUTTON", &loculus),
     )
     .into_response()
 }
@@ -576,10 +739,7 @@ pub async fn onboarding(
 
 <div class="card">
   <h2>Brancher un assistant</h2>
-  <p><strong>Recommandé.</strong> Ajoutez l'adresse <code>{address}/mcp</code> dans votre application : la page de connexion d'Arcula s'ouvre, vous vous connectez et vous autorisez l'accès.</p>
-  <p>Avec la clé API ci-dessus, en-tête <code>Authorization: Bearer &lt;votre clé&gt;</code>.</p>
-  <p>En STDIO, si l'assistant tourne sur cette machine :</p>
-  <pre>arcula mcp --account {account}</pre>
+  <p>Pour relier Claude, ChatGPT ou un autre assistant à votre mémoire, suivez les étapes de la page <a href="/connexions">Connexions</a>.</p>
 </div>
 
 <p><a href="/app">Ouvrir ma mémoire</a></p>"#,
@@ -848,13 +1008,13 @@ pub async fn login_key_page(State(app): State<App>, headers: HeaderMap) -> Respo
 <p>Réservé à une clé d'administration, pour une première connexion sur un compte existant. Une clé mémoire n'ouvre pas le site : elle sert seulement aux assistants.</p>
 <form method="post" action="/login/key">
   <div class="card">
-    <label for="key">Clé API</label>
-    <input type="text" id="key" name="key" required autocomplete="off" spellcheck="false">
+    SECRET_FIELD_LOGIN
     <button type="submit">Se connecter</button>
   </div>
 </form>
-<p class="muted"><a href="/">Revenir à la connexion</a></p>"#;
-    page_public("Clé API", body).into_response()
+<p class="muted"><a href="/">Revenir à la connexion</a></p>"#
+        .replace("SECRET_FIELD_LOGIN", &secret_field("key", "key", "Clé API"));
+    page_public("Clé API", &body).into_response()
 }
 
 pub async fn login_key(State(app): State<App>, Form(form): Form<LoginForm>) -> Response {
@@ -1007,7 +1167,7 @@ pub async fn account_recovery_codes(
         .collect();
     let body = format!(
         r#"<h1>Codes de récupération</h1>
-<p>Dix codes à usage unique. Chacun remplace votre mot de passe une seule fois. Ils ne chiffrent rien : sans chiffrement SQLCipher, la base reste lisible sur le disque par qui y a accès.</p>
+<p>Dix codes à usage unique. Chacun remplace votre mot de passe une seule fois.</p>
 <ul>{codes_html}</ul>
 <form method="post" action="/account/keys/revoke" hidden></form>
 <p><a id="download-again" href="/account">Télécharger à nouveau</a> · <a href="/account">Retour au compte</a></p>
@@ -1095,6 +1255,42 @@ pub async fn logout(State(app): State<App>, headers: HeaderMap) -> Response {
     response
 }
 
+fn when(timestamp: i64) -> String {
+    chrono::DateTime::from_timestamp(timestamp, 0)
+        .map(|at| at.with_timezone(&chrono::Local).format("%d/%m/%Y %H:%M").to_string())
+        .unwrap_or_default()
+}
+
+fn is_live(note: &arcula_core::Note) -> bool {
+    matches!(note.status, arcula_core::NoteStatus::Active | arcula_core::NoteStatus::Confirmed)
+}
+
+fn excerpt(text: &str) -> String {
+    let flat: String = text.split_whitespace().collect::<Vec<_>>().join(" ");
+    let mut short: String = flat.chars().take(140).collect();
+    if flat.chars().count() > 140 {
+        short.push('…');
+    }
+    short
+}
+
+fn note_item(tree: &crate::ui::TreeData, note: &arcula_core::Note, with_space: bool) -> String {
+    let mut line = when(note.updated_at);
+    if with_space {
+        line = format!("{} · {}", tree.label(&note.space), line);
+    }
+    if !note.tags.is_empty() {
+        line = format!("{} · {}", line, note.tags.join(" · "));
+    }
+    format!(
+        "<li><a href=\"/app/note/{}/{}\">{}</a><span class=\"excerpt\">{}</span></li>",
+        crate::ui::enc(&note.space),
+        crate::ui::enc(&note.id),
+        escape(&note.title),
+        escape(&line)
+    )
+}
+
 pub async fn app_home(State(app): State<App>, headers: HeaderMap) -> Response {
     let Some(account) = current_account(&app, &headers) else {
         return Redirect::to("/").into_response();
@@ -1107,85 +1303,48 @@ pub async fn app_home(State(app): State<App>, headers: HeaderMap) -> Response {
     {
         return Redirect::to("/unlock").into_response();
     }
-
-    let (spaces, recent, stats) = {
-        let store = match app.memory(&account) {
-            Some(store) => store,
-            None => return unavailable(),
-        };
-        let state = match store.state() {
-            Ok(state) => state,
-            Err(_) => return unavailable(),
-        };
-        let mut spaces: Vec<(String, usize)> = state
-            .spaces
-            .keys()
-            .filter(|(owner, _)| owner == &account)
-            .map(|(_, space)| (space.clone(), state.note_count(&account, space)))
-            .collect();
-        spaces.sort();
-        let mut notes: Vec<_> = state
-            .notes
-            .values()
-            .filter(|note| note.account == account && note.status != arcula_core::NoteStatus::Retracted)
-            .collect();
-        notes.sort_by(|a, b| b.updated_at.cmp(&a.updated_at));
-        let recent: Vec<(String, String, String)> = notes
-            .iter()
-            .take(20)
-            .map(|note| (note.space.clone(), note.title.clone(), note.id.clone()))
-            .collect();
-        let stats = crate::stats::compute(&state, &account, None);
-        (spaces, recent, stats)
+    let store = match app.memory(&account) {
+        Some(store) => store,
+        None => return unavailable(),
     };
+    let state = match store.state() {
+        Ok(state) => state,
+        Err(_) => return unavailable(),
+    };
+    let tree = crate::ui::TreeData::build(&state, &account);
+    let stats = crate::stats::compute(&state, &account, None);
+    let mut notes: Vec<&arcula_core::Note> = state
+        .notes
+        .values()
+        .filter(|note| note.account == account && is_live(note))
+        .collect();
+    notes.sort_by(|a, b| b.updated_at.cmp(&a.updated_at));
 
-    let mut body = format!("<h1>{}</h1>", escape(&account));
-    body.push_str(r#"<p class="muted">Cette page est une première version : lecture seule. Le site complet arrive au jalon suivant.</p>"#);
-
-    body.push_str(&format!(
-        r#"<div class="chips">
-<span class="chip">{} notes</span><span class="chip">{} todo</span>
-<span class="chip">{} instructions</span><span class="chip">{} états</span>
-<span class="chip">{} rêvées</span><span class="chip">{} santé</span>
-<span class="chip">{} bases · {} lignes</span><span class="chip">{} tableaux</span>
-<span class="chip">{} octets de texte</span>
-</div>"#,
-        plural(stats.notes, "note", "notes"), stats.todo, stats.instructions, stats.etat, stats.reve,
-        stats.sante, stats.bases, stats.base_rows, stats.dashboards, stats.text_bytes
-    ));
-    body.push_str("<h2>Espaces</h2>");
-    if spaces.is_empty() {
-        body.push_str("<p class=\"muted\">Aucun espace pour l'instant. Écrivez une première note depuis votre assistant.</p>");
+    let mut content = String::from("<h1>Ma mémoire</h1>");
+    if notes.is_empty() && tree.total() == 0 {
+        content.push_str(
+            "<div class=\"empty\"><strong>Votre mémoire est vide.</strong><p>Elle se remplit quand votre assistant y écrit des notes. Commencez par le brancher.</p><p><a class=\"btn\" href=\"/connexions\">Brancher un assistant</a></p></div>",
+        );
     } else {
-        body.push_str("<ul>");
-        for (space, count) in &spaces {
-            body.push_str(&format!(
-                "<li><strong>{}</strong> — {}</li>",
-                escape(space),
-                plural(*count, "note", "notes")
-            ));
+        content.push_str(&format!(
+            "<div class=\"stats\"><div class=\"stat\"><strong>{}</strong>{}</div><div class=\"stat\"><strong>{}</strong>{}</div><div class=\"stat\"><strong>{}</strong>{}</div><div class=\"stat\"><strong>{}</strong>{}</div></div>",
+            notes.len(), if notes.len() == 1 { "note" } else { "notes" },
+            tree.total(), if tree.total() == 1 { "espace" } else { "espaces" },
+            stats.dashboards, if stats.dashboards == 1 { "tableau de bord" } else { "tableaux de bord" },
+            stats.bases, if stats.bases == 1 { "base" } else { "bases" }
+        ));
+        content.push_str("<h2>Dernières notes</h2>");
+        if notes.is_empty() {
+            content.push_str("<div class=\"empty\">Aucune note pour l'instant. Choisissez un espace dans l'arbre pour voir son contenu.</div>");
+        } else {
+            content.push_str("<ul class=\"notes\">");
+            for note in notes.iter().take(15) {
+                content.push_str(&note_item(&tree, note, true));
+            }
+            content.push_str("</ul>");
         }
-        body.push_str("</ul>");
     }
-
-    body.push_str("<h2>Notes récentes</h2>");
-    if recent.is_empty() {
-        body.push_str("<p class=\"muted\">Rien encore.</p>");
-    } else {
-        body.push_str("<ul>");
-        for (space, title, id) in &recent {
-            body.push_str(&format!(
-                "<li><strong>{}</strong> <span class=\"muted\">({})</span></li>",
-                escape(title),
-                escape(space)
-            ));
-            let _ = id;
-        }
-        body.push_str("</ul>");
-    }
-
-    body.push_str(r#"<p style="margin-top:2.5rem"><form method="post" action="/logout"><button type="submit">Se déconnecter</button></form></p>"#);
-    page("Ma mémoire", &body).into_response()
+    page("Ma mémoire", &crate::ui::memory_layout(&tree, None, &content)).into_response()
 }
 
 pub async fn account_page(
@@ -1206,7 +1365,6 @@ pub async fn account_page(
             })
         })
         .filter(|value| !value.is_empty());
-    let address = external_base(&app, &headers);
     let (email, created_at) = app
         .store
         .lock()
@@ -1230,7 +1388,7 @@ pub async fn account_page(
     let saved_line = match flash.as_deref() {
         Some("email") => "<p><strong>Adresse e-mail enregistrée.</strong></p>",
         Some("password") => "<p><strong>Mot de passe changé. Les autres sessions ont été déconnectées.</strong></p>",
-        Some("oauth") => "<p><strong>Accès OAuth retiré.</strong></p>",
+        Some("oauth") => "<p><strong>Accès retiré.</strong> L'application ne peut plus lire ni écrire votre mémoire.</p>",
         _ => "",
     };
     let keys = app
@@ -1256,21 +1414,28 @@ pub async fn account_page(
                 .map(|at| at.with_timezone(&chrono::Local).format("%d/%m/%Y").to_string())
                 .unwrap_or_else(|| "—".to_string())
         };
+        let revoked = key.revoked_at.is_some();
+        let actions = if revoked {
+            String::new()
+        } else {
+            format!(
+                r#"<div class="actions"><form method="post" action="/account/keys/revoke"><input type="hidden" name="key_id" value="{id}"><button type="submit" class="danger small">Révoquer</button></form>
+<div class="key-edit">
+<form method="post" action="/account/keys/expiry"><input type="hidden" name="key_id" value="{id}"><input type="text" name="date" inputmode="numeric" pattern="[0-9]{{2}}/[0-9]{{2}}/[0-9]{{4}}" placeholder="jj/mm/aaaa" lang="fr" aria-label="Date de fin de la clé (jj/mm/aaaa)"><button type="submit" class="secondary small">Fixer la fin</button></form>
+<form method="post" action="/account/keys/rotate"><input type="hidden" name="key_id" value="{id}"><button type="submit" class="secondary small">Renouveler la clé</button></form>
+</div></div>"#,
+                id = escape(&key.key_id)
+            )
+        };
         rows.push_str(&format!(
-            r#"<tr>
-<td>{name}</td><td>{scope}</td><td>{created}</td><td>{used}</td><td>{expires}</td><td>{state}</td>
-<td>
-<form method="post" action="/account/keys/revoke" style="display:inline"><input type="hidden" name="key_id" value="{id}"><button type="submit">Révoquer</button></form>
-<form method="post" action="/account/keys/expiry" style="display:inline"><input type="hidden" name="key_id" value="{id}"><input type="date" name="date" aria-label="Date de fin de la clé"><button type="submit">Date de fin</button></form>
-<form method="post" action="/account/keys/rotate" style="display:inline"><input type="hidden" name="key_id" value="{id}"><button type="submit">Renouveler</button></form>
-</td></tr>"#,
+            "<tr><td>{name}</td><td>{access}</td><td>{created}</td><td>{used}</td><td>{expires}</td><td>{state}</td><td>{actions}</td></tr>",
             name = escape(if key.name.is_empty() { "clé" } else { &key.name }),
-            scope = escape(&key.scope),
+            access = escape(&key_access_label(&key.scope, key.spaces.as_deref())),
             created = format(Some(key.created_at)),
             used = format(key.last_used_at),
             expires = format(key.expires_at),
             state = state,
-            id = escape(&key.key_id),
+            actions = actions,
         ));
     }
 
@@ -1308,7 +1473,7 @@ pub async fn account_page(
         };
         grants.push_str(&format!(
             r#"<tr><td>{name}</td><td>{scopes}</td><td>{created}</td><td>{used}</td><td>
-<form method="post" action="/account/oauth/revoke" style="display:inline"><input type="hidden" name="client_id" value="{id}"><button type="submit">Retirer l'accès</button></form>
+<form method="post" action="/account/oauth/revoke" style="display:inline"><input type="hidden" name="client_id" value="{id}"><button type="submit" class="danger small">Retirer l'accès</button></form>
 </td></tr>"#,
             name = escape(client_name),
             scopes = escape(scopes),
@@ -1318,21 +1483,41 @@ pub async fn account_page(
         ));
     }
     let grants_table = if oauth_rows.is_empty() {
-        "<p class=\"muted\">Aucune application connectée par OAuth.</p>".to_string()
+        "<p class=\"muted\">Aucune application connectée pour l'instant. Pour en ajouter une, ouvrez Connexions.</p>".to_string()
     } else {
         format!(
-            r#"<div class="table-wrap" tabindex="0" role="region" aria-label="Applications OAuth"><table cellpadding="6" border="1">
+            r#"<div class="table-wrap" tabindex="0" role="region" aria-label="Applications OAuth"><table>
 <tr><th>Application</th><th>Droits</th><th>Autorisée le</th><th>Dernier appel</th><th>Actions</th></tr>
 {grants}
 </table></div>"#
         )
     };
 
-    let body = format!(
-        r#"<h1>Compte</h1>
-<p class="muted">Connexion, clés et sessions de {account}.</p>
-
-<div class="card" id="identite">
+    let linked = app
+        .store
+        .lock()
+        .ok()
+        .and_then(|store| store.account_identity(&account).ok().flatten())
+        .is_some();
+    let admin_user = is_owner(&app, &account);
+    let tree = app
+        .memory(&account)
+        .and_then(|store| store.state().ok())
+        .map(|state| crate::ui::TreeData::build(&state, &account));
+    let identity_card = if linked {
+        let manage = crate::loculus::account_url()
+            .map(|url| format!("<p><a class=\"btn\" href=\"{}\">Gérer mon compte Loculus</a></p>", escape(&url)))
+            .unwrap_or_default();
+        format!(
+            "<div class=\"card\" id=\"identite\"><h2>Connecté avec votre compte Loculus</h2>{saved_line}<p>Vous vous connectez à Arcula avec votre compte Loculus. Votre mot de passe et vos moyens de connexion se gèrent chez Loculus, pas ici.</p>{manage}<p class=\"muted\">Identifiant de votre mémoire : <code>{account}</code>{created_line}</p></div>",
+            saved_line = saved_line,
+            manage = manage,
+            account = escape(&account),
+            created_line = created_line,
+        )
+    } else {
+        format!(
+            r#"<div class="card" id="identite">
   <h2>Identité et mot de passe</h2>
   {saved_line}
   <p>Identifiant : <code>{account}</code>{created_line}</p>
@@ -1357,55 +1542,64 @@ pub async fn account_page(
     <button type="submit">Changer le mot de passe</button>
   </form>
 </div>
-
-<div class="card">
+"#,
+            account = escape(&account),
+            email = escape(&email),
+            created_line = created_line,
+            saved_line = saved_line
+        )
+    };
+    let passkey_card = if linked {
+        String::new()
+    } else {
+        format!(
+            r#"<div class="card" id="passkey">
   <h2>Clé d'accès (passkey)</h2>
   <p>Une clé d'accès remplace le mot de passe sur ce site : empreinte, visage ou code de l'appareil. Elle ne sert qu'à vous connecter ici.</p>
   {passkey_list}
   <button type="button" id="passkey-add">Ajouter une clé d'accès</button>
   <p id="passkey-msg" class="muted"></p>
 </div>
+"#,
+            passkey_list = passkey_list
+        )
+    };
+    let recovery_card = if linked {
+        String::new()
+    } else {
+        "<div class=\"card\" id=\"recuperation\"><h2>Codes de récupération</h2><p>Dix codes à usage unique pour vous reconnecter si vous oubliez votre mot de passe. Gardez-les en lieu sûr : chaque code ne fonctionne qu'une fois.</p><form method=\"post\" action=\"/account/recovery-codes\"><button type=\"submit\">Générer de nouveaux codes</button></form></div>".to_string()
+    };
+    let new_key_form = new_key_form(tree.as_ref(), admin_user);
+
+    let body = format!(
+        r#"<h1>Compte</h1>
+<p class="lead">Votre connexion, les clés de vos assistants et les applications autorisées.</p>
+
+{identity_card}
+
+{passkey_card}
 
 <div class="card" id="cles-api">
-  <h2>Clés API (agents et MCP)</h2>
-  <p>Une clé API est un mot de passe long, réservé aux applications : assistants MCP, applications de bureau, scripts. Elle donne accès à la mémoire sans passer par cette page.</p>
-  <div class="table-wrap" tabindex="0" role="region" aria-label="Clés API"><table cellpadding="6" border="1">
-    <tr><th>Nom</th><th>Portée</th><th>Créée</th><th>Dernière utilisation</th><th>Fin</th><th>État</th><th>Actions</th></tr>
+  <h2>Clés pour vos assistants</h2>
+  <p>Une clé est un mot de passe long, réservé aux applications : assistants (Claude, ChatGPT…), applications de bureau, scripts. Elle donne accès à votre mémoire sans passer par cette page, et elle n'est affichée qu'une fois, à sa création. Pour la plupart des assistants, la connexion par autorisation (page <a href="/connexions">Connexions</a>) est plus simple.</p>
+  <div class="table-wrap" tabindex="0" role="region" aria-label="Clés API"><table>
+    <tr><th>Nom</th><th>Accès</th><th>Créée</th><th>Dernière utilisation</th><th>Fin</th><th>État</th><th></th></tr>
     {rows}
   </table></div>
-  <h3>Nouvelle clé API</h3>
-  <form method="post" action="/account/keys">
-    <label for="name">Nom (par exemple « Assistant du bureau », « Téléphone »)</label>
-    <input type="text" id="name" name="name" required>
-    <label for="scope">Portée</label>
-    <select id="scope" name="scope"><option value="memory">Mémoire seulement</option><option value="admin">Administration</option></select>
-    <label for="key-spaces">Espaces autorisés (facultatif, séparés par des virgules ; vide = tous)</label>
-    <input type="text" id="key-spaces" name="spaces" placeholder="reunions ou reunions:read">
-    <label for="expiry">Date de fin</label>
-    <select id="expiry" name="expiry"><option value="never">Jamais</option><option value="30">30 jours</option><option value="90">90 jours</option><option value="365">1 an</option></select>
-    <button type="submit">Créer la clé API</button>
-  </form>
+  {new_key_form}
 </div>
 
 <div class="card" id="applications">
-  <h2>Applications connectées (OAuth)</h2>
+  <h2>Applications connectées</h2>
   <p>Les applications qui utilisent la page de connexion d'Arcula apparaissent ici avec les droits que vous leur avez accordés.</p>
   {grants_table}
 </div>
 
-<div class="card" id="recuperation">
-  <h2>Codes de récupération (facultatif)</h2>
-  <p>Dix codes à usage unique qui remplacent une fois votre mot de passe si vous l'oubliez. Ils ne chiffrent rien : la base reste un fichier SQLite lisible par qui a accès au disque.</p>
-  <form method="post" action="/account/recovery-codes">
-    <button type="submit">Générer de nouveaux codes</button>
-  </form>
-</div>
+{recovery_card}
 
 <div class="card">
   <h2>Brancher un assistant</h2>
-  <p><strong>Recommandé.</strong> Ajoutez l'adresse <code>{address}/mcp</code> dans votre application : la page de connexion d'Arcula s'ouvre, vous vous connectez et vous autorisez l'accès. Aucune clé à copier.</p>
-  <p>Autre possibilité, avec une clé API : en-tête <code>Authorization: Bearer &lt;votre clé&gt;</code>.</p>
-  <p>En STDIO : <code>arcula mcp --account {account}</code></p>
+  <p>Pour relier Claude, ChatGPT ou un autre assistant à votre mémoire, suivez les étapes de la page <a href="/connexions">Connexions</a>.</p>
 </div>
 
 <p style="margin-top:2rem"><a href="/app">Retour à ma mémoire</a></p>
@@ -1422,7 +1616,7 @@ pub async fn account_page(
   }}
   var button = document.getElementById("passkey-add");
   var message = document.getElementById("passkey-msg");
-  button.addEventListener("click", async function () {{
+  if (button) button.addEventListener("click", async function () {{
     message.textContent = "Préparation…";
     var started = await fetch("/account/passkey/start", {{ method: "POST", headers: {{ "x-csrf": csrf() }} }});
     if (!started.ok) {{ message.textContent = await started.text(); return; }}
@@ -1455,13 +1649,12 @@ pub async fn account_page(
   }});
 }})();
 </script>"#,
-        account = escape(&account),
-        address = escape(&address),
+        identity_card = identity_card,
+        passkey_card = passkey_card,
+        recovery_card = recovery_card,
+        new_key_form = new_key_form,
         rows = rows,
-        passkey_list = passkey_list,
-        email = escape(&email),
-        created_line = created_line,
-        saved_line = saved_line
+        grants_table = grants_table
     );
     let mut response = page("Compte", &body).into_response();
     if flash.is_some() {
@@ -1475,6 +1668,56 @@ pub async fn account_page(
     response
 }
 
+
+fn key_access_label(scope: &str, spaces: Option<&str>) -> String {
+    if scope == "admin" {
+        return "Administration".to_string();
+    }
+    if scope == "health" {
+        return "Dépôt de relevés de santé".to_string();
+    }
+    match spaces {
+        None => "Toute la mémoire".to_string(),
+        Some(list) => {
+            let entries: Vec<&str> = list.split(',').filter(|e| !e.is_empty()).collect();
+            let read_only = !entries.is_empty() && entries.iter().all(|e| e.ends_with(":read"));
+            let count = plural(entries.len(), "espace", "espaces");
+            if read_only { format!("Lecture seule · {count}") } else { count }
+        }
+    }
+}
+
+fn new_key_form(tree: Option<&crate::ui::TreeData>, admin: bool) -> String {
+    let picker = tree.map(|t| t.checklist()).unwrap_or_default();
+    let admin_option = if admin {
+        "<label><input type=\"checkbox\" name=\"admin\" value=\"yes\"> Clé d'administration (pour les outils d'exploitation du serveur, sans accès aux notes)</label>"
+    } else {
+        ""
+    };
+    format!(
+        r#"<h3>Nouvelle clé</h3>
+  <form method="post" action="/account/keys">
+    <label for="name">Nom de la clé <span class="muted">(par exemple « Assistant du bureau », « Téléphone »)</span></label>
+    <input type="text" id="name" name="name" required>
+    <fieldset><legend>Ce que la clé peut voir</legend>
+      <label><input type="radio" name="access" id="access-all" value="all" checked> Toute ma mémoire</label>
+      <label><input type="radio" name="access" id="access-some" value="some"> Seulement certains espaces</label>
+      <div class="picker">
+        <label><input type="checkbox" name="subs" value="1" checked> Inclure aussi les sous-espaces</label>
+        {picker}
+      </div>
+    </fieldset>
+    <fieldset><legend>Ce que la clé peut faire</legend>
+      <label><input type="radio" name="rights" value="rw" checked> Lire et écrire</label>
+      <label><input type="radio" name="rights" value="ro"> Lecture seule</label>
+    </fieldset>
+    {admin_option}
+    <label for="expiry">Durée de validité</label>
+    <select id="expiry" name="expiry"><option value="never">Illimitée</option><option value="30">30 jours</option><option value="90">90 jours</option><option value="365">1 an</option></select>
+    <button type="submit">Créer la clé</button>
+  </form>"#
+    )
+}
 
 fn valid_email(value: &str) -> bool {
     if value.len() > 254 || value.contains(char::is_whitespace) {
@@ -1602,31 +1845,84 @@ pub struct NewKeyForm {
     pub spaces: String,
 }
 
-pub async fn create_key(
-    State(app): State<App>,
-    headers: HeaderMap,
-    Form(form): Form<NewKeyForm>,
-) -> Response {
-    if !csrf_ok(&headers, &form.csrf) {
+pub async fn create_key(State(app): State<App>, headers: HeaderMap, body: String) -> Response {
+    let pairs = crate::ui::form_pairs(&body);
+    let one = |name: &str| -> &str {
+        pairs.iter().find(|(key, _)| key == name).map(|(_, value)| value.as_str()).unwrap_or("")
+    };
+    if !csrf_ok(&headers, one("csrf")) {
         return (StatusCode::FORBIDDEN, page("Sécurité", "<h1>Session expirée</h1><p>Votre session est ancienne. <a href=\"/\">Reconnectez-vous</a>, puis réessayez.</p>")).into_response();
     }
 
     let Some(account) = current_account(&app, &headers) else {
         return Redirect::to("/").into_response();
     };
-    let name = form.name.trim();
+    let name = one("name").trim();
     if name.is_empty() {
         return bad_request("Donnez un nom à la clé.");
     }
-    let scope = if form.scope == "admin" { "admin" } else { "memory" };
-    let spaces = match arcula_core::normalize_space_grants(&form.spaces) {
-        Ok(spaces) => spaces,
-        Err(message) => return bad_request(&message),
-    };
-    if scope == "admin" && spaces.is_some() {
-        return bad_request("Une clé d'administration ne se limite pas à des espaces : choisissez « Mémoire seulement ».");
+    let admin_key = one("admin") == "yes" || one("scope") == "admin";
+    if admin_key && !is_owner(&app, &account) {
+        return bad_request("Seuls les administrateurs peuvent créer une clé d'administration.");
     }
-    let expires_at = match form.expiry.as_str() {
+    let scope = if admin_key { "admin" } else { "memory" };
+    let read_only = one("rights") == "ro";
+    let spaces = if admin_key {
+        if !one("spaces").trim().is_empty() {
+            return bad_request("Une clé d'administration ne se limite pas à des espaces : choisissez « Toute ma mémoire ».");
+        }
+        None
+    } else if !one("spaces").trim().is_empty() {
+        // Ancien format : liste d'espaces séparés par des virgules.
+        match arcula_core::normalize_space_grants(one("spaces")) {
+            Ok(spaces) => spaces,
+            Err(message) => return bad_request(&message),
+        }
+    } else {
+        let tree = app
+            .memory(&account)
+            .and_then(|store| store.state().ok())
+            .map(|state| crate::ui::TreeData::build(&state, &account));
+        let mut chosen: Vec<String> = Vec::new();
+        if one("access") == "some" {
+            let picked: Vec<&str> = pairs.iter().filter(|(key, _)| key == "space").map(|(_, value)| value.as_str()).collect();
+            if picked.is_empty() {
+                return bad_request("Cochez au moins un espace, ou choisissez « Toute ma mémoire ».");
+            }
+            for space in picked {
+                if let Some(tree) = &tree {
+                    if !tree.all().iter().any(|known| known == space) {
+                        return bad_request("Un des espaces choisis n'existe plus. Rechargez la page et recommencez.");
+                    }
+                    if one("subs") == "1" {
+                        chosen.extend(tree.descendants(space));
+                    }
+                }
+                chosen.push(space.to_string());
+            }
+        } else if read_only {
+            chosen = tree.as_ref().map(|tree| tree.all()).unwrap_or_default();
+            if chosen.is_empty() {
+                return bad_request("Votre mémoire n'a pas encore d'espace : une clé en lecture seule n'aurait rien à lire.");
+            }
+        }
+        chosen.sort();
+        chosen.dedup();
+        if chosen.is_empty() {
+            None
+        } else {
+            let list = chosen
+                .iter()
+                .map(|space| if read_only { format!("{space}:read") } else { space.clone() })
+                .collect::<Vec<_>>()
+                .join(",");
+            match arcula_core::normalize_space_grants(&list) {
+                Ok(spaces) => spaces,
+                Err(message) => return bad_request(&message),
+            }
+        }
+    };
+    let expires_at = match one("expiry") {
         "30" => Some(arcula_core::now() + 30 * 86400),
         "90" => Some(arcula_core::now() + 90 * 86400),
         "365" => Some(arcula_core::now() + 365 * 86400),
@@ -1658,7 +1954,7 @@ pub async fn create_key(
     let address = external_base(&app, &headers);
     let key_html = key_block(&account, &key, &address, "clé API");
     let body = format!(
-        r#"<h1>Clé créée</h1><p>{name}</p>{key_html}<p><a href="/account">Connexions</a></p>"#,
+        r#"<h1>Clé créée</h1><p>{name}</p>{key_html}<p><a href="/account#cles-api">Retour à mes clés</a></p>"#,
         name = escape(name)
     );
     page("Clé créée", &body).into_response()
@@ -1733,7 +2029,9 @@ pub async fn key_expiry(
     let expires_at = if form.date.is_empty() {
         None
     } else {
-        match chrono::NaiveDate::parse_from_str(&form.date, "%Y-%m-%d") {
+        let typed = form.date.trim();
+        let parsed = chrono::NaiveDate::parse_from_str(typed, "%d/%m/%Y").or_else(|_| chrono::NaiveDate::parse_from_str(typed, "%Y-%m-%d"));
+        match parsed {
             Ok(date) => date
                 .and_hms_opt(23, 59, 59)
                 .and_then(|naive| naive.and_local_timezone(chrono::Local).single())
@@ -1929,9 +2227,8 @@ pub async fn setup_page(State(app): State<App>, headers: HeaderMap) -> Response 
     </ul>
   </label>
 
-  <label class="bento-card">
-    <input type="radio" name="storage" value="sqlcipher" {cipher_checked}>
-    <strong>SQLCipher</strong>
+  <div class="bento-card">
+    <label><input type="radio" name="storage" value="sqlcipher" {cipher_checked}> <strong>SQLCipher</strong></label>
     <p>La même base, chiffrée par une phrase de passe.</p>
     <ul class="pros"><li>Chiffrée sur la machine.</li><li>Tout fonctionne.</li></ul>
     <ul class="cons"><li>Verrouillée après chaque redémarrage : les assistants n'ont plus de mémoire tant que vous ne l'avez pas déverrouillée.</li><li>Phrase de passe perdue = données perdues sans la clé de récupération.</li></ul>
@@ -1940,7 +2237,7 @@ pub async fn setup_page(State(app): State<App>, headers: HeaderMap) -> Response 
     <label for="cipher-confirm">Confirmer</label>
     <input type="password" id="cipher-confirm" name="confirm" autocomplete="new-password">
     <p><label><input type="checkbox" name="accept" value="yes"> Je comprends que la mémoire sera verrouillée après chaque redémarrage.</label></p>
-  </label>
+  </div>
 
   <div class="bento-card disabled">
     <strong>Dossier sur ce serveur</strong>
@@ -2458,6 +2755,9 @@ pub async fn import_page(State(app): State<App>, headers: HeaderMap) -> Response
     let Some(account) = current_account(&app, &headers) else {
         return Redirect::to("/").into_response();
     };
+    if !is_owner(&app, &account) {
+        return crate::ui::forbidden("Import");
+    }
     if ensure_storage(&app).is_none() {
         return Redirect::to("/setup").into_response();
     }
@@ -2565,6 +2865,9 @@ pub async fn import_server(
     let Some(account) = current_account(&app, &headers) else {
         return Redirect::to("/").into_response();
     };
+    if !is_owner(&app, &account) {
+        return crate::ui::forbidden("Import");
+    }
     if ensure_storage(&app).is_none() {
         return Redirect::to("/setup").into_response();
     }
@@ -2623,12 +2926,16 @@ pub async fn import_server(
     Redirect::to("/import").into_response()
 }
 
-pub async fn import_status(State(app): State<App>) -> Json<serde_json::Value> {
+pub async fn import_status(State(app): State<App>, headers: HeaderMap) -> Response {
+    match current_account(&app, &headers) {
+        Some(account) if is_owner(&app, &account) => {}
+        _ => return (StatusCode::UNAUTHORIZED, Json(json!({ "error": "session requise" }))).into_response(),
+    }
     let state = match app.import.lock() {
         Ok(state) => state.clone(),
-        Err(_) => return Json(json!({ "error": "locked" })),
+        Err(_) => return Json(json!({ "error": "locked" })).into_response(),
     };
-    Json(serde_json::to_value(state).unwrap_or_else(|_| json!({})))
+    Json(serde_json::to_value(state).unwrap_or_else(|_| json!({}))).into_response()
 }
 
 #[derive(Deserialize)]
@@ -2654,18 +2961,17 @@ pub async fn space_page(
         Ok(state) => state,
         Err(_) => return unavailable(),
     };
+    let tree = crate::ui::TreeData::build(&state, &account);
     let known = state.spaces.contains_key(&(account.clone(), space.clone()))
         || state
             .notes
             .values()
             .any(|note| note.account == account && note.space == space);
     if !known {
+        let content = "<h1>Espace introuvable</h1><div class=\"empty\">Cet espace n'existe pas ou a été retiré. Choisissez un autre espace dans l'arbre.</div><p><a class=\"btn\" href=\"/app\">Retour à la mémoire</a></p>";
         return (
             StatusCode::NOT_FOUND,
-            page(
-                "Espace introuvable",
-                "<h1>Espace introuvable</h1><p>Cet espace n'existe pas ou a été retiré.</p><p><a href=\"/app\">Retour à la mémoire</a></p>",
-            ),
+            page("Espace introuvable", &crate::ui::memory_layout(&tree, None, content)),
         )
             .into_response();
     }
@@ -2674,46 +2980,78 @@ pub async fn space_page(
     let mut notes: Vec<_> = state
         .notes_in(&account, &space)
         .into_iter()
+        .filter(|note| is_live(note))
         .filter(|note| wanted.is_empty() || crate::stats::kind_of(note) == wanted)
         .collect();
-    notes.sort_by(|a, b| {
-        b.pinned
-            .cmp(&a.pinned)
-            .then_with(|| b.updated_at.cmp(&a.updated_at))
-    });
-    let mut body = format!("<h1>{}</h1>", escape(&space));
-    body.push_str(&format!(
-        r#"<p class="muted">{} · {} · {} · {} · {}</p>
-<div class="chips">
-<a class="chip" href="/app/space/{space}">Tout</a>
-<a class="chip" href="/app/space/{space}?type=todo">Todo {}</a>
-<a class="chip" href="/app/space/{space}?type=instructions">Instructions {}</a>
-<a class="chip" href="/app/space/{space}?type=etat">États {}</a>
-<a class="chip" href="/app/space/{space}?type=reve">Rêvées {}</a>
-<a class="chip" href="/app/space/{space}?type=sante">Santé {}</a>
-<a class="chip" href="/app/space/{space}?type=note">Notes {}</a>
-</div>"#,
-        plural(stats.total, "élément", "éléments"),
-        plural(stats.text_bytes, "octet de texte", "octets de texte"),
-        plural(stats.active, "active", "actives"),
-        plural(stats.replaced, "remplacée", "remplacées"),
-        plural(stats.retracted, "retirée", "retirées"),
-        stats.todo, stats.instructions, stats.etat, stats.reve, stats.sante, stats.notes,
-        space = escape(&space)
-    ));
-    body.push_str("<ul class=\"notes\">");
-    for note in notes.iter().take(500) {
-        body.push_str(&format!(
-            r#"<li><a href="/app/note/{space}/{id}">{title}</a> <span class="muted">{tags}</span></li>"#,
-            space = escape(&space),
-            id = escape(&note.id),
-            title = escape(&note.title),
-            tags = escape(&note.tags.join(" · "))
+    notes.sort_by(|a, b| b.pinned.cmp(&a.pinned).then_with(|| b.updated_at.cmp(&a.updated_at)));
+
+    let mut content = String::from("<p class=\"crumbs\"><a href=\"/app\">Mémoire</a>");
+    for ancestor in tree.ancestors(&space) {
+        content.push_str(&format!(
+            " › <a href=\"/app/space/{}\">{}</a>",
+            crate::ui::enc(&ancestor),
+            escape(tree.label(&ancestor))
         ));
     }
-    body.push_str("</ul>");
-    body.push_str("<p><a href=\"/app\">Tous les espaces</a></p>");
-    page(&space, &body).into_response()
+    content.push_str("</p>");
+    content.push_str(&format!("<h1>{}</h1>", escape(tree.label(&space))));
+    let mut facts = vec![plural(stats.active, "note active", "notes actives")];
+    if stats.replaced > 0 {
+        facts.push(plural(stats.replaced, "version remplacée", "versions remplacées"));
+    }
+    if stats.retracted > 0 {
+        facts.push(plural(stats.retracted, "note retirée", "notes retirées"));
+    }
+    content.push_str(&format!("<p class=\"muted\">{}</p>", facts.join(" · ")));
+
+    let kids = tree.children_of(&space);
+    if !kids.is_empty() {
+        content.push_str("<h2>Sous-espaces</h2><div class=\"chips\">");
+        for kid in kids {
+            content.push_str(&format!(
+                "<a class=\"chip\" href=\"/app/space/{}\">{} <span class=\"count\">{}</span></a>",
+                crate::ui::enc(kid),
+                escape(tree.label(kid)),
+                tree.count(kid)
+            ));
+        }
+        content.push_str("</div>");
+    }
+
+    let base = format!("/app/space/{}", crate::ui::enc(&space));
+    let filters = [
+        ("", "Tout".to_string()),
+        ("note", format!("Notes {}", stats.notes)),
+        ("todo", format!("À faire {}", stats.todo)),
+        ("instructions", format!("Instructions {}", stats.instructions)),
+        ("etat", format!("États {}", stats.etat)),
+        ("reve", format!("Rêves {}", stats.reve)),
+        ("sante", format!("Données de santé {}", stats.sante)),
+    ];
+    content.push_str("<h2>Notes</h2><div class=\"chips\">");
+    for (kind, label) in filters {
+        let href = if kind.is_empty() { base.clone() } else { format!("{base}?type={kind}") };
+        let current = if kind == wanted { " aria-current=\"true\"" } else { "" };
+        content.push_str(&format!("<a class=\"chip\" href=\"{href}\"{current}>{label}</a>"));
+    }
+    content.push_str("</div>");
+    if notes.is_empty() {
+        content.push_str(if wanted.is_empty() {
+            "<div class=\"empty\">Aucune note dans cet espace pour l'instant. Elles apparaîtront ici dès que votre assistant en écrira.</div>"
+        } else {
+            "<div class=\"empty\">Aucune note de ce type dans cet espace. Choisissez « Tout » pour tout voir.</div>"
+        });
+    } else {
+        content.push_str("<ul class=\"notes\">");
+        for note in notes.iter().take(500) {
+            content.push_str(&note_item(&tree, note, false));
+        }
+        content.push_str("</ul>");
+        if notes.len() > 500 {
+            content.push_str("<p class=\"muted\">Les 500 notes les plus récentes sont affichées. Utilisez la recherche pour trouver les autres.</p>");
+        }
+    }
+    page(tree.label(&space), &crate::ui::memory_layout(&tree, Some(&space), &content)).into_response()
 }
 
 pub async fn note_page(
@@ -2732,55 +3070,69 @@ pub async fn note_page(
         Ok(state) => state,
         Err(_) => return unavailable(),
     };
+    let tree = crate::ui::TreeData::build(&state, &account);
     let Some(note) = state.note(&account, &space, &id) else {
+        let content = "<h1>Note introuvable</h1><div class=\"empty\">Cette note n'existe pas ou a été retirée. Retrouvez-la avec la recherche ou depuis l'arbre des espaces.</div><p><a class=\"btn\" href=\"/app\">Retour à la mémoire</a></p>";
         return (
             StatusCode::NOT_FOUND,
-            page(
-                "Note introuvable",
-                "<h1>Note introuvable</h1><p>Cette note n'existe pas ou a été retirée.</p><p><a href=\"/app\">Retour à la mémoire</a></p>",
-            ),
+            page("Note introuvable", &crate::ui::memory_layout(&tree, None, content)),
         )
             .into_response();
     };
-    let mut body = format!(
-        r#"<h1>{title}</h1>
-<p class="muted">{space} · {status} · version {version} · modifiée le {date}</p>
-<p>{tags}</p>
-<pre class="note">{body}</pre>"#,
-        title = escape(&note.title),
-        space = escape(&space),
-        status = match note.status {
-            arcula_core::NoteStatus::Active => "active",
-            arcula_core::NoteStatus::Replaced => "remplacée",
-            arcula_core::NoteStatus::Retracted => "retirée",
-            arcula_core::NoteStatus::Confirmed => "état confirmé",
-        },
-        version = note.version,
-        date = chrono::DateTime::from_timestamp(note.updated_at, 0)
-            .map(|at| at.with_timezone(&chrono::Local).format("%d/%m/%Y %H:%M").to_string())
-            .unwrap_or_default(),
-        tags = escape(&note.tags.join(" · ")),
-        body = escape(&note.body),
-    );
-    if !note.history.is_empty() {
-        body.push_str("<h2>Historique</h2><ul>");
+    let mut content = String::from("<p class=\"crumbs\"><a href=\"/app\">Mémoire</a>");
+    for ancestor in tree.ancestors(&space) {
+        content.push_str(&format!(
+            " › <a href=\"/app/space/{}\">{}</a>",
+            crate::ui::enc(&ancestor),
+            escape(tree.label(&ancestor))
+        ));
+    }
+    content.push_str(&format!(
+        " › <a href=\"/app/space/{}\">{}</a></p>",
+        crate::ui::enc(&space),
+        escape(tree.label(&space))
+    ));
+    let status = match note.status {
+        arcula_core::NoteStatus::Active => "active",
+        arcula_core::NoteStatus::Replaced => "remplacée par une version plus récente",
+        arcula_core::NoteStatus::Retracted => "retirée",
+        arcula_core::NoteStatus::Confirmed => "état confirmé",
+    };
+    content.push_str(&format!(
+        "<h1>{}</h1><p class=\"muted\">Version {} · {} · modifiée le {}</p>",
+        escape(&note.title),
+        note.version,
+        status,
+        when(note.updated_at)
+    ));
+    if !note.tags.is_empty() {
+        content.push_str("<div class=\"chips\">");
+        for tag in &note.tags {
+            content.push_str(&format!("<span class=\"chip\">{}</span>", escape(tag)));
+        }
+        content.push_str("</div>");
+    }
+    content.push_str(&format!("<pre class=\"note\">{}</pre>", escape(&note.body)));
+    content.push_str("<h2>Historique</h2>");
+    if note.history.is_empty() {
+        content.push_str("<p class=\"muted\">Cette note n'a pas été modifiée depuis sa création.</p>");
+    } else {
+        content.push_str("<ul class=\"history\">");
         for version in note.history.iter().rev().take(50) {
-            body.push_str(&format!(
-                "<li>version {} — {} — {}</li>",
+            content.push_str(&format!(
+                "<li>Version {} — {} — {}</li>",
                 version.version,
-                chrono::DateTime::from_timestamp(version.at, 0)
-                    .map(|at| at.with_timezone(&chrono::Local).format("%d/%m/%Y %H:%M").to_string())
-                    .unwrap_or_default(),
+                when(version.at),
                 escape(&version.title)
             ));
         }
-        body.push_str("</ul>");
+        content.push_str("</ul>");
     }
-    body.push_str(&format!(
-        "<p><a href=\"/app/space/{}\">Retour</a></p>",
-        escape(&space)
+    content.push_str(&format!(
+        "<p><a class=\"btn quiet\" href=\"/app/space/{}\">Retour à l'espace</a></p>",
+        crate::ui::enc(&space)
     ));
-    page(&note.title, &body).into_response()
+    page(&note.title, &crate::ui::memory_layout(&tree, Some(&space), &content)).into_response()
 }
 
 #[derive(Deserialize)]
@@ -2797,55 +3149,65 @@ pub async fn search_page(
     let Some(account) = current_account(&app, &headers) else {
         return Redirect::to("/").into_response();
     };
+    let store = match app.memory(&account) {
+        Some(store) => store,
+        None => return unavailable(),
+    };
+    let state = match store.state() {
+        Ok(state) => state,
+        Err(_) => return unavailable(),
+    };
+    let tree = crate::ui::TreeData::build(&state, &account);
     let needle = query.q.trim().to_lowercase();
-    let mut hits: Vec<(String, String, String, i64)> = Vec::new();
+    let mut hits: Vec<&arcula_core::Note> = Vec::new();
     if !needle.is_empty() {
-        if let Some(store) = app.memory(&account) {
-            if let Ok(state) = store.state() {
-                for note in state.notes.values() {
-                    if note.account != account || note.status == arcula_core::NoteStatus::Retracted {
-                        continue;
-                    }
-                    let haystack = format!(
-                        "{} {} {}",
-                        note.title,
-                        note.body,
-                        note.tags.join(" ")
-                    )
-                    .to_lowercase();
-                    if haystack.contains(&needle) {
-                        hits.push((
-                            note.space.clone(),
-                            note.id.clone(),
-                            note.title.clone(),
-                            note.updated_at,
-                        ));
-                    }
-                }
+        for note in state.notes.values() {
+            if note.account != account || note.status == arcula_core::NoteStatus::Retracted {
+                continue;
+            }
+            let haystack = format!("{} {} {}", note.title, note.body, note.tags.join(" ")).to_lowercase();
+            if haystack.contains(&needle) {
+                hits.push(note);
             }
         }
     }
-    hits.sort_by(|a, b| b.3.cmp(&a.3));
-    let mut body = format!(
-        r#"<h1>Recherche</h1>
-<form method="get" action="/app/search"><input type="text" name="q" value="{q}" placeholder="Chercher dans ma mémoire" aria-label="Rechercher dans ma mémoire"> <button type="submit">Chercher</button></form>"#,
-        q = escape(&query.q)
-    );
-    body.push_str(&format!(
-        "<p class=\"muted\">{}</p><ul>",
-        plural(hits.len(), "résultat", "résultats")
-    ));
-    for (space, id, title, _) in hits.iter().take(200) {
-        body.push_str(&format!(
-            "<li><a href=\"/app/note/{}/{}\">{}</a> <span class=\"muted\">{}</span></li>",
-            escape(space),
-            escape(id),
-            escape(title),
-            escape(space)
+    hits.sort_by(|a, b| b.updated_at.cmp(&a.updated_at));
+    let mut content = String::from("<h1>Recherche</h1>");
+    if needle.is_empty() {
+        content.push_str("<div class=\"empty\">Tapez un mot dans la barre de recherche en haut de la page : titres, textes et tags sont fouillés.</div>");
+    } else {
+        content.push_str(&format!(
+            "<p class=\"muted\">{} pour « {} »</p>",
+            plural(hits.len(), "résultat", "résultats"),
+            escape(query.q.trim())
         ));
+        if hits.is_empty() {
+            content.push_str("<div class=\"empty\">Aucune note ne correspond. Essayez un mot plus court ou une autre orthographe.</div>");
+        } else {
+            content.push_str("<ul class=\"notes\">");
+            for note in hits.iter().take(200) {
+                content.push_str(&format!(
+                    "<li><a href=\"/app/note/{}/{}\">{}</a><span class=\"excerpt\">{} · {}</span><span class=\"excerpt\">{}</span></li>",
+                    crate::ui::enc(&note.space),
+                    crate::ui::enc(&note.id),
+                    escape(&note.title),
+                    escape(tree.label(&note.space)),
+                    when(note.updated_at),
+                    escape(&excerpt(&note.body))
+                ));
+            }
+            content.push_str("</ul>");
+            if hits.len() > 200 {
+                content.push_str("<p class=\"muted\">Les 200 résultats les plus récents sont affichés : précisez votre recherche.</p>");
+            }
+        }
     }
-    body.push_str("</ul>");
-    page("Recherche", &body).into_response()
+    page("Recherche", &crate::ui::memory_layout(&tree, None, &content)).into_response()
+}
+
+fn french_date(at: i64) -> String {
+    let (year, month, day) = crate::civil::civil_from_days(crate::civil::paris_today(at));
+    format!("{day:02}/{month:02}/{year}")
 }
 
 pub async fn bases_page(State(app): State<App>, headers: HeaderMap) -> Response {
@@ -2860,70 +3222,27 @@ pub async fn bases_page(State(app): State<App>, headers: HeaderMap) -> Response 
         Ok(state) => state,
         Err(_) => return unavailable(),
     };
-    let mut body = String::from("<h1>Bases</h1><ul>");
-    let mut bases: Vec<_> = state.live_bases(&account).collect();
-    bases.sort_by(|a, b| a.name.cmp(&b.name));
+    let mut body = String::from("<h1>Tables</h1><ul>");
+    let mut bases: Vec<_> = state.live_bases(&account).filter(|b| !state.is_retired(&account, &b.space)).collect();
+    bases.sort_by(|a, b| (&a.space, &a.name).cmp(&(&b.space, &b.name)));
     for base in &bases {
+        let count = base.active_count();
+        let last = base.row_log.iter().map(|row| row.created_at).max().unwrap_or(base.created_at);
         body.push_str(&format!(
-            "<li><a href=\"/app/base/{}/{}\">{}</a> <span class=\"muted\">{} lignes</span></li>",
+            "<li><a href=\"/app/base/{}/{}\">{}</a> <span class=\"muted\">{} · {count} ligne{} · modifiée le {}</span></li>",
             escape(&base.space),
             escape(&base.id),
             escape(&base.name),
-            base.rows.len()
+            escape(&crate::words::label(&base.space)),
+            if count > 1 { "s" } else { "" },
+            french_date(last)
         ));
     }
     if bases.is_empty() {
-        body.push_str("<li class=\"muted\">Aucune base.</li>");
+        body.push_str("<li class=\"muted\">Aucune base pour l'instant. Une base range des données en lignes et en colonnes ; elle se crée depuis votre assistant (voir Connexions pour le brancher).</li>");
     }
-    body.push_str("</ul><p><a href=\"/app\">Retour</a></p>");
-    page("Bases", &body).into_response()
-}
-
-pub async fn base_page(
-    State(app): State<App>,
-    headers: HeaderMap,
-    axum::extract::Path((space, id)): axum::extract::Path<(String, String)>,
-) -> Response {
-    let Some(account) = current_account(&app, &headers) else {
-        return Redirect::to("/").into_response();
-    };
-    let store = match app.memory(&account) {
-        Some(store) => store,
-        None => return unavailable(),
-    };
-    let state = match store.state() {
-        Ok(state) => state,
-        Err(_) => return unavailable(),
-    };
-    let Some(base) = state.bases.get(&(account, space.clone(), id.clone())).filter(|base| !base.is_dropped()) else {
-        return (
-            StatusCode::NOT_FOUND,
-            page(
-                "Base introuvable",
-                "<h1>Base introuvable</h1><p>Cette base n'existe pas ou a été retirée.</p><p><a href=\"/app/bases\">Retour aux bases</a></p>",
-            ),
-        )
-            .into_response();
-    };
-    let mut body = format!("<h1>{}</h1><div class=\"table-wrap\" tabindex=\"0\" role=\"region\" aria-label=\"Tableau\"><table border=\"1\" cellpadding=\"6\"><tr>", escape(&base.name));
-    for column in &base.columns {
-        body.push_str(&format!("<th>{}</th>", escape(&column.name)));
-    }
-    body.push_str("</tr>");
-    for row in base.rows.iter().take(500) {
-        body.push_str("<tr>");
-        for value in row {
-            body.push_str(&format!("<td>{}</td>", escape(value)));
-        }
-        body.push_str("</tr>");
-    }
-    body.push_str("</table></div>");
-    body.push_str(&format!(
-        "<p class=\"muted\">{} lignes affichées sur {}</p><p><a href=\"/app/bases\">Retour</a></p>",
-        base.rows.len().min(500),
-        base.rows.len()
-    ));
-    page(&base.name, &body).into_response()
+    body.push_str("</ul><p><a href=\"/app\">Retour à ma mémoire</a></p>");
+    page("Tables", &body).into_response()
 }
 
 pub async fn dashboards_page(State(app): State<App>, headers: HeaderMap) -> Response {
@@ -2938,137 +3257,17 @@ pub async fn dashboards_page(State(app): State<App>, headers: HeaderMap) -> Resp
         Ok(state) => state,
         Err(_) => return unavailable(),
     };
-    let mut body = String::from("<h1>Tableaux de bord</h1><ul>");
-    let mut dashboards: Vec<_> = state
-        .dashboards
-        .values()
-        .filter(|d| d.account == account)
-        .collect();
-    dashboards.sort_by(|a, b| a.title.cmp(&b.title));
-    let broken: Vec<_> = state
+    let broken: Vec<(String, String)> = state
         .broken_dashboards
         .keys()
         .filter(|(acc, _, _)| acc == &account)
+        .map(|(_, space, id)| (space.clone(), id.clone()))
         .collect();
-    for dashboard in &dashboards {
-        body.push_str(&format!(
-            "<li><a href=\"/app/dashboard/{}/{}\">{}</a> <span class=\"muted\">{}</span></li>",
-            escape(&dashboard.space),
-            escape(&dashboard.id),
-            escape(&dashboard.title),
-            escape(&dashboard.space)
-        ));
-    }
-    for (_, space, id) in &broken {
-        body.push_str(&format!(
-            "<li><a href=\"/app/dashboard/{}/{}\">Tableau de bord illisible</a> <span class=\"muted\">{}</span></li>",
-            escape(space),
-            escape(id),
-            escape(space)
-        ));
-    }
-    if dashboards.is_empty() && broken.is_empty() {
-        body.push_str("<li class=\"muted\">Aucun tableau de bord.</li>");
-    }
-    body.push_str("</ul><p><a href=\"/app\">Retour</a></p>");
-    page("Tableaux de bord", &body).into_response()
+    page("Tableaux de bord", &crate::dash_web::home(&app, &account, &broken)).into_response()
 }
 
-pub async fn dashboard_page(
-    State(app): State<App>,
-    headers: HeaderMap,
-    axum::extract::Path((space, id)): axum::extract::Path<(String, String)>,
-) -> Response {
-    let Some(account) = current_account(&app, &headers) else {
-        return Redirect::to("/").into_response();
-    };
-    let store = match app.memory(&account) {
-        Some(store) => store,
-        None => return unavailable(),
-    };
-    let state = match store.state() {
-        Ok(state) => state,
-        Err(_) => return unavailable(),
-    };
-    if state
-        .broken_dashboards
-        .contains_key(&(account.clone(), space.clone(), id.clone()))
-    {
-        return broken_dashboard(&id);
-    }
-    let Some(dashboard) = state.dashboards.get(&(account.clone(), space.clone(), id.clone())) else {
-        return (
-            StatusCode::NOT_FOUND,
-            page(
-                "Tableau de bord introuvable",
-                "<h1>Tableau de bord introuvable</h1><p>Ce tableau de bord n'existe pas ou a été retiré.</p><p><a href=\"/app/dashboards\">Retour aux tableaux de bord</a></p>",
-            ),
-        )
-            .into_response();
-    };
-    let mut body = format!("<h1>{}</h1>", escape(&dashboard.title));
-    let cards = dashboard
-        .definition
-        .get("cards")
-        .and_then(serde_json::Value::as_array)
-        .cloned()
-        .unwrap_or_default();
-    for card in cards {
-        let title = card.get("title").and_then(|v| v.as_str()).unwrap_or("Carte");
-        body.push_str(&format!("<h2>{}</h2>", escape(title)));
-        if card.get("kind").and_then(|v| v.as_str()) == Some("table") {
-            if let Some(base_id) = card.get("base").and_then(|v| v.as_str()) {
-                if let Some(base) = state.bases.get(&(account.clone(), space.clone(), base_id.to_string())).filter(|base| !base.is_dropped()) {
-                    let columns: Vec<String> = card
-                        .get("columns")
-                        .and_then(|v| v.as_array())
-                        .map(|values| {
-                            values
-                                .iter()
-                                .filter_map(|v| v.as_str().map(str::to_string))
-                                .collect()
-                        })
-                        .unwrap_or_else(|| base.columns.iter().map(|c| c.name.clone()).collect());
-                    body.push_str("<div class=\"table-wrap\" tabindex=\"0\" role=\"region\" aria-label=\"Tableau\"><table border=\"1\" cellpadding=\"6\"><tr>");
-                    for column in &columns {
-                        body.push_str(&format!("<th>{}</th>", escape(column)));
-                    }
-                    body.push_str("</tr>");
-                    let limit = card.get("limit").and_then(|v| v.as_u64()).unwrap_or(25) as usize;
-                    for row in base.rows.iter().take(limit) {
-                        body.push_str("<tr>");
-                        for column in &columns {
-                            let index = base
-                                .columns
-                                .iter()
-                                .position(|c| &c.name == column)
-                                .unwrap_or(0);
-                            body.push_str(&format!(
-                                "<td>{}</td>",
-                                escape(row.get(index).map(String::as_str).unwrap_or(""))
-                            ));
-                        }
-                        body.push_str("</tr>");
-                    }
-                    body.push_str("</table></div>");
-                } else {
-                    body.push_str("<p class=\"muted\">Base introuvable.</p>");
-                }
-            }
-        } else {
-            body.push_str(&format!(
-                "<pre>{}</pre>",
-                escape(&serde_json::to_string_pretty(&card).unwrap_or_default())
-            ));
-        }
-    }
-    body.push_str(&format!(
-        "<p><a href=\"/app/dashboards\">Retour</a></p>"
-    ));
-    page(&dashboard.title, &body).into_response()
-}
-
-pub async fn help_page(State(app): State<App>) -> Response {
+pub async fn help_page(State(app): State<App>, headers: HeaderMap) -> Response {
+    let admin = current_account(&app, &headers).is_some_and(|account| is_owner(&app, &account));
     let version = env!("CARGO_PKG_VERSION");
     let (storage, available) = match app.store.lock() {
         Ok(store) => (crate::admin::storage_name(&store), store.state().is_ok()),
@@ -3077,6 +3276,9 @@ pub async fn help_page(State(app): State<App>) -> Response {
     let state = if available { "disponible" } else { "verrouillée" };
     let mut guides = String::new();
     for guide in arcula_core::HELP_GUIDES {
+        if !admin && guide.id != "nouvel-appareil" {
+            continue;
+        }
         guides.push_str(&format!(
             "<div class=\"card\"><h2>{title}</h2><ol>{steps}</ol></div>",
             title = escape(guide.title),
@@ -3091,17 +3293,13 @@ pub async fn help_page(State(app): State<App>) -> Response {
         r#"<h1>Aide</h1>
 <p>Version {version} · stockage <strong>{storage}</strong> · état <strong>{state}</strong></p>
 <div class="card">
-  <h2>Brancher une application (MCP)</h2>
-  <ol>
-    <li>Dans l'application, ajoutez un serveur MCP par son adresse : <code>/mcp</code> de cette instance.</li>
-    <li>L'application ouvre la page de connexion d'Arcula : connectez-vous, puis choisissez les droits (lire, écrire, déposer).</li>
-    <li>L'application apparaît ensuite dans <a href="/account">Compte</a>, section « Applications connectées », où vous pouvez retirer son accès.</li>
-  </ol>
-  <p>Une clé API reste possible pour les applications qui ne savent pas passer par la page de connexion. Les outils d'administration demandent une clé de portée « Administration », créée depuis la section « Clés API (agents et MCP) ». Une clé mémoire reçoit un refus explicite.</p>
+  <h2>Brancher un assistant</h2>
+  <p>Les étapes pour relier Claude, ChatGPT ou un autre assistant à votre mémoire sont sur la page <a href="/connexions">Connexions</a>.</p>
 </div>
 {guides}
-<p class="muted">Tout reste sur cette instance. Aucun secret n'apparaît sur cette page.</p>"#,
+<p class="muted">Tout reste sur cette instance. Aucun secret n'apparaît sur cette page.{admin_note}</p>"#,
         storage = escape(&storage),
+        admin_note = if admin { "" } else { " Les guides d'administration (sauvegarde, mise à jour, migration) sont réservés aux administrateurs." },
     );
     page("Aide", &body).into_response()
 }
@@ -3396,13 +3594,22 @@ pub async fn passkey_login_finish(
     (StatusCode::UNAUTHORIZED, Json(json!({ "error": "Clé d'accès inconnue." }))).into_response()
 }
 
-fn is_owner(app: &App, account: &str) -> bool {
+pub(crate) fn is_owner(app: &App, account: &str) -> bool {
     app.store
         .lock()
         .ok()
-        .and_then(|store| store.owner().ok().flatten())
-        .map(|owner| owner == account)
+        .and_then(|store| store.account_is_admin(account).ok())
         .unwrap_or(false)
+}
+
+pub async fn rules_page(State(app): State<App>, headers: HeaderMap) -> Response {
+    let Some(account) = current_account(&app, &headers) else {
+        return Redirect::to("/").into_response();
+    };
+    if !is_owner(&app, &account) {
+        return crate::ui::forbidden("Règles d'administration");
+    }
+    page("Règles d'administration", &crate::rules::admin_html(&app, &account)).into_response()
 }
 
 pub async fn users_page(State(app): State<App>, headers: HeaderMap) -> Response {
@@ -3410,7 +3617,7 @@ pub async fn users_page(State(app): State<App>, headers: HeaderMap) -> Response 
         return Redirect::to("/").into_response();
     };
     if !is_owner(&app, &account) {
-        return (StatusCode::FORBIDDEN, page("Utilisateurs", "<h1>Réservé au propriétaire</h1>")).into_response();
+        return crate::ui::forbidden("Utilisateurs");
     }
     let (accounts, invites) = {
         let store = match app.store.lock() {
@@ -3449,6 +3656,7 @@ pub async fn users_page(State(app): State<App>, headers: HeaderMap) -> Response 
     <button type="submit">Créer un lien d'invitation (7 jours)</button>
   </form>
 </div>
+LOCULUS_INVITE_CARD
 <div class="card">
   <h2>Invitations</h2>
   <div class="table-wrap" tabindex="0" role="region" aria-label="Tableau"><table border="1" cellpadding="6">
@@ -3459,7 +3667,60 @@ pub async fn users_page(State(app): State<App>, headers: HeaderMap) -> Response 
 <p><a href="/account">Mon compte</a></p>"#,
         list = list
     );
-    page("Utilisateurs", &body).into_response()
+    let card = if crate::loculus::enabled() {
+        r#"<div class="card">
+  <h2>Inviter avec un compte Loculus</h2>
+  <p>La personne crée son compte Loculus, puis obtient sa propre mémoire, séparée de la vôtre.</p>
+  <form method="post" action="/loculus/invitation">
+    <label for="invite-email">Adresse e-mail de la personne (facultatif)</label>
+    <input type="email" id="invite-email" name="email" autocomplete="off">
+    <button type="submit">Inviter avec Loculus (lien de 7 jours)</button>
+  </form>
+</div>"#
+    } else {
+        ""
+    };
+    page("Utilisateurs", &body.replace("LOCULUS_INVITE_CARD", card)).into_response()
+}
+
+#[derive(Deserialize)]
+pub struct LoculusInviteForm {
+    #[serde(default)]
+    pub csrf: String,
+    #[serde(default)]
+    pub email: String,
+}
+
+pub async fn users_loculus_invite(
+    State(app): State<App>,
+    headers: HeaderMap,
+    Form(form): Form<LoculusInviteForm>,
+) -> Response {
+    if !csrf_ok(&headers, &form.csrf) {
+        return (StatusCode::FORBIDDEN, page("Sécurité", "<h1>Session expirée</h1><p>Votre session est ancienne. <a href=\"/\">Reconnectez-vous</a>, puis réessayez.</p>")).into_response();
+    }
+    let Some(account) = current_account(&app, &headers) else {
+        return Redirect::to("/").into_response();
+    };
+    if !is_owner(&app, &account) {
+        return StatusCode::FORBIDDEN.into_response();
+    }
+    let email = form.email.trim().to_lowercase();
+    let email = (!email.is_empty()).then_some(email);
+    let by = account.clone();
+    let result = tokio::task::spawn_blocking(move || crate::loculus::create_invitation(email.as_deref(), &by)).await;
+    match result {
+        Ok(Ok(url)) => page(
+            "Invitation",
+            &format!(
+                "<h1>Invitation créée</h1><p>Lien à transmettre à la personne (valable 7 jours, une seule fois) :</p><pre>{}</pre><p><a href=\"/users\">Utilisateurs</a></p>",
+                escape(&url)
+            ),
+        )
+        .into_response(),
+        Ok(Err(message)) => bad_request(&message),
+        Err(_) => unavailable(),
+    }
 }
 
 #[derive(Deserialize)]
@@ -3573,7 +3834,7 @@ pub async fn providers_page(State(app): State<App>, headers: HeaderMap) -> Respo
         return Redirect::to("/").into_response();
     };
     if !is_owner(&app, &account) {
-        return (StatusCode::FORBIDDEN, page("Fournisseurs", "<h1>Réservé au propriétaire</h1>")).into_response();
+        return crate::ui::forbidden("Fournisseurs");
     }
     let providers = app
         .store
@@ -3584,10 +3845,10 @@ pub async fn providers_page(State(app): State<App>, headers: HeaderMap) -> Respo
     let mut rows = String::new();
     for (id, name, base_url, model, state, error) in &providers {
         rows.push_str(&format!(
-            r#"<tr><td>{name}</td><td>{model}</td><td>{base_url}</td><td>{state}</td><td>{error}</td>
+            r#"<tr><td>{name}</td><td>{model}</td><td>{base_url}</td><td class="prov-state">{state}</td><td class="prov-error">{error}</td>
 <td>
-<form method="post" action="/providers/test" style="display:inline"><input type="hidden" name="id" value="{id}"><button type="submit">Tester</button></form>
-<form method="post" action="/providers/delete" style="display:inline"><input type="hidden" name="id" value="{id}"><button type="submit">Supprimer</button></form>
+<form method="post" action="/providers/test" class="prov-test" style="display:inline"><input type="hidden" name="id" value="{id}"><button type="submit">Tester</button></form>
+<form method="post" action="/providers/delete" style="display:inline"><input type="hidden" name="id" value="{id}"><button type="submit" class="danger small">Supprimer</button></form>
 </td></tr>"#,
             name = escape(name),
             model = escape(model),
@@ -3599,23 +3860,80 @@ pub async fn providers_page(State(app): State<App>, headers: HeaderMap) -> Respo
     }
     let body = format!(
         r#"<h1>Fournisseurs d'IA</h1>
-<p>Utilisés par le janitor et, plus tard, par les autres fonctions. La clé est chiffrée sur l'instance et n'est jamais réaffichée.</p>
-<div class="card">
-  <h2>Ajouter un fournisseur</h2>
-  <form method="post" action="/providers/add">
-    <label for="name">Nom</label><input type="text" id="name" name="name" required placeholder="AIRouter">
-    <label for="base_url">Adresse compatible OpenAI</label><input type="text" id="base_url" name="base_url" required placeholder="https://exemple.tld/v1">
-    <label for="model">Modèle</label><input type="text" id="model" name="model" required placeholder="modele">
-    <label for="key">Clé API</label><input type="password" id="key" name="key" required>
-    <button type="submit">Ajouter</button>
-  </form>
-</div>
+<p>Utilisés par le ménage automatique et, plus tard, par d'autres fonctions. La clé est chiffrée sur l'instance et n'est jamais réaffichée.</p>
 <div class="card">
   <h2>Configurés</h2>
   <div class="table-wrap" tabindex="0" role="region" aria-label="Tableau"><table border="1" cellpadding="6"><tr><th>Nom</th><th>Modèle</th><th>Adresse</th><th>État</th><th>Dernière erreur</th><th>Actions</th></tr>{rows}</table></div>
+  <p><button type="button" id="prov-open">Ajouter un fournisseur</button></p>
 </div>
-<p><a href="/settings">Paramètres</a></p>"#,
-        rows = rows
+<dialog id="prov-dialog">
+  <form method="post" action="/providers/add" id="prov-form">
+    <h2>Ajouter un fournisseur</h2>
+    <label for="name">Nom</label><input type="text" id="name" name="name" required autocomplete="off" placeholder="Mon fournisseur">
+    <label for="base_url">Adresse du service</label><input type="text" id="base_url" name="base_url" required autocomplete="off" spellcheck="false" placeholder="https://exemple.tld/v1">
+    <label for="kind">Type de service</label>
+    <select id="kind" name="kind"><option value="auto">Détection automatique</option><option value="openai">Compatible OpenAI (OpenRouter, Ollama, LM Studio, vLLM…)</option><option value="anthropic">Anthropic</option></select>
+    {secret_field}
+    <label for="model">Modèle</label>
+    <input type="text" id="model" name="model" list="prov-models" required autocomplete="off" spellcheck="false" placeholder="Choisir dans la liste ou saisir un nom">
+    <datalist id="prov-models"></datalist>
+    <p id="prov-status" class="muted" role="status" aria-live="polite">La liste des modèles se charge dès que l'adresse et la clé sont saisies.</p>
+    <p><button type="submit">Enregistrer</button> <button type="button" class="secondary" id="prov-close">Annuler</button></p>
+  </form>
+</dialog>
+<p><a href="/settings">Paramètres</a></p>
+<script>
+(function () {{
+  var dialog = document.getElementById("prov-dialog");
+  var form = document.getElementById("prov-form");
+  var status = document.getElementById("prov-status");
+  var list = document.getElementById("prov-models");
+  document.getElementById("prov-open").addEventListener("click", function () {{ dialog.showModal(); }});
+  form.addEventListener("submit", function () {{ var b = form.querySelector('button[type="submit"]'); if (b) {{ b.disabled = true; b.textContent = "Enregistrement…"; }} }});
+  document.getElementById("prov-close").addEventListener("click", function () {{ dialog.close(); }});
+  function csrf(f) {{ var c = f.querySelector('input[name="csrf"]'); return c ? c.value : ""; }}
+  var timer = null, seq = 0;
+  function discover() {{
+    var url = form.elements.base_url.value.trim(), key = form.elements.key.value.trim();
+    var mine = ++seq;
+    if (!url || !key) {{ list.textContent = ""; status.textContent = "La liste des modèles se charge dès que l'adresse et la clé sont saisies."; return; }}
+    status.textContent = "Lecture des modèles en cours…";
+    var body = new URLSearchParams({{ csrf: csrf(form), base_url: url, key: key, kind: form.elements.kind.value }});
+    fetch("/providers/models", {{ method: "POST", body: body, credentials: "same-origin" }})
+      .then(function (r) {{ if (!r.ok || r.redirected) {{ throw new Error("session"); }} return r.json(); }})
+      .then(function (d) {{
+        if (mine !== seq) {{ return; }}
+        list.textContent = "";
+        if (d.ok) {{
+          d.models.forEach(function (m) {{ var o = document.createElement("option"); o.value = m; list.appendChild(o); }});
+          status.textContent = "Connexion vérifiée : " + d.models.length + " modèle(s). Choisissez dans la liste ou saisissez un nom.";
+        }} else {{
+          status.textContent = d.error + " Vous pouvez saisir le nom du modèle à la main.";
+        }}
+      }})
+      .catch(function (e) {{ if (mine === seq) {{ status.textContent = (e && e.message === "session" ? "Session expirée : rechargez la page et reconnectez-vous." : "Le serveur n'a pas répondu.") + " Vous pouvez saisir le nom du modèle à la main."; }} }});
+  }}
+  function later() {{ clearTimeout(timer); seq++; list.textContent = ""; timer = setTimeout(discover, 700); }}
+  ["base_url", "key", "kind"].forEach(function (n) {{ form.elements[n].addEventListener("input", later); form.elements[n].addEventListener("change", later); }});
+  document.querySelectorAll("form.prov-test").forEach(function (f) {{
+    f.addEventListener("submit", function (e) {{
+      e.preventDefault();
+      var row = f.closest("tr"), state = row.querySelector(".prov-state"), err = row.querySelector(".prov-error");
+      state.textContent = "Test en cours…";
+      var body = new URLSearchParams({{ csrf: csrf(f), id: f.elements.id.value }});
+      fetch("/providers/test", {{ method: "POST", body: body, credentials: "same-origin", headers: {{ "X-Requested-With": "fetch" }} }})
+        .then(function (r) {{ if (!r.ok || r.redirected) {{ throw new Error("session"); }} return r.json(); }})
+        .then(function (d) {{
+          if (d.ok) {{ state.textContent = "OK, " + d.count + " modèle(s)"; err.textContent = "—"; }}
+          else {{ state.textContent = "en erreur"; err.textContent = d.error; }}
+        }})
+        .catch(function (e) {{ state.textContent = "inconnu"; err.textContent = e && e.message === "session" ? "Session expirée : rechargez la page et reconnectez-vous." : "Le serveur n'a pas répondu."; }});
+    }});
+  }});
+}})();
+</script>"#,
+        rows = rows,
+        secret_field = secret_field("key", "key", "Clé API")
     );
     page("Fournisseurs", &body).into_response()
 }
@@ -3629,38 +3947,131 @@ pub struct ProviderForm {
     #[serde(default)]
     pub base_url: String,
     #[serde(default)]
-    pub model: String,
+    pub kind: String,
     #[serde(default)]
     pub key: String,
+    #[serde(default)]
+    pub model: String,
 }
 
+/// Page shown when a provider cannot be saved: French text, same template.
+fn provider_problem(status: StatusCode, message: &str) -> Response {
+    (
+        status,
+        page(
+            "Fournisseur d'IA",
+            &format!(
+                "<h1>Le fournisseur n'a pas été enregistré</h1><p>{}</p><p>Rien n'a été conservé. Vous pouvez corriger et recommencer.</p><p><a href=\"/providers\">Retour aux fournisseurs</a></p>",
+                escape(message)
+            ),
+        ),
+    )
+        .into_response()
+}
+
+/// Owner-only gate shared by the provider handlers: Err carries the response to return.
+fn provider_owner(app: &App, headers: &HeaderMap, csrf: &str) -> Result<(), Response> {
+    if !csrf_ok(headers, csrf) {
+        return Err((StatusCode::FORBIDDEN, page("Sécurité", "<h1>Session expirée</h1><p>Votre session est ancienne. <a href=\"/\">Reconnectez-vous</a>, puis réessayez.</p>")).into_response());
+    }
+    let Some(account) = current_account(app, headers) else {
+        return Err(Redirect::to("/").into_response());
+    };
+    if !is_owner(app, &account) {
+        return Err(StatusCode::FORBIDDEN.into_response());
+    }
+    Ok(())
+}
+
+/// Read the model list with the key sent by the form (it is never sent back).
+async fn read_models(form: &ProviderForm) -> Result<(String, Vec<String>), (bool, String)> {
+    let key = form.key.trim().to_string();
+    if key.is_empty() || key.chars().any(char::is_control) {
+        return Err((true, "La clé est vide ou contient un caractère interdit.".into()));
+    }
+    let api = crate::providers::Api::choose(form.kind.trim(), &form.base_url);
+    let base_url = crate::providers::normalize_base(api, &form.base_url).map_err(|m| (true, m))?;
+    let listing = base_url.clone();
+    match tokio::task::spawn_blocking(move || crate::providers::list_models(api, &listing, &key)).await {
+        Ok(Ok(models)) => Ok((base_url, models)),
+        Ok(Err(crate::providers::ListError::Refused(code))) => {
+            eprintln!("arcula: fournisseur: clé refusée (HTTP {code})");
+            Err((true, format!("Le serveur refuse cette clé (HTTP {code}). Vérifiez la clé et l'adresse.")))
+        }
+        Ok(Err(other)) => {
+            let text = other.message();
+            eprintln!("arcula: fournisseur: liste des modèles indisponible : {text}");
+            Err((false, format!("La liste des modèles n'a pas pu être lue ({text}).")))
+        }
+        Err(_) => Err((false, "La vérification a été interrompue. Réessayez.".into())),
+    }
+}
+
+/// Live discovery for the form: JSON `{ok, models}` or `{ok:false, error}`. Stores nothing.
+pub async fn providers_models(
+    State(app): State<App>,
+    headers: HeaderMap,
+    Form(form): Form<ProviderForm>,
+) -> Response {
+    if let Err(response) = provider_owner(&app, &headers, &form.csrf) {
+        return response;
+    }
+    match read_models(&form).await {
+        Ok((_, models)) => axum::Json(json!({ "ok": true, "models": models })).into_response(),
+        Err((_, error)) => axum::Json(json!({ "ok": false, "error": error })).into_response(),
+    }
+}
+
+/// Save a provider. The model list is read once more to set the state: "connecté", or
+/// "non vérifié" when the list cannot be read (free entry stays possible).
 pub async fn providers_add(
     State(app): State<App>,
     headers: HeaderMap,
     Form(form): Form<ProviderForm>,
 ) -> Response {
-    if !csrf_ok(&headers, &form.csrf) {
-        return (StatusCode::FORBIDDEN, page("Sécurité", "<h1>Session expirée</h1><p>Votre session est ancienne. <a href=\"/\">Reconnectez-vous</a>, puis réessayez.</p>")).into_response();
+    if let Err(response) = provider_owner(&app, &headers, &form.csrf) {
+        return response;
     }
-    let Some(account) = current_account(&app, &headers) else {
-        return Redirect::to("/").into_response();
+    let name = form.name.trim().to_string();
+    let model = form.model.trim().to_string();
+    if name.is_empty() || name.chars().any(char::is_control) || model.is_empty() || model.chars().any(char::is_control) {
+        return provider_problem(StatusCode::BAD_REQUEST, "Donnez un nom, une clé et un modèle.");
+    }
+    let api = crate::providers::Api::choose(form.kind.trim(), &form.base_url);
+    let (base_url, verified) = match read_models(&form).await {
+        Ok((base_url, _)) => (base_url, true),
+        Err((true, message)) => return provider_problem(StatusCode::BAD_REQUEST, &message),
+        Err(_) => match crate::providers::normalize_base(api, &form.base_url) {
+            Ok(base_url) => (base_url, false),
+            Err(message) => return provider_problem(StatusCode::BAD_REQUEST, &message),
+        },
     };
-    if !is_owner(&app, &account) {
-        return StatusCode::FORBIDDEN.into_response();
-    }
-    let name = form.name.trim();
-    let base_url = form.base_url.trim();
-    let model = form.model.trim();
-    if name.is_empty() || base_url.is_empty() || model.is_empty() || form.key.trim().is_empty() {
-        return bad_request("Tous les champs sont nécessaires.");
-    }
-    let Some(cipher) = crate::providers::encrypt(&app.db_path, form.key.trim()) else {
-        return unavailable();
+    let dir = crate::providers::base_dir(&app.db_path);
+    let cipher = match crate::providers::encrypt_checked(&dir, form.key.trim()) {
+        Ok(cipher) => cipher,
+        Err(cause) => {
+            eprintln!("arcula: fournisseur {name}: clé non chiffrée : {cause}");
+            return provider_problem(StatusCode::SERVICE_UNAVAILABLE, "La clé n'a pas pu être chiffrée sur le serveur. L'incident est journalisé ; prévenez l'administrateur.");
+        }
     };
-    if let Ok(store) = app.store.lock() {
-        let _ = store.add_provider(name, base_url, model, &cipher);
+    let state = if verified { "connecté" } else { "non vérifié" };
+    let outcome = match app.store.lock() {
+        Ok(store) => match store.add_provider(&name, &base_url, &model, &cipher) {
+            Ok(id) => {
+                let _ = store.set_provider_state(&id, state, None);
+                Ok(())
+            }
+            Err(error) => Err(format!("écriture du fournisseur : {error}")),
+        },
+        Err(_) => Err("verrou du magasin indisponible".to_string()),
+    };
+    match outcome {
+        Ok(()) => Redirect::to("/providers").into_response(),
+        Err(cause) => {
+            eprintln!("arcula: fournisseur {name}: enregistrement impossible : {cause}");
+            provider_problem(StatusCode::SERVICE_UNAVAILABLE, "Le magasin est momentanément occupé ou indisponible. L'incident est journalisé ; réessayez dans un instant.")
+        }
     }
-    Redirect::to("/providers").into_response()
 }
 
 #[derive(Deserialize)]
@@ -3693,19 +4104,28 @@ pub async fn providers_test(
     let Some((cipher, base_url)) = cipher else {
         return bad_request("Fournisseur introuvable.");
     };
-    let Some(secret) = crate::providers::decrypt(&app.db_path, &cipher) else {
+    let Some(secret) = crate::providers::decrypt(&crate::providers::base_dir(&app.db_path), &cipher) else {
         return unavailable();
     };
-    let outcome = crate::providers::test(&base_url, &secret);
+    let outcome = tokio::task::spawn_blocking(move || crate::providers::test(&base_url, &secret))
+        .await
+        .unwrap_or_else(|_| Err("vérification interrompue".to_string()));
     if let Ok(store) = app.store.lock() {
         match &outcome {
-            Ok(()) => {
+            Ok(_) => {
                 let _ = store.set_provider_state(&form.id, "connecté", None);
             }
             Err(error) => {
                 let _ = store.set_provider_state(&form.id, "en erreur", Some(error));
             }
         }
+    }
+    if headers.get("x-requested-with").is_some_and(|v| v == "fetch") {
+        return axum::Json(match outcome {
+            Ok(count) => json!({ "ok": true, "count": count }),
+            Err(error) => json!({ "ok": false, "error": error }),
+        })
+        .into_response();
     }
     Redirect::to("/providers").into_response()
 }
@@ -3735,8 +4155,7 @@ pub async fn janitor_page(State(app): State<App>, headers: HeaderMap) -> Respons
         return Redirect::to("/").into_response();
     };
     if !is_owner(&app, &account) {
-        return (StatusCode::FORBIDDEN, page("Janitor", "<h1>Réservé au propriétaire</h1>"))
-            .into_response();
+        return crate::ui::forbidden("Ménage");
     }
     let summary = {
         let store = app.store.lock().ok();
@@ -3794,7 +4213,7 @@ pub async fn janitor_page(State(app): State<App>, headers: HeaderMap) -> Respons
         .and_then(|store| store.setting("janitor_inactivity_minutes").ok().flatten())
         .unwrap_or_else(|| "30".to_string());
     let body = format!(
-        r#"<h1>Janitor</h1>
+        r#"<h1>Ménage</h1>
 <p>Quand la mémoire est inactive, un modèle choisi relit les notes pour les relier, les taguer et repérer les doublons. Tout est proposé, rien n'est appliqué sans validation.</p>
 <div class="card">
   <h2>Dernier passage</h2>
@@ -3824,7 +4243,7 @@ pub async fn janitor_page(State(app): State<App>, headers: HeaderMap) -> Respons
             pending
         }
     );
-    page("Janitor", &body).into_response()
+    page("Ménage", &body).into_response()
 }
 
 #[derive(Deserialize)]
@@ -3921,6 +4340,9 @@ pub async fn storage_page(State(app): State<App>, headers: HeaderMap) -> Respons
     let Some(account) = current_account(&app, &headers) else {
         return Redirect::to("/").into_response();
     };
+    if !is_owner(&app, &account) {
+        return crate::ui::forbidden("Stockage");
+    }
     let Some(storage) = ensure_storage(&app) else {
         return Redirect::to("/setup").into_response();
     };
@@ -4051,7 +4473,7 @@ pub async fn storage_page(State(app): State<App>, headers: HeaderMap) -> Respons
         r#"<h1>Stockage</h1>
 <div class="card">
   <h2>SQLite</h2>
-  <p>Base : {db} · journal WAL : {wal} · texte indexé : {text} · espace libre sur le volume : {free}</p>
+  <p>Base : {db} · journal en cours d'écriture : {wal} · texte stocké : {text} · espace libre sur le disque : {free}</p>
 </div>
 <div class="bento">
   {sqlite}
@@ -4163,22 +4585,9 @@ pub async fn storage_tpm(
     let Some(account) = current_account(&app, &headers) else {
         return Redirect::to("/").into_response();
     };
-    let is_owner = app
-        .store
-        .lock()
-        .ok()
-        .and_then(|store| store.owner().ok().flatten())
-        .map(|owner| owner == account)
-        .unwrap_or(false);
+    let is_owner = is_owner(&app, &account);
     if !is_owner {
-        return (
-            StatusCode::FORBIDDEN,
-            page(
-                "Stockage",
-                "<h1>Stockage</h1><p>Réservé au propriétaire de l'instance.</p>",
-            ),
-        )
-            .into_response();
+        return crate::ui::forbidden("Stockage");
     }
     let account_db = app.accounts_dir.join(&account).join("arcula.db");
     let encrypted = Store::is_encrypted(if account_db.exists() {
@@ -4295,11 +4704,7 @@ pub async fn settings_page(State(app): State<App>, headers: HeaderMap) -> Respon
         return Redirect::to("/").into_response();
     };
     if !is_owner(&app, &account) {
-        return (
-            StatusCode::FORBIDDEN,
-            page("Paramètres", "<h1>Paramètres</h1><p>Réservé au propriétaire de l'instance.</p>"),
-        )
-            .into_response();
+        return crate::ui::forbidden("Paramètres");
     }
     let address = external_base(&app, &headers);
     let version = env!("CARGO_PKG_VERSION");
@@ -4332,7 +4737,7 @@ pub async fn settings_page(State(app): State<App>, headers: HeaderMap) -> Respon
 
 <div class="card">
   <h2>Stockage et mémoire</h2>
-  <p><a href="/storage">Stockage</a> · <a href="/providers">Fournisseurs</a> · <a href="/janitor">Janitor</a> · <a href="/users">Utilisateurs</a></p>
+  <p><a href="/storage">Stockage</a> · <a href="/providers">Fournisseurs</a> · <a href="/janitor">Ménage</a> · <a href="/users">Utilisateurs</a></p>
 </div>
 
 <div class="card">
@@ -4394,12 +4799,24 @@ fn human(bytes: u64) -> String {
     format!("{value:.1} {}", UNITS[unit])
 }
 
-fn valid_account(account: &str) -> bool {
+const RESERVED_ACCOUNTS: [&str; 18] = [
+    "admin", "root", "system", "arcula", "loculus", "api", "www", "mcp", "accounts", "config",
+    "null", "none", "owner", "support", "public", "static", "default", "anonymous",
+];
+
+/// Nom de compte accepte : minuscules, chiffres, point, tiret, tiret bas ; 2 a 41 caracteres ;
+/// commence et finit par une lettre ou un chiffre ; pas de `..` ; pas de nom reserve.
+pub(crate) fn valid_account(account: &str) -> bool {
     let len = account.chars().count();
+    let edge = |c: char| c.is_ascii_lowercase() || c.is_ascii_digit();
     (2..=41).contains(&len)
         && account
             .chars()
             .all(|c| c.is_ascii_lowercase() || c.is_ascii_digit() || c == '.' || c == '-' || c == '_')
+        && account.chars().next().is_some_and(edge)
+        && account.chars().last().is_some_and(edge)
+        && !account.contains("..")
+        && !RESERVED_ACCOUNTS.contains(&account)
 }
 
 pub(crate) fn bad_request(message: &str) -> Response {
@@ -4418,7 +4835,7 @@ pub(crate) fn bad_request(message: &str) -> Response {
 
 /// A dashboard whose stored payload cannot be decoded fails on its own page,
 /// never for the rest of the memory. The page keeps the application shell.
-fn broken_dashboard(id: &str) -> Response {
+pub(crate) fn broken_dashboard(id: &str) -> Response {
     let body = format!(
         "<h1>Tableau de bord indisponible</h1><p>Le contenu enregistré pour « {} » ne peut pas être lu.</p><p class=\"muted\">Le reste de la mémoire et les autres tableaux de bord restent accessibles.</p><p><a href=\"/app/dashboards\">Retour aux tableaux de bord</a></p>",
         escape(id)
@@ -4426,12 +4843,36 @@ fn broken_dashboard(id: &str) -> Response {
     (StatusCode::INTERNAL_SERVER_ERROR, page("Tableau de bord indisponible", &body)).into_response()
 }
 
+/// The store could not be used: a French page in the site template (never raw JSON),
+/// and a journal line that names the place of the failure.
+#[track_caller]
 pub(crate) fn unavailable() -> Response {
+    let place = std::panic::Location::caller();
+    eprintln!("arcula: stockage indisponible ({}:{})", place.file(), place.line());
     (
         StatusCode::SERVICE_UNAVAILABLE,
-        Json(serde_json::json!({ "error": "store unavailable" })),
+        page_public(
+            "Service momentanément indisponible",
+            "<h1>Service momentanément indisponible</h1><p>Arcula n'a pas pu accéder à son stockage. Rien n'a été perdu ; réessayez dans un instant. Si cela dure, prévenez l'administrateur : l'incident est journalisé.</p><p><a href=\"/\">Retour à l'accueil</a></p>",
+        ),
     )
         .into_response()
+}
+
+/// A key or token field: masked on screen without being a password field, so
+/// password managers do not offer to save it. A button shows it on demand.
+/// `-webkit-text-security` does the masking; where the browser lacks it, the script
+/// falls back to a real password field (masked, and a manager may then react).
+pub(crate) fn secret_field(id: &str, name: &str, label: &str) -> String {
+    format!(
+        "<label for=\"{id}\">{label}</label>\n    <div class=\"secret-row\"><input type=\"text\" id=\"{id}\" name=\"{name}\" class=\"secret-field\" required \
+autocomplete=\"off\" autocapitalize=\"off\" autocorrect=\"off\" spellcheck=\"false\" \
+data-1p-ignore data-op-ignore data-lpignore=\"true\" data-bwignore=\"true\" data-form-type=\"other\">\
+<button type=\"button\" class=\"secondary small\" data-secret-toggle=\"{id}\" aria-pressed=\"false\">Afficher</button></div>",
+        id = id,
+        name = name,
+        label = label
+    )
 }
 
 #[cfg(test)]
@@ -4445,4 +4886,36 @@ mod totp_tests {
         assert_eq!(totp_code(secret, 59).as_deref(), Some("287082"));
         assert_eq!(totp_code(secret, 1111111109).as_deref(), Some("081804"));
     }
+}
+
+#[cfg(test)]
+mod account_name_tests {
+    use super::valid_account;
+
+    #[test]
+    fn account_names_are_hardened() {
+        for good in ["alice", "membre-1a2b3c4d", "jean.dupont", "a1", "x_y"] {
+            assert!(valid_account(good), "{good}");
+        }
+        for bad in ["", "a", ".hidden", "-x", "x-", "a..b", "..", ".", "admin", "root", "Arcula", "a/b", "a b", "é1", "mcp", "loculus"] {
+            assert!(!valid_account(bad), "{bad}");
+        }
+    }
+}
+
+/// The logo and the icons, served from the binary (public: the login page uses them too).
+pub async fn logo_svg() -> Response {
+    asset("image/svg+xml", include_bytes!("../assets/arcula-logo.svg"))
+}
+
+pub async fn favicon_32() -> Response {
+    asset("image/png", include_bytes!("../assets/arcula-logo-32.png"))
+}
+
+pub async fn apple_touch_icon() -> Response {
+    asset("image/png", include_bytes!("../assets/arcula-logo-180.png"))
+}
+
+fn asset(kind: &'static str, bytes: &'static [u8]) -> Response {
+    ([(header::CONTENT_TYPE, kind), (header::CACHE_CONTROL, "public, max-age=86400")], bytes).into_response()
 }

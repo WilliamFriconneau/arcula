@@ -59,7 +59,7 @@ pub fn tools() -> Vec<Value> {
     vec![
         tool(
             "file_put",
-            "Stocke un fichier dans un espace. Un fichier de même nom déjà présent reste à côté du nouveau. Avec replace à true, le nouveau fichier devient une nouvelle version du plus récent fichier de ce nom : celui-ci passe à superseded (la réponse porte replaces: <id>), sa fiche reste dans l'historique et son contenu est gardé pour les 5 dernières versions remplacées du nom, puis libéré. if_absent à true renvoie le fichier déjà stocké de même nom et de même contenu. Taille stockée : 200 Mo au plus ; file_get ne renvoie que les fichiers de 8 Mo au plus.",
+            "Store a file in a space. A file of the same name already there stays beside the new one. With replace true, the new file becomes a new version of the latest file of that name: the old one becomes superseded (the response carries replaces: <id>), its record stays in history and its content is kept for the last 5 replaced versions of the name, then freed. Use replace to update a file, never a second copy. if_absent true returns the already stored file of the same name and content instead of storing it again, so a retry is safe. Maximum stored size 200 MB; file_get only returns files of 8 MB or less.",
             json!({
                 "space": { "type": "string" }, "name": { "type": "string" }, "base64": { "type": "string" },
                 "mime": { "type": "string" }, "note": { "type": "string" },
@@ -69,19 +69,19 @@ pub fn tools() -> Vec<Value> {
         ),
         tool(
             "file_get",
-            "Lit un fichier par id, en base64. Les fichiers de plus de 8 Mo (8 000 000 octets) sont refusés avec leur taille, bien que file_put puisse en stocker de plus gros.",
+            "Read a file by id, as base64. Read only. Files over 8 MB (8,000,000 bytes) are refused with their size, although file_put can store larger ones. On not_found, find the id again with file_list.",
             json!({ "id": id_schema() }),
             &["id"],
         ),
         tool(
             "file_list",
-            "Liste les fichiers actifs, le plus récent d'abord.",
+            "List active files, newest first. Read only. Use space to narrow, limit and cursor to page.",
             json!({ "space": { "type": "string" }, "cursor": { "type": "string" }, "limit": { "type": "integer", "minimum": 1, "maximum": 200 } }),
             &[],
         ),
         tool(
             "file_retire",
-            "Retire un fichier actif, avec la raison ; la fiche reste dans l'historique.",
+            "Retire an active file, with the reason; its record stays in history. To update a file, use file_put with replace true instead.",
             json!({ "id": id_schema(), "reason": { "type": "string" } }),
             &["id", "reason"],
         ),

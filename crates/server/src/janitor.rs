@@ -4,7 +4,7 @@
 
 use std::collections::BTreeMap;
 
-use arcula_core::{now, EventKind, KeyAuth, NotePayload, NoteStatus, State};
+use arcula_core::{now, EventKind, KeyAuth, NewEvent, NotePayload, NoteStatus, State};
 use serde_json::{json, Value};
 
 use crate::App;
@@ -20,18 +20,15 @@ pub struct Report {
     pub applied: usize,
 }
 
-fn signature(title: &str, body: &str) -> String {
-    let title = title
-        .split_whitespace()
-        .collect::<Vec<_>>()
-        .join(" ")
-        .to_lowercase();
-    let body = body
-        .split_whitespace()
-        .collect::<Vec<_>>()
-        .join(" ")
-        .to_lowercase();
-    format!("{title}\u{1f}{body}")
+/// Same text once lower-cased, without accents or punctuation, spaces folded (title and body joined,
+/// so a different split between the two does not hide a duplicate).
+pub(crate) fn signature(title: &str, body: &str) -> String {
+    let joined = format!("{title} {body}");
+    let mut out = String::with_capacity(joined.len());
+    for c in crate::rules::norm(&joined).chars() {
+        out.push(if c.is_alphanumeric() { c } else { ' ' });
+    }
+    out.split_whitespace().collect::<Vec<_>>().join(" ")
 }
 
 pub fn review(state: &State, account: &str) -> Report {
@@ -85,6 +82,122 @@ pub fn review(state: &State, account: &str) -> Report {
     report
 }
 
+/// Form used to compare names: lowercase, no accents, `_` and spaces as `-`.
+fn normalized(name: &str) -> String {
+    name.to_lowercase()
+        .chars()
+        .map(|c| match c {
+            'à' | 'â' | 'ä' => 'a',
+            'é' | 'è' | 'ê' | 'ë' => 'e',
+            'î' | 'ï' => 'i',
+            'ô' | 'ö' => 'o',
+            'ù' | 'û' | 'ü' => 'u',
+            'ç' => 'c',
+            '_' | ' ' => '-',
+            other => other,
+        })
+        .collect()
+}
+
+/// Deterministic proposals about spaces and tags outside the tree. Nothing is changed or
+/// deleted: each finding is a proposal for the review (attach to a node, or add an alias).
+/// The vaults and the FR/EN synonyms (`tag_synonyms:{account}`, variant to name) live in the
+/// database, not in the code.
+pub fn tag_findings(app: &App, state: &State, account: &str) -> Vec<Value> {
+    let aliases = crate::daily::aliases_of(app, account);
+    let configured = crate::vaults::config(app, account);
+    let synonyms: BTreeMap<String, String> = app
+        .store
+        .lock()
+        .ok()
+        .and_then(|meta| meta.setting(&format!("tag_synonyms:{account}")).ok().flatten())
+        .and_then(|raw| serde_json::from_str(&raw).ok())
+        .unwrap_or_default();
+    let live: Vec<&String> = state
+        .spaces
+        .keys()
+        .filter(|(owner, space)| owner == account && !state.is_retired(account, space))
+        .map(|(_, space)| space)
+        .collect();
+    let mut findings: Vec<Value> = Vec::new();
+
+    // Spaces that do not reach any vault.
+    if !configured.is_empty() {
+        let roots: Vec<&str> = configured.iter().map(|e| e.space.as_str()).collect();
+        for space in &live {
+            let mut node = space.as_str();
+            let mut steps = 0;
+            let attached = loop {
+                if roots.contains(&node) {
+                    break true;
+                }
+                match state.spaces.get(&(account.to_string(), node.to_string())).and_then(|s| s.parent.as_deref()) {
+                    Some(parent) if steps < 64 => {
+                        node = parent;
+                        steps += 1;
+                    }
+                    _ => break false,
+                }
+            };
+            if !attached && space.as_str() != "journal" && space.as_str() != "inbox" {
+                findings.push(json!({ "kind": "space_outside_tree", "space": space, "proposal": "rattacher à un coffre (space_move)" }));
+            }
+        }
+    }
+
+    // Names that differ only by case, accents or separators, or by a known FR/EN synonym.
+    let mut names: BTreeMap<String, Vec<String>> = BTreeMap::new();
+    for space in &live {
+        names.entry(normalized(space)).or_default().push((*space).clone());
+    }
+    for alias in aliases.keys() {
+        names.entry(normalized(alias)).or_default().push(alias.clone());
+    }
+    for alias in aliases.keys() {
+        if live.iter().any(|space| space.as_str() == alias) {
+            findings.push(json!({ "kind": "alias_shadows_space", "name": alias, "proposal": "retirer l'alias ou renommer l'espace" }));
+        }
+    }
+    for (form, group) in &names {
+        let mut distinct = group.clone();
+        distinct.sort();
+        distinct.dedup();
+        // Already settled: every alias of the group points at a member of the group.
+        let settled = distinct.iter().all(|name| aliases.get(name).is_none_or(|target| distinct.contains(target)))
+            && distinct.iter().any(|name| live.iter().any(|space| space.as_str() == name));
+        if distinct.len() > 1 && !settled {
+            findings.push(json!({ "kind": "name_variants", "form": form, "names": distinct, "proposal": "alias vers un seul nom" }));
+        }
+    }
+
+    // Free tags: known (space, alias, path under a known name, synonym) or proposed to the review.
+    let mut counts: BTreeMap<String, usize> = BTreeMap::new();
+    for note in state.notes.values().filter(|n| n.account == account && n.status == NoteStatus::Active) {
+        for tag in &note.tags {
+            *counts.entry(tag.clone()).or_default() += 1;
+        }
+    }
+    for (tag, count) in counts {
+        if tag == "page-du-jour" {
+            continue;
+        }
+        let form = normalized(&tag);
+        let head = form.split('/').next().unwrap_or("").to_string();
+        let known = |name: &str| aliases.contains_key(name) || live.iter().any(|space| space.as_str() == name);
+        if known(&tag) || known(&head) {
+            if form != tag {
+                let proposal = if known(&form) { "utiliser la forme connue" } else { "créer un alias pour cette variante" };
+                findings.push(json!({ "kind": "tag_variant", "tag": tag, "notes": count, "canonical": known(&form).then_some(form), "proposal": proposal }));
+            }
+        } else if let Some(canonical) = synonyms.get(&form) {
+            findings.push(json!({ "kind": "tag_synonym", "tag": tag, "notes": count, "canonical": canonical, "proposal": "alias vers le nom canonique" }));
+        } else {
+            findings.push(json!({ "kind": "tag_outside_tree", "tag": tag, "notes": count, "proposal": "rattacher à un nœud ou laisser en étiquette libre" }));
+        }
+    }
+    findings
+}
+
 pub fn status(app: &App, auth: &KeyAuth) -> Result<Value, String> {
     let store = app
         .memory(&auth.account)
@@ -112,12 +225,14 @@ pub fn reverify(app: &App, auth: &KeyAuth) -> Result<Value, String> {
         .ok_or_else(|| "store busy".to_string())?;
     let state = store.state().map_err(|error| error.to_string())?;
     let report = review(&state, &auth.account);
+    let tag_proposals = tag_findings(app, &state, &auth.account);
     Ok(json!({
         "scanned": report.scanned,
         "duplicate_groups": report.duplicate_groups,
         "duplicate_notes": report.duplicate_notes,
         "empty_notes": report.empty_notes,
         "candidates": report.candidates,
+        "tag_proposals": tag_proposals,
         "help_url": "/aide",
     }))
 }
@@ -281,13 +396,153 @@ pub fn decide(app: &App, auth: &KeyAuth, id: &str, accept: bool) -> Result<Value
     Ok(json!({ "status": "accepte" }))
 }
 
+/// Actor of the events written by the tag-synonym pass: `janitor:tag-synonym:<batch>`. The
+/// journal alone is enough to find, list and revert a batch; nothing is ever erased.
+const SYNONYM_ACTOR: &str = "janitor:tag-synonym:";
+
+fn is_live(note: &arcula_core::Note) -> bool {
+    matches!(note.status, NoteStatus::Active | NoteStatus::Confirmed)
+}
+
+fn payload_with_tags(note: &arcula_core::Note, tags: Vec<String>) -> NotePayload {
+    NotePayload {
+        note_id: Some(note.id.clone()),
+        title: note.title.clone(),
+        body: note.body.clone(),
+        tags,
+        links: note.links.clone(),
+        source: note.source.clone(),
+        pinned: note.pinned,
+        replaces: note.replaces.clone(),
+    }
+}
+
+fn tag_event(note: &arcula_core::Note, batch: &str, tags: Vec<String>) -> Result<NewEvent, String> {
+    Ok(NewEvent {
+        account: note.account.clone(),
+        space: note.space.clone(),
+        kind: EventKind::NoteUpdated,
+        at: now(),
+        actor: format!("{SYNONYM_ACTOR}{batch}"),
+        payload: serde_json::to_value(payload_with_tags(note, tags)).map_err(|e| e.to_string())?,
+    })
+}
+
+/// Tags to rewrite: those the review classifies as a known synonym (variant to name).
+fn synonym_plan(app: &App, state: &State, account: &str) -> BTreeMap<String, String> {
+    tag_findings(app, state, account)
+        .into_iter()
+        .filter(|f| f["kind"] == "tag_synonym")
+        .filter_map(|f| Some((f["tag"].as_str()?.to_string(), f["canonical"].as_str()?.to_string())))
+        .collect()
+}
+
+/// New tag list with `from` replaced by `to`, in place, without duplicates.
+fn swapped(tags: &[String], plan: &BTreeMap<String, String>) -> Vec<String> {
+    let mut out: Vec<String> = Vec::new();
+    for tag in tags {
+        let tag = plan.get(tag).unwrap_or(tag);
+        if !out.contains(tag) {
+            out.push(tag.clone());
+        }
+    }
+    out
+}
+
+/// Rewrites the synonym tags of live notes, as one atomic batch of ordinary update events.
+fn apply_synonyms(store: &mut arcula_core::Store, state: &State, plan: &BTreeMap<String, String>, account: &str) -> Result<Value, String> {
+    if plan.is_empty() {
+        return Ok(json!({ "batch": null, "notes": 0, "tags": [] }));
+    }
+    let batch = now().to_string();
+    let mut events = Vec::new();
+    for note in state.notes.values().filter(|n| n.account == account && is_live(n)) {
+        let tags = swapped(&note.tags, plan);
+        if tags != note.tags {
+            events.push(tag_event(note, &batch, tags)?);
+        }
+    }
+    let notes = events.len();
+    if notes > 0 {
+        store.append_batch(events).map_err(|e| e.to_string())?;
+    }
+    let tags: Vec<Value> = plan.iter().map(|(from, to)| json!({ "from": from, "to": to })).collect();
+    Ok(json!({ "batch": (notes > 0).then_some(batch), "notes": notes, "tags": tags }))
+}
+
+/// Reverts tag-synonym batches from the journal. `which` is a batch id or an old tag name
+/// (every batch that rewrote it). A note edited since keeps its other changes: only the
+/// swapped tag goes back. Notes that are not live are left alone.
+fn undo_synonyms(store: &mut arcula_core::Store, account: &str, which: &str) -> Result<Value, String> {
+    let events = store.events().map_err(|e| e.to_string())?;
+    let state = store.state().map_err(|e| e.to_string())?;
+    let mut last: BTreeMap<String, Vec<String>> = BTreeMap::new();
+    // note id -> (batch, tags before, tags after) of its latest matching rewrite
+    let mut rewrites: BTreeMap<String, (String, Vec<String>, Vec<String>)> = BTreeMap::new();
+    for event in events.iter().filter(|e| e.account == account) {
+        if !matches!(event.kind, EventKind::NoteCreated | EventKind::NoteUpdated) {
+            continue;
+        }
+        let Ok(payload) = serde_json::from_value::<NotePayload>(event.payload.clone()) else { continue };
+        let Some(id) = payload.note_id.clone() else { continue };
+        if let Some(batch) = event.actor.strip_prefix(SYNONYM_ACTOR) {
+            let before = last.get(&id).cloned().unwrap_or_default();
+            let swapped_out = before.iter().any(|t| !payload.tags.contains(t));
+            let removed: Vec<&String> = before.iter().filter(|t| !payload.tags.contains(t)).collect();
+            if swapped_out && (batch == which || removed.iter().any(|t| t.as_str() == which)) {
+                rewrites.insert(id.clone(), (batch.to_string(), before, payload.tags.clone()));
+            }
+        }
+        last.insert(id, payload.tags);
+    }
+    let mut out = Vec::new();
+    let (mut reverted, mut skipped) = (0, 0);
+    let batch = format!("undo-{}", now());
+    for (id, (_, before, after)) in &rewrites {
+        let Some(note) = state.notes.values().find(|n| n.account == account && n.id == *id) else { continue };
+        if !is_live(note) {
+            skipped += 1;
+            continue;
+        }
+        let restored: Vec<String> = if note.tags == *after {
+            before.clone()
+        } else {
+            // Edited since: put back the old tags that the pass removed, drop the ones it added.
+            let mut tags: Vec<String> = note.tags.iter().filter(|t| !after.contains(t) || before.contains(t)).cloned().collect();
+            for old in before {
+                if !tags.contains(old) {
+                    tags.push(old.clone());
+                }
+            }
+            tags
+        };
+        if restored != note.tags {
+            out.push(tag_event(note, &batch, restored)?);
+            reverted += 1;
+        }
+    }
+    if !out.is_empty() {
+        store.append_batch(out).map_err(|e| e.to_string())?;
+    }
+    Ok(json!({ "undone": reverted, "skipped_not_live": skipped, "matched": rewrites.len() }))
+}
+
 pub fn run(app: &App, auth: &KeyAuth, apply: bool) -> Result<Value, String> {
+    run_with(app, auth, apply, None)
+}
+
+/// `undo`: a batch id or an old tag name; reverts the tag-synonym pass instead of running it.
+pub fn run_with(app: &App, auth: &KeyAuth, apply: bool, undo: Option<&str>) -> Result<Value, String> {
     let mut store = app
         .memory(&auth.account)
         .ok_or_else(|| "store busy".to_string())?;
+    if let Some(which) = undo.map(str::trim).filter(|w| !w.is_empty()) {
+        return undo_synonyms(&mut store, &auth.account, which);
+    }
     let state = store.state().map_err(|error| error.to_string())?;
     let report = review(&state, &auth.account);
     let mut applied = 0;
+    let mut synonyms = json!(null);
     if apply {
         for candidate in &report.candidates {
             let note_id = candidate["note_id"].as_str().unwrap_or_default();
@@ -308,10 +563,18 @@ pub fn run(app: &App, auth: &KeyAuth, apply: bool) -> Result<Value, String> {
                 .map_err(|error| error.to_string())?;
             applied += 1;
         }
+        // Tags after the duplicates, on the fresh state: a retracted duplicate is not rewritten.
+        let fresh = store.state().map_err(|error| error.to_string())?;
+        let plan = synonym_plan(app, &fresh, &auth.account);
+        synonyms = apply_synonyms(&mut store, &fresh, &plan, &auth.account)?;
         let at = now().to_string();
         if let Ok(meta) = app.store.lock() {
             let _ = meta.set_setting("janitor_last_run", &at);
         }
+    } else {
+        let plan = synonym_plan(app, &state, &auth.account);
+        let notes = state.notes.values().filter(|n| n.account == auth.account && is_live(n) && swapped(&n.tags, &plan) != n.tags).count();
+        synonyms = json!({ "batch": null, "notes": notes, "dry_run": true });
     }
     Ok(json!({
         "applied": applied,
@@ -320,6 +583,7 @@ pub fn run(app: &App, auth: &KeyAuth, apply: bool) -> Result<Value, String> {
         "duplicate_notes": report.duplicate_notes,
         "empty_notes": report.empty_notes,
         "candidates": report.candidates.len(),
+        "tag_synonyms": synonyms,
     }))
 }
 
@@ -338,10 +602,61 @@ pub fn should_run(
         && last_run < last_activity
 }
 
+/// Quiet time after the last ingestion batch, and minimum gap between two runs, in seconds.
+pub const INGEST_QUIET: i64 = 120;
+pub const INGEST_MIN_GAP: i64 = 600;
+
+/// Pure decision of the end-of-batch trigger: enabled, a batch since the last run, the batch
+/// series over (quiet), and the per-account rate limit respected.
+pub fn should_run_after_ingest(enabled: bool, last_ingest: i64, last_run: i64, now: i64) -> bool {
+    enabled
+        && last_ingest > last_run
+        && now.saturating_sub(last_ingest) >= INGEST_QUIET
+        && now.saturating_sub(last_run.min(now)) >= INGEST_MIN_GAP
+}
+
 impl App {
+    /// Runs the janitor proposals (never an automatic retraction) shortly after a health
+    /// ingestion series ended, at most once per `INGEST_MIN_GAP` per account. The key that
+    /// deposited has no janitor right: the server decides, on its own ticker.
+    pub fn janitor_ingest_tick(&self) {
+        let (enabled, accounts) = {
+            let Ok(meta) = self.store.lock() else {
+                return;
+            };
+            let enabled = meta.setting("janitor_enabled").ok().flatten().as_deref() == Some("1");
+            (enabled, meta.accounts().unwrap_or_default())
+        };
+        // Same scope as the inactivity trigger: the owner account only; the janitor setting is global.
+        let owner = self.store.lock().ok().and_then(|meta| meta.owner().ok().flatten());
+        for account in accounts.into_iter().filter(|account| Some(account) == owner.as_ref()) {
+            let (last_ingest, last_run) = {
+                let Ok(meta) = self.store.lock() else {
+                    return;
+                };
+                let read = |key: String| {
+                    meta.setting(&key).ok().flatten().and_then(|value| value.parse::<i64>().ok()).unwrap_or(0)
+                };
+                (read(format!("janitor_ingest_at:{account}")), read(format!("janitor_ingest_run:{account}")))
+            };
+            if !should_run_after_ingest(enabled, last_ingest, last_run, now()) {
+                continue;
+            }
+            // Stamp the start, not the end: a batch that lands during the run stays pending.
+            let started = now();
+            let _ = propose(self, &KeyAuth::local(&account));
+            if let Ok(meta) = self.store.lock() {
+                let _ = meta.set_setting(&format!("janitor_ingest_run:{account}"), &started.to_string());
+                // The inactivity trigger must not redo the same work right after.
+                let _ = meta.set_setting("janitor_last_run", &started.to_string());
+            }
+        }
+    }
+
     /// One tick of the inactivity trigger: runs the janitor at most once per
     /// inactivity period, for the owner account.
     pub fn janitor_tick(&self) {
+        self.janitor_ingest_tick();
         let (enabled, minutes, last_activity, last_run, account) = {
             let Ok(meta) = self.store.lock() else {
                 return;
