@@ -880,6 +880,28 @@ impl Store {
         Ok(id)
     }
 
+    /// Adds many proposals in ONE transaction (a single disk sync), for the janitor.
+    pub fn add_proposals(
+        &self,
+        account: &str,
+        rows: &[(&'static str, String, String, serde_json::Value)],
+    ) -> Result<usize> {
+        let tx = self.conn.unchecked_transaction()?;
+        {
+            let mut statement = tx.prepare(
+                "INSERT INTO proposals (id, account, kind, space, note_id, payload, created_at)
+                 VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7)",
+            )?;
+            let at = now();
+            for (kind, space, note_id, payload) in rows {
+                let id = uuid::Uuid::new_v4().simple().to_string()[..16].to_string();
+                statement.execute(params![id, account, kind, space, note_id, payload.to_string(), at])?;
+            }
+        }
+        tx.commit()?;
+        Ok(rows.len())
+    }
+
     pub fn list_proposals(&self, account: &str) -> Result<Vec<(String, String, String, String, serde_json::Value, String)>> {
         let mut statement = self.conn.prepare(
             "SELECT id, kind, space, note_id, payload, status FROM proposals

@@ -237,28 +237,29 @@ pub fn reverify(app: &App, auth: &KeyAuth) -> Result<Value, String> {
     }))
 }
 
+/// Proposals written per critical section (one transaction, then the store lock is released).
+pub const PROPOSAL_CHUNK: usize = 200;
+
 /// Build proposals from the current memory, without changing any note.
 pub fn propose(app: &App, auth: &KeyAuth) -> Result<Value, String> {
+    // Long background work: the watchdog tolerates a busy store lock while this guard lives.
+    let _background = crate::watchdog::background();
     let store = app
         .memory(&auth.account)
         .ok_or_else(|| "memory unavailable".to_string())?;
     let state = store.state().map_err(|error| error.to_string())?;
     drop(store);
     let report = review(&state, &auth.account);
-    let meta = app.store.lock().map_err(|_| "store busy".to_string())?;
-    meta.clear_proposals(&auth.account)
-        .map_err(|error| error.to_string())?;
 
-    let mut links = 0usize;
-    let mut tags = 0usize;
+    // 1. Everything is computed first, without touching the shared store lock.
+    let mut rows: Vec<(&'static str, String, String, Value)> = Vec::new();
     for candidate in &report.candidates {
-        let _ = meta.add_proposal(
-            &auth.account,
+        rows.push((
             "retract",
-            candidate["space"].as_str().unwrap_or("inbox"),
-            candidate["note_id"].as_str().unwrap_or(""),
-            candidate,
-        );
+            candidate["space"].as_str().unwrap_or("inbox").to_string(),
+            candidate["note_id"].as_str().unwrap_or("").to_string(),
+            candidate.clone(),
+        ));
     }
 
     // Same tag on two notes: propose a link between them, once per pair.
@@ -276,6 +277,7 @@ pub fn propose(app: &App, auth: &KeyAuth) -> Result<Value, String> {
             ));
         }
     }
+    let mut links = 0usize;
     for (tag, notes) in by_tag {
         if notes.len() < 2 {
             continue;
@@ -285,22 +287,23 @@ pub fn propose(app: &App, auth: &KeyAuth) -> Result<Value, String> {
             if other_space != space {
                 continue;
             }
-            let payload = json!({
-                "tag": tag,
-                "target": other,
-                "target_title": other_title,
-                "source_title": source_title,
-            });
-            if meta
-                .add_proposal(&auth.account, "link", space, source, &payload)
-                .is_ok()
-            {
-                links += 1;
-            }
+            rows.push((
+                "link",
+                space.clone(),
+                source.clone(),
+                json!({
+                    "tag": tag,
+                    "target": other,
+                    "target_title": other_title,
+                    "source_title": source_title,
+                }),
+            ));
+            links += 1;
         }
     }
 
     // A note with no tag: propose the tag of its space.
+    let mut tags = 0usize;
     for note in state.notes.values() {
         if note.account != auth.account
             || note.status != arcula_core::NoteStatus::Active
@@ -308,24 +311,26 @@ pub fn propose(app: &App, auth: &KeyAuth) -> Result<Value, String> {
         {
             continue;
         }
-        let payload = json!({ "tag": note.space.clone() });
-        if meta
-            .add_proposal(&auth.account, "tag", &note.space, &note.id, &payload)
-            .is_ok()
-        {
-            tags += 1;
-        }
+        rows.push(("tag", note.space.clone(), note.id.clone(), json!({ "tag": note.space.clone() })));
+        tags += 1;
     }
 
-    let pending = meta
-        .list_proposals(&auth.account)
-        .map(|items| {
-            items
-                .into_iter()
-                .filter(|(_, _, _, _, _, status)| status == "propose")
-                .count()
-        })
-        .unwrap_or(0);
+    // 2. Writes: short critical sections. The lock is released between chunks, and each
+    // chunk is a single transaction (one disk sync instead of one per proposal).
+    {
+        let meta = app.store.lock().map_err(|_| "store busy".to_string())?;
+        meta.clear_proposals(&auth.account)
+            .map_err(|error| error.to_string())?;
+    }
+    for chunk in rows.chunks(PROPOSAL_CHUNK) {
+        let meta = app.store.lock().map_err(|_| "store busy".to_string())?;
+        meta.add_proposals(&auth.account, chunk)
+            .map_err(|error| error.to_string())?;
+        drop(meta);
+        std::thread::yield_now();
+    }
+    // The list was rebuilt from scratch: every proposal written is pending (no second lock).
+    let pending = rows.len();
     Ok(json!({
         "links": links,
         "tags": tags,
@@ -642,14 +647,15 @@ impl App {
             if !should_run_after_ingest(enabled, last_ingest, last_run, now()) {
                 continue;
             }
-            // Stamp the start, not the end: a batch that lands during the run stays pending.
+            // Stamp the start BEFORE the work: a run killed midway must not restart at once
+            // on the next boot (restart loop). A batch that lands during the run stays pending.
             let started = now();
-            let _ = propose(self, &KeyAuth::local(&account));
             if let Ok(meta) = self.store.lock() {
                 let _ = meta.set_setting(&format!("janitor_ingest_run:{account}"), &started.to_string());
                 // The inactivity trigger must not redo the same work right after.
                 let _ = meta.set_setting("janitor_last_run", &started.to_string());
             }
+            let _ = propose(self, &KeyAuth::local(&account));
         }
     }
 
@@ -690,9 +696,10 @@ impl App {
             return;
         }
         let auth = KeyAuth::local(&account);
-        let _ = propose(self, &auth);
+        // Start stamped before the work (see `janitor_ingest_tick`).
         if let Ok(meta) = self.store.lock() {
             let _ = meta.set_setting("janitor_last_run", &now().to_string());
         }
+        let _ = propose(self, &auth);
     }
 }
