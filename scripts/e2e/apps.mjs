@@ -208,6 +208,8 @@ try {
   await page.waitForTimeout(600);
   await shoot("entrainement-journal-telephone");
 
+  // Sur téléphone, un onglet à la fois : on revient à Progrès avant de lire la courbe.
+  await app.getByRole("button", { name: "Progrès", exact: true }).click();
   await app.getByRole("heading", { name: "Dernières séries" }).waitFor();
   // Banque et programme : créer, désactiver, ajouter à une séance, réordonner, retirer.
   await app.getByRole("button", { name: "Banque", exact: true }).click();
@@ -329,6 +331,42 @@ try {
   await app.getByRole("button", { name: "Retirer : releve-demo.csv" }).click();
   await app.getByRole("button", { name: "Retirer : releve-demo.csv" }).click();
   await app.getByText("releve-demo.csv", { exact: true }).waitFor({ state: "detached" });
+  // Finances : trajectoire simulée, saisie rapide, import d'un relevé sans perdre le sens des montants.
+  await tool("space_create", { name: "finances" });
+  const later = (n) => { const d = new Date(now.getFullYear(), now.getMonth() + n, 1); return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, "0")}`; };
+  await base("operations", "finances", "Opérations", [col("date", "date", true), col("libelle", "text", true), col("categorie"), col("montant_eur", "number")], []);
+  await base("soldes", "finances", "Soldes", [col("date", "date", true), col("compte", "text", true), col("solde_eur", "number")], [{ date: today, compte: "Compte d'essai", solde_eur: 1200 }]);
+  await base("trajectoire", "finances", "Trajectoire", [col("mois", "text", true), col("objectif"), col("trajectoire_eur", "number")], [0, 1, 2].flatMap((n) => [{ mois: later(n), objectif: "Coussin d'essai", trajectoire_eur: 1000 + 100 * n }, { mois: later(n), objectif: "Autre but d'essai", trajectoire_eur: -500 + 10 * n }]));
+  await tool("file_put", { space: "finances", name: "banque-essai.csv", mime: "text/csv", base64: Buffer.from(`Date;Libellé;Débit;Crédit\n${today};Achat d'essai;12,50;\n${today};Rentrée d'essai;;300,00\n`).toString("base64") });
+  const money = await put("finances", "finances.app.html", readFileSync(new URL("../../examples/apps/finances.app.html", import.meta.url), "utf8"), "text/html");
+  await page.goto(`${url}/app/page/finances/${money.id}`);
+  await app.getByRole("button", { name: "Trajectoire", exact: true }).click();
+  await app.getByRole("button", { name: "Autre but d'essai" }).click();
+  await app.getByRole("heading", { name: "Autre but d'essai" }).waitFor();
+  await app.getByRole("button", { name: "Coussin d'essai" }).click();
+  await app.getByRole("button", { name: "Plus 50 euros par mois" }).click();
+  await app.getByText("d'écart").waitFor();
+  await shoot("finances-trajectoire");
+  await app.getByRole("button", { name: "Dépenses", exact: true }).click();
+  await app.locator("#spend").getByRole("button", { name: "+ Dépense" }).click();
+  await app.getByRole("textbox", { name: "Montant" }).fill("4,20");
+  await app.getByRole("textbox", { name: "Libellé" }).fill("Café d'essai");
+  await app.getByRole("button", { name: "Enregistrer" }).click();
+  await app.locator("#spend").getByText("Café d'essai").waitFor();
+  await app.getByRole("button", { name: "Import", exact: true }).click();
+  await app.getByRole("button", { name: "banque-essai.csv" }).click();
+  await app.getByRole("cell", { name: "Rentrée d'essai" }).waitFor();
+  await shoot("finances-import");
+  await app.getByRole("button", { name: "Importer les lignes cochées" }).click();
+  await app.getByRole("heading", { name: "Importer un relevé" }).waitFor();
+  assert.equal(await app.getByRole("dialog").filter({ visible: true }).count(), 0);
+  assert.deepEqual((await rowsOf("operations")).map((v) => v.montant_eur).sort((a, b) => a - b), [-12.5, -4.2, 300]);
+  await app.getByRole("button", { name: "Aperçu", exact: true }).click();
+  await noOverflow(page.frames()[1]);
+  await shoot("finances-apercu-telephone");
+  await page.setViewportSize({ width: 1440, height: 900 });
+  await shoot("finances-apercu-ordinateur");
+  await page.setViewportSize({ width: 390, height: 844 });
   // Tableau générique : cartes d'un manifeste, ajout, modification et retrait.
   const board = { cards: [{ type: "kpi", title: "Groupes suivis", base: ids.objectifs, aggregate: "count" }, { type: "table", title: "Objectifs", base: ids.objectifs, columns: ["groupe", "objectif_series"], sort: "groupe" }] };
   const template = readFileSync(new URL("../../examples/apps/cartes.app.html", import.meta.url), "utf8");
@@ -354,7 +392,7 @@ try {
   await app.getByRole("button", { name: "Avant-bras" }).waitFor({ state: "detached" });
   assert.ok(!(await goals()).includes("Avant-bras:2"));
   await browser.close();
-  console.log("ok : entraînement, séance, journal, signes, isolement");
+  console.log("ok : entraînement, séance, journal, signes, finances, isolement");
 } finally {
   server.kill();
   rmSync(dir, { recursive: true, force: true });

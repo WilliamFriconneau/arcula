@@ -83,6 +83,8 @@ const pad=n=>String(n).padStart(2,'0');
 const iso=d=>d.getFullYear()+'-'+pad(d.getMonth()+1)+'-'+pad(d.getDate());
 const today=()=>iso(new Date());
 const call=(op,args)=>arcula.call(op,args);
+// Comptes affichés mais hors du total (à renseigner au dépôt de la page).
+const HORS_TOTAL=[];
 const uid=()=>Date.now().toString(36)+Math.random().toString(36).slice(2,8);
 const euro=(v,dec=0)=>v==null?'—':new Intl.NumberFormat('fr-FR',{style:'currency',currency:'EUR',maximumFractionDigits:dec,minimumFractionDigits:dec}).format(v);
 const pct=v=>v==null?'—':(v>0?'+':'')+Math.round(v*100)+' %';
@@ -90,7 +92,7 @@ const MONTHS=['janvier','février','mars','avril','mai','juin','juillet','août'
 const monthKey=d=>d.slice(0,7);
 const monthLabel=k=>{const [y,m]=k.split('-');return MONTHS[+m-1]+' '+y};
 const CATS=['Alimentation','Logement','Transport','Soins','Loisirs','Abonnements','Vêtements','Divers'];
-let B={}, soldes=[], mensuel=[], ops=[], proj=[], obj=[], files=[], view='overview', error='', busy=false, sheet=null, csv=null, mapping=null, picked=new Set();
+let B={}, soldes=[], mensuel=[], ops=[], proj=[], obj=[], files=[], scenario=0, goal=null, view='overview', error='', busy=false, sheet=null, csv=null, mapping=null, picked=new Set();
 
 async function all(base){let out=[],cursor;do{const r=await call('rows',{base,limit:200,cursor});out=out.concat(r.items);cursor=r.next_cursor}while(cursor&&out.length<5000);return out}
 const has=(b,...c)=>c.every(n=>b.columns.some(x=>x.name===n));
@@ -121,9 +123,10 @@ function balances(){
     if(!seen||String(s.date||'')>String(seen.date||'')) latest.set(s.compte,s);
   }
   const accounts=[...latest.values()];
-  const total=accounts.reduce((a,s)=>a+(+s.solde_eur||0),0);
+  const counted=accounts.filter(s=>!HORS_TOTAL.includes(s.compte));
+  const total=counted.reduce((a,s)=>a+(+s.solde_eur||0),0);
   const date=accounts.map(s=>s.date||'').sort().pop()||'';
-  return {accounts,total,date};
+  return {accounts,counted,total,date};
 }
 const monthOps=k=>ops.filter(o=>String(o.date||'').startsWith(k));
 const isExpense=o=>+o.montant_eur<0;
@@ -167,7 +170,7 @@ function lineChart(points,extra){
 
 /* ---------- vues ---------- */
 function overview(){
-  const {accounts,total,date}=balances();
+  const {accounts,counted,total,date}=balances();
   const k=monthKey(today()), prev=monthKey(iso(new Date(new Date().getFullYear(),new Date().getMonth()-1,1)));
   const net=monthNet(k), netPrev=monthNet(prev);
   const series=monthlySeries().slice(-12);
@@ -176,10 +179,11 @@ function overview(){
   return `${error?`<div class="card err" role="alert">${esc(error)}</div>`:''}
 <h1>Finances</h1>
 <div class="hero">
-  <div class="tile"><span class="k">Solde total</span><strong>${esc(euro(accounts.length?total:null))}</strong><small>${accounts.length?`${accounts.length} compte${accounts.length>1?'s':''} · relevé du ${esc(date||'—')}`:'aucun solde enregistré'}</small></div>
+  <div class="tile"><span class="k">Solde total</span><strong>${esc(euro(accounts.length?total:null))}</strong><small>${accounts.length?`${counted.length} compte${counted.length>1?'s':''} · relevé du ${esc(date||'—')}`:'aucun solde enregistré'}</small></div>
   <div class="tile"><span class="k">Flux de ${esc(monthLabel(k))}</span><strong class="${net>=0?'up':'down'}">${esc(euro(net))}</strong><small>${ops.length?`${monthOps(k).length} opération${monthOps(k).length>1?'s':''} ce mois`:'aucune opération ce mois'}</small></div>
   <div class="tile"><span class="k">Dépenses du mois</span><strong>${esc(euro(sum))}</strong><small>${cats.length?`${cats.length} catégorie${cats.length>1?'s':''}`:'à saisir ou à importer'}</small></div>
 </div>
+${accounts.length?`<div class="card"><h2>Mes comptes</h2><div class="rows">${accounts.map(a=>`<div class="row"><span>${esc(a.compte)}${HORS_TOTAL.includes(a.compte)?'<small>hors total</small>':''}</span><b class="${+a.solde_eur<0?'down':''}">${esc(euro(+a.solde_eur,2))}</b></div>`).join('')}</div></div>`:''}
 <div class="card"><h2>Solde de fin de mois</h2>${lineChart(series)}</div>
 <div class="card"><h2>Dépenses par catégorie</h2>${cats.length?cats.slice(0,6).map(c=>`<div class="cat"><div class="t"><span>${esc(c.name)}</span><span><b>${esc(euro(c.total,2))}</b> <span class="muted">${sum?Math.round(100*c.total/sum)+' %':''}</span></span></div><div class="bar2"><i style="width:${sum?Math.round(100*c.total/sum):0}%"></i></div></div>`).join(''):'<p class="muted">Rien à additionner ce mois-ci. Une dépense saisie ou importée apparaît ici tout de suite.</p>'}</div>
 <div class="card bar"><div><h2>Dernières opérations</h2></div><button class="primary" data-act="add">+ Dépense</button></div>
@@ -212,35 +216,41 @@ function objectiveProgress(){
   });
 }
 function path(){
-  const series=projectionSeries();
+  const names=[...new Set(projectionSeries().map(s=>s.objectif))];
+  if(!names.includes(goal)) goal=names[0]??null;
+  const series=projectionSeries().filter(s=>s.objectif===goal);
   const months=new Map();
   for(const s of series) months.set(s.k,s);
   const list=[...months.values()];
+  const num=v=>/^\s*-?\d[\d\s\u00a0\u202f]*([.,]\d+)?\s*€?\s*$/.test(String(v??''))?parseNumber(String(v)):null;
   const cards=obj.filter(o=>o.cible).map(o=>{
-    const num=v=>{const x=parseFloat(String(v??'').replace(/[^0-9,.-]/g,'').replace(',','.'));return isFinite(x)?x:null};
     const target=num(o.cible_valeur), state=num(o.etat_observe);
     const share=target>0&&state!=null?Math.max(0,Math.min(1,state/target)):null;
-    return `<div class="cat"><div class="t"><span>${esc(o.intitule||o.cible)}</span><span><b>${esc(euro(state))}</b> <span class="muted">sur ${esc(euro(target))}</span></span></div><div class="bar2"><i style="width:${share==null?0:Math.round(100*share)}%;${share!=null&&share>=1?'background:var(--ok)':''}"></i></div><small class="muted">${share==null?'montant cible non chiffré':share>=1?'objectif atteint':Math.round(100*share)+' % du chemin'}${o.date_etat?` · état au ${esc(o.date_etat)}`:''}</small></div>`;
+    const detail=share==null
+      ?`<small class="muted">Visé : ${esc(o.cible_valeur||'non précisé')}<br>Constaté : ${esc(o.etat_observe||'rien pour le moment')}</small>`
+      :`<div class="bar2"><i style="width:${Math.round(100*share)}%;${share>=1?'background:var(--ok)':''}"></i></div><small class="muted">${esc(euro(state))} sur ${esc(euro(target))}</small>`;
+    return `<div class="cat"><div class="t"><span><b>${esc(o.intitule||o.cible)}</b></span><span class="muted">${o.date_etat?esc(o.date_etat):''}</span></div>${detail}</div>`;
   }).join('');
   const traj=list.filter(s=>s.trajectory!=null);
   const points=traj.map((s,i)=>({k:s.k,solde:s.trajectory}));
-  const scenario=sheet&&sheet.scenario!=null?sheet.scenario:0;
   const base=traj.length?traj[traj.length-1].trajectory:null;
-  const scenarioEnd=base==null?null:base+scenario*6;
+  const ahead=traj.filter(s=>s.k>monthKey(today())).length;
+  const scenarioEnd=base==null||!ahead?null:base+scenario*ahead;
   return `${error?`<div class="card err" role="alert">${esc(error)}</div>`:''}
 <h1>Trajectoire</h1>
-<div class="card"><h2>Projection du solde</h2>${points.length>1?lineChart(points):'<p class="muted">Aucune projection enregistrée pour le moment.</p>'}
-${traj.length?`<p class="muted">Dernier point : ${esc(euro(base))} en ${esc(monthLabel(traj[traj.length-1].k))}.</p>`:''}</div>
+${names.length>1?`<div class="chips">${names.map((n,i)=>`<button class="chip${n===goal?' on':''}" aria-pressed="${n===goal}" data-act="goal" data-i="${i}">${esc(n||'Sans nom')}</button>`).join('')}</div>`:''}
+<div class="card"><h2>${esc(goal||'Projection du solde')}</h2>${points.length>1?lineChart(points):'<p class="muted">Aucune projection enregistrée pour le moment.</p>'}
+${traj.length?`<p class="muted">Dernier point : ${esc(euro(base))} en ${esc(monthLabel(traj[traj.length-1].k))}${traj[traj.length-1].cible==null?'':`, pour une cible de ${esc(euro(traj[traj.length-1].cible))}`}.</p>`:''}</div>
 <div class="card"><h2>Et si j'épargne autrement</h2>
 <p class="muted">Simulation seulement : rien n'est enregistré.</p>
 <div class="step"><button data-act="scnminus" aria-label="Moins 50 euros par mois">−</button><div><strong>${scenario>0?'+':''}${esc(euro(scenario))}</strong><br><span class="muted">par mois</span></div><button data-act="scnplus" aria-label="Plus 50 euros par mois">+</button></div>
-${scenarioEnd!=null?`<p>Dans 6 mois : <b>${esc(euro(scenarioEnd))}</b> au lieu de ${esc(euro(base))}, soit ${esc(euro(scenario*6))} d'écart.</p>`:'<p class="muted">Il manque une projection de départ pour simuler.</p>'}
+${scenarioEnd!=null?`<p>En ${esc(monthLabel(traj[traj.length-1].k))} : <b>${esc(euro(scenarioEnd))}</b> au lieu de ${esc(euro(base))}, soit ${esc(euro(scenario*ahead))} d'écart.</p>`:'<p class="muted">Il manque une projection sur les mois à venir pour simuler.</p>'}
 </div>
 <div class="card"><h2>Objectifs</h2>${cards||'<p class="muted">Aucun objectif enregistré.</p>'}</div>`;
 }
 
 /* ---------- saisie rapide ---------- */
-function openSheet(){sheet={amount:null,label:'',category:CATS[0],date:today(),scenario:null};paintSheet()}
+function openSheet(){sheet={amount:null,label:'',category:CATS[0],date:today()};paintSheet()}
 function paintSheet(){
   const d=sheet;
   $('#sheetwrap').hidden=false;
@@ -298,7 +308,16 @@ function splitCsv(text){
 }
 function guess(headers){
   const find=re=>headers.findIndex(h=>re.test(h));
-  return {date:find(/date/i),label:find(/libell|label|desc|motif|intitul/i),amount:find(/montant|amount|débit|debit|crédit|credit/i)};
+  const amount=find(/montant|amount/i), debit=find(/d[ée]bit/i), credit=find(/cr[ée]dit/i);
+  return {date:find(/date/i),label:find(/libell|label|desc|motif|intitul/i),amount,debit:amount<0?debit:-1,credit:amount<0?credit:-1};
+}
+// Colonne signée telle quelle ; sinon débit en négatif et crédit en positif.
+function amountOf(cells){
+  const {amount,debit,credit}=mapping;
+  if(amount>=0) return parseNumber(cells[amount]);
+  const out=parseNumber(cells[debit]), income=parseNumber(cells[credit]);
+  if(out) return -Math.abs(out);
+  return income==null?null:Math.abs(income);
 }
 async function listFiles(){
   const r=await call('files',{});
@@ -321,11 +340,10 @@ async function chooseFile(id){
   buildCandidates();
 }
 function buildCandidates(){
-  const {date,label,amount}=mapping;
+  const {date,label}=mapping;
   const known=new Set(ops.map(o=>`${o.date}|${Math.round((+o.montant_eur||0)*100)}|${String(o.libelle||'').toLowerCase()}`));
   csv.candidates=csv.rows.map(cells=>{
-    const d=parseDate(cells[date]), v=parseNumber(cells[amount]), l=(cells[label]||'').trim();
-    const amountEur=v==null?null:(v>0?-v:v);
+    const d=parseDate(cells[date]), amountEur=amountOf(cells), l=(cells[label]||'').trim();
     const dup=d&&amountEur!=null&&known.has(`${d}|${Math.round(amountEur*100)}|${l.toLowerCase()}`);
     return {date:d,libelle:l,montant:amountEur,dup:!!dup};
   }).filter(c=>c.date&&c.montant!=null);
@@ -368,11 +386,10 @@ document.addEventListener('click',e=>{
   const a=t.dataset.act;
   if(a==='add'){error='';return openSheet()}
   if(a==='close'){sheet=null;$('#sheetwrap').hidden=true;return}
-  if(a==='save'){sheet.scenario=null;return run(async()=>{await saveSheet()})}
+  if(a==='save'){return run(async()=>{await saveSheet()})}
+  if(a==='goal'){goal=[...new Set(projectionSeries().map(s=>s.objectif))][+t.dataset.i];scenario=0;return render()}
   if(a==='scnplus'||a==='scnminus'){
-    if(!sheet)sheet={scenario:0};
-    sheet.scenario=(sheet.scenario||0)+(a==='scnplus'?50:-50);
-    if(view!=='path'){view='path'}
+    scenario+=a==='scnplus'?50:-50;
     return render();
   }
   if(a==='retire'){const o=ops.find(x=>x.id===t.dataset.id);if(!o)return;if(!confirm(`Retirer « ${o.libelle} » ? Le retrait est réversible.`))return;return run(async()=>{await call('retire',{row:o.id,reason:'Retiré depuis la page finances'});ops=ops.filter(x=>x.id!==o.id)})}
