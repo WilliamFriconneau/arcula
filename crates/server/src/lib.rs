@@ -32,6 +32,7 @@ pub mod site;
 pub mod stdio;
 pub mod tpm;
 pub mod vaults;
+pub mod watchdog;
 pub mod ui;
 
 use std::collections::HashMap;
@@ -345,6 +346,7 @@ pub fn router_with_app(app: App) -> Router {
             Arc::new(ratelimit::RateLimiter::default()),
             ratelimit::middleware,
         ))
+        .layer(axum::middleware::from_fn(watchdog::track))
         .with_state(app)
 }
 
@@ -538,7 +540,7 @@ async fn security_headers(request: Request, next: Next) -> Response {
 }
 
 async fn healthz() -> axum::Json<serde_json::Value> {
-    axum::Json(serde_json::json!({ "status": "ok", "service": "arcula" }))
+    axum::Json(serde_json::json!({ "status": "ok", "service": "arcula", "watchdog": watchdog::report() }))
 }
 
 /// CORS pour les clients web des assistants (claude.ai) sur les points d'entree OAuth et MCP.

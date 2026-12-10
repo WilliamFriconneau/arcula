@@ -598,6 +598,7 @@ async fn serve(
             }
         }
     }
+    arcula_server::watchdog::spawn_runtime_tick();
     let ticker = app.clone();
     tokio::spawn(async move {
         let mut interval = tokio::time::interval(std::time::Duration::from_secs(60));
@@ -622,6 +623,10 @@ async fn serve(
             .await
         }));
     }
+    if arcula_server::watchdog::start(app.store.clone()) {
+        println!("Chien de garde systemd arme");
+    }
+    arcula_server::watchdog::ready();
     for handle in handles {
         handle.await??;
     }
