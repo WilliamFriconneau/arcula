@@ -60,6 +60,20 @@ fn fields(name: &str) -> &'static [Field] {
             ("records", Kind::Records, true),
         ],
         "health_status" => &[("space", Kind::Text, false)],
+        "health_raw_put" => &[
+            ("space", Kind::Text, false),
+            ("name", Kind::Text, true),
+            ("base64", Kind::Text, true),
+            ("mime", Kind::Text, false),
+            ("note", Kind::Text, false),
+            ("replace", Kind::Boolean, false),
+            ("if_absent", Kind::Boolean, false),
+        ],
+        "health_symptoms" => &[
+            ("space", Kind::Text, false),
+            ("since", Kind::Text, false),
+            ("limit", Kind::Limit(200), false),
+        ],
         "health_ingest_notes" => &[
             ("from_space", Kind::Text, true),
             ("source", Kind::Text, true),
@@ -281,6 +295,143 @@ pub fn status_tool() -> Value {
             "additionalProperties": false
         }
     })
+}
+
+/// Every file name written with `health_raw_put` starts with this prefix.
+pub const RAW_PREFIX: &str = "raw__";
+
+/// Tool offered to a health key only: deposit of the raw export, one file per call.
+pub fn raw_put_tool() -> Value {
+    json!({
+        "name": "health_raw_put",
+        "description": "Dépose un fichier de relevés bruts (par exemple raw__<type>__AAAA-MM.ndjson.gz) dans l'espace de la clé. Le nom commence obligatoirement par raw__ et reste un nom simple (ni / ni \\). Contenu en base64, 200 Mo au plus par fichier. replace true : nouvelle version du fichier de même nom (les 5 dernières sont gardées) ; if_absent true : renvoie le fichier déjà stocké de même nom et de même contenu, sûr pour rejouer un envoi. space est facultatif quand la clé n'a qu'un espace. Écriture seule : aucun fichier n'est relisible avec cette clé.",
+        "inputSchema": {
+            "type": "object",
+            "properties": {
+                "space": { "type": "string" }, "name": { "type": "string" }, "base64": { "type": "string" },
+                "mime": { "type": "string" }, "note": { "type": "string" },
+                "replace": { "type": "boolean" }, "if_absent": { "type": "boolean" }
+            },
+            "required": ["name", "base64"],
+            "additionalProperties": false
+        }
+    })
+}
+
+/// Tool offered to a health key only: the signs entered by the person, newest first.
+pub fn symptoms_tool() -> Value {
+    json!({
+        "name": "health_symptoms",
+        "description": "Lit les signes saisis (kind symptom) de l'espace de la clé, du plus récent au plus ancien : id, date, instant, categorie, intensite, libelle, note, source. since (AAAA-MM-JJ) garde les signes à partir de cette date, limit 1 à 200 (50 par défaut). Lecture seule ; space est facultatif quand la clé n'a qu'un espace.",
+        "inputSchema": {
+            "type": "object",
+            "properties": {
+                "space": { "type": "string" }, "since": { "type": "string" },
+                "limit": { "type": "integer", "minimum": 1, "maximum": 200 }
+            },
+            "required": [],
+            "additionalProperties": false
+        }
+    })
+}
+
+/// The space of a call: the one named, or the only space the key may write.
+fn call_space(auth: &KeyAuth, state: &State, args: &Value) -> Result<String, Fail> {
+    if let Some(space) = args.get("space").and_then(Value::as_str) {
+        writable(auth, state, space)?;
+        return Ok(space.to_owned());
+    }
+    let mut spaces: Vec<&str> = state
+        .spaces
+        .keys()
+        .filter(|(owner, _)| owner == &auth.account)
+        .map(|(_, space)| space.as_str())
+        .filter(|space| writable(auth, state, space).is_ok())
+        .collect();
+    spaces.sort_unstable();
+    match spaces.as_slice() {
+        [only] => Ok((*only).to_owned()),
+        _ => Err(invalid("space is required when the key has several spaces")),
+    }
+}
+
+/// `health_raw_put`: a file store restricted to the space of the key and to the `raw__` names.
+pub fn raw_put(app: &App, auth: &KeyAuth, args: &Value) -> Result<Value, Fail> {
+    check_object(fields("health_raw_put"), args, "").map_err(|detail| invalid(&detail))?;
+    let name = args.get("name").and_then(Value::as_str).unwrap_or("");
+    if !name.starts_with(RAW_PREFIX) || name.len() == RAW_PREFIX.len() {
+        return Err(invalid("name must start with raw__"));
+    }
+    let space = {
+        let store = app
+            .memory(&auth.account)
+            .ok_or(("store_unavailable", "magasin occupé".to_string()))?;
+        let state = store
+            .state()
+            .map_err(|_| ("internal_error", "Internal error".to_string()))?;
+        call_space(auth, &state, args)?
+    };
+    let mut forwarded = args.clone();
+    forwarded["space"] = Value::String(space);
+    crate::files::call(app, auth, "file_put", &forwarded)
+        .unwrap_or(Err(("internal_error", "Internal error".into())))
+}
+
+/// `health_symptoms`: the rows of the symptoms base, newest first.
+pub fn symptoms(app: &App, auth: &KeyAuth, args: &Value) -> Result<Value, Fail> {
+    check_object(fields("health_symptoms"), args, "").map_err(|detail| invalid(&detail))?;
+    let since = match args.get("since").and_then(Value::as_str) {
+        Some(text) => Some(
+            chrono::NaiveDate::parse_from_str(text, "%Y-%m-%d")
+                .map_err(|_| invalid("since must be a date YYYY-MM-DD"))?
+                .to_string(),
+        ),
+        None => None,
+    };
+    let limit = args.get("limit").and_then(Value::as_u64).unwrap_or(50) as usize;
+    let store = app
+        .memory(&auth.account)
+        .ok_or(("store_unavailable", "magasin occupé".to_string()))?;
+    let state = store
+        .state()
+        .map_err(|_| ("internal_error", "Internal error".to_string()))?;
+    let space = call_space(auth, &state, args)?;
+    let Some(base) = find_base(&state, &auth.account, &space, model::SYMPTOMS) else {
+        return Ok(json!({ "space": space, "total": 0, "items": [] }));
+    };
+    let column = |name: &str| base.columns.iter().position(|c| c.name == name);
+    let names = ["id_entree", "date", "instant", "categorie", "intensite", "libelle", "note", "source"];
+    let positions: Vec<Option<usize>> = names.iter().map(|name| column(name)).collect();
+    let mut rows: Vec<serde_json::Map<String, Value>> = base
+        .rows
+        .iter()
+        .map(|row| -> serde_json::Map<String, Value> {
+            names
+                .iter()
+                .zip(&positions)
+                .map(|(name, at)| {
+                    let value = at.and_then(|i| row.get(i)).map(String::as_str).unwrap_or("");
+                    ((*name).to_string(), Value::String(value.to_string()))
+                })
+                .collect()
+        })
+        .filter(|row| match &since {
+            Some(since) => row["date"].as_str().unwrap_or("") >= since.as_str(),
+            None => true,
+        })
+        .collect();
+    rows.sort_by(|a, b| {
+        let key = |row: &serde_json::Map<String, Value>| {
+            (
+                row["date"].as_str().unwrap_or("").to_owned(),
+                row["instant"].as_str().unwrap_or("").to_owned(),
+            )
+        };
+        key(b).cmp(&key(a))
+    });
+    let total = rows.len();
+    rows.truncate(limit);
+    Ok(json!({ "space": space, "total": total, "items": rows }))
 }
 
 fn find_base<'a>(state: &'a State, account: &'a str, space: &str, name: &str) -> Option<&'a arcula_core::Base> {
