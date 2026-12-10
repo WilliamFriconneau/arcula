@@ -251,7 +251,6 @@ fn sign_rules(out: &mut Map<String, Value>) -> Result<(), Reject> {
     Ok(())
 }
 
-/// Writes the records of the two journal kinds; the others are left to the model bases.
 /// Whether two rows are the same entry: same origin id for a sign, same day, time, type and
 /// source for a mood.
 fn same_entry(is_sign: bool, row: &Map<String, Value>, values: &Map<String, Value>) -> bool {
@@ -265,6 +264,7 @@ fn same_entry(is_sign: bool, row: &Map<String, Value>, values: &Map<String, Valu
     }
 }
 
+/// Writes the records of the two journal kinds; the others are left to the model bases.
 pub(super) fn run(
     ctx: &mut Context<'_>,
     records: &[Record],
@@ -272,6 +272,8 @@ pub(super) fn run(
     written: &mut Written,
 ) -> Result<(), WriteError> {
     let mut tables: [Option<Table>; 2] = [None, None];
+    // What this call already accepted, by journal: a twin inside the same batch is a replay.
+    let mut accepted: [Vec<Map<String, Value>>; 2] = [Vec::new(), Vec::new()];
     for (index, record) in records.iter().enumerate() {
         if !handles(&record.kind) {
             continue;
@@ -312,7 +314,8 @@ pub(super) fn run(
         let existing = base
             .row_log
             .iter()
-            .any(|row| same_entry(is_sign, &row.values, &values));
+            .any(|row| same_entry(is_sign, &row.values, &values))
+            || accepted[slot].iter().any(|row| same_entry(is_sign, row, &values));
         if existing {
             // A replay returns the stored row untouched.
             summary.duplicates += 1;
@@ -321,6 +324,7 @@ pub(super) fn run(
             continue;
         }
         table.upsert(|_| false, |_| values.clone());
+        accepted[slot].push(values);
         written.rows.created += 1;
     }
     for table in tables.iter_mut().flatten() {

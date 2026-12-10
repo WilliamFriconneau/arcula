@@ -497,6 +497,15 @@ async fn a_signed_in_app_deposits_signs_and_moods_in_the_existing_journals_only(
     let refused = mcp(&app, &token, "health_ingest", json!({ "space": "carnet-a", "source": "essai", "records": out_of_range })).await;
     assert_eq!(refused["errors_by_kind"]["bad_valence"], 1, "{refused}");
 
+    // Two identical entries in one batch make one row.
+    let twins = json!([
+        { "kind": "sign_v2", "id": "t1", "data": { "date": "2026-01-06", "signe": "fatigue" } },
+        { "kind": "sign_v2", "id": "t1", "data": { "date": "2026-01-06", "signe": "fatigue" } },
+    ]);
+    mcp(&app, &token, "health_ingest", json!({ "space": "carnet-a", "source": "essai", "records": twins })).await;
+    let twin_rows = mcp(&app, &key, "base_rows", json!({ "base": "Journal des signes v2", "limit": 50 })).await;
+    assert_eq!(twin_rows["items"].as_array().unwrap().len(), 1, "{twin_rows}");
+
     // A journal that does not exist is never created by a deposit.
     let (cookie, csrf) = session(&app, &client_id, NATIVE).await;
     let other = grant(&app, &cookie, &csrf, &client_id, NATIVE, "carnet-b").await;
