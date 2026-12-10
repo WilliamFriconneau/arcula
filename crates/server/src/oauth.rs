@@ -611,30 +611,32 @@ pub async fn authorize_submit(
     if site::too_many_attempts(&app, &account) {
         return login_page(&request, "Trop de tentatives. Réessayez dans une minute.", &csrf_token(&headers));
     }
-    let result: Option<(String, String)> = {
+    // Reading the credentials and the slow password check happen outside the write lock.
+    let verified: bool = {
+        let (hash, totp) = {
+            let store = app.store.read();
+            (store.password_hash(&account).ok().flatten(), store.totp_state(&account).unwrap_or((None, false)))
+        };
+        match hash {
+            Some(hash) if site::verify_password(&password, &hash) => {
+                let (totp_secret, confirmed) = totp;
+                !(confirmed
+                    && !totp_secret
+                        .as_deref()
+                        .map(|value| site::verify_totp(value, &code))
+                        .unwrap_or(false))
+            }
+            _ => false,
+        }
+    };
+    let result: Option<(String, String)> = if verified {
         let store = match app.store.lock() {
             Ok(store) => store,
             Err(_) => return site::unavailable(),
         };
-        match store.password_hash(&account).ok().flatten() {
-            Some(hash) if site::verify_password(&password, &hash) => {
-                let (totp_secret, confirmed) = store.totp_state(&account).unwrap_or((None, false));
-                if confirmed
-                    && !totp_secret
-                        .as_deref()
-                        .map(|value| site::verify_totp(value, &code))
-                        .unwrap_or(false)
-                {
-                    None
-                } else {
-                    store
-                        .create_session(&account, 60 * 60 * 24 * 30)
-                        .ok()
-                        .map(|token| (account.clone(), token))
-                }
-            }
-            _ => None,
-        }
+        store.create_session(&account, 60 * 60 * 24 * 30).ok().map(|token| (account.clone(), token))
+    } else {
+        None
     };
     let Some((account, token)) = result else {
         site::record_failure(&app, &account);

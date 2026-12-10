@@ -88,7 +88,7 @@ pub(crate) fn session_token(headers: &HeaderMap) -> Option<String> {
 
 pub(crate) fn current_account(app: &App, headers: &HeaderMap) -> Option<String> {
     let token = session_token(headers)?;
-    let store = app.store.lock().ok()?;
+    let store = app.store.read();
     store.account_for_session(&token).ok().flatten()
 }
 
@@ -552,10 +552,7 @@ pub async fn index(State(app): State<App>, peer: Peer, headers: HeaderMap) -> Re
         return Redirect::to("/app").into_response();
     }
     let count = {
-        let store = match app.store.lock() {
-            Ok(store) => store,
-            Err(_) => return unavailable(),
-        };
+        let store = app.store.read();
         store.account_count().unwrap_or(0)
     };
     if count == 0 {
@@ -1833,11 +1830,7 @@ pub async fn account_email(
     if !email.is_empty() && !valid_email(&email) {
         return bad_request("Cette adresse e-mail n'est pas valide.");
     }
-    let store = match app.store.lock() {
-        Ok(store) => store,
-        Err(_) => return unavailable(),
-    };
-    let hash = match store.password_hash(&account) {
+    let hash = match app.store.read().password_hash(&account) {
         Ok(Some(hash)) => hash,
         Ok(None) => return bad_request("Définissez d'abord un mot de passe pour ce compte."),
         Err(_) => return unavailable(),
@@ -1845,6 +1838,10 @@ pub async fn account_email(
     if !verify_password(&form.password, &hash) {
         return bad_request("Mot de passe actuel incorrect.");
     }
+    let store = match app.store.lock() {
+        Ok(store) => store,
+        Err(_) => return unavailable(),
+    };
     if store
         .set_email(&account, (!email.is_empty()).then_some(email.as_str()))
         .is_err()
@@ -3725,10 +3722,7 @@ pub async fn users_page(State(app): State<App>, headers: HeaderMap) -> Response 
         return crate::ui::forbidden("Utilisateurs");
     }
     let (accounts, invites) = {
-        let store = match app.store.lock() {
-            Ok(store) => store,
-            Err(_) => return unavailable(),
-        };
+        let store = app.store.read();
         let mut accounts = Vec::new();
         if let Ok(rows) = store.state() {
             let mut names: Vec<String> = rows.spaces.keys().map(|(owner, _)| owner.clone()).collect();
@@ -4263,10 +4257,9 @@ pub async fn janitor_page(State(app): State<App>, headers: HeaderMap) -> Respons
         return crate::ui::forbidden("Ménage");
     }
     let summary = {
-        let store = app.store.lock().ok();
+        let store = app.store.read();
         let last_run = store
-            .as_ref()
-            .and_then(|store| store.setting("janitor_last_run").ok().flatten())
+            .setting("janitor_last_run").ok().flatten()
             .and_then(|value| value.parse::<i64>().ok());
         json!({ "dernier_passage": last_run })
     };

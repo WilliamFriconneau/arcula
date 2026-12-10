@@ -11,6 +11,7 @@ pub mod dashboards;
 mod words;
 pub mod dedup;
 pub mod daily;
+pub mod db;
 pub mod compat;
 pub mod guard;
 pub mod health;
@@ -61,7 +62,7 @@ use axum::{
 
 #[derive(Clone)]
 pub struct App {
-    pub store: Arc<Mutex<Store>>,
+    pub store: Arc<db::Db>,
     /// True when this instance is reachable through a public route.
     /// The owner can then be created only from a local or private network.
     pub public: bool,
@@ -127,7 +128,7 @@ impl App {
     pub fn with_public(store: Store, public: bool) -> Self {
         let data = crate::paths::data_dir();
         App {
-            store: Arc::new(Mutex::new(store)),
+            store: Arc::new(db::Db::new(store)),
             public,
             db_path: PathBuf::new(),
             accounts_dir: PathBuf::new(),
@@ -193,7 +194,7 @@ pub fn app_full(
 ) -> App {
     let db_path_for_replay = db_path.clone();
     App {
-        store: Arc::new(Mutex::new(store)),
+        store: Arc::new(db::Db::new(store)),
         public,
         accounts_dir: db_path
             .parent()
@@ -390,7 +391,7 @@ impl App {
         let mut store = MemoryStore::open(&path).ok()?;
         if fresh {
             let expected = {
-                let meta = self.store.lock().ok()?;
+                let meta = self.store.read();
                 let events = meta.events().ok()?;
                 let batch: Vec<NewEvent> = events
                     .into_iter()

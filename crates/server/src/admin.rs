@@ -36,7 +36,7 @@ pub fn status(app: &App, auth: &KeyAuth) -> Result<Value, String> {
         .unwrap_or(false);
     let storage = if available { "sqlite" } else { "inconnu" };
     let (last_backup_at, machines_enrolled) = {
-        let meta = app.store.lock().map_err(|_| "store busy".to_string())?;
+        let meta = app.store.read();
         (
             setting_i64(&meta, "last_backup_at"),
             setting_i64(&meta, "machines_enrolled"),
@@ -55,13 +55,9 @@ pub fn status(app: &App, auth: &KeyAuth) -> Result<Value, String> {
 
 /// Available to every valid key, even when the memory cannot be unlocked.
 pub fn aide(app: &App) -> Value {
-    let (storage, locked) = match app.store.lock() {
-        Ok(store) => {
-            let storage = storage_name(&store);
-            let locked = store.state().is_err();
-            (storage, locked)
-        }
-        Err(_) => ("inconnu".to_string(), true),
+    let (storage, locked) = {
+        let store = app.store.read();
+        (storage_name(&store), store.state().is_err())
     };
     json!({
         "version": version(),
@@ -73,7 +69,7 @@ pub fn aide(app: &App) -> Value {
 }
 
 pub fn keys_list(app: &App, auth: &KeyAuth) -> Result<Value, String> {
-    let store = app.store.lock().map_err(|_| "store busy".to_string())?;
+    let store = app.store.read();
     let keys = store
         .list_keys(&auth.account)
         .map_err(|error| error.to_string())?;

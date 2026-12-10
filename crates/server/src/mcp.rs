@@ -27,8 +27,26 @@ pub async fn describe(State(app): State<App>, headers: HeaderMap) -> Json<Value>
 
 /// GET /mcp : sans jeton, 401 avec le defi OAuth (c'est ce qui lance la connexion chez le client) ;
 /// avec jeton, ce transport n'ouvre pas de flux serveur : 405.
+/// Authentification sur un fil bloquant : jamais d'acces a la base sur un fil de l'executeur.
+async fn auth_blocking(app: &App, headers: &HeaderMap) -> Option<KeyAuth> {
+    let (app, headers) = (app.clone(), headers.clone());
+    tokio::task::spawn_blocking(move || auth_from(&app, &headers)).await.ok().flatten()
+}
+
+/// Plafond de duree d'une requete MCP avant de repondre « occupe » (le client reessaie).
+pub const REQUEST_LIMIT: std::time::Duration = std::time::Duration::from_secs(25);
+
+pub fn busy_response() -> Response {
+    (
+        StatusCode::SERVICE_UNAVAILABLE,
+        [(header::RETRY_AFTER, header::HeaderValue::from_static("5"))],
+        Json(json!({ "error": "busy", "error_description": "Serveur occupé, réessayez dans quelques secondes." })),
+    )
+        .into_response()
+}
+
 pub async fn get_mcp(State(app): State<App>, headers: HeaderMap) -> Response {
-    if auth_from(&app, &headers).is_none() {
+    if auth_blocking(&app, &headers).await.is_none() {
         let challenge = crate::oauth::challenge(&app, &headers);
         return (
             StatusCode::UNAUTHORIZED,
@@ -54,7 +72,7 @@ pub async fn handle(
     headers: HeaderMap,
     body: String,
 ) -> Response {
-    let Some(auth) = auth_from(&app, &headers) else {
+    let Some(auth) = auth_blocking(&app, &headers).await else {
         let challenge = crate::oauth::challenge(&app, &headers);
         return (
             StatusCode::UNAUTHORIZED,
@@ -78,9 +96,12 @@ pub async fn handle(
         }
     };
 
-    match dispatch(&app, &auth, &request) {
-        Some(response) => Json(response).into_response(),
-        None => StatusCode::ACCEPTED.into_response(),
+    let work = tokio::task::spawn_blocking(move || dispatch(&app, &auth, &request));
+    match tokio::time::timeout(REQUEST_LIMIT, work).await {
+        Ok(Ok(Some(response))) => Json(response).into_response(),
+        Ok(Ok(None)) => StatusCode::ACCEPTED.into_response(),
+        Ok(Err(_)) => StatusCode::INTERNAL_SERVER_ERROR.into_response(),
+        Err(_) => busy_response(),
     }
 }
 

@@ -173,6 +173,8 @@ pub enum StorageKind {
 
 pub struct Store {
     conn: Connection,
+    /// SQLCipher passphrase, kept to open reader connections on the same database.
+    key: Option<String>,
 }
 
 const STATE_CACHE_MAX: usize = 4;
@@ -500,7 +502,28 @@ impl Store {
         conn.query_row("SELECT count(*) FROM sqlite_master", [], |row| {
             row.get::<_, i64>(0)
         })?;
-        Self::from_connection(conn)
+        let mut store = Self::from_connection(conn)?;
+        store.key = Some(passphrase.to_string());
+        Ok(store)
+    }
+
+    /// A second, read-only connection on the same database file (WAL: it never waits for the
+    /// writer and the writer never waits for it). `None` for an in-memory database.
+    pub fn open_reader(&self) -> Result<Option<Store>> {
+        let Some(path) = self.conn.path().filter(|p| !p.is_empty()).map(str::to_owned) else {
+            return Ok(None);
+        };
+        let conn = Connection::open_with_flags(
+            &path,
+            rusqlite::OpenFlags::SQLITE_OPEN_READ_WRITE | rusqlite::OpenFlags::SQLITE_OPEN_NO_MUTEX,
+        )?;
+        if let Some(key) = &self.key {
+            apply_key(&conn, key)?;
+        }
+        conn.busy_timeout(std::time::Duration::from_secs(5))?;
+        // Reads only: a reader that tried to write would queue behind the single writer.
+        conn.execute_batch("PRAGMA query_only = ON;")?;
+        Ok(Some(Store { conn, key: self.key.clone() }))
     }
 
     /// Whether the database at `path` is SQLCipher-encrypted. One place for the
@@ -610,7 +633,7 @@ impl Store {
             [],
         )?;
         conn.execute("UPDATE api_keys SET scope = 'admin' WHERE scope IS NULL OR scope = ''", [])?;
-        Ok(Store { conn })
+        Ok(Store { conn, key: None })
     }
 
     pub fn create_account(&self, id: &str, email: Option<&str>) -> Result<()> {

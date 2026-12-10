@@ -243,7 +243,6 @@ pub const PROPOSAL_CHUNK: usize = 200;
 /// Build proposals from the current memory, without changing any note.
 pub fn propose(app: &App, auth: &KeyAuth) -> Result<Value, String> {
     // Long background work: the watchdog tolerates a busy store lock while this guard lives.
-    let _background = crate::watchdog::background();
     let store = app
         .memory(&auth.account)
         .ok_or_else(|| "memory unavailable".to_string())?;
