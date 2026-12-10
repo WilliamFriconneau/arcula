@@ -354,12 +354,64 @@ try {
   // Finances : trajectoire simulée, saisie rapide, import d'un relevé sans perdre le sens des montants.
   await tool("space_create", { name: "finances" });
   const later = (n) => { const d = new Date(now.getFullYear(), now.getMonth() + n, 1); return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, "0")}`; };
-  await base("operations", "finances", "Opérations", [col("date", "date", true), col("libelle", "text", true), col("categorie"), col("montant_eur", "number")], []);
-  await base("soldes", "finances", "Soldes", [col("date", "date", true), col("compte", "text", true), col("solde_eur", "number")], [{ date: today, compte: "Compte d'essai", solde_eur: 1200 }]);
+  const ago = (n) => { const d = new Date(now); d.setDate(d.getDate() - n); return [d.getFullYear(), d.getMonth() + 1, d.getDate()].map((x) => String(x).padStart(2, "0")).join("-"); };
+  await base("operations", "finances", "Opérations", [col("date", "date", true), col("libelle", "text", true), col("categorie"), col("montant_eur", "number")], [
+    { date: ago(40), libelle: "Courses d'essai", categorie: "Alimentation", montant_eur: -300 },
+    { date: ago(20), libelle: "Sortie d'essai", categorie: "Loisirs", montant_eur: -120 },
+    { date: ago(5), libelle: "Veste d'essai", categorie: "Vêtements", montant_eur: -60 },
+  ]);
+  await base("soldes", "finances", "Soldes", [col("date", "date", true), col("compte", "text", true), col("solde_eur", "number")], [{ date: today, compte: "Compte d'essai", solde_eur: 1200 }, { date: today, compte: "Livret d'essai", solde_eur: 5000 }]);
   await base("trajectoire", "finances", "Trajectoire", [col("mois", "text", true), col("objectif"), col("trajectoire_eur", "number")], [0, 1, 2].flatMap((n) => [{ mois: later(n), objectif: "Coussin d'essai", trajectoire_eur: 1000 + 100 * n }, { mois: later(n), objectif: "Autre but d'essai", trajectoire_eur: -500 + 10 * n }]));
   await tool("file_put", { space: "finances", name: "banque-essai.csv", mime: "text/csv", base64: Buffer.from(`Date;Libellé;Débit;Crédit\n${today};Achat d'essai;12,50;\n${today};Rentrée d'essai;;300,00\n`).toString("base64") });
+  await tool("file_put", { space: "finances", name: "rapport-essai.md", mime: "text/markdown", base64: Buffer.from("Rapport d'essai\nLe budget est tenu.").toString("base64") });
   const money = await put("finances", "finances.app.html", readFileSync(new URL("../../examples/apps/finances.app.html", import.meta.url), "utf8"), "text/html");
   await page.goto(`${url}/app/page/finances/${money.id}`);
+  // Carte de paie : montant la veille de la prochaine paie, deux courbes, hypothèse, jour de paie réglable, dernier rapport.
+  await app.getByText("Solde la veille de la prochaine paie").waitFor();
+  const expectedEve = (payday) => {
+    const t = new Date(now.getFullYear(), now.getMonth(), now.getDate(), 12);
+    let pay;
+    for (let off = 0; off < 3 && !pay; off++) {
+      const last = new Date(t.getFullYear(), t.getMonth() + off + 1, 0).getDate();
+      const c = new Date(t.getFullYear(), t.getMonth() + off, Math.min(payday, last), 12);
+      if (c > t) pay = c;
+    }
+    const eve = new Date(pay.getFullYear(), pay.getMonth(), pay.getDate() - 1, 12);
+    const days = Math.round((eve - t) / 86400000);
+    return { days, label: `${String(eve.getDate()).padStart(2, "0")}/${String(eve.getMonth() + 1).padStart(2, "0")}` };
+  };
+  const eve28 = expectedEve(28);
+  const rest = Math.round(1200 - (300 / 41) * eve28.days);
+  const phrase = await app.locator("#paie .phrase").innerText();
+  assert.match(phrase.replace(/[\u00a0\u202f]/g, " "), new RegExp(`^Il te (restera|manquera) .* le ${eve28.label.replace("/", "\\/")}\\.$`));
+  assert.equal(Number((await app.locator("#paie .amount").innerText()).replace(/[^0-9-]/g, "").replace(/^-?/, (m) => (rest < 0 ? "-" : ""))), rest);
+  await app.getByText("Épargne non comptée : 5").waitFor();
+  await app.getByText(/Solde au \d\d\/\d\d\./).waitFor();
+  await app.getByText("Hypothèse :").waitFor();
+  await app.getByText("Probable (avec imprévus)").waitFor();
+  await app.getByRole("img", { name: /Solde prévu et solde probable/ }).waitFor();
+  assert.equal(await app.locator("#paie .paycfg strong").innerText(), "28");
+  await app.getByRole("button", { name: "Jour de paie, un jour plus tard" }).click();
+  assert.equal(await app.locator("#paie .paycfg strong").innerText(), "29");
+  // Le réglage survit au rechargement de la page (stocké dans l'espace, pas dans le navigateur).
+  await page.waitForTimeout(1500);
+  await page.goto(`${url}/app/page/finances/${money.id}`);
+  await app.getByText("Solde la veille de la prochaine paie").waitFor();
+  assert.equal(await app.locator("#paie .paycfg strong").innerText(), "29");
+  await app.getByRole("button", { name: "Jour de paie, un jour plus tôt" }).click();
+  assert.equal(await app.locator("#paie .paycfg strong").innerText(), "28");
+  await page.waitForTimeout(1500);
+  await page.goto(`${url}/app/page/finances/${money.id}`);
+  await app.getByText("Solde la veille de la prochaine paie").waitFor();
+  assert.equal(await app.locator("#paie .paycfg strong").innerText(), "28");
+  await app.getByRole("heading", { name: "rapport-essai.md" }).waitFor();
+  await app.getByRole("button", { name: "Lire" }).click();
+  await app.getByText("Le budget est tenu.").waitFor();
+  await noOverflow(page.frames()[1]);
+  await shoot("finances-paie-telephone");
+  await page.setViewportSize({ width: 1440, height: 900 });
+  await shoot("finances-paie-ordinateur");
+  await page.setViewportSize({ width: 390, height: 844 });
   await app.getByRole("button", { name: "Trajectoire", exact: true }).click();
   await app.getByRole("button", { name: "Autre but d'essai" }).click();
   await app.getByRole("heading", { name: "Autre but d'essai" }).waitFor();
@@ -380,7 +432,7 @@ try {
   await app.getByRole("button", { name: "Importer les lignes cochées" }).click();
   await app.getByRole("heading", { name: "Importer un relevé" }).waitFor();
   assert.equal(await app.getByRole("dialog").filter({ visible: true }).count(), 0);
-  assert.deepEqual((await rowsOf("operations")).map((v) => v.montant_eur).sort((a, b) => a - b), [-12.5, -4.2, 300]);
+  assert.deepEqual((await rowsOf("operations")).map((v) => v.montant_eur).sort((a, b) => a - b), [-300, -120, -60, -12.5, -4.2, 300]);
   await app.getByRole("button", { name: "Aperçu", exact: true }).click();
   await noOverflow(page.frames()[1]);
   await shoot("finances-apercu-telephone");

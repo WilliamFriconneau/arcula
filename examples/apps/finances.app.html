@@ -5,9 +5,9 @@
 <meta name="viewport" content="width=device-width,initial-scale=1">
 <title>Finances</title>
 <style>
-:root{color-scheme:light dark;--bg:#f9f7f1;--card:#fffdf8;--ink:#2a261f;--muted:#6b665b;--line:#e2ddd0;--btn:#2e2a22;--btn-ink:#fffdf8;--hl:#f8e08e;--hl-ink:#2a261f;--ok:#15803d;--bad:#b42318;--blue:#3d6ea8}
+:root{color-scheme:light dark;--bg:#f9f7f1;--card:#fffdf8;--ink:#2a261f;--muted:#6b665b;--line:#e2ddd0;--btn:#2e2a22;--btn-ink:#fffdf8;--hl:#f8e08e;--hl-ink:#2a261f;--ok:#15803d;--bad:#b42318;--blue:#3d6ea8;--warn:#b45309}
 @media(max-width:26rem){.tile strong{font-size:1.4rem}.tile{padding:.65rem}}
-@media(prefers-color-scheme:dark){:root{--bg:#151412;--card:#1e1c19;--ink:#f1ede4;--muted:#aaa595;--line:#3a362e;--btn:#f1ede4;--btn-ink:#151412;--hl:#e9c46a;--hl-ink:#201a08;--ok:#4ade80;--bad:#f87171;--blue:#7ba7d9}}
+@media(prefers-color-scheme:dark){:root{--bg:#151412;--card:#1e1c19;--ink:#f1ede4;--muted:#aaa595;--line:#3a362e;--btn:#f1ede4;--btn-ink:#151412;--hl:#e9c46a;--hl-ink:#201a08;--ok:#4ade80;--bad:#f87171;--blue:#7ba7d9;--warn:#fbbf24}}
 *{box-sizing:border-box}
 body{margin:0;font:16px/1.45 system-ui,-apple-system,sans-serif;background:var(--bg);color:var(--ink);-webkit-tap-highlight-color:transparent}
 main{max-width:62rem;margin:0 auto;padding:0 .75rem 6rem}
@@ -42,6 +42,8 @@ label.field>span{display:block;font-size:.85rem;color:var(--muted);margin-bottom
 .chip.on{background:var(--hl);color:var(--hl-ink);border-color:var(--hl);font-weight:650}
 svg{display:block;width:100%;height:auto;overflow:visible}
 svg text{fill:var(--muted);font-size:11px}
+svg.fc text{font-size:21px}
+svg.fc{max-width:640px}
 .cat{margin:.5rem 0}
 .cat .t{display:flex;justify-content:space-between;gap:.5rem;font-size:.92rem}
 .cat .bar2{height:9px;border-radius:5px;background:var(--line);overflow:hidden;margin:.2rem 0}
@@ -60,6 +62,19 @@ tr.dup td{color:var(--muted)}
 #sheet{background:var(--bg);width:100%;max-width:34rem;max-height:92vh;overflow:auto;border-radius:20px 20px 0 0;padding:.9rem .9rem 1.4rem}
 .err{border-color:var(--bad);color:var(--bad)}
 .ok{border-color:var(--ok)}
+.paie{border-radius:20px;padding:1rem 1.05rem;background:linear-gradient(160deg,var(--card),var(--bg));box-shadow:0 1px 2px rgba(0,0,0,.04),0 10px 28px rgba(0,0,0,.07)}
+.paie .k{display:block;font-size:.85rem;color:var(--muted)}
+.paie .amount{display:block;font-size:2.5rem;font-weight:720;font-variant-numeric:tabular-nums;line-height:1.1;margin:.15rem 0 .1rem;letter-spacing:-.01em}
+.paie .phrase{font-size:1.12rem;margin:.1rem 0 .4rem}
+.legend{display:flex;gap:1.1rem;flex-wrap:wrap;font-size:.85rem;color:var(--muted);margin:.3rem 0}
+.legend i{display:inline-block;width:1.5rem;height:0;border-top:3px solid var(--blue);vertical-align:middle;margin-right:.35rem}
+.legend i.p{border-top:3px dashed var(--warn)}
+.hyp{font-size:.88rem;color:var(--muted);border-left:3px solid var(--warn);padding-left:.6rem;margin:.55rem 0}
+.paycfg{border-top:1px solid var(--line);margin-top:.7rem;padding-top:.6rem}
+.stepper{display:flex;align-items:center;gap:.7rem}
+.stepper button{min-width:48px;font-size:1.3rem}
+.stepper strong{min-width:2ch;text-align:center;font-size:1.3rem;font-variant-numeric:tabular-nums}
+.reptext{white-space:pre-wrap;font-size:.9rem;border-top:1px solid var(--line);margin-top:.6rem;padding-top:.6rem;max-height:18rem;overflow:auto}
 .step{display:grid;grid-template-columns:56px 1fr 56px;align-items:center;gap:.5rem;margin:.4rem auto;max-width:20rem}
 .step button{min-height:56px;font-size:1.6rem}
 .step div{text-align:center}
@@ -85,6 +100,9 @@ const today=()=>iso(new Date());
 const call=(op,args)=>arcula.call(op,args);
 // Comptes affichés mais hors du total (à renseigner au dépôt de la page).
 const HORS_TOTAL=[];
+// Épargne : jamais additionnée au solde de paie (reconnue au nom du compte ou à sa colonne type/catégorie).
+const EPARGNE=/livret|[ée]pargne|\bpel\b|\bldds?\b|\blep\b|\bpea\b|assurance.?vie/i;
+const isSavings=a=>EPARGNE.test([a.compte,a.type,a.categorie].filter(Boolean).join(' '));
 const uid=()=>Date.now().toString(36)+Math.random().toString(36).slice(2,8);
 const euro=(v,dec=0)=>v==null?'—':new Intl.NumberFormat('fr-FR',{style:'currency',currency:'EUR',maximumFractionDigits:dec,minimumFractionDigits:dec}).format(v);
 const pct=v=>v==null?'—':(v>0?'+':'')+Math.round(v*100)+' %';
@@ -111,6 +129,7 @@ async function load(){
   if(B.ops) ops=(await all(B.ops.id)).map(r=>({id:r.id,...r.values}));
   if(B.proj) proj=(await all(B.proj.id)).map(r=>r.values);
   if(B.obj) obj=(await all(B.obj.id)).map(r=>r.values);
+  try{await loadReports()}catch(e){reports=[]}
   render();
 }
 
@@ -152,6 +171,121 @@ function monthlySeries(){
   return [...map.values()].sort((a,b)=>a.k.localeCompare(b.k));
 }
 
+/* ---------- prochaine paie ---------- */
+const DAY=86400000;
+// Dépenses dites imprévues : tout le reste forme le budget courant.
+const IMPREVU=['Loisirs','Vêtements','Divers'];
+const HISTORY_DAYS=90, MIN_HISTORY=14;
+const parseIso=s=>{const [y,m,d]=String(s).slice(0,10).split('-').map(Number);return new Date(y,m-1,d,12)};
+const addDays=(d,n)=>new Date(d.getFullYear(),d.getMonth(),d.getDate()+n,12);
+const frDate=d=>pad(d.getDate())+'/'+pad(d.getMonth()+1);
+const fmtDate=v=>{if(v==null||v==='')return '';const d=typeof v==='number'?new Date(v<1e12?v*1000:v):new Date(v);return isNaN(d)?'':pad(d.getDate())+'/'+pad(d.getMonth()+1)+'/'+d.getFullYear()};
+const PAY_FILE=/^reglage-jour-de-paie-(\d{1,2})\.txt$/;
+let payday=28, payTimer=null, reports=[], reportText=null, reportOpen=false;
+// La page est isolée (pas de stockage local) : le réglage est gardé dans l'espace, sous forme d'un petit fichier.
+function savePayday(){
+  clearTimeout(payTimer);
+  payTimer=setTimeout(async()=>{
+    const day=payday;
+    try{
+      const old=((await call('files',{})).items||[]).filter(f=>PAY_FILE.test(f.name||''));
+      const body=btoa('jour_paie='+day+'\n'+new Date().toISOString());
+      await call('put_file',{name:'reglage-jour-de-paie-'+day+'.txt',mime:'text/plain',base64:body});
+      for(const f of old) await call('retire_file',{id:f.id});
+    }catch(e){}
+  },700);
+}
+// Première date strictement après aujourd'hui qui tombe le jour de paie (dernier jour du mois si le mois est plus court).
+function nextPayday(from){
+  for(let off=0;off<3;off++){
+    const last=new Date(from.getFullYear(),from.getMonth()+off+1,0).getDate();
+    const c=new Date(from.getFullYear(),from.getMonth()+off,Math.min(payday,last),12);
+    if(c>from) return c;
+  }
+}
+// Dépenses moyennes par jour sur l'historique récent, séparées en courantes (budget) et imprévues.
+function spendRates(now){
+  const start=iso(addDays(now,-HISTORY_DAYS)), end=iso(now);
+  const dated=ops.filter(o=>o.date&&String(o.date)>=start&&String(o.date)<=end);
+  if(!dated.length) return {planned:0,unforeseen:0,span:0};
+  const first=dated.map(o=>String(o.date).slice(0,10)).sort()[0];
+  const span=Math.max(1,Math.round((now-parseIso(first))/DAY)+1);
+  let planned=0,unforeseen=0;
+  for(const o of dated) if(isExpense(o)){
+    const v=Math.abs(+o.montant_eur||0);
+    if(IMPREVU.includes(o.categorie||'Divers')) unforeseen+=v; else planned+=v;
+  }
+  return {planned:planned/span,unforeseen:unforeseen/span,span};
+}
+function forecast(){
+  const accounts=balances().accounts.filter(a=>!isSavings(a)&&!HORS_TOTAL.includes(a.compte));
+  const savings=balances().accounts.filter(isSavings).reduce((t,a)=>t+(+a.solde_eur||0),0);
+  if(!accounts.length) return null;
+  const total=accounts.reduce((t,a)=>t+(+a.solde_eur||0),0), asOf=accounts.map(a=>a.date||'').sort().pop()||'';
+  const now=parseIso(today()), pay=nextPayday(now), eve=addDays(pay,-1);
+  const days=Math.max(0,Math.round((eve-now)/DAY));
+  const rates=spendRates(now), reliable=rates.span>=MIN_HISTORY;
+  const plannedRate=rates.planned, probableRate=rates.planned+(reliable?rates.unforeseen:0);
+  const points=[];
+  for(let i=0;i<=days;i++) points.push({d:addDays(now,i),prevu:total-plannedRate*i,prob:total-probableRate*i});
+  const end=points[days];
+  return {total,savings,asOf,pay,eve,days,rates,reliable,points,prevu:end.prevu,prob:end.prob,spent:plannedRate*days};
+}
+function forecastChart(f){
+  if(f.days<1) return '';
+  const W=560,H=190,padL=8,padR=70,padT=18,padB=26;
+  const vals=f.points.flatMap(p=>[p.prevu,p.prob]);
+  const lo=Math.min(...vals),hi=Math.max(...vals),m=Math.max((hi-lo)*0.25,1);
+  const min=lo-m,max=hi+m,span=max-min;
+  const x=i=>padL+i*(W-padL-padR)/f.days;
+  const y=v=>padT+(H-padT-padB)*(1-(v-min)/span);
+  const line=key=>f.points.map((p,i)=>`${i?'L':'M'}${x(i).toFixed(1)} ${y(p[key]).toFixed(1)}`).join(' ');
+  const last=f.points[f.days], close=Math.abs(y(last.prevu)-y(last.prob))<14;
+  const ticks=[0,Math.floor(f.days/2),f.days].filter((v,i,a)=>a.indexOf(v)===i).map((i,k,a)=>`<text x="${x(i)}" y="${H-6}" text-anchor="${i===0?'start':i===f.days?'end':'middle'}">${frDate(f.points[i].d)}</text>`).join('');
+  const zero=min<0?`<line x1="${padL}" x2="${W-padR}" y1="${y(0)}" y2="${y(0)}" stroke="var(--bad)" stroke-dasharray="4 4"/><text x="${padL}" y="${y(0)-4}">0 €</text>`:'';
+  const prob=f.reliable?`<path fill="none" stroke="var(--warn)" stroke-width="2.5" stroke-dasharray="6 5" vector-effect="non-scaling-stroke" d="${line('prob')}"/><circle cx="${x(f.days)}" cy="${y(last.prob)}" r="4" fill="var(--warn)"/><text x="${x(f.days)+8}" y="${y(last.prob)+(close?14:4)}" style="fill:var(--warn)">${esc(euro(Math.round(last.prob)))}</text>`:'';
+  return `<svg class="fc" viewBox="0 0 ${W} ${H}" role="img" aria-label="Solde prévu et solde probable, d'aujourd'hui à la veille de la paie"><line x1="${padL}" x2="${W-padR}" y1="${padT}" y2="${padT}" stroke="var(--line)"/><line x1="${padL}" x2="${W-padR}" y1="${H-padB}" y2="${H-padB}" stroke="var(--line)"/>${zero}<path fill="none" stroke="var(--blue)" stroke-width="2.5" vector-effect="non-scaling-stroke" d="${line('prevu')}"/><circle cx="${x(0)}" cy="${y(f.points[0].prevu)}" r="4" fill="var(--blue)"/><circle cx="${x(f.days)}" cy="${y(last.prevu)}" r="4" fill="var(--blue)"/><text x="${x(f.days)+8}" y="${y(last.prevu)+4}" style="fill:var(--blue)">${esc(euro(Math.round(last.prevu)))}</text>${prob}${ticks}</svg>`;
+}
+function payControl(){
+  return `<div class="bar paycfg"><span class="muted">Jour de paie</span><div class="stepper"><button data-act="payminus" aria-label="Jour de paie, un jour plus tôt">−</button><strong aria-live="polite">${payday}</strong><button data-act="payplus" aria-label="Jour de paie, un jour plus tard">+</button></div></div>${payday>28?'<p class="muted">Les mois plus courts, la paie tombe le dernier jour du mois.</p>':''}`;
+}
+function paieCard(){
+  const f=forecast();
+  const head='<span class="k">Solde la veille de la prochaine paie</span>';
+  if(!f) return `<div class="card paie" id="paie">${head}<p>Ajoute le solde d'un compte courant (hors épargne) pour voir ce qu'il te restera avant la paie.</p>${payControl()}</div>`;
+  const rest=Math.round(f.prevu)||0, r=f.rates;
+  const phrase=rest>=0?`Il te restera ${euro(rest)} le ${frDate(f.eve)}.`:`Il te manquera ${euro(-rest)} le ${frDate(f.eve)}.`;
+  const wait=f.days+1;
+  const hyp=!r.span
+    ?'Aucune dépense enregistrée récemment : rien n’est déduit du solde.'
+    :f.reliable
+      ?`Hypothèse : ${euro(r.unforeseen,2)} d’imprévus par jour (${IMPREVU.join(', ')}), sur ${r.span} jours.`
+      :`Historique trop court (${r.span} jour${r.span>1?'s':''} d’opérations, ${MIN_HISTORY} nécessaires) : la courbe probable suit la prévue. Budget courant : ${euro(r.planned,2)} par jour.`;
+  return `<div class="card paie" id="paie">${head}
+<strong class="amount ${rest<0?'down':''}">${esc(euro(Math.abs(rest)))}</strong>
+<p class="phrase">${esc(phrase)}</p>
+<p class="muted">${f.asOf?`Solde au ${frDate(parseIso(f.asOf))}. `:''}${f.savings?`Épargne non comptée : ${esc(euro(Math.round(f.savings)))}.`:'Comptes courants seulement.'}</p>
+<p class="muted">Paie le ${frDate(f.pay)}, dans ${wait} jour${wait>1?'s':''}. Solde actuel ${esc(euro(f.total))}${Math.round(f.spent)>0?`, moins ${esc(euro(Math.round(f.spent)))} de dépenses prévues`:''}.</p>
+${f.reliable&&f.days>=1?`<p>Plus probablement <b class="${f.prob<0?'down':''}">${esc(euro(Math.round(f.prob)))}</b>, avec les achats imprévus.</p>`:''}
+${forecastChart(f)}
+${f.days<1?'':`<div class="legend"><span><i></i>Prévue (budget)</span>${f.reliable?'<span><i class="p"></i>Probable (avec imprévus)</span>':''}</div>`}
+${f.days<1&&f.reliable?'':`<p class="hyp">${esc(hyp)}</p>`}
+${payControl()}</div>`;
+}
+const readable=f=>/^text\//i.test(f.mime||'')||/\.(md|txt|csv)$/i.test(f.name||'');
+async function loadReports(){
+  const r=await call('files',{});
+  const set=(r.items||[]).filter(f=>PAY_FILE.test(f.name||'')).sort((a,b)=>String(b.created_at||'').localeCompare(String(a.created_at||'')))[0];
+  if(set){const v=+set.name.match(PAY_FILE)[1];if(v>=1&&v<=31) payday=v}
+  reports=(r.items||[]).filter(f=>/rapport|bilan|report/i.test(f.name||'')).sort((a,b)=>String(b.created_at||'').localeCompare(String(a.created_at||''),'fr',{numeric:true}));
+}
+function reportCard(){
+  const r=reports[0];
+  if(!r) return `<div class="card"><h2>Dernier rapport</h2><p class="muted">Aucun rapport pour le moment. Dépose dans cet espace un fichier dont le nom contient « rapport » ou « bilan » : le plus récent s'affichera ici.</p></div>`;
+  const when=fmtDate(r.created_at);
+  return `<div class="card report"><div class="bar"><div><span class="k muted">Dernier rapport</span><h2>${esc(r.name)}</h2>${when?`<p class="muted">Déposé le ${esc(when)}</p>`:''}</div>${readable(r)?`<button data-act="report" aria-expanded="${reportOpen}">${reportOpen?'Replier':'Lire'}</button>`:''}</div>${reportOpen&&reportText!=null?`<div class="reptext">${esc(reportText.length>4000?reportText.slice(0,4000)+'…':reportText)}</div>`:''}</div>`;
+}
+
 /* ---------- dessins ---------- */
 function lineChart(points,extra){
   if(points.length<2) return '<p class="muted">Pas encore assez de mois pour dessiner une courbe.</p>';
@@ -178,8 +312,10 @@ function overview(){
   const lastSolde=series.filter(s=>s.solde!=null).slice(-1)[0];
   return `${error?`<div class="card err" role="alert">${esc(error)}</div>`:''}
 <h1>Finances</h1>
+${paieCard()}
+${reportCard()}
 <div class="hero">
-  <div class="tile"><span class="k">Solde total</span><strong>${esc(euro(accounts.length?total:null))}</strong><small>${accounts.length?`${counted.length} compte${counted.length>1?'s':''} · relevé du ${esc(date||'—')}`:'aucun solde enregistré'}</small></div>
+  <div class="tile"><span class="k">Solde total</span><strong>${esc(euro(accounts.length?total:null))}</strong><small>${accounts.length?`${counted.length} compte${counted.length>1?'s':''}${accounts.some(isSavings)?', épargne incluse':''} · relevé du ${esc(date?frDate(parseIso(date)):'—')}`:'aucun solde enregistré'}</small></div>
   <div class="tile"><span class="k">Flux de ${esc(monthLabel(k))}</span><strong class="${net>=0?'up':'down'}">${esc(euro(net))}</strong><small>${ops.length?`${monthOps(k).length} opération${monthOps(k).length>1?'s':''} ce mois`:'aucune opération ce mois'}</small></div>
   <div class="tile"><span class="k">Dépenses du mois</span><strong>${esc(euro(sum))}</strong><small>${cats.length?`${cats.length} catégorie${cats.length>1?'s':''}`:'à saisir ou à importer'}</small></div>
 </div>
@@ -321,7 +457,7 @@ function amountOf(cells){
 }
 async function listFiles(){
   const r=await call('files',{});
-  files=(r.items||[]).filter(f=>/csv|text|ofx|qif/i.test(f.mime||'')||/\.(csv|txt|ofx|qif)$/i.test(f.name||''));
+  files=(r.items||[]).filter(f=>!PAY_FILE.test(f.name||'')).filter(f=>/csv|text|ofx|qif/i.test(f.mime||'')||/\.(csv|txt|ofx|qif)$/i.test(f.name||''));
   render();
 }
 async function readFile(id){
@@ -387,6 +523,12 @@ document.addEventListener('click',e=>{
   if(a==='add'){error='';return openSheet()}
   if(a==='close'){sheet=null;$('#sheetwrap').hidden=true;return}
   if(a==='save'){return run(async()=>{await saveSheet()})}
+  if(a==='payminus'||a==='payplus'){payday=Math.max(1,Math.min(31,payday+(a==='payplus'?1:-1)));savePayday();return render()}
+  if(a==='report'){
+    if(reportOpen){reportOpen=false;return render()}
+    const r=reports[0];if(!r)return;
+    return run(async()=>{reportText=await readFile(r.id);reportOpen=true});
+  }
   if(a==='goal'){goal=[...new Set(projectionSeries().map(s=>s.objectif))][+t.dataset.i];scenario=0;return render()}
   if(a==='scnplus'||a==='scnminus'){
     scenario+=a==='scnplus'?50:-50;
