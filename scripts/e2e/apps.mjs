@@ -139,6 +139,9 @@ try {
   await app.getByRole("button", { name: "Curl d'exemple" }).click();
   await app.getByRole("heading", { name: "Curl d'exemple" }).waitFor();
   await app.getByRole("button", { name: "Série faite" }).click();
+  // La série est enregistrée avant « Fini » : un appui pendant l'envoi est ignoré.
+  await app.getByText(/Repos \d/).waitFor();
+  await app.getByRole("button", { name: "Passer" }).click();
   await app.getByRole("button", { name: "Fini" }).click();
   await app.getByRole("heading", { name: "Séance terminée" }).waitFor();
   await shoot("seance-5-fin");
