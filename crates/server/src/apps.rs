@@ -270,16 +270,19 @@ fn operate(app: &App, auth: &KeyAuth, space: &str, op: &str, args: &Value) -> Re
     // Identifiants complets seulement : ni préfixe ni nom, pour rester dans l'espace.
     let base_here = |wanted: &str| -> Result<(), String> {
         let state = app.memory(&auth.account).and_then(|s| s.state().ok()).ok_or_else(outside)?;
-        state.bases.values().any(|b| b.account == auth.account && b.space == space && b.id == wanted).then_some(()).ok_or_else(outside)
+        let found = state.bases.values().any(|b| b.account == auth.account && b.space == space && b.id == wanted);
+        found.then_some(()).ok_or_else(outside)
     };
     let row_here = |wanted: &str| -> Result<(), String> {
         let state = app.memory(&auth.account).and_then(|s| s.state().ok()).ok_or_else(outside)?;
-        state.bases.values().any(|b| b.account == auth.account && b.space == space && b.row_log.iter().any(|r| r.id == wanted && r.status == RowStatus::Active)).then_some(()).ok_or_else(outside)
+        let found = state.bases.values().any(|b| b.account == auth.account && b.space == space && b.row_log.iter().any(|r| r.id == wanted && r.status == RowStatus::Active));
+        found.then_some(()).ok_or_else(outside)
     };
     // Les pages applicatives et les tableaux de bord eux-mêmes restent hors de portée.
     let file_here = |wanted: &str| -> Result<(), String> {
         let state = app.memory(&auth.account).and_then(|s| s.state().ok()).ok_or_else(outside)?;
-        state.files.values().any(|f| f.account == auth.account && f.space == space && f.id == wanted && f.status == FileStatus::Active && !is_page(&f.name)).then_some(()).ok_or_else(outside)
+        let found = state.files.values().any(|f| f.account == auth.account && f.space == space && f.id == wanted && f.status == FileStatus::Active && !is_page(&f.name));
+        found.then_some(()).ok_or_else(outside)
     };
     match op {
         "bases" => run("base_list", json!({ "space": space })),

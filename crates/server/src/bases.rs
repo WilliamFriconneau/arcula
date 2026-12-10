@@ -357,10 +357,9 @@ impl<'a> Access<'a> {
     pub fn row(&self, wanted: &str) -> Result<(&'a Base, &'a BaseRow), Fail> {
         let account = self.auth.account.as_str();
         let state: &'a State = self.state;
-        let all = state.bases.values().filter(|base| base.account == account);
+        let all = || state.bases.values().filter(|base| base.account == account);
         let prefix = wanted.to_ascii_lowercase();
-        if let Some((base, row)) = all
-            .clone()
+        if let Some((base, row)) = all()
             .find_map(|base| base.row_by_id(wanted).map(|row| (base, row)))
         {
             self.read(&base.space)?;
@@ -370,7 +369,7 @@ impl<'a> Access<'a> {
             return not_found("row_not_found");
         }
         let mut found: Vec<(&Base, &BaseRow)> = Vec::new();
-        for base in all.filter(|base| self.can_read(&base.space)) {
+        for base in all().filter(|base| self.can_read(&base.space)) {
             found.extend(
                 base.row_log
                     .iter()
