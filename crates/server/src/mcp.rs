@@ -137,7 +137,7 @@ pub fn dispatch(app: &App, auth: &KeyAuth, request: &Value) -> Option<Value> {
 fn auth_from(app: &App, headers: &HeaderMap) -> Option<KeyAuth> {
     let value = headers.get(header::AUTHORIZATION)?.to_str().ok()?;
     let key = value.strip_prefix("Bearer ").or_else(|| value.strip_prefix("bearer "))?;
-    let store = app.store.lock().ok()?;
+    let store = app.store.read();
     store
         .account_for_key(key.trim())
         .ok()

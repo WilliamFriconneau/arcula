@@ -247,6 +247,42 @@ fn test_delay(path: &str) {
     }
 }
 
+#[derive(Clone, Copy, PartialEq, Eq, Hash)]
+enum UseKind {
+    Key,
+    Token,
+}
+
+/// Dernieres utilisations de cles/jetons, gardees en memoire : l'authentification n'ecrit jamais
+/// dans la base (une ecriture + fsync par appel bloquait le chemin d'authentification quand le
+/// disque ralentissait). `flush_key_uses` les ecrit en lot, au plus une fois par minute et par cle.
+struct PendingUse {
+    at: i64,
+    written: bool,
+}
+
+type PendingMap = std::sync::Mutex<std::collections::HashMap<(UseKind, String), PendingUse>>;
+
+fn pending_uses() -> &'static PendingMap {
+    static MAP: std::sync::OnceLock<PendingMap> = std::sync::OnceLock::new();
+    MAP.get_or_init(Default::default)
+}
+
+fn note_use(kind: UseKind, hash: &str) {
+    let at = now();
+    let mut map = pending_uses().lock().unwrap_or_else(|e| e.into_inner());
+    match map.get_mut(&(kind, hash.to_string())) {
+        Some(entry) if at - entry.at < 60 => {}
+        Some(entry) => {
+            entry.at = at;
+            entry.written = false;
+        }
+        None => {
+            map.insert((kind, hash.to_string()), PendingUse { at, written: false });
+        }
+    }
+}
+
 impl Store {
     pub(crate) fn conn(&self) -> &Connection {
         &self.conn
@@ -1159,6 +1195,35 @@ impl Store {
         Ok((key, key_id))
     }
 
+    /// Ecrit en lot les dates de derniere utilisation notees en memoire. Appele hors du chemin
+    /// d'authentification, par une tache de fond. Renvoie le nombre de lignes ecrites.
+    pub fn flush_key_uses(&self) -> Result<usize> {
+        let batch: Vec<(UseKind, String, i64)> = {
+            let mut map = pending_uses().lock().unwrap_or_else(|e| e.into_inner());
+            map.iter_mut()
+                .filter(|(_, entry)| !entry.written)
+                .map(|((kind, hash), entry)| {
+                    entry.written = true;
+                    (*kind, hash.clone(), entry.at)
+                })
+                .collect()
+        };
+        for (kind, hash, at) in &batch {
+            let sql = match kind {
+                UseKind::Key => {
+                    "UPDATE api_keys SET last_used_at = ?2
+                     WHERE key_hash = ?1 AND (last_used_at IS NULL OR last_used_at < ?2)"
+                }
+                UseKind::Token => {
+                    "UPDATE oauth_tokens SET last_used_at = ?2
+                     WHERE token_hash = ?1 AND (last_used_at IS NULL OR last_used_at < ?2)"
+                }
+            };
+            self.conn.execute(sql, params![hash, at])?;
+        }
+        Ok(batch.len())
+    }
+
     /// Resolve a plaintext key to its account, scope and allowed spaces.
     /// Expired and revoked keys resolve to `None`.
     pub fn account_for_key(&self, key: &str) -> Result<Option<KeyAuth>> {
@@ -1188,11 +1253,7 @@ impl Store {
         let Some((account, scope, name, key_id, spaces, expires_at)) = row else {
             return Ok(None);
         };
-        let _ = self.conn.execute(
-            "UPDATE api_keys SET last_used_at = ?2
-             WHERE key_hash = ?1 AND (last_used_at IS NULL OR last_used_at < ?3)",
-            params![hash, now(), now() - 60],
-        );
+        note_use(UseKind::Key, &hash);
         Ok(Some(KeyAuth {
             account,
             key_id: key_id.unwrap_or_default(),
@@ -1459,11 +1520,7 @@ impl Store {
         let Some((account, client_id, scopes, expires_at)) = row else {
             return Ok(None);
         };
-        let _ = self.conn.execute(
-            "UPDATE oauth_tokens SET last_used_at = ?2
-             WHERE token_hash = ?1 AND (last_used_at IS NULL OR last_used_at < ?3)",
-            params![hash, now(), now() - 60],
-        );
+        note_use(UseKind::Token, &hash);
         let name = self
             .oauth_client(&client_id)?
             .map(|client| client.name)

@@ -599,6 +599,20 @@ async fn serve(
         }
     }
     arcula_server::watchdog::spawn_runtime_tick();
+    let flusher = app.clone();
+    tokio::spawn(async move {
+        let mut interval = tokio::time::interval(std::time::Duration::from_secs(30));
+        loop {
+            interval.tick().await;
+            let app = flusher.clone();
+            let _ = tokio::task::spawn_blocking(move || {
+                if let Some(store) = app.store.lock_for(std::time::Duration::from_secs(5)) {
+                    let _ = store.flush_key_uses();
+                }
+            })
+            .await;
+        }
+    });
     let ticker = app.clone();
     tokio::spawn(async move {
         let mut interval = tokio::time::interval(std::time::Duration::from_secs(60));
