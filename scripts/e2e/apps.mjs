@@ -75,7 +75,13 @@ async function seed() {
   await base("secret", "ailleurs", "Autre", [col("exercice", "text", true)], [{ exercice: "Hors de portée" }]);
 }
 
-const noOverflow = async (frame) => assert.ok((await frame.evaluate(() => document.documentElement.scrollWidth - document.documentElement.clientWidth)) <= 0, "la page déborde");
+// Les polices diffèrent d'une machine à l'autre : le message nomme ce qui dépasse.
+const noOverflow = async (frame) => assert.deepEqual(await frame.evaluate(() => {
+  const root = document.documentElement;
+  if (root.scrollWidth <= root.clientWidth) return [];
+  return [...document.querySelectorAll("body *")].filter((e) => e.getBoundingClientRect().right > root.clientWidth + 0.5).slice(0, 6)
+    .map((e) => `${e.tagName}.${e.className} ${Math.round(e.getBoundingClientRect().right)}/${root.clientWidth}`);
+}), [], "la page déborde");
 
 try {
   for (let i = 0; i < 100; i++) {
