@@ -103,6 +103,10 @@ const HORS_TOTAL=[];
 // Épargne : jamais additionnée au solde de paie (reconnue au nom du compte ou à sa colonne type/catégorie).
 const EPARGNE=/livret|[ée]pargne|\bpel\b|\bldds?\b|\blep\b|\bpea\b|assurance.?vie/i;
 const isSavings=a=>EPARGNE.test([a.compte,a.type,a.categorie].filter(Boolean).join(' '));
+// Crédit (réserve d'argent, prêt) : une dette, pas un compte courant ; jamais mêlé au solde de paie.
+const CREDIT=/cr[ée]dit|\bpr[êe]t\b/i;
+const isCredit=a=>!isSavings(a)&&CREDIT.test([a.compte,a.type,a.categorie].filter(Boolean).join(' '));
+const aside=a=>isSavings(a)||isCredit(a);
 const uid=()=>Date.now().toString(36)+Math.random().toString(36).slice(2,8);
 const euro=(v,dec=0)=>v==null?'—':new Intl.NumberFormat('fr-FR',{style:'currency',currency:'EUR',maximumFractionDigits:dec,minimumFractionDigits:dec}).format(v);
 const pct=v=>v==null?'—':(v>0?'+':'')+Math.round(v*100)+' %';
@@ -218,8 +222,9 @@ function spendRates(now){
   return {planned:planned/span,unforeseen:unforeseen/span,span};
 }
 function forecast(){
-  const accounts=balances().accounts.filter(a=>!isSavings(a)&&!HORS_TOTAL.includes(a.compte));
-  const savings=balances().accounts.filter(isSavings).reduce((t,a)=>t+(+a.solde_eur||0),0);
+  const accounts=balances().accounts.filter(a=>!aside(a)&&!HORS_TOTAL.includes(a.compte));
+  const sum=l=>l.reduce((t,a)=>t+(+a.solde_eur||0),0);
+  const savings=sum(balances().accounts.filter(isSavings)), credit=sum(balances().accounts.filter(isCredit));
   if(!accounts.length) return null;
   const total=accounts.reduce((t,a)=>t+(+a.solde_eur||0),0), asOf=accounts.map(a=>a.date||'').sort().pop()||'';
   const now=parseIso(today()), pay=nextPayday(now), eve=addDays(pay,-1);
@@ -229,7 +234,7 @@ function forecast(){
   const points=[];
   for(let i=0;i<=days;i++) points.push({d:addDays(now,i),prevu:total-plannedRate*i,prob:total-probableRate*i});
   const end=points[days];
-  return {total,savings,asOf,pay,eve,days,rates,reliable,points,prevu:end.prevu,prob:end.prob,spent:plannedRate*days};
+  return {total,savings,credit,asOf,pay,eve,days,rates,reliable,points,prevu:end.prevu,prob:end.prob,spent:plannedRate*days};
 }
 function forecastChart(f){
   if(f.days<1) return '';
@@ -262,9 +267,9 @@ function paieCard(){
       ?`Hypothèse : ${euro(r.unforeseen,2)} d’imprévus par jour (${IMPREVU.join(', ')}), sur ${r.span} jours.`
       :`Historique trop court (${r.span} jour${r.span>1?'s':''} d’opérations, ${MIN_HISTORY} nécessaires) : la courbe probable suit la prévue. Budget courant : ${euro(r.planned,2)} par jour.`;
   return `<div class="card paie" id="paie">${head}
-<strong class="amount ${rest<0?'down':''}">${esc(euro(Math.abs(rest)))}</strong>
+<strong class="amount ${rest<0?'down':''}">${esc(euro(rest).replace('-','−'))}</strong>
 <p class="phrase">${esc(phrase)}</p>
-<p class="muted">${f.asOf?`Solde au ${frDate(parseIso(f.asOf))}. `:''}${f.savings?`Épargne non comptée : ${esc(euro(Math.round(f.savings)))}.`:'Comptes courants seulement.'}</p>
+<p class="muted">${f.asOf?`Solde au ${frDate(parseIso(f.asOf))}. `:''}${f.savings?`Épargne non comptée : ${esc(euro(Math.round(f.savings)))}. `:''}${f.credit?`Crédit non compté : ${esc(euro(Math.round(f.credit)))}.`:''}${f.savings||f.credit?'':'Comptes courants seulement.'}</p>
 <p class="muted">Paie le ${frDate(f.pay)}, dans ${wait} jour${wait>1?'s':''}. Solde actuel ${esc(euro(f.total))}${Math.round(f.spent)>0?`, moins ${esc(euro(Math.round(f.spent)))} de dépenses prévues`:''}.</p>
 ${f.reliable&&f.days>=1?`<p>Plus probablement <b class="${f.prob<0?'down':''}">${esc(euro(Math.round(f.prob)))}</b>, avec les achats imprévus.</p>`:''}
 ${forecastChart(f)}
@@ -315,7 +320,7 @@ function overview(){
 ${paieCard()}
 ${reportCard()}
 <div class="hero">
-  <div class="tile"><span class="k">Solde total</span><strong>${esc(euro(accounts.length?total:null))}</strong><small>${accounts.length?`${counted.length} compte${counted.length>1?'s':''}${accounts.some(isSavings)?', épargne incluse':''} · relevé du ${esc(date?frDate(parseIso(date)):'—')}`:'aucun solde enregistré'}</small></div>
+  <div class="tile"><span class="k">Solde total</span><strong>${esc(euro(accounts.length?total:null))}</strong><small>${accounts.length?`${counted.length} compte${counted.length>1?'s':''}${accounts.some(isSavings)||accounts.some(isCredit)?`, ${[accounts.some(isSavings)&&'épargne',accounts.some(isCredit)&&'crédit'].filter(Boolean).join(' et ')} inclus`:''} · relevé du ${esc(date?frDate(parseIso(date)):'—')}`:'aucun solde enregistré'}</small></div>
   <div class="tile"><span class="k">Flux de ${esc(monthLabel(k))}</span><strong class="${net>=0?'up':'down'}">${esc(euro(net))}</strong><small>${ops.length?`${monthOps(k).length} opération${monthOps(k).length>1?'s':''} ce mois`:'aucune opération ce mois'}</small></div>
   <div class="tile"><span class="k">Dépenses du mois</span><strong>${esc(euro(sum))}</strong><small>${cats.length?`${cats.length} catégorie${cats.length>1?'s':''}`:'à saisir ou à importer'}</small></div>
 </div>
