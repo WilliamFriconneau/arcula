@@ -2571,7 +2571,7 @@ async fn a_health_key_deposits_vitals_days_only_in_its_space() {
         .iter()
         .filter_map(|tool| tool["name"].as_str())
         .collect();
-    assert_eq!(names, vec!["health_ingest", "health_targets", "health_status", "whoami", "spaces_list"]);
+    assert_eq!(names, vec!["health_ingest", "health_targets", "health_status", "health_raw_put", "health_symptoms", "whoami", "spaces_list"]);
     // The targets list names the granted spaces and the accepted kinds, nothing stored.
     let (error, reply) = tool(&h.app, &key, "health_targets", json!({})).await;
     assert!(!error, "{reply}");
@@ -2689,6 +2689,75 @@ async fn a_health_key_deposits_vitals_days_only_in_its_space() {
 }
 
 #[tokio::test]
+async fn health_raw_put_and_symptoms_stay_in_the_space_of_the_key() {
+    use base64::Engine;
+    let h = health_setup().await;
+    let meta = arcula_core::Store::open(h.dir.join("arcula.db")).unwrap();
+    let (key, _) = meta.create_key_full("alice", "client-sante", "health", None, Some("health")).unwrap();
+    let body = base64::engine::general_purpose::STANDARD.encode(b"ligne1\nligne2\n");
+    // The name must start with raw__ and be a simple name.
+    for bad in ["notes.txt", "raw__", "raw__a/b", "raw__a\\b", "x_raw__a"] {
+        let (error, reply) = tool(&h.app, &key, "health_raw_put", json!({ "name": bad, "base64": body })).await;
+        assert!(error, "{bad}: {reply}");
+    }
+    let put = json!({ "name": "raw__steps__2026-01.ndjson.gz", "base64": body, "mime": "application/gzip", "if_absent": true });
+    let (error, first) = tool(&h.app, &key, "health_raw_put", put.clone()).await;
+    assert!(!error, "{first}");
+    assert_eq!(first["space"], "health");
+    assert_eq!(first["size"], 14);
+    // Replay with if_absent: the same file, no second copy.
+    let (error, again) = tool(&h.app, &key, "health_raw_put", put).await;
+    assert!(!error, "{again}");
+    assert_eq!(again["id"], first["id"]);
+    // A new content with replace: a new version of the same name.
+    let newer = base64::engine::general_purpose::STANDARD.encode(b"autre");
+    let (error, replaced) = tool(&h.app, &key, "health_raw_put", json!({ "name": "raw__steps__2026-01.ndjson.gz", "base64": newer, "replace": true })).await;
+    assert!(!error, "{replaced}");
+    assert_eq!(replaced["replaces"], first["id"]);
+    // Another space, an unknown field, a bad base64 and a read-only grant are refused.
+    let (error, reply) = tool(&h.app, &key, "health_raw_put", json!({ "space": "other", "name": "raw__a", "base64": body })).await;
+    assert!(error);
+    assert_eq!(reply["error"]["code"], "space_not_allowed");
+    let (error, _) = tool(&h.app, &key, "health_raw_put", json!({ "name": "raw__a", "base64": body, "as_new": true })).await;
+    assert!(error);
+    let (error, _) = tool(&h.app, &key, "health_raw_put", json!({ "name": "raw__a", "base64": "***" })).await;
+    assert!(error);
+    let (readonly, _) = meta.create_key_full("alice", "lecture", "health", None, Some("health:read")).unwrap();
+    let (error, _) = tool(&h.app, &readonly, "health_raw_put", json!({ "name": "raw__a", "base64": body })).await;
+    assert!(error);
+    // A memory key does not have the health tools.
+    let (memory, _) = meta.create_key_full("alice", "assistant", "memory", None, None).unwrap();
+    for name in ["health_raw_put", "health_symptoms"] {
+        let (error, reply) = tool(&h.app, &memory, name, json!({ "name": "raw__a", "base64": body })).await;
+        assert!(error);
+        assert_eq!(reply["error"]["code"], "unknown_tool");
+    }
+    // Symptoms: empty at first, then newest first, with since and limit.
+    let (error, reply) = tool(&h.app, &key, "health_symptoms", json!({})).await;
+    assert!(!error, "{reply}");
+    assert_eq!(reply, json!({ "space": "health", "total": 0, "items": [] }));
+    let entry = |id: &str, at: &str| json!({ "kind": "symptom", "id": id, "data": { "at": at, "category": "sommeil", "intensity": "leger", "label": "libelle-essai", "note": "note-essai" } });
+    let records = json!([entry("s1", "2026-01-03T08:30:00+01:00"), entry("s2", "2026-01-05T21:00:00+01:00"), entry("s3", "2026-01-04T07:15:00+01:00")]);
+    let (error, reply) = tool(&h.app, &key, "health_ingest", json!({ "space": "health", "source": "apple-sante", "records": records })).await;
+    assert!(!error, "{reply}");
+    let (error, reply) = tool(&h.app, &key, "health_symptoms", json!({})).await;
+    assert!(!error, "{reply}");
+    let ids: Vec<&str> = reply["items"].as_array().unwrap().iter().map(|i| i["id_entree"].as_str().unwrap()).collect();
+    assert_eq!(ids, vec!["s2", "s3", "s1"]);
+    assert_eq!(reply["items"][0]["libelle"], "libelle-essai");
+    assert_eq!(reply["items"][0]["categorie"], "sommeil");
+    let (error, reply) = tool(&h.app, &key, "health_symptoms", json!({ "since": "2026-01-04", "limit": 1 })).await;
+    assert!(!error, "{reply}");
+    assert_eq!(reply["total"], 2);
+    assert_eq!(reply["items"].as_array().unwrap().len(), 1);
+    assert_eq!(reply["items"][0]["id_entree"], "s2");
+    for bad in [json!({ "since": "hier" }), json!({ "limit": 0 }), json!({ "limit": 201 }), json!({ "x": 1 })] {
+        let (error, _) = tool(&h.app, &key, "health_symptoms", bad).await;
+        assert!(error);
+    }
+}
+
+#[tokio::test]
 async fn health_status_gives_ranges_and_counts_never_a_value() {
     let h = health_setup().await;
     let meta = arcula_core::Store::open(h.dir.join("arcula.db")).unwrap();
@@ -2754,7 +2823,7 @@ async fn health_status_gives_ranges_and_counts_never_a_value() {
     assert_eq!(reply["error"]["code"], "unknown_tool");
     let (_, listed) = call(h.app.clone(), &key, json!({ "jsonrpc": "2.0", "id": 4, "method": "tools/list" })).await;
     let names: Vec<&str> = listed["result"]["tools"].as_array().unwrap().iter().filter_map(|tool| tool["name"].as_str()).collect();
-    assert_eq!(names, vec!["health_ingest", "health_targets", "health_status", "whoami", "spaces_list"]);
+    assert_eq!(names, vec!["health_ingest", "health_targets", "health_status", "health_raw_put", "health_symptoms", "whoami", "spaces_list"]);
 }
 
 #[tokio::test]
