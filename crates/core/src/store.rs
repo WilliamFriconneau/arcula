@@ -1699,7 +1699,10 @@ impl Store {
         ) {
             serde_json::from_value::<NotePayload>(payload.clone())?;
         }
-        let tx = self.conn.transaction()?;
+        // IMMEDIATE: the write lock is taken before the chain tip is read. A deferred transaction
+        // that reads first and writes second fails at once with "database is locked" (stale
+        // snapshot, the busy timeout does not apply) when another connection committed in between.
+        let tx = self.conn.transaction_with_behavior(rusqlite::TransactionBehavior::Immediate)?;
         let prev_hash: String = tx
             .query_row(
                 "SELECT hash FROM events ORDER BY seq DESC LIMIT 1",
@@ -2047,6 +2050,33 @@ mod tests {
             replayed.notes.values().map(|n| n.title.clone()).collect::<std::collections::BTreeSet<_>>(),
             after.notes.values().map(|n| n.title.clone()).collect::<std::collections::BTreeSet<_>>()
         );
+    }
+
+    #[test]
+    fn concurrent_appends_from_separate_connections_never_fail_with_locked() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("arcula.db");
+        Store::open(&path).unwrap();
+        let handles: Vec<_> = (0..4)
+            .map(|worker| {
+                let path = path.clone();
+                std::thread::spawn(move || {
+                    let mut failures = 0;
+                    for n in 0..60 {
+                        // Une connexion neuve par ecriture, comme le serveur pour chaque requete.
+                        let mut store = Store::open(&path).unwrap();
+                        let title = format!("w{worker}-{n}");
+                        if store.append("alice", "inbox", EventKind::NoteCreated, "test", payload(&title)).is_err() {
+                            failures += 1;
+                        }
+                    }
+                    failures
+                })
+            })
+            .collect();
+        let failures: usize = handles.into_iter().map(|h| h.join().unwrap()).sum();
+        assert_eq!(failures, 0, "des ecritures concurrentes ont ete refusees");
+        assert_eq!(Store::open(&path).unwrap().state().unwrap().notes.len(), 240);
     }
 
     #[test]
