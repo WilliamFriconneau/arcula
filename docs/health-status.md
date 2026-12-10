@@ -24,3 +24,12 @@ every space the key can write to is listed.
 A kind with nothing stored is `null`. `series` gives, for each measured column of the daily base, the
 last date that holds a value. A `health` key deposits `vitals_day` and `symptom` only; a batch holding
 any other kind is refused as a whole, so send the other kinds separately or not at all.
+
+## Signing in without a key
+
+An application can obtain access through OAuth 2.1 with PKCE instead of a key: register with a
+private-use redirect address, then ask for `scope=health` alone. The person chooses the destination
+space on the consent page and the token reply names it in `space`. Such a token may deposit every
+health kind in that space and read dates, nothing else. `idp=loculus` on `/authorize` goes straight
+to the Loculus sign-in when the instance offers it. `/revoke` ends the access, as does the account
+page.

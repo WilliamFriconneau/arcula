@@ -527,3 +527,61 @@ async fn an_unregistered_redirect_uri_is_refused_without_redirect() {
     let (_, html) = read_body(response).await;
     assert!(html.contains("Autorisation impossible"));
 }
+
+#[tokio::test]
+async fn a_native_health_sender_gets_one_space_and_can_revoke() {
+    let (app, _, _dir) = app_with_user();
+    let redirect = "org.example.sender:/oauth";
+    for bad in ["javascript:alert(1)", "data:text/html,x", "sender:/oauth", "org.example.sender:oauth"] {
+        let (status, _) = post_json(&app, "/register", json!({ "redirect_uris": [bad] })).await;
+        assert_eq!(status, StatusCode::BAD_REQUEST, "{bad}");
+    }
+    let (status, registered) = post_json(&app, "/register", json!({ "client_name": "Envoi", "redirect_uris": [redirect] })).await;
+    assert_eq!(status, StatusCode::CREATED, "{registered}");
+    let client_id = registered["client_id"].as_str().unwrap().to_string();
+    let mut request = authorize_pairs(&client_id, "state-h");
+    request.retain(|(name, _)| !matches!(*name, "scope" | "redirect_uri"));
+    request.extend([("scope", "health"), ("redirect_uri", redirect)]);
+
+    let login = vec![("_csrf", "csrf1"), ("account", "alice"), ("password", "correct-horse"), ("code", "")];
+    let response = post_form(&app, "/authorize", "arcula_csrf=csrf1", &[request.clone(), login].concat()).await;
+    let session = cookie_value(&response, "arcula_session").unwrap();
+    let (_, html) = read_body(response).await;
+    assert!(html.contains(r#"<option value="health" selected>"#), "{html}");
+    assert!(!html.contains("scope_read"), "{html}");
+    let cookie = format!("arcula_session={session}; arcula_csrf=csrf1");
+    let consent = vec![("_csrf", "csrf1"), ("decision", "allow"), ("space", "health")];
+    let response = post_form(&app, "/authorize/consent", &cookie, &[request.clone(), consent].concat()).await;
+    let location = response.headers().get("location").unwrap().to_str().unwrap().to_string();
+    assert!(location.starts_with(redirect), "{location}");
+    let code = location.split("code=").nth(1).unwrap().split('&').next().unwrap().to_string();
+
+    let response = post_form(&app, "/token", "", &[
+        ("grant_type", "authorization_code"), ("code", &code), ("redirect_uri", redirect),
+        ("client_id", &client_id), ("code_verifier", VERIFIER),
+    ]).await;
+    let (_, text) = read_body(response).await;
+    let tokens: Value = serde_json::from_str(&text).unwrap();
+    assert_eq!(tokens["scope"], "health:health", "{tokens}");
+    assert_eq!(tokens["space"], "health");
+    let access = tokens["access_token"].as_str().unwrap();
+    let refresh = tokens["refresh_token"].as_str().unwrap();
+
+    let call = |name: &str, arguments: Value| json!({ "jsonrpc": "2.0", "id": 1, "method": "tools/call", "params": { "name": name, "arguments": arguments } });
+    let (_, reply) = rpc(&app, access, json!({ "jsonrpc": "2.0", "id": 1, "method": "tools/list" })).await;
+    let names: Vec<&str> = reply["result"]["tools"].as_array().unwrap().iter().filter_map(|tool| tool["name"].as_str()).collect();
+    assert_eq!(names, vec!["health_ingest", "health_targets", "health_status"]);
+    // Every health kind passes with a signed-in sender, workouts included.
+    let record = json!({ "kind": "workout", "id": "w1", "data": { "date": "2026-01-02", "type": "running", "duration_min": 10 } });
+    let (_, reply) = rpc(&app, access, call("health_ingest", json!({ "space": "health", "source": "apple-sante", "records": [record] }))).await;
+    assert_eq!(reply["result"]["isError"], false, "{reply}");
+    let (_, reply) = rpc(&app, access, call("health_status", json!({ "space": "health" }))).await;
+    assert!(reply.to_string().contains("2026-01-02"), "{reply}");
+    let (_, reply) = rpc(&app, access, call("read", json!({}))).await;
+    assert_eq!(reply["result"]["isError"], true, "{reply}");
+
+    let response = post_form(&app, "/revoke", "", &[("token", refresh), ("client_id", &client_id)]).await;
+    assert_eq!(response.status(), StatusCode::OK);
+    let (status, _) = rpc(&app, access, json!({ "jsonrpc": "2.0", "id": 1, "method": "tools/list" })).await;
+    assert_eq!(status, StatusCode::UNAUTHORIZED);
+}

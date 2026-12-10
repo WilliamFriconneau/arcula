@@ -16,6 +16,7 @@ use base64::Engine;
 use serde_json::{json, Value};
 use sha2::{Digest, Sha256};
 
+use arcula_core::EventKind;
 use crate::site::{self, csrf_ok, csrf_token, current_account, escape, external_base};
 use crate::App;
 
@@ -25,6 +26,14 @@ const CODE_TTL: i64 = 300;
 
 /// Rights the consent screen can grant.
 pub const SCOPES: [&str; 3] = ["read", "write", "deposit"];
+
+/// Scope of a health sender: deposits health records in one space and reads dates only. It is asked
+/// alone and is never part of the default rights.
+const HEALTH_SCOPE: &str = "health";
+
+fn advertised_scopes() -> Vec<&'static str> {
+    SCOPES.iter().copied().chain([HEALTH_SCOPE]).collect()
+}
 
 fn known_scope(name: &str) -> bool {
     SCOPES.contains(&name)
@@ -53,7 +62,7 @@ pub async fn protected_resource(State(app): State<App>, headers: HeaderMap) -> J
     Json(json!({
         "resource": format!("{base}/mcp"),
         "authorization_servers": [base],
-        "scopes_supported": SCOPES,
+        "scopes_supported": advertised_scopes(),
         "bearer_methods_supported": ["header"],
         "resource_name": "Arcula",
         "resource_documentation": format!("{base}/aide")
@@ -67,7 +76,8 @@ pub async fn authorization_server(State(app): State<App>, headers: HeaderMap) ->
         "authorization_endpoint": format!("{base}/authorize"),
         "token_endpoint": format!("{base}/token"),
         "registration_endpoint": format!("{base}/register"),
-        "scopes_supported": SCOPES,
+        "revocation_endpoint": format!("{base}/revoke"),
+        "scopes_supported": advertised_scopes(),
         "response_types_supported": ["code"],
         "grant_types_supported": ["authorization_code", "refresh_token"],
         "token_endpoint_auth_methods_supported": ["none", "client_secret_post", "client_secret_basic"],
@@ -103,11 +113,25 @@ fn redirect_authority(uri: &str) -> Option<&str> {
     Some(&rest[..end])
 }
 
+/// Private-use scheme of a native application (RFC 8252 section 7.1): a reversed domain name,
+/// so it holds a dot, which keeps `javascript:`, `data:` and the like out.
+fn private_scheme(uri: &str) -> Option<&str> {
+    let (scheme, rest) = uri.split_once(':')?;
+    let ok = scheme.contains('.')
+        && scheme.starts_with(|c: char| c.is_ascii_alphabetic())
+        && scheme.chars().all(|c| c.is_ascii_alphanumeric() || c == '.' || c == '-')
+        && rest.starts_with('/');
+    ok.then_some(scheme)
+}
+
 /// Adresse de retour acceptee : https avec un nom d'hote, ou http uniquement vers la boucle locale
 /// (127.0.0.1, localhost, [::1] exacts). Pas d'identifiants dans l'adresse, pas de fragment.
 fn valid_redirect(uri: &str) -> bool {
     if uri.len() > 2000 || uri.contains('#') || uri.chars().any(|c| c.is_whitespace() || c.is_control() || c == '\\') {
         return false;
+    }
+    if private_scheme(uri).is_some() {
+        return true;
     }
     let Some(authority) = redirect_authority(uri) else { return false };
     if authority.is_empty() || authority.contains('@') {
@@ -287,7 +311,12 @@ fn parse(params: &HashMap<String, String>) -> Result<Request, String> {
         .get("scope")
         .map(|raw| clean_scopes(raw))
         .unwrap_or_default();
-    let scopes = if requested.is_empty() {
+    let health = params
+        .get("scope")
+        .is_some_and(|raw| raw.split_whitespace().any(|scope| scope == HEALTH_SCOPE));
+    let scopes = if health {
+        vec![HEALTH_SCOPE.to_string()]
+    } else if requested.is_empty() {
         SCOPES.iter().map(|scope| scope.to_string()).collect()
     } else {
         requested
@@ -385,7 +414,59 @@ fn login_page(request: &Request, message: &str, csrf: &str) -> Response {
     site::page_public("Connexion", &body).into_response()
 }
 
-fn consent_page(account: &str, request: &Request, message: &str, csrf: &str) -> Response {
+/// Live spaces of an account, for the choice of a health destination.
+fn live_spaces(app: &App, account: &str) -> Vec<String> {
+    let Some(store) = app.memory(account) else { return Vec::new() };
+    let Ok(state) = store.state() else { return Vec::new() };
+    let mut names: Vec<String> = state
+        .spaces
+        .keys()
+        .filter(|(owner, space)| owner == account && !state.is_retired(account, space))
+        .map(|(_, space)| space.clone())
+        .collect();
+    names.sort_unstable();
+    names
+}
+
+/// Checks the chosen destination and creates the default one when it does not exist yet.
+fn health_space(app: &App, account: &str, space: &str) -> bool {
+    let Some(mut store) = app.memory(account) else { return false };
+    let Ok(state) = store.state() else { return false };
+    let key = (account.to_string(), space.to_string());
+    if state.is_retired(account, space) {
+        return false;
+    }
+    if state.spaces.contains_key(&key) {
+        return !space.contains([',', ':', ' ']);
+    }
+    space == HEALTH_SCOPE
+        && store
+            .append(account, space, EventKind::SpaceCreated, "oauth", json!({}))
+            .is_ok()
+}
+
+fn health_choice(app: &App, account: &str) -> String {
+    let mut names = live_spaces(app, account);
+    if !names.iter().any(|name| name == HEALTH_SCOPE) {
+        names.insert(0, HEALTH_SCOPE.to_string());
+    }
+    let options: String = names
+        .iter()
+        .filter(|name| !name.contains([',', ':', ' ']))
+        .map(|name| {
+            let selected = if name == HEALTH_SCOPE { "selected" } else { "" };
+            format!(r#"<option value="{0}" {selected}>{0}</option>"#, escape(name))
+        })
+        .collect();
+    format!(
+        r#"<h2>Envoi des données de santé</h2>
+<p>L'application pourra ajouter des relevés (sommeil, activité, séances, poids, symptômes) dans l'espace choisi et savoir jusqu'à quelle date ils sont arrivés. Elle ne lit aucune valeur.</p>
+<p><label for="space">Espace</label> <select id="space" name="space">{options}</select></p>"#
+    )
+}
+
+fn consent_page(app: &App, account: &str, request: &Request, message: &str, csrf: &str) -> Response {
+    let health = request.scopes == [HEALTH_SCOPE];
     let mut boxes = String::new();
     for (scope, label) in [
         ("read", "Lire les notes et les bases"),
@@ -401,6 +482,11 @@ fn consent_page(account: &str, request: &Request, message: &str, csrf: &str) -> 
             r#"<p><label style="font-weight:400"><input type="checkbox" name="scope_{scope}" value="yes" {checked}> {label} <span class="muted">({scope})</span></label></p>"#
         ));
     }
+    let rights = if health {
+        health_choice(app, account)
+    } else {
+        format!("<h2>Droits accordés</h2>\n    {boxes}")
+    };
     let error = if message.is_empty() {
         String::new()
     } else {
@@ -415,18 +501,21 @@ fn consent_page(account: &str, request: &Request, message: &str, csrf: &str) -> 
   {hidden}
   <input type="hidden" name="_csrf" value="{csrf}">
   <div class="card">
-    <h2>Droits accordés</h2>
-    {boxes}
+    {rights}
   </div>
   <p><button type="submit" name="decision" value="allow">Autoriser</button>
   <button type="submit" name="decision" value="deny" formnovalidate>Refuser</button></p>
 </form>
 <p class="muted">Vous pouvez retirer cet accès à tout moment depuis la page Compte.</p>"#,
         client = escape(&request.client_name),
-        host = escape(redirect_authority(&request.redirect_uri).unwrap_or("?")),
+        host = escape(
+            redirect_authority(&request.redirect_uri)
+                .or_else(|| private_scheme(&request.redirect_uri))
+                .unwrap_or("?")
+        ),
         account = escape(account),
         hidden = hidden_request(request),
-        boxes = boxes,
+        rights = rights,
         error = error,
         csrf = escape(csrf)
     );
@@ -443,7 +532,12 @@ pub async fn authorize(
         Err(message) => return page_error(&message),
     };
     match current_account(&app, &headers) {
-        Some(account) => consent_page(&account, &request, "", &csrf_token(&headers)),
+        Some(account) => consent_page(&app, &account, &request, "", &csrf_token(&headers)),
+        // The sender may ask to go straight to the Loculus sign-in.
+        None if params.get("idp").is_some_and(|idp| idp == "loculus") && crate::loculus::enabled() => {
+            axum::response::Redirect::to(&format!("/auth/loculus/start?next={}", url_encode(&authorize_next(&request))))
+                .into_response()
+        }
         None => login_page(&request, "", &csrf_token(&headers)),
     }
 }
@@ -460,7 +554,7 @@ pub async fn authorize_submit(
         Err(message) => return page_error(&message),
     };
     if let Some(account) = current_account(&app, &headers) {
-        return consent_page(&account, &request, "", &csrf_token(&headers));
+        return consent_page(&app, &account, &request, "", &csrf_token(&headers));
     }
     let csrf = csrf_token(&headers);
     if !csrf_ok(&headers, form.get("_csrf").map(String::as_str).unwrap_or("")) {
@@ -506,7 +600,7 @@ pub async fn authorize_submit(
         return login_page(&request, "Identifiant ou mot de passe incorrect.", &csrf_token(&headers));
     };
     site::clear_failures(&app, &account);
-    let response = consent_page(&account, &request, "", &csrf);
+    let response = consent_page(&app, &account, &request, "", &csrf);
     site::attach_session(&app, response, &token)
 }
 
@@ -544,10 +638,17 @@ pub async fn consent(
             scopes.push(scope.to_string());
         }
     }
-    if scopes.is_empty() {
-        return consent_page(&account, &request, "Choisissez au moins un droit.", &csrf_token(&headers));
-    }
-    let scopes = scopes.join(" ");
+    let scopes = if request.scopes == [HEALTH_SCOPE] {
+        let space = form.get("space").map(String::as_str).unwrap_or(HEALTH_SCOPE);
+        if !health_space(&app, &account, space) {
+            return consent_page(&app, &account, &request, "Choisissez un autre espace.", &csrf_token(&headers));
+        }
+        format!("{HEALTH_SCOPE}:{space}")
+    } else if scopes.is_empty() {
+        return consent_page(&app, &account, &request, "Choisissez au moins un droit.", &csrf_token(&headers));
+    } else {
+        scopes.join(" ")
+    };
     let code = {
         let store = match app.store.lock() {
             Ok(store) => store,
@@ -640,13 +741,33 @@ fn issue_pair(
     let refresh = store
         .oauth_issue_token(client_id, account, scopes, "refresh", REFRESH_TTL)
         .map_err(|_| json_error(StatusCode::INTERNAL_SERVER_ERROR, "server_error", "Jeton impossible."))?;
-    Ok(json!({
+    let mut reply = json!({
         "access_token": access,
         "token_type": "Bearer",
         "expires_in": ACCESS_TTL,
         "refresh_token": refresh,
         "scope": scopes
-    }))
+    });
+    if let Some(space) = scopes.strip_prefix("health:") {
+        reply["space"] = json!(space);
+    }
+    Ok(reply)
+}
+
+/// Token revocation (RFC 7009): the client gives one of its tokens and its whole grant ends.
+/// The answer is the same whether the token was known or not.
+pub async fn revoke(
+    State(app): State<App>,
+    headers: HeaderMap,
+    Form(form): Form<HashMap<String, String>>,
+) -> Response {
+    let (client_id, _) = client_credentials(&headers, &form);
+    let token = form.get("token").map(String::as_str).unwrap_or("");
+    let Ok(store) = app.store.lock() else { return site::unavailable() };
+    match store.oauth_revoke_token(&client_id, token) {
+        Ok(_) => StatusCode::OK.into_response(),
+        Err(_) => site::unavailable(),
+    }
 }
 
 /// Client credentials from the form or from HTTP Basic.

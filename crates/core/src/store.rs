@@ -1351,15 +1351,40 @@ impl Store {
             .oauth_client(&client_id)?
             .map(|client| client.name)
             .unwrap_or_else(|| "OAuth".to_string());
+        // `health:<space>` is a health sender: same limits as a health key of that one space.
+        let (scope, spaces, rights) = match scopes.strip_prefix("health:") {
+            Some(space) => (
+                KeyScope::Health,
+                Some(vec![SpaceGrant { name: space.to_string(), write: true, deposit: false }]),
+                None,
+            ),
+            None => (KeyScope::Memory, None, Some(scopes)),
+        };
         Ok(Some(KeyAuth {
             account,
             key_id: format!("oauth:{client_id}"),
             name,
-            scope: KeyScope::Memory,
+            scope,
             expires_at: Some(expires_at),
-            spaces: None,
-            rights: Some(scopes),
+            spaces,
+            rights,
         }))
+    }
+
+    /// End the grant a token belongs to, when that token was issued to this client.
+    pub fn oauth_revoke_token(&self, client_id: &str, token: &str) -> Result<usize> {
+        let account: Option<String> = self
+            .conn
+            .query_row(
+                "SELECT account FROM oauth_tokens WHERE token_hash = ?1 AND client_id = ?2",
+                params![hash_key(token), client_id],
+                |row| row.get(0),
+            )
+            .optional()?;
+        match account {
+            Some(account) => self.oauth_revoke_client(&account, client_id),
+            None => Ok(0),
+        }
     }
 
     /// Redeem a refresh token: it is revoked and its client, account and scopes

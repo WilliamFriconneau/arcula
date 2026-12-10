@@ -246,6 +246,7 @@ pub fn router_with_app(app: App) -> Router {
         .route("/authorize", get(oauth::authorize).post(oauth::authorize_submit))
         .route("/authorize/consent", post(oauth::consent))
         .route("/token", post(oauth::token))
+        .route("/revoke", post(oauth::revoke))
         .route("/", get(site::index))
         .route("/onboarding", post(site::onboarding))
         .route("/login", post(site::login))
@@ -530,6 +531,7 @@ async fn cors(request: Request, next: Next) -> Response {
     let path = request.uri().path().to_string();
     let applies = path == "/mcp"
         || path == "/token"
+        || path == "/revoke"
         || path == "/register"
         || path.starts_with("/.well-known/");
     let origin = request

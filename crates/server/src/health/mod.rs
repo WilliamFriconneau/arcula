@@ -258,7 +258,12 @@ pub fn targets(app: &App, auth: &KeyAuth, args: &Value) -> Result<Value, Fail> {
     spaces.sort_unstable();
     // The default destination is only offered when the key can really write there.
     let default = spaces.iter().find(|space| **space == DEFAULT_SPACE);
-    Ok(json!({ "spaces": spaces, "default": default, "kinds": ["vitals_day", "symptom"] }))
+    let kinds: &[&str] = if auth.key_id.starts_with("oauth:") {
+        &normalize::KINDS
+    } else {
+        &["vitals_day", "symptom"]
+    };
+    Ok(json!({ "spaces": spaces, "default": default, "kinds": kinds }))
 }
 
 /// Most recent gaps listed by `health_status`; older ones are counted only.
@@ -408,7 +413,9 @@ pub fn call(app: &App, auth: &KeyAuth, name: &str, args: &Value) -> Result<Value
     let (space, source, dry_run, records) = if name == "health_ingest" {
         let input: Ingest = parse(args)?;
         check_source(&input.source)?;
+        // A signed-in sender consented to every health kind; a deposit key keeps its two.
         if auth.scope == arcula_core::KeyScope::Health
+            && !auth.key_id.starts_with("oauth:")
             && input.records.iter().any(|record| !matches!(record.kind.as_str(), "vitals_day" | "symptom"))
         {
             return Err(invalid("cette clé ne dépose que des relevés vitals_day et symptom"));
