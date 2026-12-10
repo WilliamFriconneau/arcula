@@ -30,6 +30,12 @@ static IN_FLIGHT: AtomicUsize = AtomicUsize::new(0);
 static BACKGROUND: AtomicUsize = AtomicUsize::new(0);
 static BACKGROUND_SINCE: AtomicU64 = AtomicU64::new(NEVER);
 static TOLERATED: AtomicU64 = AtomicU64::new(0);
+/// Debut (ms) de la serie en cours d'echecs toleres pour cause de saturation d'E/S de l'hote.
+static STALL_SINCE: AtomicU64 = AtomicU64::new(NEVER);
+static IO_TOLERATED: AtomicU64 = AtomicU64::new(0);
+/// Un echec cause par la saturation d'E/S de l'hote est tolere ce temps au plus : redemarrer
+/// n'accelere pas un disque sature, mais un vrai interblocage doit finir par etre tue.
+pub const IO_STALL_LIMIT: Duration = Duration::from_secs(300);
 /// Un verrou tenu par un travail de fond declare est tolere ce temps au plus : au-dela,
 /// c'est un vrai blocage et le battement est coupe.
 pub const BACKGROUND_LIMIT: Duration = Duration::from_secs(300);
@@ -52,6 +58,44 @@ impl Drop for Background {
             BACKGROUND_SINCE.store(NEVER, Ordering::SeqCst);
         }
     }
+}
+
+/// Lit une ligne de `/proc/pressure/io` (`some avg10=1.2 ...` / `full avg10=...`) : vrai si
+/// l'hote est a ce point sature en E/S que le processus est vraisemblablement bloque dans
+/// un acces disque (un redemarrage n'y changerait rien).
+pub fn io_pressure_saturated(text: &str) -> bool {
+    let avg10 = |kind: &str| {
+        text.lines()
+            .find(|line| line.starts_with(kind))
+            .and_then(|line| line.split_whitespace().find_map(|field| field.strip_prefix("avg10=")))
+            .and_then(|value| value.parse::<f64>().ok())
+            .unwrap_or(0.0)
+    };
+    avg10("full") >= 10.0 || avg10("some") >= 40.0
+}
+
+static IO_TOLERANCE: AtomicBool = AtomicBool::new(true);
+
+/// Desactive la tolerance de saturation d'E/S (tests deterministes sur un hote charge).
+pub fn set_io_tolerance(enabled: bool) {
+    IO_TOLERANCE.store(enabled, Ordering::Relaxed);
+}
+
+fn host_io_saturated() -> bool {
+    IO_TOLERANCE.load(Ordering::Relaxed)
+        && std::fs::read_to_string("/proc/pressure/io").is_ok_and(|text| io_pressure_saturated(&text))
+}
+
+/// Echec LockBusy/Runtime pendant une saturation d'E/S de l'hote, dans la limite de duree.
+fn io_stall_tolerated() -> bool {
+    if !host_io_saturated() {
+        return false;
+    }
+    let since = match STALL_SINCE.compare_exchange(NEVER, now_ms(), Ordering::SeqCst, Ordering::SeqCst) {
+        Ok(_) => now_ms(),
+        Err(previous) => previous,
+    };
+    now_ms().saturating_sub(since) <= IO_STALL_LIMIT.as_millis() as u64
 }
 
 fn background_tolerates_lock() -> bool {
@@ -132,6 +176,7 @@ pub fn ready() {
 pub fn beat_once(store: &Mutex<Store>, socket: Option<&str>, lock_limit: Duration) -> bool {
     match probe(store, lock_limit, RUNTIME_LIMIT) {
         Ok(waited) => {
+            STALL_SINCE.store(NEVER, Ordering::SeqCst);
             LOCK_WAIT_MS.store(waited.as_millis() as u64, Ordering::Relaxed);
             LAST_BEAT.store(now_ms(), Ordering::Relaxed);
             if let Some(socket) = socket {
@@ -142,6 +187,16 @@ pub fn beat_once(store: &Mutex<Store>, socket: Option<&str>, lock_limit: Duratio
         Err(Failure::LockBusy) if background_tolerates_lock() => {
             // Verrou pris par un travail de fond declare : la sonde ne prouve pas un blocage.
             TOLERATED.fetch_add(1, Ordering::Relaxed);
+            LAST_BEAT.store(now_ms(), Ordering::Relaxed);
+            if let Some(socket) = socket {
+                let _ = notify_to(socket, "WATCHDOG=1");
+            }
+            true
+        }
+        Err(failure @ (Failure::LockBusy | Failure::Runtime)) if io_stall_tolerated() => {
+            // Hote sature en E/S : le processus attend le disque, il n'est pas interbloque.
+            IO_TOLERATED.fetch_add(1, Ordering::Relaxed);
+            eprintln!("watchdog: sonde en echec ({failure:?}) pendant une saturation d'E/S de l'hote, toleree");
             LAST_BEAT.store(now_ms(), Ordering::Relaxed);
             if let Some(socket) = socket {
                 let _ = notify_to(socket, "WATCHDOG=1");
@@ -212,6 +267,7 @@ pub fn report() -> serde_json::Value {
         "runtime_tick_age_ms": age_ms(&LAST_RUNTIME),
         "probe_failures": FAILURES.load(Ordering::Relaxed),
         "background_tolerated": TOLERATED.load(Ordering::Relaxed),
+        "io_stall_tolerated": IO_TOLERATED.load(Ordering::Relaxed),
         "background_jobs": BACKGROUND.load(Ordering::Relaxed),
         "requests_in_flight": IN_FLIGHT.load(Ordering::Relaxed),
     })
@@ -220,6 +276,15 @@ pub fn report() -> serde_json::Value {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn io_pressure_is_read_from_the_kernel_format() {
+        let calm = "some avg10=1.18 avg60=0.89 avg300=0.58 total=1\nfull avg10=0.95 avg60=0.69 avg300=0.45 total=2\n";
+        let stalled = "some avg10=55.00 avg60=25.06 avg300=22.66 total=1\nfull avg10=30.00 avg60=19.29 avg300=18.20 total=2\n";
+        assert!(!io_pressure_saturated(calm));
+        assert!(io_pressure_saturated(stalled));
+        assert!(!io_pressure_saturated(""));
+    }
 
     fn receiver() -> (UnixDatagram, String) {
         static NEXT: AtomicU64 = AtomicU64::new(0);
@@ -247,6 +312,7 @@ mod tests {
 
     #[test]
     fn a_store_lock_held_too_long_cuts_the_heartbeat() {
+        set_io_tolerance(false);
         let store = Arc::new(Mutex::new(Store::in_memory().unwrap()));
         let (socket, path) = receiver();
         let held = store.clone();

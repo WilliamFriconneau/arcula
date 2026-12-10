@@ -9,6 +9,7 @@ use arcula_server::watchdog::{background, beat_once};
 
     #[test]
     fn a_declared_background_job_keeps_the_heartbeat_but_a_plain_lock_does_not() {
+    arcula_server::watchdog::set_io_tolerance(false);
         let store = Arc::new(Mutex::new(Store::in_memory().unwrap()));
         let held = store.clone();
         let (locked_tx, locked_rx) = std::sync::mpsc::channel();
