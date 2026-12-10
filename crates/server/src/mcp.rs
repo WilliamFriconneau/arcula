@@ -533,7 +533,10 @@ fn memory_write(app: &App, auth: &KeyAuth, args: &Value) -> Result<Value, Failur
         tags: strings(args, "tags"),
         links: strings(args, "links"),
         source: args.get("source").and_then(Value::as_str).map(str::to_string),
-        pinned: args.get("pinned").and_then(Value::as_bool).unwrap_or(false),
+        // An update that does not mention `pinned` keeps the note pinned (it used to unpin it silently).
+        pinned: args.get("pinned").and_then(Value::as_bool).unwrap_or_else(|| {
+            state.note(&auth.account, &space, &note_id).is_some_and(|note| note.pinned)
+        }),
         replaces: args
             .get("replaces")
             .and_then(Value::as_str)

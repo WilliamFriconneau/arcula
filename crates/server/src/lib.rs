@@ -307,6 +307,7 @@ pub fn router_with_app(app: App) -> Router {
         .route("/settings/window", post(site::settings_window))
         .route("/app/space/{space}", get(site::space_page))
         .route("/app/note/{space}/{id}", get(site::note_page))
+        .route("/app/note/{space}/{id}/epingler", post(site::note_pin))
         .route("/app/search", get(site::search_page))
         .route("/app/bases", get(site::bases_page))
         .route("/app/base/{space}/{id}", get(apps::table_page))
