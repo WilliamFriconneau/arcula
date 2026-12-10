@@ -268,7 +268,7 @@ const STATUS_GAP_LIMIT: usize = 100;
 pub fn status_tool() -> Value {
     json!({
         "name": "health_status",
-        "description": "Plage déjà reçue par kind (première et dernière date, jours présents, trous) dans un espace autorisé, ou dans tous. Lecture seule : uniquement des dates et des comptes, jamais une valeur stockée.",
+        "description": "Plage déjà reçue par kind (première et dernière date, jours présents, trous, dernière date de chaque mesure dans series) dans un espace autorisé, ou dans tous. Lecture seule : uniquement des dates et des comptes, jamais une valeur stockée.",
         "inputSchema": {
             "type": "object",
             "properties": { "space": { "type": "string" } },
@@ -302,7 +302,11 @@ fn base_days(base: &arcula_core::Base) -> Vec<chrono::NaiveDate> {
 
 /// Range of what is stored in one kind: dates and counts only, never a value.
 fn kind_status(state: &State, account: &str, space: &str, kind: &str) -> Value {
-    let name = if kind == "vitals_day" { model::DAILY } else { model::SYMPTOMS };
+    let name = match kind {
+        "vitals_day" => model::DAILY,
+        "workout" => model::ACTIVITIES,
+        _ => model::SYMPTOMS,
+    };
     let Some(base) = find_base(state, account, space, name) else {
         return Value::Null;
     };
@@ -311,7 +315,7 @@ fn kind_status(state: &State, account: &str, space: &str, kind: &str) -> Value {
         return Value::Null;
     };
     let mut out = json!({ "first": first.to_string(), "last": last.to_string() });
-    if kind == "symptom" {
+    if kind != "vitals_day" {
         out["count"] = json!(base.rows.len());
         return out;
     }
@@ -333,7 +337,32 @@ fn kind_status(state: &State, account: &str, space: &str, kind: &str) -> Value {
     out["days"] = json!(days.len());
     out["gaps"] = json!(listed);
     out["gaps_total"] = json!(total);
+    out["series"] = series_last(base);
     out
+}
+
+/// Last date holding a value for each measured column, so a sender knows what is still missing.
+fn series_last(base: &arcula_core::Base) -> Value {
+    let mut out = serde_json::Map::new();
+    let Some(date) = base.columns.iter().position(|column| column.name == "date") else {
+        return Value::Object(out);
+    };
+    for (index, column) in base.columns.iter().enumerate() {
+        if index == date || matches!(column.name.as_str(), "source" | "origine" | "extra") {
+            continue;
+        }
+        let last = base
+            .rows
+            .iter()
+            .filter(|row| row.get(index).is_some_and(|value| !value.is_empty()))
+            .filter_map(|row| row.get(date))
+            .filter_map(|text| chrono::NaiveDate::parse_from_str(text, "%Y-%m-%d").ok())
+            .max();
+        if let Some(last) = last {
+            out.insert(column.name.clone(), json!(last.to_string()));
+        }
+    }
+    Value::Object(out)
 }
 
 /// `health_status`: what a health key already deposited, as ranges and counts.
@@ -349,6 +378,7 @@ pub fn status(app: &App, auth: &KeyAuth, args: &Value) -> Result<Value, Fail> {
         json!({
             "vitals_day": kind_status(&state, &auth.account, space, "vitals_day"),
             "symptom": kind_status(&state, &auth.account, space, "symptom"),
+            "workout": kind_status(&state, &auth.account, space, "workout"),
         })
     };
     if let Some(space) = args.get("space").and_then(Value::as_str) {
