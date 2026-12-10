@@ -264,10 +264,10 @@ function paieCard(){
 <strong class="amount ${rest<0?'down':''}">${esc(euro(Math.abs(rest)))}</strong>
 <p class="phrase">${esc(phrase)}</p>
 <p class="muted">${f.asOf?`Solde au ${frDate(parseIso(f.asOf))}. `:''}${f.savings?`Épargne non comptée : ${esc(euro(Math.round(f.savings)))}.`:'Comptes courants seulement.'}</p>
-<p class="muted">Paie le ${frDate(f.pay)}, dans ${wait} jour${wait>1?'s':''}. Solde actuel ${esc(euro(f.total))}, moins ${esc(euro(Math.round(f.spent)))} de dépenses prévues.</p>
-${f.reliable?`<p>Plus probablement <b class="${f.prob<0?'down':''}">${esc(euro(Math.round(f.prob)))}</b>, avec les achats imprévus.</p>`:''}
+<p class="muted">Paie le ${frDate(f.pay)}, dans ${wait} jour${wait>1?'s':''}. Solde actuel ${esc(euro(f.total))}${Math.round(f.spent)>0?`, moins ${esc(euro(Math.round(f.spent)))} de dépenses prévues`:''}.</p>
+${f.reliable&&f.days>=1?`<p>Plus probablement <b class="${f.prob<0?'down':''}">${esc(euro(Math.round(f.prob)))}</b>, avec les achats imprévus.</p>`:''}
 ${forecastChart(f)}
-<div class="legend"><span><i></i>Prévue (budget)</span>${f.reliable?'<span><i class="p"></i>Probable (avec imprévus)</span>':''}</div>
+${f.days<1?'':`<div class="legend"><span><i></i>Prévue (budget)</span>${f.reliable?'<span><i class="p"></i>Probable (avec imprévus)</span>':''}</div>`}
 <p class="hyp">${esc(hyp)}</p>
 ${payControl()}</div>`;
 }
@@ -314,7 +314,7 @@ function overview(){
 ${paieCard()}
 ${reportCard()}
 <div class="hero">
-  <div class="tile"><span class="k">Solde total</span><strong>${esc(euro(accounts.length?total:null))}</strong><small>${accounts.length?`${counted.length} compte${counted.length>1?'s':''} · relevé du ${esc(date||'—')}`:'aucun solde enregistré'}</small></div>
+  <div class="tile"><span class="k">Solde total</span><strong>${esc(euro(accounts.length?total:null))}</strong><small>${accounts.length?`${counted.length} compte${counted.length>1?'s':''}${accounts.some(isSavings)?', épargne incluse':''} · relevé du ${esc(date||'—')}`:'aucun solde enregistré'}</small></div>
   <div class="tile"><span class="k">Flux de ${esc(monthLabel(k))}</span><strong class="${net>=0?'up':'down'}">${esc(euro(net))}</strong><small>${ops.length?`${monthOps(k).length} opération${monthOps(k).length>1?'s':''} ce mois`:'aucune opération ce mois'}</small></div>
   <div class="tile"><span class="k">Dépenses du mois</span><strong>${esc(euro(sum))}</strong><small>${cats.length?`${cats.length} catégorie${cats.length>1?'s':''}`:'à saisir ou à importer'}</small></div>
 </div>
