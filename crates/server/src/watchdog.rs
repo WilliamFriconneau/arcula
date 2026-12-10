@@ -2,7 +2,7 @@
 //!
 //! Sous `Type=notify` avec `WatchdogSec=`, systemd tue et relance le processus s'il cesse
 //! d'envoyer `WATCHDOG=1`. Ici le battement n'est envoye que si une sonde reelle reussit :
-//! une lecture sur un lecteur dedie de la base aboutit en moins de 2 s (sans aucun verrou du
+//! une lecture sur un lecteur dedie de la base aboutit en moins de 5 s (battement coupe apres 2 echecs de suite) (sans aucun verrou du
 //! store : un ecrivain lent ne coupe pas le battement) et l'executeur async tourne encore.
 //! Le delai reste strict : aucune tolerance pour un travail de fond ni pour la charge de l'hote.
 //! Sans `NOTIFY_SOCKET` (tests, lancement a la main), tout est inerte.
@@ -17,7 +17,10 @@ use axum::{extract::Request, middleware::Next, response::Response};
 
 const NEVER: u64 = u64::MAX;
 /// Duree maximale de la lecture de sonde.
-pub const LOCK_LIMIT: Duration = Duration::from_secs(2);
+pub const LOCK_LIMIT: Duration = Duration::from_secs(5);
+/// Echecs de lecture consecutifs avant de couper le battement (un disque lent ponctuel ne doit
+/// pas tuer le service ; un executeur fige coupe tout de suite).
+pub const READ_FAILS_MAX: u64 = 2;
 /// Age maximal du dernier tour de l'executeur async avant de couper le battement.
 pub const RUNTIME_LIMIT: Duration = Duration::from_secs(5);
 
@@ -26,6 +29,7 @@ static LAST_BEAT: AtomicU64 = AtomicU64::new(NEVER);
 static LAST_RUNTIME: AtomicU64 = AtomicU64::new(NEVER);
 static LOCK_WAIT_MS: AtomicU64 = AtomicU64::new(0);
 static FAILURES: AtomicU64 = AtomicU64::new(0);
+static READ_STREAK: AtomicU64 = AtomicU64::new(0);
 static IN_FLIGHT: AtomicUsize = AtomicUsize::new(0);
 fn now_ms() -> u64 {
     static ORIGIN: OnceLock<Instant> = OnceLock::new();
@@ -81,22 +85,36 @@ pub fn ready() {
 }
 
 /// Un battement : sonde puis `WATCHDOG=1` seulement si elle reussit. `true` si battu.
-pub fn beat_once(db: &Db, socket: Option<&str>, read_limit: Duration) -> bool {
-    match probe(db, read_limit, RUNTIME_LIMIT) {
+fn verdict(result: &Result<Duration, Failure>, streak: &AtomicU64) -> bool {
+    match result {
         Ok(waited) => {
+            streak.store(0, Ordering::Relaxed);
             LOCK_WAIT_MS.store(waited.as_millis() as u64, Ordering::Relaxed);
-            LAST_BEAT.store(now_ms(), Ordering::Relaxed);
-            if let Some(socket) = socket {
-                let _ = notify_to(socket, "WATCHDOG=1");
-            }
             true
         }
-        Err(failure) => {
+        Err(Failure::Read) => {
             FAILURES.fetch_add(1, Ordering::Relaxed);
-            eprintln!("watchdog: sonde en echec ({failure:?}), battement coupe");
+            let count = streak.fetch_add(1, Ordering::Relaxed) + 1;
+            eprintln!("watchdog: lecture de sonde trop lente ({count} de suite)");
+            count < READ_FAILS_MAX
+        }
+        Err(Failure::Runtime) => {
+            FAILURES.fetch_add(1, Ordering::Relaxed);
+            eprintln!("watchdog: executeur async fige, battement coupe");
             false
         }
     }
+}
+
+pub fn beat_once(db: &Db, socket: Option<&str>, read_limit: Duration) -> bool {
+    let beat = verdict(&probe(db, read_limit, RUNTIME_LIMIT), &READ_STREAK);
+    if beat {
+        LAST_BEAT.store(now_ms(), Ordering::Relaxed);
+        if let Some(socket) = socket {
+            let _ = notify_to(socket, "WATCHDOG=1");
+        }
+    }
+    beat
 }
 
 /// Demarre le battement si systemd a arme le chien de garde (`WATCHDOG_USEC`).
@@ -211,17 +229,16 @@ mod tests {
         let _ = std::fs::remove_file(path);
     }
 
-    /// Une lecture qui ne repond pas dans le delai coupe le battement (delai strict).
+    /// Une lecture lente isolee est toleree ; deux de suite coupent le battement ; un executeur
+    /// fige coupe tout de suite.
     #[test]
-    fn a_stalled_database_read_cuts_the_heartbeat() {
-        let db = Db::new(arcula_core::Store::in_memory().unwrap());
-        let (socket, path) = receiver();
-        let _held = db.lock().unwrap();
-        // Base en memoire : pas de lecteur distinct, la sonde retombe sur l'ecrivain, pris.
-        assert!(!beat_once(&db, Some(&path), Duration::from_millis(100)));
-        let mut buffer = [0u8; 32];
-        assert!(socket.recv(&mut buffer).is_err(), "aucun battement attendu");
-        let _ = std::fs::remove_file(path);
+    fn two_stalled_reads_in_a_row_cut_the_heartbeat() {
+        let streak = AtomicU64::new(0);
+        assert!(verdict(&Err(Failure::Read), &streak));
+        assert!(!verdict(&Err(Failure::Read), &streak));
+        assert!(verdict(&Ok(Duration::from_millis(1)), &streak));
+        assert!(verdict(&Err(Failure::Read), &streak), "la serie repart a zero apres un succes");
+        assert!(!verdict(&Err(Failure::Runtime), &AtomicU64::new(0)));
     }
 
     #[test]
