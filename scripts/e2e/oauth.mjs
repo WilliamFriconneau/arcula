@@ -69,14 +69,28 @@ const verifier = randomBytes(32).toString("base64url");
 const challenge = createHash("sha256").update(verifier).digest("base64url");
 const redirect = "http://127.0.0.1:9/retour";
 const register = async (name, uris) => (await (await fetch(url + "/register", { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ client_name: name, redirect_uris: uris }) })).json()).client_id;
-const clientId = await register("Application d essai", [redirect]);
+const clientId = await register("Application d'essai", [redirect]);
+const otherId = await register("Autre application d'essai", [redirect]);
+const hostileId = await register(`<b>"A&B"</b>`, [redirect]);
 const authorize = (state, extra = {}) => `${url}/authorize?` + new URLSearchParams({ response_type: "code", client_id: clientId, redirect_uri: redirect, code_challenge: challenge, code_challenge_method: "S256", state, scope: "read write", ...extra });
 const tokenWith = (code, v = verifier) => fetch(url + "/token", { method: "POST", headers: { "content-type": "application/x-www-form-urlencoded" }, body: new URLSearchParams({ grant_type: "authorization_code", code, redirect_uri: redirect, client_id: clientId, code_verifier: v }) });
 
 const browser = await chromium.launch();
 const context = await browser.newContext({ viewport: { width: 390, height: 844 }, locale: "fr-FR" });
-await context.route("http://127.0.0.1:9/**", (route) => route.fulfill({ contentType: "text/html; charset=utf-8", body: `<!doctype html><meta name="viewport" content="width=device-width"><body style="font:16px system-ui;max-width:30em;margin:2em auto"><h1>Application d essai (simulée)</h1><p>Retour reçu avec la demande d'accès.</p>` }));
-const shoot = async (page, name) => { if (shots) await page.screenshot({ path: join(shots, `${name}.png`), fullPage: true }); };
+await context.route("http://127.0.0.1:9/**", (route) => {
+  const q = new URL(route.request().url()).searchParams;
+  const nom = "Application d'essai";
+  const message = q.get("error") === "access_denied"
+    ? `<h1>${nom} (simulée)</h1><p><strong>Accès refusé.</strong> Vous avez refusé : rien n'a été partagé avec ${nom}. Vous pouvez réessayer quand vous voulez.</p>`
+    : `<h1>${nom} (simulée)</h1><p><strong>Connexion à Arcula réussie.</strong> ${nom} a reçu votre autorisation.</p>`;
+  route.fulfill({ contentType: "text/html; charset=utf-8", body: `<!doctype html><meta name="viewport" content="width=device-width"><body style="font:16px system-ui;max-width:30em;margin:2em auto">${message}` });
+});
+const hashes = new Map();
+const shoot = async (page, name) => {
+  const image = await page.screenshot({ fullPage: true });
+  hashes.set(name, createHash("sha256").update(image).digest("hex"));
+  if (shots) writeFileSync(join(shots, `${name}.png`), image);
+};
 const text = (page) => page.locator("body").innerText();
 const back = (page) => page.waitForURL((u) => u.href.startsWith(redirect), { timeout: 15000 });
 
@@ -90,14 +104,21 @@ try {
   await page.getByRole("link", { name: "Continuer" }).click();
   await page.waitForURL((u) => u.pathname === "/authorize", { timeout: 8000 }).catch(async () => { throw new Error("après Loculus on arrive sur " + page.url() + " : " + (await text(page)).slice(0, 160)); });
   const consent = await text(page);
-  assert.ok(consent.includes("Autoriser l'accès") && consent.includes("Application d essai"), "la page d'accord nomme l'application : " + consent.slice(0, 200));
+  assert.ok(consent.includes("Autoriser l'accès") && consent.includes("Application d'essai"), "la page d'accord nomme l'application : " + consent.slice(0, 200));
   assert.ok(/Loculus/.test(consent) && /Arcula/.test(consent) && /mémoire/.test(consent), "la page d'accord explique Loculus et Arcula");
   assert.ok(!consent.includes("Mot de passe"), "aucun formulaire de mot de passe");
+  assert.ok(!/membre-[0-9a-f]{8}/.test(consent) && consent.includes("membre@exemple.test"), "la personne est nommée par son adresse, jamais par un identifiant");
+  assert.ok(consent.includes("vous reviendrez dans Application d'essai") && !consent.includes("127.0.0.1:9"), "pas d'adresse technique de retour : " + consent);
+  assert.ok(!/\((read|write|deposit)\)/.test(consent) && !consent.includes("sans les relire"), "pas de codes de droits ni de formule obscure");
+  assert.ok(!consent.includes("Ajouter de nouvelles notes"), "le droit de dépôt n'est proposé qu'à qui le demande");
+  assert.ok((await page.getByRole("button", { name: "Refuser" }).getAttribute("class")).includes("secondary"), "Refuser est un bouton secondaire");
+  assert.ok(!(await page.getByRole("button", { name: "Autoriser" }).getAttribute("class")), "Autoriser est le bouton principal");
   await shoot(page, "2-accord");
   await page.getByRole("button", { name: "Autoriser" }).click();
   await back(page);
   const got = new URL(page.url());
   assert.equal(got.searchParams.get("state"), state1, "l'état revient tel quel");
+  assert.ok((await text(page)).includes("Connexion à Arcula réussie"));
   await shoot(page, "3-retour-application");
   const first = await tokenWith(got.searchParams.get("code"), "mauvais-" + verifier);
   assert.equal(first.status, 400, "un mauvais vérificateur PKCE est refusé");
@@ -110,15 +131,25 @@ try {
 
   // 2. Session ouverte : la page d'accord s'affiche d'emblée (sans nouveau passage par Loculus).
   const page2 = await context.newPage();
-  await page2.goto(authorize("etat-3"));
-  assert.ok((await text(page2)).includes("Application d essai"));
+  await page2.goto(authorize("etat-3", { client_id: otherId }));
+  const open = await text(page2);
+  assert.ok(page2.url().startsWith(url + "/authorize") && open.includes("Autre application d'essai") && open.includes("membre@exemple.test"));
   await shoot(page2, "4-session-ouverte-accord");
   await page2.getByRole("button", { name: "Refuser" }).click();
   await back(page2);
   const denied = new URL(page2.url());
   assert.equal(denied.searchParams.get("error"), "access_denied"); assert.equal(denied.searchParams.get("state"), "etat-3");
+  assert.ok((await text(page2)).includes("Accès refusé"), "le refus est expliqué dans l'application");
   await shoot(page2, "5-session-ouverte-refus-retour");
-  assert.equal(hops, 1);
+  assert.equal(hops, 1, "la session ouverte ne repasse pas par Loculus");
+  assert.equal(new Set(hashes.values()).size, hashes.size, "toutes les captures sont distinctes");
+
+  // Les noms de clients sont échappés (apostrophe conservée, balises neutralisées).
+  const page3 = await context.newPage();
+  await page3.goto(authorize("etat-4", { client_id: hostileId }));
+  assert.ok((await text(page3)).includes(`<b>"A&B"</b>`), "le nom du client est affiché tel quel, sans balise interprétée");
+  assert.equal(await page3.locator("main b, body b").count(), 0);
+  await page3.close();
 
   // 3. Non-régression : adresse de retour non déclarée refusée sans redirection ; état et paramètres inchangés.
   const refused = async (extra) => { const r = await fetch(authorize("x", extra), { redirect: "manual" }); const t = await r.text(); return !r.headers.get("location") && !t.includes("Autoriser") && /non déclarée|inconnu/.test(t); };
