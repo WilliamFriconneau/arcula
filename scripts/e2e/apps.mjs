@@ -439,6 +439,23 @@ try {
   await page.setViewportSize({ width: 1440, height: 900 });
   await shoot("finances-apercu-ordinateur");
   await page.setViewportSize({ width: 390, height: 844 });
+  // Relevé d'avant la dernière paie : aucune projection, le dernier solde connu avec sa date et une consigne.
+  const soldeRows = await tool("base_rows", { base: ids.soldes, limit: 10 });
+  const old = ago(60);
+  for (const r of soldeRows.items) await tool("base_update", { row: r.id, values: { ...r.values, date: old }, reason: "essai : relevé périmé" });
+  await page.goto(`${url}/app/page/finances/${money.id}`);
+  await app.getByText("Dernier solde connu").waitFor();
+  const oldLabel = `${old.slice(8, 10)}/${old.slice(5, 7)}`;
+  await app.getByText(`Relevé du ${oldLabel}, d’avant ta dernière paie : dépose un relevé récent pour voir la suite.`).waitFor();
+  assert.equal(await app.getByText(/Il te (restera|manquera)/).count(), 0);
+  assert.equal(await app.getByText("Hypothèse").count(), 0);
+  assert.equal(await app.getByRole("img", { name: /Solde prévu et solde probable/ }).count(), 0);
+  await noOverflow(page.frames()[1]);
+  await shoot("finances-releve-perime");
+  for (const r of (await tool("base_rows", { base: ids.soldes, limit: 10 })).items) await tool("base_update", { row: r.id, values: { ...r.values, date: today }, reason: "essai : retour au relevé du jour" });
+  await page.goto(`${url}/app/page/finances/${money.id}`);
+  await app.getByText(/Il te (restera|manquera)/).waitFor();
+  assert.equal(await app.getByText("Dernier solde connu").count(), 0);
   // Tableau générique : cartes d'un manifeste, ajout, modification et retrait.
   const board = { cards: [{ type: "kpi", title: "Groupes suivis", base: ids.objectifs, aggregate: "count" }, { type: "table", title: "Objectifs", base: ids.objectifs, columns: ["groupe", "objectif_series"], sort: "groupe" }] };
   const template = readFileSync(new URL("../../examples/apps/cartes.app.html", import.meta.url), "utf8");

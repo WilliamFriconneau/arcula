@@ -1,0 +1,22 @@
+{
+  "_doc": "Règles génériques de classement des libellés bancaires (expressions régulières, sans casse). Les règles propres à une personne (commerces locaux, noms, comptes) vont dans un fichier à part, hors dépôt, passé avec --regles-perso. Un libellé prend la première catégorie dont une règle correspond ; « interne » passe avant tout.",
+  "interne": [
+    "^VIR (LIVRET|EPARGNE|COMPTE)",
+    "^VIR .*EPARGN",
+    "PLAN ASSUR VIE",
+    "ASSURANCE.?VIE",
+    "VIR(?:EMENT)? INTERNE",
+    "^DECOUVERT",
+    "DEBLOCAGE PRET"
+  ],
+  "categories": [
+    ["Alimentation", ["MAGASIN U", "STATION U", "SUPER U", "BIOCOOP", "INTERMARCHE", "PICARD", "LIDL", "LECLERC", "CARREFOUR", "AUCHAN", "BOULANG", "DOMINOS", "RESTAU", "SWILE"]],
+    ["Logement", ["ECH PRET", "\\bHABITAT(?:ION)?\\b", "\\bEDF\\b", "ENGIE", "VEOLIA", "BRICOLAG", "ASSUR"]],
+    ["Transport", ["CARBURANT", "\\bTOTAL\\b", "ESSENCE", "PEAGE", "SNCF", "COFIROUTE", "AUTOROUTE"]],
+    ["Soins", ["PHARM", "^PHCIE", "^PH ", "MEDEC", "MUTUELLE", "VETERI", "DENTIST", "\\bKINE\\b", "OPTIC", "OPTIQ"]],
+    ["Abonnements", ["\\bFREE\\b", "FREEBOX", "\\bORANGE\\b", "BOUYGUES", "\\bSFR\\b", "NETFLIX", "SPOTIFY", "AUDIBLE", "APPLE\\.COM", "F COTIS", "F COMM", "F INT/", "COTISATION", "ABONNEMENT"]],
+    ["Vêtements", ["CHAUSSEA", "KIABI", "\\bZARA\\b", "VETEMENT", "\\bH&M"]],
+    ["Loisirs", ["LEBONCOIN", "AMAZON", "PAYPAL"]]
+  ],
+  "defaut": "Divers"
+}

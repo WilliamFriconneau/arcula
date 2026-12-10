@@ -207,6 +207,14 @@ function nextPayday(from){
     if(c>from) return c;
   }
 }
+// Dernier jour de paie échu (aujourd'hui compris) : un relevé antérieur ignore cette paie, donc rien ne peut en être projeté.
+function prevPayday(from){
+  for(let off=0;off>-3;off--){
+    const last=new Date(from.getFullYear(),from.getMonth()+off+1,0).getDate();
+    const c=new Date(from.getFullYear(),from.getMonth()+off,Math.min(payday,last),12);
+    if(c<=from) return c;
+  }
+}
 // Dépenses moyennes par jour sur l'historique récent, séparées en courantes (budget) et imprévues.
 function spendRates(now){
   const start=iso(addDays(now,-HISTORY_DAYS)), end=iso(now);
@@ -227,7 +235,10 @@ function forecast(){
   const savings=sum(balances().accounts.filter(isSavings)), credit=sum(balances().accounts.filter(isCredit));
   if(!accounts.length) return null;
   const total=accounts.reduce((t,a)=>t+(+a.solde_eur||0),0), asOf=accounts.map(a=>a.date||'').sort().pop()||'';
-  const now=parseIso(today()), pay=nextPayday(now), eve=addDays(pay,-1);
+  const now=parseIso(today());
+  const lastPay=prevPayday(now);
+  if(asOf&&asOf<iso(lastPay)) return {stale:true,total,savings,credit,asOf};
+  const pay=nextPayday(now), eve=addDays(pay,-1);
   const days=Math.max(0,Math.round((eve-now)/DAY));
   const rates=spendRates(now), reliable=rates.span>=MIN_HISTORY;
   const plannedRate=rates.planned, probableRate=rates.planned+(reliable?rates.unforeseen:0);
@@ -248,8 +259,8 @@ function forecastChart(f){
   const last=f.points[f.days], close=Math.abs(y(last.prevu)-y(last.prob))<14;
   const ticks=[0,Math.floor(f.days/2),f.days].filter((v,i,a)=>a.indexOf(v)===i).map((i,k,a)=>`<text x="${x(i)}" y="${H-6}" text-anchor="${i===0?'start':i===f.days?'end':'middle'}">${frDate(f.points[i].d)}</text>`).join('');
   const zero=min<0?`<line x1="${padL}" x2="${W-padR}" y1="${y(0)}" y2="${y(0)}" stroke="var(--bad)" stroke-dasharray="4 4"/><text x="${padL}" y="${y(0)-4}">0 €</text>`:'';
-  const prob=f.reliable?`<path fill="none" stroke="var(--warn)" stroke-width="2.5" stroke-dasharray="6 5" vector-effect="non-scaling-stroke" d="${line('prob')}"/><circle cx="${x(f.days)}" cy="${y(last.prob)}" r="4" fill="var(--warn)"/><text x="${x(f.days)+8}" y="${y(last.prob)+(close?14:4)}" style="fill:var(--warn)">${esc(euro(Math.round(last.prob)))}</text>`:'';
-  return `<svg class="fc" viewBox="0 0 ${W} ${H}" role="img" aria-label="Solde prévu et solde probable, d'aujourd'hui à la veille de la paie"><line x1="${padL}" x2="${W-padR}" y1="${padT}" y2="${padT}" stroke="var(--line)"/><line x1="${padL}" x2="${W-padR}" y1="${H-padB}" y2="${H-padB}" stroke="var(--line)"/>${zero}<path fill="none" stroke="var(--blue)" stroke-width="2.5" vector-effect="non-scaling-stroke" d="${line('prevu')}"/><circle cx="${x(0)}" cy="${y(f.points[0].prevu)}" r="4" fill="var(--blue)"/><circle cx="${x(f.days)}" cy="${y(last.prevu)}" r="4" fill="var(--blue)"/><text x="${x(f.days)+8}" y="${y(last.prevu)+4}" style="fill:var(--blue)">${esc(euro(Math.round(last.prevu)))}</text>${prob}${ticks}</svg>`;
+  const prob=f.reliable?`<path fill="none" stroke="var(--warn)" stroke-width="2.5" stroke-dasharray="6 5" vector-effect="non-scaling-stroke" d="${line('prob')}"/><circle cx="${x(f.days)}" cy="${y(last.prob)}" r="4" fill="var(--warn)"/><text x="${x(f.days)+8}" y="${y(last.prob)+(close?14:4)}" style="fill:var(--warn)">${esc(euro(Math.round(last.prob)||0).replace('-','−'))}</text>`:'';
+  return `<svg class="fc" viewBox="0 0 ${W} ${H}" role="img" aria-label="Solde prévu et solde probable, d'aujourd'hui à la veille de la paie"><line x1="${padL}" x2="${W-padR}" y1="${padT}" y2="${padT}" stroke="var(--line)"/><line x1="${padL}" x2="${W-padR}" y1="${H-padB}" y2="${H-padB}" stroke="var(--line)"/>${zero}<path fill="none" stroke="var(--blue)" stroke-width="2.5" vector-effect="non-scaling-stroke" d="${line('prevu')}"/><circle cx="${x(0)}" cy="${y(f.points[0].prevu)}" r="4" fill="var(--blue)"/><circle cx="${x(f.days)}" cy="${y(last.prevu)}" r="4" fill="var(--blue)"/><text x="${x(f.days)+8}" y="${y(last.prevu)+4}" style="fill:var(--blue)">${esc(euro(Math.round(last.prevu)||0).replace('-','−'))}</text>${prob}${ticks}</svg>`;
 }
 function payControl(){
   return `<div class="bar paycfg"><span class="muted">Jour de paie</span><div class="stepper"><button data-act="payminus" aria-label="Jour de paie, un jour plus tôt">−</button><strong aria-live="polite">${payday}</strong><button data-act="payplus" aria-label="Jour de paie, un jour plus tard">+</button></div></div>${payday>28?'<p class="muted">Les mois plus courts, la paie tombe le dernier jour du mois.</p>':''}`;
@@ -258,6 +269,15 @@ function paieCard(){
   const f=forecast();
   const head='<span class="k">Solde la veille de la prochaine paie</span>';
   if(!f) return `<div class="card paie" id="paie">${head}<p>Ajoute le solde d'un compte courant (hors épargne) pour voir ce qu'il te restera avant la paie.</p>${payControl()}</div>`;
+  if(f.stale){
+    const d=frDate(parseIso(f.asOf));
+    return `<div class="card paie" id="paie">${head}
+<strong class="amount ${f.total<0?'down':''}">${esc(euro(Math.round(f.total)||0).replace('-','−'))}</strong>
+<p class="phrase">Dernier solde connu, au ${d}.</p>
+<p class="muted">Relevé du ${d}, d’avant ta dernière paie : dépose un relevé récent pour voir la suite.</p>
+<p class="muted">${f.savings?`Épargne non comptée : ${esc(euro(Math.round(f.savings)))}. `:''}${f.credit?`Crédit non compté : ${esc(euro(Math.round(f.credit)).replace('-','−'))}.`:''}</p>
+${payControl()}</div>`;
+  }
   const rest=Math.round(f.prevu)||0, r=f.rates;
   const phrase=rest>=0?`Il te restera ${euro(rest)} le ${frDate(f.eve)}.`:`Il te manquera ${euro(-rest)} le ${frDate(f.eve)}.`;
   const wait=f.days+1;
@@ -269,9 +289,9 @@ function paieCard(){
   return `<div class="card paie" id="paie">${head}
 <strong class="amount ${rest<0?'down':''}">${esc(euro(rest).replace('-','−'))}</strong>
 <p class="phrase">${esc(phrase)}</p>
-<p class="muted">${f.asOf?`Solde au ${frDate(parseIso(f.asOf))}. `:''}${f.savings?`Épargne non comptée : ${esc(euro(Math.round(f.savings)))}. `:''}${f.credit?`Crédit non compté : ${esc(euro(Math.round(f.credit)))}.`:''}${f.savings||f.credit?'':'Comptes courants seulement.'}</p>
-<p class="muted">Paie le ${frDate(f.pay)}, dans ${wait} jour${wait>1?'s':''}. Solde actuel ${esc(euro(f.total))}${Math.round(f.spent)>0?`, moins ${esc(euro(Math.round(f.spent)))} de dépenses prévues`:''}.</p>
-${f.reliable&&f.days>=1?`<p>Plus probablement <b class="${f.prob<0?'down':''}">${esc(euro(Math.round(f.prob)))}</b>, avec les achats imprévus.</p>`:''}
+<p class="muted">${f.asOf?`Solde au ${frDate(parseIso(f.asOf))}. `:''}${f.savings?`Épargne non comptée : ${esc(euro(Math.round(f.savings)))}. `:''}${f.credit?`Crédit non compté : ${esc(euro(Math.round(f.credit)).replace('-','−'))}.`:''}${f.savings||f.credit?'':'Comptes courants seulement.'}</p>
+<p class="muted">Paie le ${frDate(f.pay)}, dans ${wait} jour${wait>1?'s':''}. Solde actuel ${esc(euro(Math.round(f.total)||0).replace('-','−'))}${Math.round(f.spent)>0?`, moins ${esc(euro(Math.round(f.spent)))} de dépenses prévues`:''}.</p>
+${f.reliable&&f.days>=1?`<p>Plus probablement <b class="${f.prob<0?'down':''}">${esc(euro(Math.round(f.prob)||0).replace('-','−'))}</b>, avec les achats imprévus.</p>`:''}
 ${forecastChart(f)}
 ${f.days<1?'':`<div class="legend"><span><i></i>Prévue (budget)</span>${f.reliable?'<span><i class="p"></i>Probable (avec imprévus)</span>':''}</div>`}
 ${f.days<1&&f.reliable?'':`<p class="hyp">${esc(hyp)}</p>`}
