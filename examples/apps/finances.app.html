@@ -99,6 +99,9 @@ const today=()=>iso(new Date());
 const call=(op,args)=>arcula.call(op,args);
 // Comptes affichés mais hors du total (à renseigner au dépôt de la page).
 const HORS_TOTAL=[];
+// Épargne : jamais additionnée au solde de paie (reconnue au nom du compte ou à sa colonne type/catégorie).
+const EPARGNE=/livret|[ée]pargne|\bpel\b|\bldds?\b|\blep\b|\bpea\b|assurance.?vie/i;
+const isSavings=a=>EPARGNE.test([a.compte,a.type,a.categorie].filter(Boolean).join(' '));
 const uid=()=>Date.now().toString(36)+Math.random().toString(36).slice(2,8);
 const euro=(v,dec=0)=>v==null?'—':new Intl.NumberFormat('fr-FR',{style:'currency',currency:'EUR',maximumFractionDigits:dec,minimumFractionDigits:dec}).format(v);
 const pct=v=>v==null?'—':(v>0?'+':'')+Math.round(v*100)+' %';
@@ -214,8 +217,10 @@ function spendRates(now){
   return {planned:planned/span,unforeseen:unforeseen/span,span};
 }
 function forecast(){
-  const {total,accounts}=balances();
+  const accounts=balances().accounts.filter(a=>!isSavings(a)&&!HORS_TOTAL.includes(a.compte));
+  const savings=balances().accounts.filter(isSavings).reduce((t,a)=>t+(+a.solde_eur||0),0);
   if(!accounts.length) return null;
+  const total=accounts.reduce((t,a)=>t+(+a.solde_eur||0),0), asOf=accounts.map(a=>a.date||'').sort().pop()||'';
   const now=parseIso(today()), pay=nextPayday(now), eve=addDays(pay,-1);
   const days=Math.max(0,Math.round((eve-now)/DAY));
   const rates=spendRates(now), reliable=rates.span>=MIN_HISTORY;
@@ -223,7 +228,7 @@ function forecast(){
   const points=[];
   for(let i=0;i<=days;i++) points.push({d:addDays(now,i),prevu:total-plannedRate*i,prob:total-probableRate*i});
   const end=points[days];
-  return {total,pay,eve,days,rates,reliable,points,prevu:end.prevu,prob:end.prob,spent:plannedRate*days};
+  return {total,savings,asOf,pay,eve,days,rates,reliable,points,prevu:end.prevu,prob:end.prob,spent:plannedRate*days};
 }
 function forecastChart(f){
   if(f.days<1) return '';
@@ -246,7 +251,7 @@ function payControl(){
 function paieCard(){
   const f=forecast();
   const head='<span class="k">Solde la veille de la prochaine paie</span>';
-  if(!f) return `<div class="card paie" id="paie">${head}<p>Ajoute le solde d'un compte pour voir ce qu'il te restera avant la paie.</p>${payControl()}</div>`;
+  if(!f) return `<div class="card paie" id="paie">${head}<p>Ajoute le solde d'un compte courant (hors épargne) pour voir ce qu'il te restera avant la paie.</p>${payControl()}</div>`;
   const rest=Math.round(f.prevu)||0, r=f.rates;
   const phrase=rest>=0?`Il te restera ${euro(rest)} le ${frDate(f.eve)}.`:`Il te manquera ${euro(-rest)} le ${frDate(f.eve)}.`;
   const wait=f.days+1;
@@ -258,6 +263,7 @@ function paieCard(){
   return `<div class="card paie" id="paie">${head}
 <strong class="amount ${rest<0?'down':''}">${esc(euro(Math.abs(rest)))}</strong>
 <p class="phrase">${esc(phrase)}</p>
+<p class="muted">${f.asOf?`Solde au ${frDate(parseIso(f.asOf))}. `:''}${f.savings?`Épargne non comptée : ${esc(euro(Math.round(f.savings)))}.`:'Comptes courants seulement.'}</p>
 <p class="muted">Paie le ${frDate(f.pay)}, dans ${wait} jour${wait>1?'s':''}. Solde actuel ${esc(euro(f.total))}, moins ${esc(euro(Math.round(f.spent)))} de dépenses prévues.</p>
 ${f.reliable?`<p>Plus probablement <b class="${f.prob<0?'down':''}">${esc(euro(Math.round(f.prob)))}</b>, avec les achats imprévus.</p>`:''}
 ${forecastChart(f)}

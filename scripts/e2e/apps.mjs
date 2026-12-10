@@ -360,7 +360,7 @@ try {
     { date: ago(20), libelle: "Sortie d'essai", categorie: "Loisirs", montant_eur: -120 },
     { date: ago(5), libelle: "Veste d'essai", categorie: "Vêtements", montant_eur: -60 },
   ]);
-  await base("soldes", "finances", "Soldes", [col("date", "date", true), col("compte", "text", true), col("solde_eur", "number")], [{ date: today, compte: "Compte d'essai", solde_eur: 1200 }]);
+  await base("soldes", "finances", "Soldes", [col("date", "date", true), col("compte", "text", true), col("solde_eur", "number")], [{ date: today, compte: "Compte d'essai", solde_eur: 1200 }, { date: today, compte: "Livret d'essai", solde_eur: 5000 }]);
   await base("trajectoire", "finances", "Trajectoire", [col("mois", "text", true), col("objectif"), col("trajectoire_eur", "number")], [0, 1, 2].flatMap((n) => [{ mois: later(n), objectif: "Coussin d'essai", trajectoire_eur: 1000 + 100 * n }, { mois: later(n), objectif: "Autre but d'essai", trajectoire_eur: -500 + 10 * n }]));
   await tool("file_put", { space: "finances", name: "banque-essai.csv", mime: "text/csv", base64: Buffer.from(`Date;Libellé;Débit;Crédit\n${today};Achat d'essai;12,50;\n${today};Rentrée d'essai;;300,00\n`).toString("base64") });
   await tool("file_put", { space: "finances", name: "rapport-essai.md", mime: "text/markdown", base64: Buffer.from("Rapport d'essai\nLe budget est tenu.").toString("base64") });
@@ -385,6 +385,8 @@ try {
   const phrase = await app.locator("#paie .phrase").innerText();
   assert.match(phrase.replace(/[\u00a0\u202f]/g, " "), new RegExp(`^Il te (restera|manquera) .* le ${eve28.label.replace("/", "\\/")}\\.$`));
   assert.equal(Number((await app.locator("#paie .amount").innerText()).replace(/[^0-9-]/g, "").replace(/^-?/, (m) => (rest < 0 ? "-" : ""))), rest);
+  await app.getByText("Épargne non comptée : 5").waitFor();
+  await app.getByText(/Solde au \d\d\/\d\d\./).waitFor();
   await app.getByText("Hypothèse :").waitFor();
   await app.getByText("Probable (avec imprévus)").waitFor();
   await app.getByRole("img", { name: /Solde prévu et solde probable/ }).waitFor();
