@@ -570,7 +570,7 @@ async fn a_native_health_sender_gets_one_space_and_can_revoke() {
     let call = |name: &str, arguments: Value| json!({ "jsonrpc": "2.0", "id": 1, "method": "tools/call", "params": { "name": name, "arguments": arguments } });
     let (_, reply) = rpc(&app, access, json!({ "jsonrpc": "2.0", "id": 1, "method": "tools/list" })).await;
     let names: Vec<&str> = reply["result"]["tools"].as_array().unwrap().iter().filter_map(|tool| tool["name"].as_str()).collect();
-    assert_eq!(names, vec!["health_ingest", "health_targets", "health_status"]);
+    assert_eq!(names, vec!["health_ingest", "health_targets", "health_status", "whoami", "spaces_list"]);
     // Every health kind passes with a signed-in sender, workouts included.
     let record = json!({ "kind": "workout", "id": "w1", "data": { "date": "2026-01-02", "type": "running", "duration_min": 10 } });
     let (_, reply) = rpc(&app, access, call("health_ingest", json!({ "space": "health", "source": "apple-sante", "records": [record] }))).await;

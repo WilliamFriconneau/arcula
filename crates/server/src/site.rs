@@ -323,6 +323,12 @@ const SHELL_CSS: &str = r#"
   ul.notes a { font-weight: 600; text-decoration: none; color: var(--ink); }
   ul.notes a:hover { text-decoration: underline; }
   ul.notes .excerpt { display: block; color: var(--muted); font-size: .92em; }
+  details.pinned { border: 1px solid var(--line); border-radius: 14px; padding: .25rem 1rem; margin: 1rem 0; background: var(--surface); }
+  details.pinned > summary { cursor: pointer; font-weight: 600; min-height: 44px; display: flex; align-items: center; gap: .5rem; }
+  ul.pins li { display: flex; gap: .75rem; align-items: flex-start; justify-content: space-between; }
+  ul.pins li > div { min-width: 0; }
+  form.pin { margin: 0; }
+  form.pin button { min-height: 44px; }
   a.touch { display: inline-flex; align-items: center; min-height: 44px; }
   .bento { display: grid; grid-template-columns: repeat(auto-fit, minmax(16rem, 1fr)); gap: 1rem; }
   .bento-card { display: block; border: 1px solid var(--line); border-radius: var(--radius); padding: 1.25rem; background: var(--surface); box-shadow: var(--shadow); }
@@ -1272,6 +1278,73 @@ fn excerpt(text: &str) -> String {
         short.push('…');
     }
     short
+}
+
+/// Small form that pins or unpins a note; `back` is where to return (`note` or `space`).
+fn pin_form(space: &str, id: &str, pin: bool, back: &str, csrf: &str) -> String {
+    format!(
+        "<form class=\"pin\" method=\"post\" action=\"/app/note/{}/{}/epingler\"><input type=\"hidden\" name=\"csrf\" value=\"{}\"><input type=\"hidden\" name=\"pinned\" value=\"{}\"><input type=\"hidden\" name=\"back\" value=\"{}\"><button class=\"btn quiet\" type=\"submit\">{}</button></form>",
+        crate::ui::enc(space),
+        crate::ui::enc(id),
+        escape(csrf),
+        if pin { "1" } else { "0" },
+        back,
+        if pin { "Épingler" } else { "Désépingler" }
+    )
+}
+
+#[derive(Deserialize)]
+pub struct PinForm {
+    #[serde(default)]
+    pub csrf: String,
+    #[serde(default)]
+    pub pinned: String,
+    #[serde(default)]
+    pub back: String,
+}
+
+/// Pins or unpins a note from the web pages: a new version of the note with the flag changed.
+pub async fn note_pin(
+    State(app): State<App>,
+    headers: HeaderMap,
+    axum::extract::Path((space, id)): axum::extract::Path<(String, String)>,
+    Form(form): Form<PinForm>,
+) -> Response {
+    if !csrf_ok(&headers, &form.csrf) {
+        return (StatusCode::FORBIDDEN, page("Sécurité", "<h1>Session expirée</h1><p>Votre session est ancienne. <a href=\"/\">Reconnectez-vous</a>, puis réessayez.</p>"))
+            .into_response();
+    }
+    let Some(account) = current_account(&app, &headers) else {
+        return Redirect::to("/").into_response();
+    };
+    let Some(mut store) = app.memory(&account) else { return unavailable() };
+    let Ok(state) = store.state() else { return unavailable() };
+    let Some(note) = state.note(&account, &space, &id).filter(|note| is_live(note)) else {
+        return StatusCode::NOT_FOUND.into_response();
+    };
+    let wanted = form.pinned == "1";
+    if note.pinned != wanted {
+        let payload = arcula_core::NotePayload {
+            note_id: Some(note.id.clone()),
+            title: note.title.clone(),
+            body: note.body.clone(),
+            tags: note.tags.clone(),
+            links: note.links.clone(),
+            source: note.source.clone(),
+            pinned: wanted,
+            replaces: note.replaces.clone(),
+        };
+        let Ok(value) = serde_json::to_value(payload) else { return unavailable() };
+        if store.append(&account, &space, EventKind::NoteUpdated, "web", value).is_err() {
+            return unavailable();
+        }
+    }
+    let target = if form.back == "note" {
+        format!("/app/note/{}/{}", crate::ui::enc(&space), crate::ui::enc(&id))
+    } else {
+        format!("/app/space/{}", crate::ui::enc(&space))
+    };
+    Redirect::to(&target).into_response()
 }
 
 fn note_item(tree: &crate::ui::TreeData, note: &arcula_core::Note, with_space: bool) -> String {
@@ -2983,7 +3056,16 @@ pub async fn space_page(
         .filter(|note| is_live(note))
         .filter(|note| wanted.is_empty() || crate::stats::kind_of(note) == wanted)
         .collect();
-    notes.sort_by(|a, b| b.pinned.cmp(&a.pinned).then_with(|| b.updated_at.cmp(&a.updated_at)));
+    notes.sort_by(|a, b| b.updated_at.cmp(&a.updated_at));
+    // Pinned notes sit in their own block above the feed, whatever the type filter.
+    let mut pinned: Vec<_> = state
+        .notes_in(&account, &space)
+        .into_iter()
+        .filter(|note| is_live(note) && note.pinned)
+        .collect();
+    pinned.sort_by(|a, b| b.updated_at.cmp(&a.updated_at));
+    notes.retain(|note| !note.pinned);
+    let csrf = csrf_token(&headers);
 
     let mut content = String::from("<p class=\"crumbs\"><a href=\"/app\">Mémoire</a>");
     for ancestor in tree.ancestors(&space) {
@@ -3028,6 +3110,23 @@ pub async fn space_page(
         ("reve", format!("Rêves {}", stats.reve)),
         ("sante", format!("Données de santé {}", stats.sante)),
     ];
+    if !pinned.is_empty() {
+        content.push_str(&format!(
+            "<details class=\"pinned\" id=\"pinned\" open><summary>Épinglées <span class=\"count\">{}</span></summary><ul class=\"notes pins\">",
+            pinned.len()
+        ));
+        for note in &pinned {
+            content.push_str(&format!(
+                "<li><div><a href=\"/app/note/{space_enc}/{id}\">{title}</a><span class=\"excerpt\">{preview}</span></div>{form}</li>",
+                space_enc = crate::ui::enc(&space),
+                id = crate::ui::enc(&note.id),
+                title = escape(&note.title),
+                preview = escape(&excerpt(&note.body)),
+                form = pin_form(&space, &note.id, false, "space", &csrf),
+            ));
+        }
+        content.push_str("</ul></details><script>(function(){var d=document.getElementById('pinned');if(!d)return;var k='arcula.pinned.open';try{if(localStorage.getItem(k)==='0')d.open=false;d.addEventListener('toggle',function(){localStorage.setItem(k,d.open?'1':'0')});}catch(e){}})();</script>");
+    }
     content.push_str("<h2>Notes</h2><div class=\"chips\">");
     for (kind, label) in filters {
         let href = if kind.is_empty() { base.clone() } else { format!("{base}?type={kind}") };
@@ -3035,7 +3134,9 @@ pub async fn space_page(
         content.push_str(&format!("<a class=\"chip\" href=\"{href}\"{current}>{label}</a>"));
     }
     content.push_str("</div>");
-    if notes.is_empty() {
+    if notes.is_empty() && !pinned.is_empty() && wanted.is_empty() {
+        // Everything is pinned: the block above is the whole list.
+    } else if notes.is_empty() {
         content.push_str(if wanted.is_empty() {
             "<div class=\"empty\">Aucune note dans cet espace pour l'instant. Elles apparaîtront ici dès que votre assistant en écrira.</div>"
         } else {
@@ -3105,6 +3206,9 @@ pub async fn note_page(
         status,
         when(note.updated_at)
     ));
+    if is_live(note) {
+        content.push_str(&pin_form(&space, &id, !note.pinned, "note", &csrf_token(&headers)));
+    }
     if !note.tags.is_empty() {
         content.push_str("<div class=\"chips\">");
         for tag in &note.tags {

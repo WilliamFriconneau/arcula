@@ -370,6 +370,38 @@ fn series_last(base: &arcula_core::Base) -> Value {
     Value::Object(out)
 }
 
+/// `whoami` and `spaces_list` for a health token: the spaces it may deposit in (the ones that
+/// exist and are writable), never a stored value, never the other spaces of the account.
+pub fn token_spaces(app: &App, auth: &KeyAuth, whoami: bool) -> Value {
+    let granted: Vec<String> = app
+        .memory(&auth.account)
+        .and_then(|store| store.state().ok())
+        .map(|state| {
+            let mut names: Vec<String> = state
+                .spaces
+                .keys()
+                .filter(|(owner, _)| owner == &auth.account)
+                .map(|(_, space)| space.clone())
+                .filter(|space| writable(auth, &state, space).is_ok())
+                .collect();
+            names.sort_unstable();
+            names
+        })
+        .unwrap_or_default();
+    if whoami {
+        let kinds: &[&str] = if auth.key_id.starts_with("oauth:") { &normalize::KINDS } else { &["vitals_day", "symptom"] };
+        json!({
+            "scope": auth.scope,
+            "spaces": granted,
+            "kinds": kinds,
+            "expires_at": auth.expires_at,
+            "version": env!("CARGO_PKG_VERSION"),
+        })
+    } else {
+        json!({ "spaces": granted })
+    }
+}
+
 /// `health_status`: what a health key already deposited, as ranges and counts.
 pub fn status(app: &App, auth: &KeyAuth, args: &Value) -> Result<Value, Fail> {
     check_object(fields("health_status"), args, "").map_err(|detail| invalid(&detail))?;

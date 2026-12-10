@@ -113,6 +113,32 @@ fn redirect_authority(uri: &str) -> Option<&str> {
     Some(&rest[..end])
 }
 
+/// Loopback address split in (host, port, rest), for the port-free comparison of RFC 8252 section 7.3.
+fn loopback_parts(uri: &str) -> Option<(&str, &str, &str)> {
+    let rest = uri.strip_prefix("http://")?;
+    let end = rest.find(['/', '?']).unwrap_or(rest.len());
+    let (authority, tail) = rest.split_at(end);
+    let host = if authority.starts_with('[') {
+        &authority[..=authority.find(']')?]
+    } else {
+        authority.split(':').next().unwrap_or("")
+    };
+    matches!(host, "127.0.0.1" | "localhost" | "[::1]").then(|| (host, &authority[host.len()..], tail))
+}
+
+/// A requested return address is the registered one, or, for a loopback address, the registered
+/// one with another port (an app that listens on a free port at each sign-in).
+fn redirect_matches(registered: &[String], requested: &str) -> bool {
+    if registered.iter().any(|known| known == requested) {
+        return true;
+    }
+    let Some((host, _, tail)) = loopback_parts(requested) else { return false };
+    registered
+        .iter()
+        .filter_map(|known| loopback_parts(known))
+        .any(|(known_host, _, known_tail)| known_host == host && known_tail == tail)
+}
+
 /// Private-use scheme of a native application (RFC 8252 section 7.1): a reversed domain name,
 /// so it holds a dot, which keeps `javascript:`, `data:` and the like out.
 fn private_scheme(uri: &str) -> Option<&str> {
@@ -345,7 +371,7 @@ fn authorize_request(app: &App, params: &HashMap<String, String>) -> Result<Requ
     let Some(client) = client else {
         return Err("Client inconnu : recommencez l'ajout du serveur.".into());
     };
-    if !client.redirect_uris.contains(&request.redirect_uri) {
+    if !redirect_matches(&client.redirect_uris, &request.redirect_uri) {
         return Err("Adresse de retour non déclarée pour ce client.".into());
     }
     request.client_name = client.name;
@@ -459,7 +485,7 @@ fn health_choice(app: &App, account: &str) -> String {
         })
         .collect();
     format!(
-        r#"<h2>Envoi des données de santé</h2>
+        r#"<h2>Envoi des données de bien-être</h2>
 <p>L'application pourra ajouter des relevés (sommeil, activité, séances, poids, symptômes) dans l'espace choisi et savoir jusqu'à quelle date ils sont arrivés. Elle ne lit aucune valeur.</p>
 <p><label for="space">Espace</label> <select id="space" name="space">{options}</select></p>"#
     )

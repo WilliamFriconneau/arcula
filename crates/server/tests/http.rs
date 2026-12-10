@@ -2571,7 +2571,7 @@ async fn a_health_key_deposits_vitals_days_only_in_its_space() {
         .iter()
         .filter_map(|tool| tool["name"].as_str())
         .collect();
-    assert_eq!(names, vec!["health_ingest", "health_targets", "health_status"]);
+    assert_eq!(names, vec!["health_ingest", "health_targets", "health_status", "whoami", "spaces_list"]);
     // The targets list names the granted spaces and the accepted kinds, nothing stored.
     let (error, reply) = tool(&h.app, &key, "health_targets", json!({})).await;
     assert!(!error, "{reply}");
@@ -2636,7 +2636,7 @@ async fn a_health_key_deposits_vitals_days_only_in_its_space() {
     let (error, reply) = tool(&h.app, &key, "health_ingest", json!({ "space": "other", "source": "apple-sante", "records": one })).await;
     assert!(error);
     assert_eq!(reply["error"]["code"], "space_not_allowed");
-    for name in ["memory_read", "memory_write", "spaces_list", "base_rows", "health_ingest_notes", "keys_list", "file_get"] {
+    for name in ["memory_read", "memory_write", "stats", "base_rows", "health_ingest_notes", "keys_list", "file_get"] {
         let (error, reply) = tool(&h.app, &key, name, json!({ "space": "health", "from_space": "health", "source": "x", "id": "x", "note_id": "x", "body": "x" })).await;
         assert!(error, "{name} doit être refusé");
         assert_eq!(reply["error"]["code"], "unknown_tool", "{name}");
@@ -2754,5 +2754,70 @@ async fn health_status_gives_ranges_and_counts_never_a_value() {
     assert_eq!(reply["error"]["code"], "unknown_tool");
     let (_, listed) = call(h.app.clone(), &key, json!({ "jsonrpc": "2.0", "id": 4, "method": "tools/list" })).await;
     let names: Vec<&str> = listed["result"]["tools"].as_array().unwrap().iter().filter_map(|tool| tool["name"].as_str()).collect();
-    assert_eq!(names, vec!["health_ingest", "health_targets", "health_status"]);
+    assert_eq!(names, vec!["health_ingest", "health_targets", "health_status", "whoami", "spaces_list"]);
+}
+
+#[tokio::test]
+async fn pinned_notes_sit_in_their_own_block_and_survive_an_update() {
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("arcula.db");
+    let store = arcula_core::Store::open(&path).unwrap();
+    store.create_account("alice", None).unwrap();
+    store.set_setting("storage", "sqlite").unwrap();
+    let hash = arcula_server::site::hash_password("test-password-123").unwrap();
+    store.set_password("alice", &hash).unwrap();
+    let key = store.create_key("alice", None).unwrap();
+    let session = store.create_session("alice", 3600).unwrap();
+    let app = arcula_server::router_at(store, false, path.clone());
+    let write = |args: Value| {
+        let app = app.clone();
+        let key = key.clone();
+        async move {
+            call(app, &key, json!({ "jsonrpc": "2.0", "id": 1, "method": "tools/call", "params": { "name": "memory_write", "arguments": args } })).await.1
+        }
+    };
+    let first = write(json!({ "space": "inbox", "title": "Liste d exemple", "body": "premier point\nsecond point", "pinned": true })).await;
+    let id = serde_json::from_str::<Value>(first["result"]["content"][0]["text"].as_str().unwrap()).unwrap()["note"]["id"].as_str().unwrap().to_string();
+    write(json!({ "space": "inbox", "title": "Note libre", "body": "autre chose" })).await;
+    // An update that does not mention the pin keeps it.
+    write(json!({ "space": "inbox", "note_id": id, "title": "Liste d exemple", "body": "premier point\nsecond point\ntroisième" })).await;
+
+    let cookie = format!("arcula_session={session}; arcula_csrf=good");
+    let page = |route: String| {
+        let app = app.clone();
+        let cookie = cookie.clone();
+        async move {
+            let response = app.oneshot(Request::get(route).header("cookie", cookie).body(Body::empty()).unwrap()).await.unwrap();
+            String::from_utf8(response.into_body().collect().await.unwrap().to_bytes().to_vec()).unwrap()
+        }
+    };
+    let space = page("/app/space/inbox".into()).await;
+    let block = space.find("id=\"pinned\"").expect(&space);
+    let feed = space.find("Note libre").expect(&space);
+    assert!(block < feed, "{space}");
+    assert!(space.contains("troisième") && space.contains("Désépingler"), "{space}");
+
+    let post = |csrf: &'static str, pinned: &'static str| {
+        let app = app.clone();
+        let cookie = cookie.clone();
+        let route = format!("/app/note/inbox/{id}/epingler");
+        async move {
+            app.oneshot(
+                Request::post(route)
+                    .header("cookie", cookie)
+                    .header("content-type", "application/x-www-form-urlencoded")
+                    .body(Body::from(format!("csrf={csrf}&pinned={pinned}&back=note")))
+                    .unwrap(),
+            )
+            .await
+            .unwrap()
+            .status()
+        }
+    };
+    assert_eq!(post("mauvais", "0").await, StatusCode::FORBIDDEN);
+    assert!(page("/app/space/inbox".into()).await.contains("id=\"pinned\""));
+    assert!(post("good", "0").await.is_redirection());
+    assert!(!page("/app/space/inbox".into()).await.contains("id=\"pinned\""));
+    assert!(post("good", "1").await.is_redirection());
+    assert!(page(format!("/app/note/inbox/{id}")).await.contains("Désépingler"));
 }

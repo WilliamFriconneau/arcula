@@ -1351,13 +1351,14 @@ impl Store {
             .oauth_client(&client_id)?
             .map(|client| client.name)
             .unwrap_or_else(|| "OAuth".to_string());
-        // `health:<space>` is a health sender: same limits as a health key of that one space.
-        let (scope, spaces, rights) = match scopes.strip_prefix("health:") {
-            Some(space) => (
-                KeyScope::Health,
-                Some(vec![SpaceGrant { name: space.to_string(), write: true, deposit: false }]),
-                None,
-            ),
+        // A health grant (`health:<space>`) is a health key limited to that one space: deposit of
+        // wellbeing records, nothing else.
+        let health_space = scopes
+            .split_whitespace()
+            .find_map(|scope| scope.strip_prefix("health:"))
+            .filter(|space| !space.is_empty());
+        let (scope, spaces, rights) = match health_space {
+            Some(space) => (KeyScope::Health, SpaceGrant::parse(space).map(|grant| vec![grant]), None),
             None => (KeyScope::Memory, None, Some(scopes)),
         };
         Ok(Some(KeyAuth {
