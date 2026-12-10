@@ -608,3 +608,30 @@ async fn cors(request: Request, next: Next) -> Response {
     }
     response
 }
+
+/// Refuse qu'une base de compte (`<instance>/accounts/<id>/arcula.db`) serve de base d'instance :
+/// l'ouvrir comme telle créerait en silence un compte imbriqué (`accounts/<id>/accounts/<id>`)
+/// avec une copie des données.
+pub fn refuse_account_database(path: &std::path::Path) -> Result<(), String> {
+    let full = std::fs::canonicalize(path).unwrap_or_else(|_| path.to_path_buf());
+    let is_named = full.file_name().and_then(|n| n.to_str()) == Some("arcula.db");
+    let grand = full
+        .parent()
+        .and_then(|dir| dir.parent())
+        .and_then(|dir| dir.file_name())
+        .and_then(|n| n.to_str());
+    if is_named && grand == Some("accounts") {
+        let instance = full
+            .parent()
+            .and_then(|dir| dir.parent())
+            .and_then(|dir| dir.parent())
+            .map(|dir| dir.join("arcula.db"))
+            .unwrap_or_default();
+        return Err(format!(
+            "« {} » est la base d'un compte, pas celle de l'instance. Passez la base de l'instance ({}) avec --db et le compte avec --account : sinon un compte imbriqué serait créé en silence.",
+            path.display(),
+            instance.display()
+        ));
+    }
+    Ok(())
+}

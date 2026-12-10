@@ -215,6 +215,7 @@ async fn run(cli: Cli) -> Result<(), Box<dyn std::error::Error>> {
         .db
         .clone()
         .unwrap_or_else(|| paths::data_dir().join("arcula.db"));
+    arcula_server::refuse_account_database(&path)?;
     if let Some(parent) = path.parent() {
         std::fs::create_dir_all(parent)?;
     }
