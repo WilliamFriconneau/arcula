@@ -250,6 +250,54 @@ try {
   assert.match(content.headers()["content-security-policy"], /^sandbox allow-scripts allow-forms; default-src 'none'/);
   const forged = await context.request.post(`${url}/app/page/health/${stored.id}/api`, { data: { csrf: "faux", op: "bases" } });
   assert.equal(forged.status(), 403);
+  // Tables : liste, ajout, modification, collage, annulation, retrait, import et export.
+  await page.goto(`${url}/app/bases`);
+  await page.getByRole("link", { name: "Objectifs", exact: true }).click();
+  const cell = (name) => app.getByRole("textbox", { name, exact: true });
+  const status = (text) => app.getByRole("status").filter({ hasText: text }).waitFor();
+  const goals = async () => (await rowsOf("objectifs")).map((v) => `${v.groupe}:${v.objectif_series ?? ""}`).sort();
+  await app.locator('#new [data-col="date"]').fill(today);
+  await app.locator('#new [data-col="groupe"]').fill("Dos");
+  await app.locator('#new [data-col="objectif_series"]').fill("8,5");
+  await app.getByRole("button", { name: "Ajouter", exact: true }).click();
+  await status("1 ligne ajoutée");
+  await cell("Objectif séries, ligne 2").or(app.locator('tbody tr:nth-child(2) [data-col="objectif_series"]')).fill("9");
+  await app.locator('tbody tr:nth-child(2) [data-col="groupe"]').click();
+  await status("Enregistré");
+  assert.deepEqual(await goals(), ["Dos:9", "Jambes:6"]);
+  await app.locator('#new [data-col="groupe"]').evaluate((input) => {
+    const data = new DataTransfer();
+    data.setData("text/plain", "Bras\t4\nÉpaules\t5\n");
+    input.dispatchEvent(new ClipboardEvent("paste", { clipboardData: data, bubbles: true, cancelable: true }));
+  });
+  await status("Ligne 1");
+  await app.locator('#new [data-col="date"]').evaluate((input) => {
+    const data = new DataTransfer();
+    data.setData("text/plain", "01/02/2026\tBras\t4\n02/02/2026\tPectoraux\t5\n");
+    input.dispatchEvent(new ClipboardEvent("paste", { clipboardData: data, bubbles: true, cancelable: true }));
+  });
+  await status("2 lignes ajoutées");
+  assert.deepEqual(await goals(), ["Bras:4", "Dos:9", "Jambes:6", "Pectoraux:5"]);
+  await app.getByRole("button", { name: "Annuler", exact: true }).click();
+  await status("Annulé");
+  assert.deepEqual(await goals(), ["Dos:9", "Jambes:6"]);
+  await app.getByRole("checkbox", { name: "Sélectionner la ligne 2" }).check();
+  await app.getByRole("button", { name: "Retirer la sélection" }).click();
+  await app.getByRole("button", { name: "Confirmer le retrait (1)" }).click();
+  await status("retirée");
+  assert.deepEqual(await goals(), ["Jambes:6"]);
+  await app.locator("#csv").setInputFiles({ name: "demo.csv", mimeType: "text/csv", buffer: Buffer.from("date;groupe;objectif_series\n2026-03-01;=Mollets;3\n") });
+  await app.getByRole("button", { name: "Ajouter 1 ligne" }).click();
+  await status("1 ligne ajoutée");
+  const csv = await (await context.request.get(page.url() + "/export.csv")).text();
+  assert.match(csv, /"date";"groupe";"objectif_series"/);
+  assert.match(csv, /"'=Mollets";"3"/);
+  await noOverflow(page);
+  await shoot("table-telephone");
+  await page.setViewportSize({ width: 1440, height: 900 });
+  await shoot("table-ordinateur");
+  await page.goto(`${url}/app/bases`);
+  await shoot("tables-liste");
   await browser.close();
   console.log("ok : entraînement, séance, journal, signes, isolement");
 } finally {

@@ -4,7 +4,7 @@
 //! Arcula qui l'entoure, qui ne les sert que pour l'espace du fichier, avec les droits du
 //! compte connecté et les mêmes règles d'écriture que les assistants.
 
-use arcula_core::{FileStatus, KeyAuth, RowStatus};
+use arcula_core::{Base, FileStatus, KeyAuth, RowStatus};
 use axum::extract::{Path, State};
 use axum::http::{header, HeaderMap, StatusCode};
 use axum::response::{Html, IntoResponse, Redirect, Response};
@@ -65,6 +65,100 @@ pub fn listing(app: &App, account: &str) -> Vec<Page> {
     let mut pages: Vec<Page> = ids.iter().filter_map(|id| find(app, account, id).map(|(page, _)| page)).collect();
     pages.sort_by(|a, b| a.title.cmp(&b.title));
     pages
+}
+
+/// La vue tableur d'une base : la même page isolée et le même pont qu'une page applicative.
+const TABLE: &str = include_str!("table.html");
+
+fn host(title: &str, back: (&str, &str), extra: &str, content: &str, api: &str, csrf: &str) -> Response {
+    let (shown, back_url, back_label) = (escape(title), back.0, back.1);
+    let body = format!(
+        "<p class=\"crumbs page-bar\"><a href=\"{back_url}\">‹ {back_label}</a> <span>{shown}</span>{extra}</p><iframe id=\"page-app\" class=\"page-app\" title=\"{shown}\" sandbox=\"allow-scripts allow-forms\" src=\"{content}\" data-api=\"{api}\" data-csrf=\"{}\"></iframe>{BRIDGE}",
+        escape(csrf)
+    );
+    crate::site::page_public(title, &body).into_response()
+}
+
+fn isolated(html: String) -> Response {
+    let mut response = ([(header::CACHE_CONTROL, "no-store")], Html(html)).into_response();
+    response.extensions_mut().insert(Isolated);
+    response
+}
+
+fn live_base(app: &App, account: &str, space: &str, id: &str) -> Option<Base> {
+    let state = app.memory(account)?.state().ok()?;
+    let found = state.live_bases(account).find(|b| b.space == space && b.id == id && !state.is_retired(account, space)).cloned();
+    found
+}
+
+fn no_base() -> Response {
+    (StatusCode::NOT_FOUND, crate::site::page("Base introuvable", "<h1>Base introuvable</h1><p>Cette base n'existe pas ou a été retirée.</p><p><a href=\"/app/bases\">Retour aux bases</a></p>")).into_response()
+}
+
+pub async fn table_page(State(app): State<App>, headers: HeaderMap, Path((space, id)): Path<(String, String)>) -> Response {
+    let Some(account) = current_account(&app, &headers) else { return Redirect::to("/").into_response() };
+    let Some(base) = live_base(&app, &account, &space, &id) else { return no_base() };
+    let url = format!("/app/base/{}/{}", escape(&base.space), escape(&base.id));
+    let export = format!(" <a href=\"{url}/export.csv\" download>Exporter en CSV</a>");
+    host(&base.name, ("/app/bases", "Tables"), &export, &format!("{url}/grille"), &format!("{url}/api"), &csrf_token(&headers))
+}
+
+pub async fn table_content(State(app): State<App>, headers: HeaderMap, Path((space, id)): Path<(String, String)>) -> Response {
+    let Some(account) = current_account(&app, &headers) else { return no_base() };
+    let Some(base) = live_base(&app, &account, &space, &id) else { return no_base() };
+    let columns: Vec<Value> = base.columns.iter().map(|c| json!({ "name": c.name, "label": crate::words::label(&c.name), "kind": c.kind, "required": c.required })).collect();
+    // « < » échappé : un nom de colonne ne peut pas fermer la balise script.
+    let meta = json!({ "columns": columns, "readonly": base.is_view }).to_string().replace('<', "\\u003c");
+    isolated(TABLE.replacen("<head>", &format!("<head>{CLIENT}<script>const TABLE={meta}</script>"), 1))
+}
+
+pub async fn table_api(State(app): State<App>, headers: HeaderMap, Path((space, id)): Path<(String, String)>, Json(mut request): Json<Value>) -> Response {
+    let refuse = |status: StatusCode, text: &str| (status, Json(json!({ "error": text }))).into_response();
+    if !csrf_ok(&headers, request["csrf"].as_str().unwrap_or("")) {
+        return refuse(StatusCode::FORBIDDEN, "Session expirée. Rechargez la page.");
+    }
+    let Some(account) = current_account(&app, &headers) else { return refuse(StatusCode::FORBIDDEN, "Session expirée. Rechargez la page.") };
+    let Some(base) = live_base(&app, &account, &space, &id) else { return refuse(StatusCode::NOT_FOUND, "Base introuvable.") };
+    let op = request["op"].as_str().unwrap_or("").to_string();
+    let mut args = request["args"].take();
+    if !args.is_object() || !["rows", "add", "update", "retire"].contains(&op.as_str()) {
+        return refuse(StatusCode::BAD_REQUEST, "Opération inconnue.");
+    }
+    // La grille n'agit que sur sa base.
+    args["base"] = json!(base.id);
+    if (op == "update" || op == "retire") && !base.active_rows().any(|row| args["row"] == json!(row.id)) {
+        return refuse(StatusCode::BAD_REQUEST, "Cette ligne a changé. Rechargez la page.");
+    }
+    // Ce que la personne saisit est signé de son compte.
+    let mut auth = KeyAuth::local(&account);
+    auth.name = account.clone();
+    answer(operate(&app, &auth, &space, &op, &args))
+}
+
+fn csv_field(text: &str) -> String {
+    format!("\"{}\"", arcula_core::csv_safe_cell(text).replace('"', "\"\""))
+}
+
+pub async fn table_export(State(app): State<App>, headers: HeaderMap, Path((space, id)): Path<(String, String)>) -> Response {
+    let Some(account) = current_account(&app, &headers) else { return Redirect::to("/").into_response() };
+    let Some(base) = live_base(&app, &account, &space, &id) else { return no_base() };
+    let line = |cells: Vec<String>| cells.iter().map(|c| csv_field(c)).collect::<Vec<_>>().join(";") + "\r\n";
+    let mut csv = String::from("\u{feff}") + &line(base.columns.iter().map(|c| c.name.clone()).collect());
+    for row in base.active_rows() {
+        csv += &line(base.columns.iter().map(|c| row.values.get(&c.name).map_or_else(String::new, arcula_core::cell_text)).collect());
+    }
+    let name: String = base.name.chars().map(|c| if c.is_ascii_alphanumeric() { c } else { '-' }).collect();
+    ([(header::CONTENT_TYPE, "text/csv; charset=utf-8".to_string()), (header::CACHE_CONTROL, "no-store".to_string()), (header::CONTENT_DISPOSITION, format!("attachment; filename=\"{name}.csv\""))], csv).into_response()
+}
+
+fn answer(done: Result<Value, String>) -> Response {
+    match done {
+        Ok(done) => Json(done).into_response(),
+        Err(detail) => {
+            eprintln!("arcula: page, opération refusée : {detail}");
+            (StatusCode::BAD_REQUEST, Json(json!({ "error": "Rien n'a été enregistré. Vérifiez les valeurs, puis réessayez." }))).into_response()
+        }
+    }
 }
 
 fn not_found() -> Response {
@@ -152,11 +246,5 @@ pub async fn api(State(app): State<App>, headers: HeaderMap, Path((space, id)): 
         return refuse(StatusCode::NOT_FOUND, "Page introuvable.");
     }
     let auth = KeyAuth::local(&account);
-    match operate(&app, &auth, &space, request["op"].as_str().unwrap_or(""), &request["args"]) {
-        Ok(done) => Json(done).into_response(),
-        Err(detail) => {
-            eprintln!("arcula: page, opération refusée : {detail}");
-            refuse(StatusCode::BAD_REQUEST, "Rien n'a été enregistré. Vérifiez les valeurs, puis réessayez.")
-        }
-    }
+    answer(operate(&app, &auth, &space, request["op"].as_str().unwrap_or(""), &request["args"]))
 }

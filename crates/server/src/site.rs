@@ -3205,6 +3205,11 @@ pub async fn search_page(
     page("Recherche", &crate::ui::memory_layout(&tree, None, &content)).into_response()
 }
 
+fn french_date(at: i64) -> String {
+    let (year, month, day) = crate::civil::civil_from_days(crate::civil::paris_today(at));
+    format!("{day:02}/{month:02}/{year}")
+}
+
 pub async fn bases_page(State(app): State<App>, headers: HeaderMap) -> Response {
     let Some(account) = current_account(&app, &headers) else {
         return Redirect::to("/").into_response();
@@ -3217,70 +3222,27 @@ pub async fn bases_page(State(app): State<App>, headers: HeaderMap) -> Response 
         Ok(state) => state,
         Err(_) => return unavailable(),
     };
-    let mut body = String::from("<h1>Bases</h1><ul>");
-    let mut bases: Vec<_> = state.live_bases(&account).collect();
-    bases.sort_by(|a, b| a.name.cmp(&b.name));
+    let mut body = String::from("<h1>Tables</h1><ul>");
+    let mut bases: Vec<_> = state.live_bases(&account).filter(|b| !state.is_retired(&account, &b.space)).collect();
+    bases.sort_by(|a, b| (&a.space, &a.name).cmp(&(&b.space, &b.name)));
     for base in &bases {
+        let count = base.active_count();
+        let last = base.row_log.iter().map(|row| row.created_at).max().unwrap_or(base.created_at);
         body.push_str(&format!(
-            "<li><a href=\"/app/base/{}/{}\">{}</a> <span class=\"muted\">{} lignes</span></li>",
+            "<li><a href=\"/app/base/{}/{}\">{}</a> <span class=\"muted\">{} · {count} ligne{} · modifiée le {}</span></li>",
             escape(&base.space),
             escape(&base.id),
             escape(&base.name),
-            base.rows.len()
+            escape(&crate::words::label(&base.space)),
+            if count > 1 { "s" } else { "" },
+            french_date(last)
         ));
     }
     if bases.is_empty() {
         body.push_str("<li class=\"muted\">Aucune base pour l'instant. Une base range des données en lignes et en colonnes ; elle se crée depuis votre assistant (voir Connexions pour le brancher).</li>");
     }
     body.push_str("</ul><p><a href=\"/app\">Retour à ma mémoire</a></p>");
-    page("Bases", &body).into_response()
-}
-
-pub async fn base_page(
-    State(app): State<App>,
-    headers: HeaderMap,
-    axum::extract::Path((space, id)): axum::extract::Path<(String, String)>,
-) -> Response {
-    let Some(account) = current_account(&app, &headers) else {
-        return Redirect::to("/").into_response();
-    };
-    let store = match app.memory(&account) {
-        Some(store) => store,
-        None => return unavailable(),
-    };
-    let state = match store.state() {
-        Ok(state) => state,
-        Err(_) => return unavailable(),
-    };
-    let Some(base) = state.bases.get(&(account, space.clone(), id.clone())).filter(|base| !base.is_dropped()) else {
-        return (
-            StatusCode::NOT_FOUND,
-            page(
-                "Base introuvable",
-                "<h1>Base introuvable</h1><p>Cette base n'existe pas ou a été retirée.</p><p><a href=\"/app/bases\">Retour aux bases</a></p>",
-            ),
-        )
-            .into_response();
-    };
-    let mut body = format!("<h1>{}</h1><div class=\"table-wrap\" tabindex=\"0\" role=\"region\" aria-label=\"Tableau\"><table border=\"1\" cellpadding=\"6\"><tr>", escape(&base.name));
-    for column in &base.columns {
-        body.push_str(&format!("<th>{}</th>", escape(&column.name)));
-    }
-    body.push_str("</tr>");
-    for row in base.rows.iter().take(500) {
-        body.push_str("<tr>");
-        for value in row {
-            body.push_str(&format!("<td>{}</td>", escape(value)));
-        }
-        body.push_str("</tr>");
-    }
-    body.push_str("</table></div>");
-    body.push_str(&format!(
-        "<p class=\"muted\">{} lignes affichées sur {}</p><p><a href=\"/app/bases\">Retour</a></p>",
-        base.rows.len().min(500),
-        base.rows.len()
-    ));
-    page(&base.name, &body).into_response()
+    page("Tables", &body).into_response()
 }
 
 pub async fn dashboards_page(State(app): State<App>, headers: HeaderMap) -> Response {

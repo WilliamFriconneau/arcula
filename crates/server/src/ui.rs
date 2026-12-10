@@ -54,6 +54,7 @@ pub fn icon(name: &str) -> String {
         "pulse" => "<path d=\"M3 12h4l3-7 4 14 3-7h4\"/>",
         "coin" => "<circle cx=\"12\" cy=\"12\" r=\"8\"/><path d=\"M15 9a4 4 0 1 0 0 6M7 11h6M7 14h5\"/>",
         "dash" => "<path d=\"M4 20V10M10 20V4M16 20v-7M22 20H2\"/>",
+        "table" => "<path d=\"M4 5h16v14H4zM4 10h16M10 10v9\"/>",
         "folder" => "<path d=\"M3 7a2 2 0 0 1 2-2h4l2 2h8a2 2 0 0 1 2 2v8a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2z\"/>",
         _ => return String::new(),
     };
@@ -115,6 +116,7 @@ fn nav_html(account: &str, admin: bool, path: &str, query: &str) -> String {
             ("/app", "Mémoire", "home"),
             ("/journal", "Journal", "pen"),
             ("/app/dashboards", "Tableaux de bord", "dash"),
+            ("/app/bases", "Tables", "table"),
             ("/connexions", "Connexions", "plug"),
             ("/account", "Compte", "user"),
         ];
@@ -125,6 +127,8 @@ fn nav_html(account: &str, admin: bool, path: &str, query: &str) -> String {
     };
     let current = if is_admin_path(path) {
         Some("/admin")
+    } else if path.starts_with("/app/base/") {
+        Some("/app/bases")
     } else if path.starts_with("/app/dashboard/") {
         Some("/app/dashboards")
     } else if path == "/aide" {
