@@ -84,7 +84,7 @@ const clock=()=>{const d=new Date();return pad(d.getHours())+':'+pad(d.getMinute
 const day=s=>new Date(s+'T12:00').toLocaleDateString('fr-FR',{weekday:'long',day:'numeric',month:'long'});
 const uid=()=>Date.now().toString(36)+Math.random().toString(36).slice(2,8);
 const TODO='prévu', DONE='fait';
-let night=null, bankRows=[], planRows=[], form=null, openBank=false, openPlan=false, trimp=null, B={}, bank=[], programme=[], rows=[], log=[], goals=[], chosen='', filter={ex:'',days:30}, shown=8, date=today(), idx=0, cur=null, draft=null, view='session', busy=false, error='', last={}, pain=false;
+let night=null, bankRows=[], planRows=[], form=null, openBank=false, openPlan=false, B={}, bank=[], programme=[], rows=[], log=[], goals=[], chosen='', filter={ex:'',days:30}, shown=8, date=today(), idx=0, cur=null, draft=null, view='session', busy=false, error='', last={}, pain=false;
 
 const call=(op,args)=>arcula.call(op,args);
 async function all(base,filters){let out=[],cursor;do{const r=await call('rows',{base,filters,limit:200,cursor});out=out.concat(r.items);cursor=r.next_cursor}while(cursor&&out.length<5000);return out}
@@ -112,8 +112,6 @@ async function load(){
     night=recent.map(r=>r.values).filter(v=>v.date>=ago(2)&&(v.sommeil_h!=null||v.energie_pct!=null))
       .sort((a,b)=>String(b.date).localeCompare(String(a.date))||String(b.heure||'').localeCompare(String(a.heure||'')))[0]||null;
   }
-  const daily=list.find(b=>has(b,'date','charge_trimp_7j'));
-  if(daily) trimp=(await all(daily.id)).map(r=>r.values).filter(v=>v.charge_trimp_7j!=null).sort((a,b)=>b.date.localeCompare(a.date))[0]||null;
   const on=d=>log.filter(r=>r.values.date===d);
   rows=on(date);
   if(!rows.length){const next=log.filter(r=>r.values.statut===TODO&&r.values.date>date).map(r=>r.values.date).sort()[0];if(next){date=next;rows=on(date)}}
@@ -350,7 +348,20 @@ const ago=n=>{const d=new Date();d.setDate(d.getDate()-n);return iso(d)};
 const monday=s=>{const d=new Date(s+'T12:00');d.setDate(d.getDate()-(d.getDay()+6)%7);return iso(d)};
 const short=s=>new Date(s+'T12:00').toLocaleDateString('fr-FR',{day:'numeric',month:'short'});
 const nice=n=>Math.round(n*10)/10;
-const doneSets=()=>log.map(r=>r.values).filter(v=>v.statut===DONE&&!v.echauffement);
+// <charge-activite>
+// Le carnet mêle séries (série, charge, répétitions) et activités importées (une ligne par activité, avec sa charge cardiaque ou ressentie).
+const isSet=v=>v.serie!=null||v.reps!=null||v.charge!=null;
+const loadOf=v=>v.charge_trimp!=null?{n:v.charge_trimp,k:'trimp'}:v.charge_srpe!=null?{n:v.charge_srpe,k:'srpe'}:null;
+// Charge sur 7 jours glissants (aujourd'hui compris) : somme des charges des activités faites ; null s'il n'y en a aucune.
+const weekLoad=(vals,from,to)=>{
+  const mine=vals.filter(v=>v.statut==='fait'&&v.date>from&&v.date<=to).map(v=>({v,l:loadOf(v)})).filter(x=>x.l);
+  if(!mine.length) return null;
+  const kind=mine.every(x=>x.l.k==='trimp')?'trimp':mine.every(x=>x.l.k==='srpe')?'srpe':'mixte';
+  return {total:mine.reduce((t,x)=>t+x.l.n,0),count:mine.length,kind,last:mine.map(x=>x.v.date).sort().pop()};
+};
+// </charge-activite>
+const doneRows=()=>log.map(r=>r.values).filter(v=>v.statut===DONE&&!v.echauffement);
+const doneSets=()=>doneRows().filter(isSet);
 const volume=l=>l.reduce((t,v)=>t+(v.charge||0)*(v.reps||0),0);
 const mean=l=>l.length?l.reduce((a,b)=>a+b,0)/l.length:null;
 
@@ -378,13 +389,14 @@ function objectives(recent){
     return `<div class="goal"><div><span>${esc(g.groupe)}</span><span>${num(nice(n))} / ${num(g.objectif_series)} séries</span></div><div class="bar"><i style="width:${Math.min(100,100*n/g.objectif_series)}%"></i></div>${g.pret_le&&g.pret_le>today()?`<p class="muted">Prêt le ${esc(short(g.pret_le))}</p>`:''}</div>`;
   }).join('')||'<p class="muted">Aucun objectif enregistré.</p>';
   // Séries de musculation sans groupe connu : signalées, pour ne pas les croire perdues.
-  const orphans=[...new Set(recent.filter(v=>v.type!=='Cardio'&&!groupOf(v.exercice)).map(v=>v.exercice))];
+  const orphans=[...new Set(recent.filter(v=>isSet(v)&&v.type!=='Cardio'&&!groupOf(v.exercice)).map(v=>v.exercice))];
   return lines+(orphans.length?`<p class="muted" id="orphans">Non rattaché à un groupe : ${orphans.map(esc).join(', ')}. Ajoutez-le à la banque pour le compter.</p>`:'');
 }
 
 function stats(){
+  const load=weekLoad(log.map(r=>r.values),ago(7),today());
   const done=doneSets(), week=done.filter(v=>v.date>ago(7)), rpe=mean(week.map(v=>v.rpe).filter(x=>x!=null));
-  const sessions=new Set(done.filter(v=>v.date>ago(30)).map(v=>v.date)).size;
+  const sessions=new Set(doneRows().filter(v=>v.date>ago(30)).map(v=>v.date)).size;
   const loaded=done.filter(v=>v.charge>0);
   const names=[...new Set([...loaded].sort((a,b)=>b.date.localeCompare(a.date)).map(v=>v.exercice))];
   if(!names.includes(chosen)) chosen=names[0]||'';
@@ -398,7 +410,7 @@ function stats(){
   const perWeek=weeks.map(w=>({x:short(w),y:volume(done.filter(v=>monday(v.date)===w))}));
   const effort=weeks.map(w=>({x:short(w),y:mean(done.filter(v=>monday(v.date)===w&&v.rpe!=null).map(v=>v.rpe))})).filter(p=>p.y!=null).map(p=>({x:p.x,y:nice(p.y)}));
   const tile=(v,t)=>`<div class="card"><strong>${v}</strong><span>${t}</span></div>`;
-  $('#stats').innerHTML=`<div class="tiles">${tile(week.length,'séries sur 7 jours')}${tile(num(Math.round(volume(week))),'kg soulevés sur 7 jours')}${tile(rpe==null?'–':num(nice(rpe)),'effort moyen sur 10')}${tile(sessions,'séances sur 30 jours')}${trimp?tile(num(Math.round(trimp.charge_trimp_7j)),'charge sur 7 jours (TRIMP, effort cardiaque cumulé) au '+esc(short(trimp.date))):''}${night?`<div class="card"><strong>${night.sommeil_h!=null?num(night.sommeil_h)+' h':num(night.energie_pct)+' %'}</strong><span>${night.sommeil_h!=null?'sommeil':'énergie'} la nuit dernière${night.sommeil_h!=null&&night.energie_pct!=null?' · énergie '+num(night.energie_pct)+' %':''}</span></div>`:''}</div>
+  $('#stats').innerHTML=`<div class="tiles">${tile(week.length,'séries sur 7 jours')}${tile(num(Math.round(volume(week))),'kg soulevés sur 7 jours')}${tile(rpe==null?'–':num(nice(rpe)),'effort moyen sur 10')}${tile(sessions,'séances sur 30 jours')}${load?tile(num(Math.round(load.total)),'charge sur 7 jours ('+(load.kind==='trimp'?'TRIMP, effort cardiaque cumulé':load.kind==='srpe'?'durée × effort ressenti':'effort cardiaque ou ressenti')+') · '+load.count+(load.count>1?' activités':' activité')):''}${night?`<div class="card"><strong>${night.sommeil_h!=null?num(night.sommeil_h)+' h':num(night.energie_pct)+' %'}</strong><span>${night.sommeil_h!=null?'sommeil':'énergie'} la nuit dernière${night.sommeil_h!=null&&night.energie_pct!=null?' · énergie '+num(night.energie_pct)+' %':''}</span></div>`:''}</div>
 <div class="grid"><div class="card"><h2>Charge par exercice</h2><select id="ex" aria-label="Exercice suivi">${names.map(n=>`<option ${n===chosen?'selected':''}>${esc(n)}</option>`).join('')}</select>${chart(curve,'Charge maximale par séance : '+chosen)}${best.size?`<p class="muted">Record : ${num(Math.max(...best.values()))} kg</p><h2>Charge × répétitions par séance (kg)</h2>${chart(work,'Charge fois répétitions : '+chosen,true)}<h2>Dernières séries</h2>${last}`:''}</div>
 <div class="card"><h2>Volume par semaine (kg)</h2>${chart(perWeek,'Volume par semaine',true)}<h2>Effort moyen</h2>${chart(effort,'Effort moyen par semaine')}</div>
 <div class="card"><h2>Objectifs de la semaine</h2>${objectives(done.filter(v=>v.date>=monday(today())))}</div></div>`;

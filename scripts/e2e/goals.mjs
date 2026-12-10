@@ -30,3 +30,20 @@ assert.equal(f.weight("Rowing d'essai", ["biceps"]), 0.5);
 assert.equal(f.weight("Rowing d'essai", ["dos"]), 1);
 assert.equal(f.weight("Hammer curl", ["triceps"]), 0);
 console.log("décompte par muscle : ok (" + Object.keys(cases).length + " cas)");
+
+// Charge sur 7 jours depuis le carnet.
+const blk = html.match(/\/\/ <charge-activite>([\s\S]*?)\/\/ <\/charge-activite>/)[1];
+const c = new Function(blk + "; return {isSet, loadOf, weekLoad};")();
+const act = (date, extra) => ({ date, statut: "fait", exercice: "Activité", ...extra });
+const vals = [
+  act("2026-12-10", { charge_trimp: 40.4 }), act("2026-12-07", { charge_trimp: 30 }), act("2026-12-03", { charge_trimp: 99 }),
+  act("2026-12-09", { charge_trimp: 50, statut: "prévu" }), act("2026-12-08", { duree_min: 25 }),
+  { date: "2026-12-10", statut: "fait", exercice: "Squat", serie: 1, charge: 60, reps: 8 },
+];
+const w = c.weekLoad(vals, "2026-12-03", "2026-12-10");
+assert.equal(w.total, 70.4); assert.equal(w.count, 2); assert.equal(w.kind, "trimp"); assert.equal(w.last, "2026-12-10");
+assert.equal(c.weekLoad([act("2026-12-10", { duree_min: 25 })], "2026-12-03", "2026-12-10"), null);
+assert.equal(c.weekLoad([act("2026-12-10", { charge_srpe: 120 })], "2026-12-03", "2026-12-10").kind, "srpe");
+assert.equal(c.weekLoad([act("2026-12-10", { charge_srpe: 120 }), act("2026-12-09", { charge_trimp: 10 })], "2026-12-03", "2026-12-10").kind, "mixte");
+assert.equal(c.isSet(act("2026-12-10", { charge_trimp: 40 })), false); assert.equal(c.isSet(vals[5]), true);
+console.log("charge sur 7 jours depuis le carnet : ok");
