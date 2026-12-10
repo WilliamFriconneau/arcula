@@ -27,8 +27,9 @@ svg text{fill:var(--muted);font-size:11px}
 .line{display:flex;gap:.4rem;align-items:center;border-top:1px solid var(--line);padding:.3rem 0}.line>span{flex:1;min-width:0}.line button{min-height:44px;min-width:44px}
 summary{cursor:pointer;min-height:44px;font-weight:650}label.field{display:block;margin:.4rem 0}input[type=number]{width:100%;min-height:48px;border:1px solid var(--line);border-radius:12px;background:var(--bg);padding:.4rem .7rem;appearance:textfield}
 .log{border-top:1px solid var(--line);padding:.4rem 0}.log b{display:block}
-@media(min-width:56rem){.grid{grid-template-columns:repeat(3,minmax(0,1fr))}.cols{display:grid;grid-template-columns:minmax(0,1fr) minmax(0,1fr);gap:1rem;align-items:start}}
-@media(max-width:56rem){.cols{display:block}.cols[hidden]{display:none}section[hidden]{display:none}nav.tabs button.on{background:var(--hl);color:var(--hl-ink);border-color:var(--hl);font-weight:650}}
+@media(min-width:56rem){.grid{grid-template-columns:repeat(3,minmax(0,1fr))}}
+.cols[hidden],section[hidden]{display:none}
+#today,#journal{max-width:44rem;margin-inline:auto}
 h1{font-size:1.45rem;line-height:1.2;margin:.4rem 0}
 p{margin:.35rem 0}
 .muted{color:var(--muted);font-size:.9rem}
@@ -134,6 +135,48 @@ function groups(){
   return [...map.values()];
 }
 const info=name=>bank.find(b=>b.exercice===name)||{};
+// <groupe-musculaire>
+// Rattache une série saisie à un groupe musculaire. Le nom saisi n'est pas toujours celui de la
+// banque (« Triceps corde poulie » pour « Triceps corde poulie haute ») : nom identique, nom voisin,
+// mots communs, puis mots-clés. Sans réponse, l'exercice reste « non rattaché » (il est signalé,
+// jamais compté 0 en silence).
+const norm=s=>String(s||'').toLowerCase().normalize('NFD').replace(/[̀-ͯ]/g,'').replace(/[^a-z0-9]+/g,' ').trim();
+const words=s=>norm(s).split(' ').filter(w=>w.length>2);
+const KEYWORDS=[[/triceps|dips/,'Triceps'],[/leg curl|souleve|hip thrust|ischio|fessier/,'Ischios / fessiers'],[/biceps|curl|hammer|marteau/,'Biceps'],
+  [/pompe|developpe (couche|incline|poitrine)|developpe.*(couche|incline)|pectoraux|ecarte/,'Pectoraux'],[/tirage|rowing|traction|\bdos\b/,'Dos'],
+  [/squat|presse|fente|leg extension|extension jambes|quadriceps/,'Quadriceps'],[/militaire|epaule|elevation lat/,'Épaules']];
+function cardOf(name){
+  const n=norm(name);
+  if(!n) return null;
+  const cards=bank.filter(b=>b.exercice);
+  const exact=cards.find(b=>norm(b.exercice)===n);
+  if(exact) return exact;
+  const near=cards.filter(b=>{const m=norm(b.exercice);return m&&(m.startsWith(n+' ')||n.startsWith(m+' '))}).sort((a,b)=>norm(b.exercice).length-norm(a.exercice).length)[0];
+  if(near) return near;
+  const mine=new Set(words(name));
+  let best=null,bestScore=0;
+  for(const b of cards){
+    const theirs=new Set(words(b.exercice)), common=[...mine].filter(w=>theirs.has(w)).length;
+    const score=common/Math.max(mine.size,theirs.size,1);
+    if(common>=2&&score>bestScore){best=b;bestScore=score}
+  }
+  return best;
+}
+function groupOf(name){
+  const card=cardOf(name);
+  if(card&&card.groupe) return card.groupe;
+  const n=norm(name);
+  const hit=n&&KEYWORDS.find(([re])=>re.test(n));
+  return hit?hit[1]:null;
+}
+const groupTokens=g=>plain(g).split('/').map(p=>p.trim()).filter(Boolean);
+// Une série compte 1 pour son groupe, 0,5 pour son groupe secondaire (colonne groupe_secondaire de la banque).
+function weight(name,parts){
+  if(groupTokens(groupOf(name)).some(p=>parts.includes(p))) return 1;
+  const card=cardOf(name);
+  return card&&groupTokens(card.groupe_secondaire).some(p=>parts.includes(p))?0.5:0;
+}
+// </groupe-musculaire>
 const planLine=g=>programme.find(p=>p.exercice===g.name&&p.seance===g.sets[0].values.seance)||programme.find(p=>p.exercice===g.name)||{};
 
 async function history(name){
@@ -162,14 +205,14 @@ async function show(){
   stats();journal();manage();
 }
 
-// Sur un téléphone, une section à la fois : les onglets deviennent de vrais onglets.
+// Une section à la fois, sur téléphone comme sur ordinateur.
 let panel='today';
 function setPanel(name){
   panel=name;
   const narrow=matchMedia('(max-width:56rem)').matches;
-  for(const id of ['stats','today','journal','manage']){const el=document.getElementById(id);if(el)el.hidden=narrow&&id!==name}
-  const cols=document.getElementById('cols');if(cols)cols.hidden=narrow&&name!=='today'&&name!=='journal';
-  document.querySelectorAll('nav.tabs button').forEach(b=>b.classList.toggle('on',b.dataset.go===name));
+  for(const id of ['stats','today','journal','manage']){const el=document.getElementById(id);if(el)el.hidden=id!==name}
+  const cols=document.getElementById('cols');if(cols)cols.hidden=name!=='today'&&name!=='journal';
+  document.querySelectorAll('nav.tabs button').forEach(b=>{const on=b.dataset.go===name;b.classList.toggle('on',on);on?b.setAttribute('aria-current','page'):b.removeAttribute('aria-current')});
   if(narrow)scrollTo({top:0,behavior:'smooth'});
 }
 addEventListener('resize',()=>setPanel(panel));
@@ -325,13 +368,18 @@ function chart(points,label,bars){
 const plain=g=>String(g||'').toLowerCase().replace(/\(.*?\)/g,'').trim();
 function objectives(recent){
   const latest=new Map();
-  for(const g of [...goals].sort((a,b)=>String(a.date).localeCompare(String(b.date)))) latest.set(g.groupe,g);
-  return [...latest.values()].filter(g=>g.objectif_series).map(g=>{
-    const parts=plain(g.groupe).split('/').map(p=>p.trim());
-    const known=bank.some(b=>parts.includes(plain(b.groupe)));
-    const n=known?recent.filter(v=>parts.includes(plain(info(v.exercice).groupe))).length:(g.series_semaine||0);
-    return `<div class="goal"><div><span>${esc(g.groupe)}</span><span>${n} / ${num(g.objectif_series)} séries</span></div><div class="bar"><i style="width:${Math.min(100,100*n/g.objectif_series)}%"></i></div>${g.pret_le&&g.pret_le>today()?`<p class="muted">Prêt le ${esc(short(g.pret_le))}</p>`:''}</div>`;
+  for(const g of [...goals].sort((a,b)=>String(a.date).localeCompare(String(b.date)))) latest.set(plain(g.groupe),g);
+  const all=[...latest.values()].filter(g=>g.objectif_series);
+  const labels=all.map(g=>groupTokens(g.groupe));
+  const known=(parts)=>bank.some(b=>groupTokens(b.groupe).some(p=>parts.includes(p)))||KEYWORDS.some(([,k])=>groupTokens(k).some(p=>parts.includes(p)));
+  const lines=all.map(g=>{
+    const parts=groupTokens(g.groupe);
+    const n=known(parts)?recent.reduce((t,v)=>t+weight(v.exercice,parts),0):(g.series_semaine||0);
+    return `<div class="goal"><div><span>${esc(g.groupe)}</span><span>${num(nice(n))} / ${num(g.objectif_series)} séries</span></div><div class="bar"><i style="width:${Math.min(100,100*n/g.objectif_series)}%"></i></div>${g.pret_le&&g.pret_le>today()?`<p class="muted">Prêt le ${esc(short(g.pret_le))}</p>`:''}</div>`;
   }).join('')||'<p class="muted">Aucun objectif enregistré.</p>';
+  // Séries de musculation sans groupe connu : signalées, pour ne pas les croire perdues.
+  const orphans=[...new Set(recent.filter(v=>v.type!=='Cardio'&&!groupOf(v.exercice)).map(v=>v.exercice))];
+  return lines+(orphans.length?`<p class="muted" id="orphans">Non rattaché à un groupe : ${orphans.map(esc).join(', ')}. Ajoutez-le à la banque pour le compter.</p>`:'');
 }
 
 function stats(){
@@ -353,7 +401,7 @@ function stats(){
   $('#stats').innerHTML=`<div class="tiles">${tile(week.length,'séries sur 7 jours')}${tile(num(Math.round(volume(week))),'kg soulevés sur 7 jours')}${tile(rpe==null?'–':num(nice(rpe)),'effort moyen sur 10')}${tile(sessions,'séances sur 30 jours')}${trimp?tile(num(Math.round(trimp.charge_trimp_7j)),'charge sur 7 jours (TRIMP, effort cardiaque cumulé) au '+esc(short(trimp.date))):''}${night?`<div class="card"><strong>${night.sommeil_h!=null?num(night.sommeil_h)+' h':num(night.energie_pct)+' %'}</strong><span>${night.sommeil_h!=null?'sommeil':'énergie'} la nuit dernière${night.sommeil_h!=null&&night.energie_pct!=null?' · énergie '+num(night.energie_pct)+' %':''}</span></div>`:''}</div>
 <div class="grid"><div class="card"><h2>Charge par exercice</h2><select id="ex" aria-label="Exercice suivi">${names.map(n=>`<option ${n===chosen?'selected':''}>${esc(n)}</option>`).join('')}</select>${chart(curve,'Charge maximale par séance : '+chosen)}${best.size?`<p class="muted">Record : ${num(Math.max(...best.values()))} kg</p><h2>Charge × répétitions par séance (kg)</h2>${chart(work,'Charge fois répétitions : '+chosen,true)}<h2>Dernières séries</h2>${last}`:''}</div>
 <div class="card"><h2>Volume par semaine (kg)</h2>${chart(perWeek,'Volume par semaine',true)}<h2>Effort moyen</h2>${chart(effort,'Effort moyen par semaine')}</div>
-<div class="card"><h2>Objectifs de la semaine</h2>${objectives(week)}</div></div>`;
+<div class="card"><h2>Objectifs de la semaine</h2>${objectives(done.filter(v=>v.date>=monday(today())))}</div></div>`;
 }
 
 function journal(){
@@ -445,7 +493,7 @@ async function run(work){
 }
 
 document.addEventListener('click',e=>{
-  const go=e.target.closest('[data-go]');if(go){setPanel(go.dataset.go);if(!matchMedia('(max-width:56rem)').matches)document.getElementById(go.dataset.go).scrollIntoView({behavior:'smooth'});return}
+  const go=e.target.closest('[data-go]');if(go){setPanel(go.dataset.go);return}
   const t=e.target.closest('[data-act]');if(!t)return;
   const a=t.dataset.act;
   if(a==='older'){shown+=12;return journal()}
