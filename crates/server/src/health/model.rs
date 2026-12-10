@@ -6,6 +6,9 @@ pub(super) const DAILY: &str = "Sant\u{e9} quotidienne";
 pub(super) const DAILY_VIEW: &str = "Sant\u{e9} quotidienne (priorit\u{e9})";
 pub(super) const ACTIVITIES: &str = "Activit\u{e9}s";
 pub(super) const SYMPTOMS: &str = "Sympt\u{f4}mes";
+/// The two journals kept by hand: they exist before any deposit and are never created here.
+pub(super) const SIGNS_V2: &str = "Journal des signes v2";
+pub(super) const MOOD: &str = "Humeur (\u{e9}tat d'esprit)";
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(super) enum ColumnKind {
