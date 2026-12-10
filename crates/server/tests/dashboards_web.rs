@@ -127,7 +127,7 @@ async fn the_entry_block_is_a_real_form_that_writes_to_the_base() {
     assert!(html.contains("name=\"f_statut\" value=\"fait\""), "valeur par défaut : {html}");
     assert!(!html.contains("name=\"f_date\" value=\"\""), "la date par défaut est aujourd'hui");
     assert!(html.contains("Reprendre la dernière série"));
-    assert!(!html.contains("<details") && !html.contains("<summary"));
+    assert!(html.contains("<details open><summary>"), "formulaire ouvert, repliable");
     // Reprendre : les champs reprennent la dernière série, la date reste celle du jour.
     let (_, again) = get(&f, &format!("/app/dashboard/sport/{id}?reprendre=0")).await;
     assert!(again.contains("name=\"f_charge\" value=\"42.5\"") && again.contains("name=\"f_exercice\" value=\"Tirage\""), "{again}");
@@ -161,7 +161,7 @@ async fn the_entry_block_is_a_real_form_that_writes_to_the_base() {
     assert_eq!(status, StatusCode::NOT_FOUND);
     // La liste des tableaux de bord montre aussi ceux qui sont des fichiers.
     let (_, list) = get(&f, "/app/dashboards").await;
-    assert!(list.contains(&format!("/app/dashboard/sport/{id}")) && list.contains("entrainement"), "{list}");
+    assert!(list.contains(&format!("/app/dashboard/sport/{id}")) && list.contains("Entraînement"), "{list}");
 }
 
 #[tokio::test]
@@ -193,11 +193,10 @@ async fn every_block_type_is_drawn_and_an_unknown_one_says_so() {
     assert!(html.matches("<svg class=\"chart\"").count() == 2 && html.contains("<polyline") && html.contains("<rect class=\"bar"), "graphiques");
     assert!(html.contains("<ul class=\"legend\">"), "légende des séries groupées");
     assert!(html.contains("<table>") && html.contains("Seules les premières lignes"), "tableau tronqué");
-    assert!(html.contains("<ol class=\"timeline\">") && html.contains("2026-01-15"));
+    assert!(html.contains("<ol class=\"timeline\">") && html.contains("15 janv. 2026"));
     assert!(html.contains("<form class=\"entry-form\""));
-    assert!(html.contains("Bloc non pris en charge : gauge"), "{html}");
+    assert!(html.contains("Bloc non pris en charge"), "{html}");
     assert!(html.contains("Ce bloc ne peut pas être affiché"), "un bloc en erreur n'efface pas les autres");
-    assert!(!html.contains("<details") && !html.contains("<summary"));
     // Version 1 : table, timeline, metric ; un type inconnu reste propre.
     let v1 = json!({"version": 1, "title": "Ancien", "cards": [
         {"title": "Table", "kind": "table", "base": base, "columns": ["exercice", "charge"]},
@@ -209,7 +208,7 @@ async fn every_block_type_is_drawn_and_an_unknown_one_says_so() {
     let (status, html) = get(&f, &format!("/app/dashboard/sport/{id}")).await;
     assert_eq!(status, StatusCode::OK);
     assert!(html.matches("<table>").count() == 2 && html.contains("<ol class=\"timeline\">"), "{html}");
-    assert!(html.contains("Bloc non pris en charge : pie") && !html.contains("<pre>") && !html.contains("&quot;"));
+    assert!(html.contains("Bloc non pris en charge") && !html.contains("<pre>") && !html.contains("&quot;"));
     // Un tableau vide ou sans base lisible ne casse pas la page.
     let empty = json!({"version": 2, "title": "Vide", "cards": [
         {"type": "line", "title": "Rien", "base": base, "x": "date", "y": ["charge"], "filter": {"exercice": "Inconnu"}},

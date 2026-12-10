@@ -9,8 +9,10 @@ use axum::http::{HeaderMap, StatusCode};
 use axum::response::{IntoResponse, Redirect, Response};
 use serde_json::{json, Value};
 
+use crate::dashboards::WebDashboard;
 use crate::site::{csrf_ok, csrf_token, current_account, escape, page};
-use crate::ui::enc;
+use crate::ui::{enc, icon};
+use crate::words;
 use crate::App;
 
 #[derive(serde::Deserialize, Default)]
@@ -62,7 +64,7 @@ fn label_of(card: &Value, column: &str) -> String {
     let found = schema.iter().find(|c| c["name"] == column);
     let label = found.and_then(|c| c["label"].as_str()).unwrap_or(column).to_string();
     match found.and_then(|c| c["unit"].as_str()) {
-        Some(unit) if !unit.is_empty() => format!("{label} ({unit})"),
+        Some(unit) if !unit.is_empty() && !label.ends_with(&format!("({unit})")) => format!("{label} ({unit})"),
         _ => label,
     }
 }
@@ -104,7 +106,9 @@ fn entry_form(card: &Value, index: usize, space: &str, id: &str, csrf: &str, val
             .unwrap_or_default();
         let field = format!("f_{column}");
         let req = if required { " required" } else { "" };
+        let clock = matches!(column.as_str(), "heure" | "time") && (value.is_empty() || (value.len() == 5 && value.as_bytes()[2] == b':'));
         let input = match kind {
+            "text" if clock => format!("<input type=\"time\" id=\"{f}\" name=\"{f}\" value=\"{v}\"{req}>", f = escape(&field), v = escape(&value)),
             "date" => format!("<input type=\"date\" id=\"{f}\" name=\"{f}\" value=\"{v}\"{req}>", f = escape(&field), v = escape(&value)),
             "number" => format!("<input type=\"number\" step=\"any\" inputmode=\"decimal\" id=\"{f}\" name=\"{f}\" value=\"{v}\"{req}>", f = escape(&field), v = escape(&value)),
             "integer" => format!("<input type=\"number\" step=\"1\" inputmode=\"numeric\" id=\"{f}\" name=\"{f}\" value=\"{v}\"{req}>", f = escape(&field), v = escape(&value)),
@@ -135,8 +139,10 @@ fn cell(card: &Value, column: &str, value: &Value) -> String {
         .and_then(|list| list.iter().find(|c| c["name"] == column))
         .and_then(|c| c["kind"].as_str())
         .unwrap_or("");
-    let shown = show(value);
-    let _ = kind;
+    let shown = match (kind, value.as_str()) {
+        ("date", Some(text)) => words::date(text),
+        _ => show(value),
+    };
     escape(&shown)
 }
 
@@ -208,17 +214,37 @@ fn timeline_html(card: &Value) -> String {
     out
 }
 
+/// The unit and the label shown with a key figure. A count, a sum of products or a date
+/// has no column name worth showing: the card title says what the figure is.
+fn kpi_meta(card: &Value) -> (String, String) {
+    let column = card["columns"][0].as_str().unwrap_or("");
+    let found = card["schema"].as_array().and_then(|list| list.iter().find(|c| c["name"] == column));
+    let aggregate = card["aggregate"].as_str().unwrap_or("last");
+    let is_date = found.is_some_and(|c| c["kind"] == "date");
+    if matches!(aggregate, "count" | "sum_product") || is_date {
+        return (String::new(), String::new());
+    }
+    let text = |key: &str| found.and_then(|c| c[key].as_str()).unwrap_or("").to_string();
+    (text("unit"), text("label"))
+}
+
+fn kpi_value(card: &Value) -> String {
+    match card["value"].as_str() {
+        Some(text) => words::date(text),
+        None => show(&card["value"]),
+    }
+}
+
 fn kpi_html(card: &Value) -> String {
-    let unit = card["schema"][0]["unit"].as_str().unwrap_or("");
+    let (unit, label) = kpi_meta(card);
     let value = &card["value"];
-    let mut out = format!("<p class=\"kpi\"><strong>{}</strong>", escape(&show(value)));
+    let mut out = format!("<p class=\"kpi\"><strong>{}</strong>", escape(&kpi_value(card)));
     if !unit.is_empty() && !value.is_null() {
-        out.push_str(&format!(" <span class=\"kpi-u\">{}</span>", escape(unit)));
+        out.push_str(&format!(" <span class=\"kpi-u\">{}</span>", escape(&unit)));
     }
     out.push_str("</p>");
-    let label = card["schema"][0]["label"].as_str().unwrap_or("");
     if !label.is_empty() {
-        out.push_str(&format!("<p class=\"muted\">{}</p>", escape(label)));
+        out.push_str(&format!("<p class=\"muted\">{}</p>", escape(&label)));
     }
     if let (Some(now), Some(before), Some(days)) = (value.as_f64(), card["previous"].as_f64(), card["compare_days"].as_i64()) {
         let delta = now - before;
@@ -304,9 +330,10 @@ fn chart_html(card: &Value, bars: bool) -> String {
     let mut shown_labels: Vec<usize> = vec![0, cats.len() / 2, cats.len() - 1];
     shown_labels.dedup();
     for i in shown_labels {
-        let anchor = if i == 0 { "start" } else if i == cats.len() - 1 { "end" } else { "middle" };
-        let px = if i == 0 { left } else if i == cats.len() - 1 { w - right } else { fx(i) };
-        svg.push_str(&format!("<text class=\"axis\" x=\"{px:.1}\" y=\"{}\" text-anchor=\"{anchor}\">{}</text>", h - 8.0, escape(&cats[i])));
+        // Sous le point ; calé au bord seulement quand les points sont trop serrés.
+        let anchor = if step >= 60.0 { "middle" } else if i == 0 { "start" } else if i == cats.len() - 1 { "end" } else { "middle" };
+        let px = fx(i);
+        svg.push_str(&format!("<text class=\"axis\" x=\"{px:.1}\" y=\"{}\" text-anchor=\"{anchor}\">{}</text>", h - 8.0, escape(&words::short_date(&cats[i]))));
     }
     let count = series.len().max(1);
     for (n, (_, points)) in series.iter().enumerate() {
@@ -347,6 +374,25 @@ fn chart_html(card: &Value, bars: bool) -> String {
     out
 }
 
+/// A long title keeps every word: what follows the first « · » becomes the subtitle.
+fn heading(title: &str) -> (String, String) {
+    match title.split_once(" · ") {
+        Some((head, rest)) => (head.to_string(), rest.to_string()),
+        None => (title.to_string(), String::new()),
+    }
+}
+
+fn width_of(card: &Value) -> &'static str {
+    match card["type"].as_str().or_else(|| card["kind"].as_str()).unwrap_or("") {
+        "kpi" => "w3",
+        "metric" | "timeline" | "entry" => "w6",
+        "bar" => "w6",
+        "line" => "w8",
+        _ => "w12",
+    }
+}
+
+#[allow(clippy::too_many_arguments)]
 fn render_card(
     card: &Value,
     index: usize,
@@ -355,26 +401,130 @@ fn render_card(
     csrf: &str,
     values: &HashMap<String, String>,
     banner: &str,
+    open: bool,
 ) -> String {
-    let title = card["title"].as_str().unwrap_or("Bloc");
-    let mut out = format!("<section class=\"dcard\" id=\"carte-{index}\"><h2>{}</h2>", escape(title));
-    if let Some(kind) = card["unsupported"].as_str() {
-        out.push_str(&format!("<p class=\"muted\">Bloc non pris en charge : {}</p>", escape(kind)));
-    } else if let Some(detail) = card["error"].as_str() {
-        out.push_str(&format!("<p class=\"banner err\">Ce bloc ne peut pas être affiché : {}</p>", escape(detail)));
+    let (head, rest) = heading(card["title"].as_str().filter(|t| !t.trim().is_empty()).unwrap_or("Bloc"));
+    let mut title = format!("<h2>{}</h2>", escape(&head));
+    if !rest.is_empty() {
+        title.push_str(&format!("<p class=\"sub\">{}</p>", escape(&rest)));
+    }
+    let kind = card["type"].as_str().or_else(|| card["kind"].as_str()).unwrap_or("");
+    let mut broken = false;
+    let body = if card["unsupported"].is_string() {
+        broken = true;
+        "<p class=\"muted\">Bloc non pris en charge : ce type de bloc n'existe pas encore.</p>".to_string()
+    } else if card["error"].is_string() {
+        broken = true;
+        "<p class=\"banner err\">Ce bloc ne peut pas être affiché. Demandez à votre assistant de le corriger.</p>".to_string()
     } else {
-        match card["type"].as_str().or_else(|| card["kind"].as_str()).unwrap_or("") {
-            "entry" => out.push_str(&entry_form(card, index, space, id, csrf, values, banner)),
-            "kpi" => out.push_str(&kpi_html(card)),
-            "line" => out.push_str(&chart_html(card, false)),
-            "bar" => out.push_str(&chart_html(card, true)),
-            "table" | "metric" => out.push_str(&table_html(card)),
-            "timeline" => out.push_str(&timeline_html(card)),
-            other => out.push_str(&format!("<p class=\"muted\">Bloc non pris en charge : {}</p>", escape(other))),
+        match kind {
+            "entry" => entry_form(card, index, space, id, csrf, values, banner),
+            "kpi" => kpi_html(card),
+            "line" => chart_html(card, false),
+            "bar" => chart_html(card, true),
+            "table" | "metric" => table_html(card),
+            "timeline" => timeline_html(card),
+            _ => {
+                broken = true;
+                "<p class=\"muted\">Bloc non pris en charge.</p>".to_string()
+            }
         }
+    };
+    let width = if broken { "w6" } else { width_of(card) };
+    let mut out = format!("<section class=\"dcard {width}\" id=\"carte-{index}\" data-type=\"{}\">", escape(if broken { "error" } else { kind }));
+    if kind == "entry" && !broken {
+        let open = if open { " open" } else { "" };
+        out.push_str(&format!("<details{open}><summary>{title}</summary><div class=\"body\">{body}</div></details>"));
+    } else {
+        out.push_str(&format!("{title}<div class=\"body\">{body}</div>"));
     }
     out.push_str("</section>");
     out
+}
+
+fn icon_for(text: &str) -> &'static str {
+    let text = text.to_lowercase();
+    let has = |words: &[&str]| words.iter().any(|w| text.contains(w));
+    if has(&["santé", "health", "séance", "seance"]) {
+        "heart"
+    } else if has(&["entra", "sport", "récup", "objectif"]) {
+        "pulse"
+    } else if has(&["maison", "home"]) {
+        "home"
+    } else if has(&["financ", "budget"]) {
+        "coin"
+    } else if has(&["projet"]) {
+        "folder"
+    } else {
+        "dash"
+    }
+}
+
+/// A small line of the first series of a chart card.
+fn spark(card: &Value) -> Option<String> {
+    let y = card["y"][0].as_str()?;
+    let points: Vec<f64> = rows_of(card).iter().filter_map(|row| row["values"][y].as_f64()).collect();
+    if points.len() < 2 {
+        return None;
+    }
+    let low = points.iter().copied().fold(f64::MAX, f64::min);
+    let span = (points.iter().copied().fold(f64::MIN, f64::max) - low).max(1e-9);
+    let step = 200.0 / (points.len() - 1) as f64;
+    let line: Vec<String> = points.iter().enumerate().map(|(i, v)| format!("{:.1},{:.1}", step * i as f64, 52.0 - 48.0 * (v - low) / span)).collect();
+    Some(format!("<svg class=\"spark\" viewBox=\"0 0 200 56\" preserveAspectRatio=\"none\" aria-hidden=\"true\"><polyline points=\"{}\"/></svg>", line.join(" ")))
+}
+
+/// What a home tile shows: a key figure, else a small chart, else a count of lines.
+fn preview(cards: &[Value]) -> (String, bool) {
+    let usable = |card: &&Value| card["error"].is_null() && card["unsupported"].is_null();
+    let named = |card: &Value| escape(&heading(card["title"].as_str().unwrap_or("")).0);
+    let of = |card: &Value| card["type"].as_str().or_else(|| card["kind"].as_str()).unwrap_or("").to_string();
+    if let Some(card) = cards.iter().filter(usable).find(|c| of(c) == "kpi" && !c["value"].is_null()) {
+        let unit = kpi_meta(card).0;
+        return (format!("<span class=\"figure\">{} <span class=\"kpi-u\">{}</span></span><span class=\"what\">{}</span>", escape(&kpi_value(card)), escape(&unit), named(card)), false);
+    }
+    if let Some((card, line)) = cards.iter().filter(usable).filter(|c| matches!(of(c).as_str(), "line" | "bar")).find_map(|c| spark(c).map(|line| (c, line))) {
+        return (format!("{line}<span class=\"what\">{}</span>", named(card)), true);
+    }
+    if let Some(card) = cards.iter().filter(usable).find(|c| of(c) != "entry" && !rows_of(c).is_empty()) {
+        let count = rows_of(card).len();
+        let plural = if count > 1 { "s" } else { "" };
+        return (format!("<span class=\"figure\">{count} <span class=\"kpi-u\">ligne{plural}</span></span><span class=\"what\">{}</span>", named(card)), false);
+    }
+    let count = cards.len();
+    let plural = if count > 1 { "s" } else { "" };
+    (format!("<span class=\"figure\">{count} <span class=\"kpi-u\">bloc{plural}</span></span>"), false)
+}
+
+/// The home of the dashboards: one tile each.
+pub(crate) fn home(app: &App, account: &str, broken: &[(String, String)]) -> String {
+    let auth = arcula_core::KeyAuth::local(account);
+    let now = arcula_core::now();
+    let mut tiles = String::new();
+    for (id, space) in crate::dashboards::listing(app, account) {
+        let href = format!("/app/dashboard/{}/{}", enc(&space), enc(&id));
+        match crate::dashboards::web_snapshot(app, &auth, &id, now) {
+            Ok(WebDashboard { title, cards, updated_at, .. }) => {
+                let (shown, wide) = preview(&cards);
+                let when = words::date(&crate::civil::format_date(crate::civil::paris_today(updated_at)));
+                tiles.push_str(&format!(
+                    "<a class=\"dtile{}\" href=\"{href}\"><span class=\"dtile-head\">{}<strong>{}</strong></span>{shown}<span class=\"when\">{} · mis à jour le {when}</span></a>",
+                    if wide { " wide" } else { "" },
+                    icon(icon_for(&format!("{title} {space}"))),
+                    escape(&title),
+                    escape(&words::label(&space)),
+                ));
+            }
+            Err(_) => tiles.push_str(&format!("<a class=\"dtile\" href=\"{href}\"><strong>Tableau de bord illisible</strong></a>")),
+        }
+    }
+    for (space, id) in broken {
+        tiles.push_str(&format!("<a class=\"dtile\" href=\"/app/dashboard/{}/{}\"><strong>Tableau de bord illisible</strong></a>", enc(space), enc(id)));
+    }
+    if tiles.is_empty() {
+        return "<h1>Tableaux de bord</h1><p class=\"empty\">Aucun tableau de bord pour l'instant. Ils se créent depuis votre assistant (voir Connexions pour le brancher).</p>".to_string();
+    }
+    format!("<h1>Tableaux de bord</h1><div class=\"dhome\">{tiles}</div>")
 }
 
 #[allow(clippy::too_many_arguments)]
@@ -390,7 +540,7 @@ fn render_page(
     status: StatusCode,
 ) -> Response {
     let auth = arcula_core::KeyAuth::local(account);
-    let (found_space, title, cards) = match crate::dashboards::web_snapshot(app, &auth, id, arcula_core::now()) {
+    let WebDashboard { space: found_space, title, cards, .. } = match crate::dashboards::web_snapshot(app, &auth, id, arcula_core::now()) {
         Ok(done) => done,
         Err(("store_unavailable", _)) => return unavailable(),
         Err(_) => return not_found(),
@@ -399,7 +549,11 @@ fn render_page(
         return not_found();
     }
     let csrf = csrf_token(headers);
-    let mut body = format!("<h1>{}</h1>", escape(&title));
+    let mut body = format!(
+        "<p class=\"crumbs\"><a href=\"/app/dashboards\">Tableaux de bord</a> › {title}</p><h1>{title}</h1><div class=\"dgrid\">",
+        title = escape(&title)
+    );
+    let forms = cards.iter().filter(|card| card["type"] == "entry").count();
     for (index, card) in cards.iter().enumerate() {
         let mut values: HashMap<String, String> = HashMap::new();
         let mut banner = String::new();
@@ -424,9 +578,10 @@ fn render_page(
                 }
             }
         }
-        body.push_str(&render_card(card, index, space, id, &csrf, &values, &banner));
+        let open = forms <= 3 || !banner.is_empty() || !values.is_empty();
+        body.push_str(&render_card(card, index, space, id, &csrf, &values, &banner, open));
     }
-    body.push_str("<p><a href=\"/app/dashboards\">Retour</a></p>");
+    body.push_str("</div>");
     let mut response = page(&title, &body).into_response();
     *response.status_mut() = status;
     response
@@ -467,7 +622,7 @@ pub async fn dashboard_entry(
     };
     let index: usize = field("card").parse().unwrap_or(usize::MAX);
     let auth = arcula_core::KeyAuth::local(&account);
-    let (found_space, _, cards) = match crate::dashboards::web_snapshot(&app, &auth, &id, arcula_core::now()) {
+    let WebDashboard { space: found_space, cards, .. } = match crate::dashboards::web_snapshot(&app, &auth, &id, arcula_core::now()) {
         Ok(done) => done,
         Err(_) => return not_found(),
     };
@@ -521,6 +676,9 @@ pub async fn dashboard_entry(
     let result = crate::mcp::run_tool(&app, &auth, "base_add", json!({"base": base, "rows": [{"values": values}]}));
     match result {
         Ok(_) => Redirect::to(&format!("/app/dashboard/{}/{}?ok={index}#carte-{index}", enc(&space), enc(&id))).into_response(),
-        Err(detail) => fail(format!("La ligne n'a pas été enregistrée : {detail}"), sent),
+        Err(detail) => {
+            eprintln!("arcula: saisie refusée : {detail}");
+            fail("La ligne n'a pas été enregistrée. Vérifiez les valeurs, puis réessayez.".to_string(), sent)
+        }
     }
 }

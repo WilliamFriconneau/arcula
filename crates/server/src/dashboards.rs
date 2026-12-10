@@ -217,26 +217,43 @@ pub const KINDS_V1: [&str; 3] = ["table", "timeline", "metric"];
 pub const KINDS_V2: [&str; 6] = ["kpi", "line", "bar", "table", "timeline", "entry"];
 
 /// The dashboards of the account as (id, space, title), for the web pages.
-pub fn listing(app: &App, account: &str) -> Vec<(String, String, String)> {
+pub fn listing(app: &App, account: &str) -> Vec<(String, String)> {
     let Some(store) = app.memory(account) else { return Vec::new() };
     let Ok(state) = store.state() else { return Vec::new() };
     entries(&state, account)
         .into_iter()
-        .map(|entry| {
-            let title = match &entry.source {
-                Source::Imported(dashboard) => dashboard.title.clone(),
-                Source::File(_) => entry.name.strip_suffix(MANIFEST_SUFFIX).unwrap_or(&entry.name).to_owned(),
-            };
-            (entry.id.to_owned(), entry.space.to_owned(), title)
-        })
+        .map(|entry| (entry.id.to_owned(), entry.space.to_owned()))
         .collect()
+}
+
+/// A dashboard computed for the web page.
+pub struct WebDashboard {
+    pub space: String,
+    pub title: String,
+    pub cards: Vec<Value>,
+    /// Latest change of the manifest or of a row it reads, in Unix seconds.
+    pub updated_at: i64,
+}
+
+/// The title written in the manifest, else the imported one, else the file name made readable.
+fn web_title(manifest: &Value, entry: &Listed<'_>) -> String {
+    if let Some(title) = manifest["title"].as_str().filter(|t| !t.trim().is_empty()) {
+        return title.to_owned();
+    }
+    if let Source::Imported(dashboard) = &entry.source {
+        if !dashboard.title.trim().is_empty() {
+            return dashboard.title.clone();
+        }
+    }
+    let stem = entry.name.strip_suffix(MANIFEST_SUFFIX).unwrap_or(&entry.name);
+    let readable = crate::words::label(&stem.replace('-', " "));
+    if readable.trim().is_empty() { "Tableau de bord".to_owned() } else { readable }
 }
 
 /// A dashboard for the web page: every block is computed on its own, so one block the
 /// server does not know or cannot compute never hides the others. Each card of the result
 /// is the usual snapshot card, or `{"unsupported": <type>}`, or `{"error": <detail>}`.
-/// Returns (space, title, cards).
-pub fn web_snapshot(app: &App, auth: &KeyAuth, id: &str, now: i64) -> Result<(String, String, Vec<Value>)> {
+pub fn web_snapshot(app: &App, auth: &KeyAuth, id: &str, now: i64) -> Result<WebDashboard> {
     let store = app.memory(&auth.account).ok_or(("store_unavailable", "magasin occupé".to_string()))?;
     let mut state = store.state().map_err(|_| internal())?;
     crate::rules::inject_views(app, &auth.account, &mut state);
@@ -250,13 +267,8 @@ pub fn web_snapshot(app: &App, auth: &KeyAuth, id: &str, now: i64) -> Result<(St
     // Version 2 has typed cards; every other manifest (version 1, or an import without a
     // version) is read as version 1, keeping only the fields version 1 knows.
     let version = if manifest["version"] == 2 { 2 } else { 1 };
-    let title = match manifest["title"].as_str().filter(|t| !t.trim().is_empty()) {
-        Some(title) => title.to_owned(),
-        None => match &entry.source {
-            Source::Imported(dashboard) if !dashboard.title.trim().is_empty() => dashboard.title.clone(),
-            _ => entry.name.strip_suffix(MANIFEST_SUFFIX).filter(|n| !n.trim().is_empty()).unwrap_or("Tableau de bord").to_owned(),
-        },
-    };
+    let title = web_title(&manifest, entry);
+    let mut updated_at = entry.updated_at;
     let (key, known): (&str, &[&str]) = if version == 2 { ("type", &KINDS_V2) } else { ("kind", &KINDS_V1) };
     let snap = Snap { access: &access, now, space: space.clone() };
     let mut out = Vec::new();
@@ -292,6 +304,10 @@ pub fn web_snapshot(app: &App, auth: &KeyAuth, id: &str, now: i64) -> Result<(St
         } else {
             card
         };
+        let wanted = card.get("base").and_then(Value::as_str).unwrap_or("");
+        for base in state.live_bases(&auth.account).filter(|base| base.id == wanted && base.space == space) {
+            updated_at = base.row_log.iter().map(|row| row.created_at).fold(updated_at, i64::max);
+        }
         let single = json!({"version": version, "title": title, "cards": [card]});
         match snap.snapshot(single.to_string().as_bytes(), &space, writable) {
             Ok(mut snapshot) => match snapshot["cards"].as_array_mut().and_then(|cards| cards.pop()) {
@@ -304,7 +320,7 @@ pub fn web_snapshot(app: &App, auth: &KeyAuth, id: &str, now: i64) -> Result<(St
             Err((_, detail)) => out.push(json!({"error": detail, "title": card_title})),
         }
     }
-    Ok((space, title, out))
+    Ok(WebDashboard { space, title, cards: out, updated_at })
 }
 
 fn invalid(message: impl Into<String>) -> Fail {
@@ -312,8 +328,9 @@ fn invalid(message: impl Into<String>) -> Fail {
 }
 
 fn validate_title(title: &str) -> Result<()> {
-    if title.trim().is_empty() || title.chars().count() > 120 || title.chars().any(char::is_control) {
-        return Err(invalid("A dashboard title needs 1 to 120 characters without control characters"));
+    // Titles carry whole instructions: no length limit beyond the manifest size.
+    if title.trim().is_empty() {
+        return Err(invalid("A dashboard title cannot be empty"));
     }
     Ok(())
 }
@@ -556,26 +573,19 @@ pub(crate) struct CardV2 {
 }
 
 
-/// A column name made readable: underscores become spaces and the first letter is capitalised.
-fn humanize(name: &str) -> String {
-    let spaced = name.replace('_', " ");
-    let mut chars = spaced.chars();
-    chars.next().map_or_else(String::new, |first| {
-        first.to_uppercase().chain(chars).collect()
-    })
-}
+
 
 fn short_text(value: &Value, what: &str) -> Result<String> {
     match value.as_str() {
         Some(text)
             if !text.is_empty()
-                && text.chars().count() <= 40
+                && text.chars().count() <= 200
                 && !text.chars().any(char::is_control) =>
         {
             Ok(text.to_owned())
         }
         _ => Err(invalid(format!(
-            "A dashboard {what} needs 1 to 40 characters without control characters"
+            "A dashboard {what} needs 1 to 200 characters without control characters"
         ))),
     }
 }
@@ -753,7 +763,7 @@ impl<'a> Snap<'a> {
                 json!({
                     "name": column.name,
                     "label": labels.get(&column.name).cloned()
-                        .unwrap_or_else(|| json!(humanize(&column.name))),
+                        .unwrap_or_else(|| json!(crate::words::label(&column.name))),
                     "kind": column.kind,
                     "unit": units.get(&column.name).cloned().unwrap_or(Value::Null),
                     "required": column.required,
@@ -1208,13 +1218,6 @@ fn aggregate_name(aggregate: Aggregate) -> &'static str {
 #[cfg(test)]
 mod tests {
     use super::*;
-
-    #[test]
-    fn column_names_are_humanized() {
-        assert_eq!(humanize("volume_kg"), "Volume kg");
-        assert_eq!(humanize("été"), "Été");
-        assert_eq!(humanize(""), "");
-    }
 
     #[test]
     fn numbers_are_rounded_and_whole_values_are_integers() {

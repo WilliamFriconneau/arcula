@@ -402,15 +402,43 @@ const SHELL_CSS: &str = r#"
   .picker > ul { padding-left: 0; }
   form:has(#access-some:checked) .picker { display: block; }
   /* Tableaux de bord */
-  .dcard { margin: 1.6rem 0; }
-  .dcard h2 { margin-bottom: .6rem; }
-  .entry-form { display: grid; grid-template-columns: repeat(auto-fit, minmax(10.5rem, 1fr)); gap: .75rem 1rem; align-items: end; max-width: 52rem; }
+  main:has(.dgrid), main:has(.dhome) { max-width: 76rem; }
+  input[type=date], input[type=time] { display: block; width: 100%; padding: .65rem .8rem; min-height: 46px; font: inherit; line-height: 1.4; color: var(--ink); background: var(--bg); border: 1px solid var(--line); border-radius: 12px; -webkit-appearance: none; appearance: none; }
+  input::-webkit-date-and-time-value { text-align: left; min-height: 1.4em; }
+  .dgrid { display: flex; flex-wrap: wrap; gap: 1rem; margin-top: 1.25rem; align-items: stretch; }
+  .dcard { flex: 1 1 100%; min-width: 0; margin: 0; background: var(--surface); border: 1px solid var(--line); border-radius: var(--radius); box-shadow: var(--shadow); padding: 1.1rem 1.25rem; scroll-margin-top: 1rem; }
+  .dcard h2, .dcard .sub, .dcard .tl-k + span { overflow-wrap: anywhere; }
+  .dcard .body { overflow-x: auto; }
+  .dcard th { overflow-wrap: normal; }
+  .dcard .body:has(table) { background: linear-gradient(to left, var(--surface) 30%, transparent) right / 2.5rem 100% no-repeat local, linear-gradient(to left, rgba(0,0,0,.35), transparent) right / 1rem 100% no-repeat scroll; }
+  @media (max-width: 47.99rem) { .dcard th, .dcard td { padding-left: .3rem; padding-right: .3rem; font-size: .85rem; } }
+  .dcard h2 { margin: 0 0 .15rem; font-size: 1.02rem; line-height: 1.35; }
+  .dcard .sub { margin: 0; color: var(--muted); font-size: .88rem; line-height: 1.5; }
+  .dcard .body { margin-top: .8rem; }
+  .dcard summary { cursor: pointer; list-style: none; display: block; min-height: 44px; position: relative; padding-right: 2rem; }
+  .dcard summary::-webkit-details-marker { display: none; }
+  .dcard summary::after { content: "+"; position: absolute; right: 0; top: -.15rem; font-size: 1.5rem; color: var(--accent); }
+  .dcard details[open] > summary::after { content: "−"; }
+  @media (min-width: 48rem) { .w3 { flex: 1 1 15rem; } .w6 { flex: 2 1 24rem; } .w8 { flex: 3 1 32rem; } }
+  .dhome { display: grid; grid-template-columns: repeat(auto-fill, minmax(min(17rem, 100%), 1fr)); grid-auto-flow: row dense; gap: 1rem; margin-top: 1.25rem; }
+  .dtile { display: flex; flex-direction: column; gap: .5rem; min-width: 0; min-height: 11rem; padding: 1.15rem 1.25rem; background: var(--surface); border: 1px solid var(--line); border-radius: var(--radius); box-shadow: var(--shadow); color: inherit; text-decoration: none; overflow-wrap: anywhere; }
+  .dtile:hover { border-color: var(--accent); }
+  .dtile-head { display: flex; align-items: center; gap: .6rem; }
+  .dtile-head .ic { color: var(--accent); width: 1.35rem; height: 1.35rem; }
+  .dtile-head strong { line-height: 1.3; }
+  .dtile .figure { font-size: 2.1rem; line-height: 1.1; font-weight: 650; letter-spacing: -.02em; }
+  .dtile .what { color: var(--muted); font-size: .88rem; display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; overflow: hidden; }
+  .dtile .when { margin-top: auto; color: var(--muted); font-size: .8rem; }
+  .spark { width: 100%; height: 3.5rem; fill: none; stroke: var(--accent); stroke-width: 2.5; stroke-linejoin: round; stroke-linecap: round; }
+  @media (min-width: 48rem) { .dtile.wide { grid-column: span 2; } }
+  .entry-form { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(10.5rem, 100%), 1fr)); gap: .75rem 1rem; align-items: end; }
   .entry-form .field { display: flex; flex-direction: column; gap: .25rem; min-width: 0; }
-  .entry-form input, .entry-form select { width: 100%; min-width: 0; margin: 0; }
+  .entry-form label { margin: 0; }
+  .entry-form input, .entry-form select { width: 100%; min-width: 0; height: 46px; margin: 0; }
   .entry-form button { grid-column: 1 / -1; justify-self: start; }
   .kpi { margin: 0; font-size: 2.2rem; line-height: 1.1; letter-spacing: -.02em; }
   .kpi-u { font-size: 1rem; color: var(--muted); font-weight: 500; }
-  .chart { width: 100%; height: auto; max-width: 46rem; background: var(--surface); border: 1px solid var(--line); border-radius: var(--radius); }
+  .chart { width: 100%; height: auto; }
   .chart .grid { stroke: var(--line); stroke-width: 1; }
   .chart .axis { fill: var(--muted); font-size: 11px; }
   .chart .ln { stroke-width: 2.2; }
@@ -420,7 +448,8 @@ const SHELL_CSS: &str = r#"
   .chart polyline.ln { fill: none; }
   .legend { list-style: none; display: flex; flex-wrap: wrap; gap: .3rem 1rem; padding: 0; margin: .5rem 0; }
   .legend .sw { display: inline-block; width: .8rem; height: .8rem; border-radius: 3px; margin-right: .4rem; vertical-align: -1px; stroke: none; }
-  .timeline { list-style: none; padding: 0; margin: 0; max-width: 46rem; }
+  .timeline { list-style: none; padding: 0; margin: 0; }
+  .timeline li:last-child { border-bottom: 0; }
   .timeline li { padding: .55rem 0; border-bottom: 1px solid var(--line); }
   .timeline .tl-d { color: var(--muted); }
   .timeline .tl-k { font-weight: 600; color: var(--ink); }
@@ -3262,35 +3291,13 @@ pub async fn dashboards_page(State(app): State<App>, headers: HeaderMap) -> Resp
         Ok(state) => state,
         Err(_) => return unavailable(),
     };
-    let mut body = String::from("<h1>Tableaux de bord</h1><ul>");
-    let dashboards = crate::dashboards::listing(&app, &account);
-    let broken: Vec<_> = state
+    let broken: Vec<(String, String)> = state
         .broken_dashboards
         .keys()
         .filter(|(acc, _, _)| acc == &account)
+        .map(|(_, space, id)| (space.clone(), id.clone()))
         .collect();
-    for (id, space, title) in &dashboards {
-        body.push_str(&format!(
-            "<li><a href=\"/app/dashboard/{}/{}\">{}</a> <span class=\"muted\">{}</span></li>",
-            escape(space),
-            escape(id),
-            escape(title),
-            escape(space)
-        ));
-    }
-    for (_, space, id) in &broken {
-        body.push_str(&format!(
-            "<li><a href=\"/app/dashboard/{}/{}\">Tableau de bord illisible</a> <span class=\"muted\">{}</span></li>",
-            escape(space),
-            escape(id),
-            escape(space)
-        ));
-    }
-    if dashboards.is_empty() && broken.is_empty() {
-        body.push_str("<li class=\"muted\">Aucun tableau de bord pour l'instant. Ils se créent depuis votre assistant (voir Connexions pour le brancher).</li>");
-    }
-    body.push_str("</ul><p><a href=\"/app\">Retour à ma mémoire</a></p>");
-    page("Tableaux de bord", &body).into_response()
+    page("Tableaux de bord", &crate::dash_web::home(&app, &account, &broken)).into_response()
 }
 
 pub async fn help_page(State(app): State<App>, headers: HeaderMap) -> Response {

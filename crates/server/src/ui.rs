@@ -50,6 +50,9 @@ pub fn icon(name: &str) -> String {
         "pen" => "<path d=\"M4 20l4-1 11-11-3-3L5 16z\"/><path d=\"M14 6l3 3\"/>",
         "code" => "<path d=\"M8 8l-4 4 4 4M16 8l4 4-4 4\"/>",
         "lifebuoy" => "<circle cx=\"12\" cy=\"12\" r=\"8\"/><circle cx=\"12\" cy=\"12\" r=\"3\"/><path d=\"M6.3 6.3l3.4 3.4M14.3 14.3l3.4 3.4M17.7 6.3l-3.4 3.4M9.7 14.3l-3.4 3.4\"/>",
+        "heart" => "<path d=\"M12 20s-8-5-8-11a4.5 4.5 0 0 1 8-3 4.5 4.5 0 0 1 8 3c0 6-8 11-8 11z\"/>",
+        "pulse" => "<path d=\"M3 12h4l3-7 4 14 3-7h4\"/>",
+        "coin" => "<circle cx=\"12\" cy=\"12\" r=\"8\"/><path d=\"M15 9a4 4 0 1 0 0 6M7 11h6M7 14h5\"/>",
         "dash" => "<path d=\"M4 20V10M10 20V4M16 20v-7M22 20H2\"/>",
         "folder" => "<path d=\"M3 7a2 2 0 0 1 2-2h4l2 2h8a2 2 0 0 1 2 2v8a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2z\"/>",
         _ => return String::new(),
@@ -122,6 +125,8 @@ fn nav_html(account: &str, admin: bool, path: &str, query: &str) -> String {
     };
     let current = if is_admin_path(path) {
         Some("/admin")
+    } else if path.starts_with("/app/dashboard/") {
+        Some("/app/dashboards")
     } else if path == "/aide" {
         Some("/connexions")
     } else {
