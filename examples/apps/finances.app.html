@@ -108,13 +108,15 @@ const CREDIT=/cr[ée]dit|\bpr[êe]t\b/i;
 const isCredit=a=>!isSavings(a)&&CREDIT.test([a.compte,a.type,a.categorie].filter(Boolean).join(' '));
 const aside=a=>isSavings(a)||isCredit(a);
 const uid=()=>Date.now().toString(36)+Math.random().toString(36).slice(2,8);
-const euro=(v,dec=0)=>v==null?'—':new Intl.NumberFormat('fr-FR',{style:'currency',currency:'EUR',maximumFractionDigits:dec,minimumFractionDigits:dec}).format(v);
-const pct=v=>v==null?'—':(v>0?'+':'')+Math.round(v*100)+' %';
+const euro=(v,dec=0)=>v==null?'—':new Intl.NumberFormat('fr-FR',{style:'currency',currency:'EUR',maximumFractionDigits:dec,minimumFractionDigits:dec}).format(v).replace(/-/g,'−');
+const pct=v=>v==null?'—':(v>0?'+':'')+String(Math.round(v*100)).replace('-','−')+' %';
 const MONTHS=['janvier','février','mars','avril','mai','juin','juillet','août','septembre','octobre','novembre','décembre'];
 const monthKey=d=>d.slice(0,7);
 const monthLabel=k=>{const [y,m]=k.split('-');return MONTHS[+m-1]+' '+y};
+const prevMonthKey=k=>{const [y,m]=k.split('-').map(Number);return m===1?`${y-1}-12`:`${y}-${String(m-1).padStart(2,'0')}`};
+const frFull=d=>{const m=/^(\d{4})-(\d{2})-(\d{2})/.exec(String(d||''));return m?`${m[3]}/${m[2]}/${m[1]}`:String(d||'')};
 const CATS=['Alimentation','Logement','Transport','Soins','Loisirs','Abonnements','Vêtements','Divers'];
-let B={}, soldes=[], mensuel=[], ops=[], proj=[], obj=[], files=[], scenario=0, goal=null, view='overview', error='', busy=false, sheet=null, csv=null, mapping=null, picked=new Set();
+let selMonth=null, B={}, soldes=[], mensuel=[], ops=[], proj=[], obj=[], files=[], scenario=0, goal=null, view='overview', error='', busy=false, sheet=null, csv=null, mapping=null, picked=new Set();
 
 async function all(base){let out=[],cursor;do{const r=await call('rows',{base,limit:200,cursor});out=out.concat(r.items);cursor=r.next_cursor}while(cursor&&out.length<5000);return out}
 const has=(b,...c)=>c.every(n=>b.columns.some(x=>x.name===n));
@@ -153,6 +155,11 @@ function balances(){
 }
 const monthOps=k=>ops.filter(o=>String(o.date||'').startsWith(k));
 const isExpense=o=>+o.montant_eur<0;
+// Mois affiché : le choix de la personne ; sinon le mois en cours s'il a des opérations, sinon le dernier mois qui en a.
+function dataMonths(){const cur=monthKey(today());return [...new Set(ops.map(o=>String(o.date||'').slice(0,7)).filter(k=>/^\d{4}-\d{2}$/.test(k)&&k<=cur))].sort().reverse()}
+function shownMonth(){const cur=monthKey(today()),ms=dataMonths();if(selMonth&&(ms.includes(selMonth)||selMonth===cur))return selMonth;return ms.includes(cur)||!ms.length?cur:ms[0]}
+function monthPicker(k){const cur=monthKey(today()),ms=dataMonths();const list=ms.includes(cur)?ms:[cur,...ms];
+  return `<label class="field"><span>Mois affiché</span><select id="monthsel" aria-label="Mois affiché">${list.slice(0,48).map(m=>`<option value="${esc(m)}"${m===k?' selected':''}>${esc(monthLabel(m))}</option>`).join('')}</select></label>${k!==cur&&!selMonth&&!monthOps(cur).length?`<p class="muted">${esc(monthLabel(cur).replace(/^./,c=>c.toUpperCase()))} n’a pas encore d’opération : on affiche ${esc(monthLabel(k))}, le dernier mois avec des données.</p>`:''}`}
 function monthNet(k){const l=monthOps(k);return l.reduce((a,o)=>a+(+o.montant_eur||0),0)}
 function categories(k){
   const map=new Map();
@@ -271,11 +278,12 @@ function paieCard(){
   if(!f) return `<div class="card paie" id="paie">${head}<p>Ajoute le solde d'un compte courant (hors épargne) pour voir ce qu'il te restera avant la paie.</p>${payControl()}</div>`;
   if(f.stale){
     const d=frDate(parseIso(f.asOf));
-    return `<div class="card paie" id="paie">${head}
+    return `<div class="card paie" id="paie"><span class="k">Solde des comptes courants</span>
 <strong class="amount ${f.total<0?'down':''}">${esc(euro(Math.round(f.total)||0).replace('-','−'))}</strong>
 <p class="phrase">Dernier solde connu, au ${d}.</p>
 <p class="muted">Relevé du ${d}, d’avant ta dernière paie : dépose un relevé récent pour voir la suite.</p>
-<p class="muted">${f.savings?`Épargne non comptée : ${esc(euro(Math.round(f.savings)))}. `:''}${f.credit?`Crédit non compté : ${esc(euro(Math.round(f.credit)).replace('-','−'))}.`:''}</p>
+<p class="muted">${f.savings?`Épargne non comptée : ${esc(euro(Math.round(f.savings)))}. `:''}${f.credit?`Crédit non compté : ${esc(euro(Math.round(f.credit)))}.`:''}</p>
+<p class="muted">Seuls les comptes courants servent à payer le quotidien : l’épargne et le crédit sont laissés de côté.</p>
 ${payControl()}</div>`;
   }
   const rest=Math.round(f.prevu)||0, r=f.rates;
@@ -316,21 +324,21 @@ function lineChart(points,extra){
   if(points.length<2) return '<p class="muted">Pas encore assez de mois pour dessiner une courbe.</p>';
   const W=560,H=170,padL=8,padR=8,padT=14,padB=26;
   const all=points.map(p=>p.solde==null?p.net:p.solde).filter(v=>v!=null);
-  const min=Math.min(...all),max=Math.max(...all),span=(max-min)||1;
+  const flat=Math.max(...all)===Math.min(...all);const min=flat?Math.min(...all)-1:Math.min(...all),max=flat?Math.max(...all)+1:Math.max(...all),span=(max-min)||1;
   const x=i=>padL+i*(W-padL-padR)/Math.max(1,points.length-1);
   const y=v=>padT+(H-padT-padB)*(1-(v-min)/span);
   const path=pts=>pts.map((p,i)=>`${i?'L':'M'}${x(p.i??i)} ${y(p.solde==null?p.net:p.solde)}`).join(' ');
   const dots=points.map((p,i)=>`<circle cx="${x(i)}" cy="${y(p.solde==null?p.net:p.solde)}" r="3.2" fill="var(--blue)"><title>${esc(monthLabel(p.k))} : ${esc(euro(p.solde==null?p.net:p.solde))}</title></circle>`).join('');
   const grid=[0,.5,1].map(f=>`<line x1="${padL}" x2="${W-padR}" y1="${padT+(H-padT-padB)*f}" y2="${padT+(H-padT-padB)*f}" stroke="var(--line)"/>`).join('');
   const labels=points.map((p,i)=>i%Math.ceil(points.length/4)===0?`<text x="${x(i)}" y="${H-6}" text-anchor="middle">${esc(monthLabel(p.k).slice(0,3))}</text>`:'').join('');
-  const top=`<text x="${padL}" y="${padT-3}">${esc(euro(Math.round(max)))}</text><text x="${padL}" y="${H-padB-4}">${esc(euro(Math.round(min)))}</text>`;
+  const top=flat?`<text x="${padL}" y="${padT-3}">${esc(euro(Math.round(all[0])))} chaque mois</text>`:`<text x="${padL}" y="${padT-3}">${esc(euro(Math.round(max)))}</text><text x="${padL}" y="${H-padB-4}">${esc(euro(Math.round(min)))}</text>`;
   return `<svg viewBox="0 0 ${W} ${H}" role="img" aria-label="Solde de fin de mois">${grid}<path fill="none" stroke="var(--blue)" stroke-width="2.5" vector-effect="non-scaling-stroke" d="${path(points)}"/>${dots}${labels}${top}${extra||''}</svg>`;
 }
 
 /* ---------- vues ---------- */
 function overview(){
   const {accounts,counted,total,date}=balances();
-  const k=monthKey(today()), prev=monthKey(iso(new Date(new Date().getFullYear(),new Date().getMonth()-1,1)));
+  const k=shownMonth(), prev=prevMonthKey(k);
   const net=monthNet(k), netPrev=monthNet(prev);
   const series=monthlySeries().slice(-12);
   const cats=categories(k), sum=cats.reduce((a,c)=>a+c.total,0);
@@ -341,27 +349,29 @@ ${paieCard()}
 ${reportCard()}
 <div class="hero">
   <div class="tile"><span class="k">Solde total</span><strong>${esc(euro(accounts.length?total:null))}</strong><small>${accounts.length?`${counted.length} compte${counted.length>1?'s':''}${accounts.some(isSavings)||accounts.some(isCredit)?`, ${[accounts.some(isSavings)&&'épargne',accounts.some(isCredit)&&'crédit'].filter(Boolean).join(' et ')} inclus`:''} · relevé du ${esc(date?frDate(parseIso(date)):'—')}`:'aucun solde enregistré'}</small></div>
-  <div class="tile"><span class="k">Flux de ${esc(monthLabel(k))}</span><strong class="${net>=0?'up':'down'}">${esc(euro(net))}</strong><small>${ops.length?`${monthOps(k).length} opération${monthOps(k).length>1?'s':''} ce mois`:'aucune opération ce mois'}</small></div>
-  <div class="tile"><span class="k">Dépenses du mois</span><strong>${esc(euro(sum))}</strong><small>${cats.length?`${cats.length} catégorie${cats.length>1?'s':''}`:'à saisir ou à importer'}</small></div>
+  <div class="tile"><span class="k">Flux de ${esc(monthLabel(k))}</span><strong class="${net>=0?'up':'down'}">${esc(euro(net))}</strong><small>${ops.length?`${monthOps(k).length} opération${monthOps(k).length>1?'s':''} · entrées moins sorties`:'aucune opération'}</small></div>
+  <div class="tile"><span class="k">Dépenses de ${esc(monthLabel(k))}</span><strong>${esc(euro(sum))}</strong><small>${cats.length?`${cats.length} catégorie${cats.length>1?'s':''}`:'à saisir ou à importer'}</small></div>
 </div>
+${monthPicker(k)}
 ${accounts.length?`<div class="card"><h2>Mes comptes</h2><div class="rows">${accounts.map(a=>`<div class="row"><span>${esc(a.compte)}${HORS_TOTAL.includes(a.compte)?'<small>hors total</small>':''}</span><b class="${+a.solde_eur<0?'down':''}">${esc(euro(+a.solde_eur,2))}</b></div>`).join('')}</div></div>`:''}
 <div class="card"><h2>Solde de fin de mois</h2>${lineChart(series)}</div>
-<div class="card"><h2>Dépenses par catégorie</h2>${cats.length?cats.slice(0,6).map(c=>`<div class="cat"><div class="t"><span>${esc(c.name)}</span><span><b>${esc(euro(c.total,2))}</b> <span class="muted">${sum?Math.round(100*c.total/sum)+' %':''}</span></span></div><div class="bar2"><i style="width:${sum?Math.round(100*c.total/sum):0}%"></i></div></div>`).join(''):'<p class="muted">Rien à additionner ce mois-ci. Une dépense saisie ou importée apparaît ici tout de suite.</p>'}</div>
+<div class="card"><h2>Dépenses par catégorie</h2>${cats.length?cats.slice(0,6).map(c=>`<div class="cat"><div class="t"><span>${esc(c.name)}</span><span><b>${esc(euro(c.total,2))}</b> <span class="muted">${sum?Math.round(100*c.total/sum)+' %':''}</span></span></div><div class="bar2"><i style="width:${sum?Math.round(100*c.total/sum):0}%"></i></div></div>`).join(''):'<p class="muted">Aucune dépense dans ce mois. Une dépense saisie ou importée apparaît ici tout de suite.</p>'}</div>
 <div class="card bar"><div><h2>Dernières opérations</h2></div><button class="primary" data-act="add">+ Dépense</button></div>
-<div class="card rows">${ops.slice().sort((a,b)=>String(b.date||'').localeCompare(String(a.date||''))).slice(0,8).map(o=>`<div class="row"><span>${esc(o.libelle)}<small>${esc(o.date||'')} · ${esc(o.categorie||'sans catégorie')}</small></span><b class="${isExpense(o)?'down':'up'}">${esc(euro(+o.montant_eur,2))}</b><button data-act="retire" data-id="${esc(o.id)}" aria-label="Retirer ${esc(o.libelle)}">Retirer</button></div>`).join('')||'<p class="muted">Aucune opération. Ajoutez-en une ou importez un relevé.</p>'}</div>
+<div class="card rows">${ops.slice().sort((a,b)=>String(b.date||'').localeCompare(String(a.date||''))).slice(0,8).map(o=>`<div class="row"><span>${esc(o.libelle)}<small>${esc(frFull(o.date))} · ${esc(o.categorie||'sans catégorie')}</small></span><b class="${isExpense(o)?'down':'up'}">${esc(euro(+o.montant_eur,2))}</b><button data-act="retire" data-id="${esc(o.id)}" aria-label="Retirer ${esc(o.libelle)}">Retirer</button></div>`).join('')||'<p class="muted">Aucune opération. Ajoute-en une ou importe un relevé.</p>'}</div>
 ${lastSolde?`<p class="muted">Dernier solde de fin de mois connu : ${esc(euro(lastSolde.solde))} (${esc(monthLabel(lastSolde.k))}).</p>`:''}`;
 }
 
 function spend(){
-  const k=monthKey(today()), prev=monthKey(iso(new Date(new Date().getFullYear(),new Date().getMonth()-1,1)));
+  const k=shownMonth(), prev=prevMonthKey(k);
   const cats=categories(k), before=categories(prev);
   const sum=cats.reduce((a,c)=>a+c.total,0);
   const prevTotal=before.reduce((a,c)=>a+c.total,0);
   return `${error?`<div class="card err" role="alert">${esc(error)}</div>`:''}
-<div class="bar"><h1>Dépenses</h1><button class="primary" data-act="add">+ Dépense</button></div>
-<div class="tile"><span class="k">${esc(monthLabel(k))}</span><strong>${esc(euro(sum))}</strong><small>${!sum?'pas encore de dépense ce mois':prevTotal?`${esc(pct(sum/prevTotal-1))} par rapport à ${esc(monthLabel(prev))}`:'pas de mois précédent à comparer'}</small></div>
-<div class="card"><h2>Par catégorie</h2>${cats.length?cats.map(c=>{const p=before.find(x=>x.name===c.name);const d=p?c.total/p.total-1:null;return `<div class="cat"><div class="t"><span>${esc(c.name)}</span><span><b>${esc(euro(c.total,2))}</b> <span class="muted">${d==null?'nouveau':esc(pct(d))}</span></span></div><div class="bar2"><i style="width:${sum?Math.round(100*c.total/sum):0}%"></i></div></div>`}).join(''):'<p class="muted">Aucune dépense enregistrée pour ce mois.</p>'}</div>
-<div class="card"><h2>Le mois en opérations</h2><div class="rows">${monthOps(k).sort((a,b)=>String(b.date||'').localeCompare(String(a.date||''))).map(o=>`<div class="row"><span>${esc(o.libelle)}<small>${esc(o.date||'')} · ${esc(o.categorie||'sans catégorie')}</small></span><b class="${isExpense(o)?'down':'up'}">${esc(euro(+o.montant_eur,2))}</b></div>`).join('')||'<p class="muted">Rien ce mois-ci.</p>'}</div></div>`;
+<div class="bar" style="margin-bottom:.7rem"><h1>Dépenses</h1><button class="primary" data-act="add">+ Dépense</button></div>
+${monthPicker(k)}
+<div class="tile"><span class="k">${esc(monthLabel(k))}</span><strong>${esc(euro(sum))}</strong><small>${!sum?'aucune dépense dans ce mois':prevTotal?`${esc(pct(sum/prevTotal-1))} par rapport à ${esc(monthLabel(prev))}`:'pas de mois précédent à comparer'}</small></div>
+<div class="card"><h2>Par catégorie</h2>${cats.length?cats.map(c=>{const p=before.find(x=>x.name===c.name);const d=p?c.total/p.total-1:null;return `<div class="cat"><div class="t"><span>${esc(c.name)}</span><span><b>${esc(euro(c.total,2))}</b> <span class="muted">${d==null?'nouveau':esc(pct(d))}</span></span></div><div class="bar2"><i style="width:${sum?Math.round(100*c.total/sum):0}%"></i></div></div>`}).join(''):'<p class="muted">Aucune dépense enregistrée dans ce mois.</p>'}</div>
+<div class="card"><h2>Le mois en opérations</h2><div class="rows">${monthOps(k).sort((a,b)=>String(b.date||'').localeCompare(String(a.date||''))).map(o=>`<div class="row"><span>${esc(o.libelle)}<small>${esc(frFull(o.date))} · ${esc(o.categorie||'sans catégorie')}</small></span><b class="${isExpense(o)?'down':'up'}">${esc(euro(+o.montant_eur,2))}</b></div>`).join('')||'<p class="muted">Aucune opération dans ce mois.</p>'}</div></div>`;
 }
 
 function projectionSeries(){
@@ -390,7 +400,7 @@ function path(){
     const detail=share==null
       ?`<small class="muted">Visé : ${esc(o.cible_valeur||'non précisé')}<br>Constaté : ${esc(o.etat_observe||'rien pour le moment')}</small>`
       :`<div class="bar2"><i style="width:${Math.round(100*share)}%;${share>=1?'background:var(--ok)':''}"></i></div><small class="muted">${esc(euro(state))} sur ${esc(euro(target))}</small>`;
-    return `<div class="cat"><div class="t"><span><b>${esc(o.intitule||o.cible)}</b></span><span class="muted">${o.date_etat?esc(o.date_etat):''}</span></div>${detail}</div>`;
+    return `<div class="cat"><div class="t"><span><b>${esc(o.cible?o.cible+' · ':'')}${esc(o.intitule||'')}</b></span><span class="muted">${o.date_etat?'au '+esc(frFull(o.date_etat)):''}</span></div>${detail}</div>`;
   }).join('');
   const traj=list.filter(s=>s.trajectory!=null);
   const points=traj.map((s,i)=>({k:s.k,solde:s.trajectory}));
@@ -407,7 +417,7 @@ ${traj.length?`<p class="muted">Dernier point : ${esc(euro(base))} en ${esc(mont
 <div class="step"><button data-act="scnminus" aria-label="Moins 50 euros par mois">−</button><div><strong>${scenario>0?'+':''}${esc(euro(scenario))}</strong><br><span class="muted">par mois</span></div><button data-act="scnplus" aria-label="Plus 50 euros par mois">+</button></div>
 ${scenarioEnd!=null?`<p>En ${esc(monthLabel(traj[traj.length-1].k))} : <b>${esc(euro(scenarioEnd))}</b> au lieu de ${esc(euro(base))}, soit ${esc(euro(scenario*ahead))} d'écart.</p>`:'<p class="muted">Il manque une projection sur les mois à venir pour simuler.</p>'}
 </div>
-<div class="card"><h2>Objectifs</h2>${cards||'<p class="muted">Aucun objectif enregistré.</p>'}</div>`;
+<div class="card"><h2>Objectifs</h2><p class="muted">Les codes F1, F2… numérotent tes objectifs ; chacun porte le même code dans la liste ci-dessous.</p>${cards||'<p class="muted">Aucun objectif enregistré.</p>'}</div>`;
 }
 
 /* ---------- saisie rapide ---------- */
@@ -425,8 +435,8 @@ ${error?`<p class="err">${esc(error)}</p>`:''}`;
 async function saveSheet(){
   const amount=parseFloat(String($('#amount').value).replace(',','.'));
   const label=$('#label').value.trim();
-  if(!isFinite(amount)||amount===0) throw new Error('Entrez un montant.');
-  if(!label) throw new Error('Entrez un libellé.');
+  if(!isFinite(amount)||amount===0) throw new Error('Entre un montant.');
+  if(!label) throw new Error('Entre un libellé.');
   const values={date:$('#date').value||today(),libelle:label,categorie:$('#category').value.trim()||'Divers',montant_eur:-Math.abs(amount)};
   const out=await call('add',{base:B.ops.id,values:fit(B.ops,values),origin:['app',uid()]});
   ops=ops.concat(out.map(r=>({id:r.row?r.row.id:r.id,...(r.row?r.row.values:r.values)})));
@@ -521,9 +531,11 @@ function importView(){
 <label class="field"><span>Catégorie appliquée à ces lignes</span><input type="text" id="impcat" list="cats2" value="Divers"><datalist id="cats2">${CATS.map(c=>`<option value="${esc(c)}">`).join('')}</datalist></label>
 <button class="big primary" data-act="doimport">Importer les lignes cochées</button></div>`;
   }
-  return `<div class="card"><h2>Importer un relevé</h2><p class="muted">Un fichier CSV déposé dans cet espace. Rien n'entre sans aperçu : les doublons sont écartés et chaque ligne peut être décochée.</p>
-${files.length?files.map(f=>`<button class="big" data-act="pick" data-id="${esc(f.id)}">${esc(f.name)}</button><p></p>`).join(''):'<p>Déposez d’abord un fichier CSV dans l’espace, puis revenez ici.</p>'}
-<p class="muted">Pour un relevé OFX ou QIF, exportez-le en CSV depuis votre banque.</p></div>`;
+  const dates=ops.map(o=>String(o.date||'').slice(0,10)).filter(Boolean).sort();
+  const stock=dates.length?`<p class="muted"><b>${ops.length.toLocaleString('fr-FR')} opération${ops.length>1?'s':''}</b> déjà importée${ops.length>1?'s':''}, du ${esc(frFull(dates[0]))} au ${esc(frFull(dates[dates.length-1]))} (dernier mouvement connu).</p>`:'<p class="muted">Aucune opération importée pour le moment.</p>';
+  return `<div class="card"><h2>Importer un relevé</h2>${stock}<p class="muted">Un fichier CSV déposé dans l’espace Finances. Rien n'entre sans aperçu : les doublons sont écartés et chaque ligne peut être décochée.</p>
+${files.length?files.map(f=>`<button class="big" data-act="pick" data-id="${esc(f.id)}">${esc(f.name)}</button><p></p>`).join(''):'<p>Dépose d’abord un fichier CSV dans l’espace, puis reviens ici.</p>'}
+<p class="muted">Pour un relevé OFX ou QIF (d’autres formats de fichier bancaire), exporte-le en CSV depuis ta banque.</p></div>`;
 }
 
 /* ---------- rendu ---------- */
@@ -578,6 +590,7 @@ document.addEventListener('click',e=>{
 });
 document.addEventListener('change',e=>{
   if(e.target.dataset.pick!=null){const i=+e.target.dataset.pick;e.target.checked?picked.add(i):picked.delete(i)}
+  if(e.target.id==='monthsel'){selMonth=e.target.value;render();return}
   if(e.target.id==='date'&&sheet)sheet.date=e.target.value;
   if(e.target.id==='amount'&&sheet)sheet.amount=e.target.value;
 });

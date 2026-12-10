@@ -456,6 +456,25 @@ try {
   await page.goto(`${url}/app/page/finances/${money.id}`);
   await app.getByText(/Il te (restera|manquera)/).waitFor();
   assert.equal(await app.getByText("Dernier solde connu").count(), 0);
+  // Mois en cours vide : on affiche le dernier mois avec des données, avec un sélecteur de mois.
+  const oldDay = ago(75), MOIS = ["janvier", "février", "mars", "avril", "mai", "juin", "juillet", "août", "septembre", "octobre", "novembre", "décembre"];
+  const oldMonth = `${MOIS[+oldDay.slice(5, 7) - 1]} ${oldDay.slice(0, 4)}`;
+  for (const r of (await tool("base_rows", { base: ids.operations, limit: 50 })).items) await tool("base_update", { row: r.id, values: { ...r.values, date: oldDay }, reason: "essai : mois en cours vide" });
+  await page.goto(`${url}/app/page/finances/${money.id}`);
+  await app.getByRole("button", { name: "Dépenses", exact: true }).click();
+  await app.locator("#spend").getByText(new RegExp(`n’a pas encore d’opération : on affiche ${oldMonth}`)).waitFor();
+  assert.equal(await app.locator("#monthsel").first().inputValue(), oldDay.slice(0, 7));
+  assert.notEqual(await app.locator("#spend .tile strong").innerText(), "0 €");
+  await noOverflow(page.frames()[1]);
+  await shoot("finances-depenses-mois-precedent");
+  await app.getByRole("button", { name: "Aperçu", exact: true }).click();
+  await app.locator("#overview").getByText(`Flux de ${oldMonth}`).waitFor();
+  await app.locator("#overview").getByText(`Dépenses de ${oldMonth}`).waitFor();
+  await app.getByRole("button", { name: "Dépenses", exact: true }).click();
+  await app.locator("#spend #monthsel").selectOption(today.slice(0, 7));
+  await app.locator("#spend").getByText("aucune dépense dans ce mois").waitFor();
+  await app.locator("#spend #monthsel").selectOption(oldDay.slice(0, 7));
+  assert.equal(await app.locator("#spend .tile .k").innerText(), oldMonth);
   // Tableau générique : cartes d'un manifeste, ajout, modification et retrait.
   const board = { cards: [{ type: "kpi", title: "Groupes suivis", base: ids.objectifs, aggregate: "count" }, { type: "table", title: "Objectifs", base: ids.objectifs, columns: ["groupe", "objectif_series"], sort: "groupe" }] };
   const template = readFileSync(new URL("../../examples/apps/cartes.app.html", import.meta.url), "utf8");
