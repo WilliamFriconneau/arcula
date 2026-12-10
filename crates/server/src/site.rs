@@ -856,10 +856,14 @@ fn session_cookie(app: &App, token: &str) -> String {
 /// such as `/account?saved=password` no longer claims a change that never
 /// happened.
 fn flash_to_account(app: &App, kind: &str) -> Response {
+    flash_to(app, kind, "/account")
+}
+
+fn flash_to(app: &App, kind: &str, target: &str) -> Response {
     let secure = if app.public { "; Secure" } else { "" };
-    let mut response = Redirect::to("/account").into_response();
+    let mut response = Redirect::to(target).into_response();
     if let Ok(value) = header::HeaderValue::from_str(&format!(
-        "{FLASH_COOKIE}={kind}; HttpOnly; SameSite=Strict; Path=/account; Max-Age=60{secure}"
+        "{FLASH_COOKIE}={kind}; HttpOnly; SameSite=Strict; Path={target}; Max-Age=60{secure}"
     )) {
         response.headers_mut().append(header::SET_COOKIE, value);
     }
@@ -1218,7 +1222,7 @@ pub async fn account_oauth_revoke(
     if let Ok(store) = app.store.lock() {
         let _ = store.oauth_revoke_client(&account, &form.client_id);
     }
-    flash_to_account(&app, "oauth")
+    flash_to(&app, "oauth", "/connexions")
 }
 
 #[derive(Deserialize)]
@@ -1459,57 +1463,8 @@ pub async fn account_page(
     let saved_line = match flash.as_deref() {
         Some("email") => "<p><strong>Adresse e-mail enregistrée.</strong></p>",
         Some("password") => "<p><strong>Mot de passe changé. Les autres sessions ont été déconnectées.</strong></p>",
-        Some("oauth") => "<p><strong>Accès retiré.</strong> L'application ne peut plus lire ni écrire votre mémoire.</p>",
         _ => "",
     };
-    let keys = app
-        .store
-        .lock()
-        .ok()
-        .and_then(|store| store.list_keys(&account).ok())
-        .unwrap_or_default();
-    let now = arcula_core::now();
-
-    let mut rows = String::new();
-    for key in &keys {
-        let state = if key.revoked_at.is_some() {
-            "révoquée".to_string()
-        } else if key.expires_at.is_some_and(|end| end <= now) {
-            "expirée".to_string()
-        } else {
-            "active".to_string()
-        };
-        let format = |value: Option<i64>| {
-            value
-                .and_then(|at| chrono::DateTime::from_timestamp(at, 0))
-                .map(|at| at.with_timezone(&chrono::Local).format("%d/%m/%Y").to_string())
-                .unwrap_or_else(|| "—".to_string())
-        };
-        let revoked = key.revoked_at.is_some();
-        let actions = if revoked {
-            String::new()
-        } else {
-            format!(
-                r#"<div class="actions"><form method="post" action="/account/keys/revoke"><input type="hidden" name="key_id" value="{id}"><button type="submit" class="danger small">Révoquer</button></form>
-<div class="key-edit">
-<form method="post" action="/account/keys/expiry"><input type="hidden" name="key_id" value="{id}"><input type="text" name="date" inputmode="numeric" pattern="[0-9]{{2}}/[0-9]{{2}}/[0-9]{{4}}" placeholder="jj/mm/aaaa" lang="fr" aria-label="Date de fin de la clé (jj/mm/aaaa)"><button type="submit" class="secondary small">Fixer la fin</button></form>
-<form method="post" action="/account/keys/rotate"><input type="hidden" name="key_id" value="{id}"><button type="submit" class="secondary small">Renouveler la clé</button></form>
-</div></div>"#,
-                id = escape(&key.key_id)
-            )
-        };
-        rows.push_str(&format!(
-            "<tr><td>{name}</td><td>{access}</td><td>{created}</td><td>{used}</td><td>{expires}</td><td>{state}</td><td>{actions}</td></tr>",
-            name = escape(if key.name.is_empty() { "clé" } else { &key.name }),
-            access = escape(&key_access_label(&key.scope, key.spaces.as_deref())),
-            created = format(Some(key.created_at)),
-            used = format(key.last_used_at),
-            expires = format(key.expires_at),
-            state = state,
-            actions = actions,
-        ));
-    }
-
     let passkeys = passkeys_of(&app, &account);
     let mut passkey_rows = String::new();
     for passkey in &passkeys {
@@ -1528,53 +1483,12 @@ pub async fn account_page(
         format!("<ul>{passkey_rows}</ul>")
     };
 
-    let oauth_rows = app
-        .store
-        .lock()
-        .ok()
-        .and_then(|store| store.oauth_grants(&account).ok())
-        .unwrap_or_default();
-    let mut grants = String::new();
-    for (client_id, client_name, scopes, created_at, last_used) in &oauth_rows {
-        let format = |value: Option<i64>| {
-            value
-                .and_then(|at| chrono::DateTime::from_timestamp(at, 0))
-                .map(|at| at.with_timezone(&chrono::Local).format("%d/%m/%Y").to_string())
-                .unwrap_or_else(|| "—".to_string())
-        };
-        grants.push_str(&format!(
-            r#"<tr><td>{name}</td><td>{scopes}</td><td>{created}</td><td>{used}</td><td>
-<form method="post" action="/account/oauth/revoke" style="display:inline"><input type="hidden" name="client_id" value="{id}"><button type="submit" class="danger small">Retirer l'accès</button></form>
-</td></tr>"#,
-            name = escape(client_name),
-            scopes = escape(scopes),
-            created = format(Some(*created_at)),
-            used = format(*last_used),
-            id = escape(client_id)
-        ));
-    }
-    let grants_table = if oauth_rows.is_empty() {
-        "<p class=\"muted\">Aucune application connectée pour l'instant. Pour en ajouter une, ouvrez Connexions.</p>".to_string()
-    } else {
-        format!(
-            r#"<div class="table-wrap" tabindex="0" role="region" aria-label="Applications OAuth"><table>
-<tr><th>Application</th><th>Droits</th><th>Autorisée le</th><th>Dernier appel</th><th>Actions</th></tr>
-{grants}
-</table></div>"#
-        )
-    };
-
     let linked = app
         .store
         .lock()
         .ok()
         .and_then(|store| store.account_identity(&account).ok().flatten())
         .is_some();
-    let admin_user = is_owner(&app, &account);
-    let tree = app
-        .memory(&account)
-        .and_then(|store| store.state().ok())
-        .map(|state| crate::ui::TreeData::build(&state, &account));
     let identity_card = if linked {
         let manage = crate::loculus::account_url()
             .map(|url| format!("<p><a class=\"btn\" href=\"{}\">Gérer mon compte Loculus</a></p>", escape(&url)))
@@ -1640,8 +1554,6 @@ pub async fn account_page(
     } else {
         "<div class=\"card\" id=\"recuperation\"><h2>Codes de récupération</h2><p>Dix codes à usage unique pour vous reconnecter si vous oubliez votre mot de passe. Gardez-les en lieu sûr : chaque code ne fonctionne qu'une fois.</p><form method=\"post\" action=\"/account/recovery-codes\"><button type=\"submit\">Générer de nouveaux codes</button></form></div>".to_string()
     };
-    let new_key_form = new_key_form(tree.as_ref(), admin_user);
-
     let body = format!(
         r#"<h1>Compte</h1>
 <p class="lead">Votre connexion, les clés de vos assistants et les applications autorisées.</p>
@@ -1650,20 +1562,9 @@ pub async fn account_page(
 
 {passkey_card}
 
-<div class="card" id="cles-api">
-  <h2>Clés pour vos assistants</h2>
-  <p>Une clé est un mot de passe long, réservé aux applications : assistants (Claude, ChatGPT…), applications de bureau, scripts. Elle donne accès à votre mémoire sans passer par cette page, et elle n'est affichée qu'une fois, à sa création. Pour la plupart des assistants, la connexion par autorisation (page <a href="/connexions">Connexions</a>) est plus simple.</p>
-  <div class="table-wrap" tabindex="0" role="region" aria-label="Clés API"><table>
-    <tr><th>Nom</th><th>Accès</th><th>Créée</th><th>Dernière utilisation</th><th>Fin</th><th>État</th><th></th></tr>
-    {rows}
-  </table></div>
-  {new_key_form}
-</div>
-
-<div class="card" id="applications">
-  <h2>Applications connectées</h2>
-  <p>Les applications qui utilisent la page de connexion d'Arcula apparaissent ici avec les droits que vous leur avez accordés.</p>
-  {grants_table}
+<div class="card" id="connexions-lien">
+  <h2>Assistants et applications</h2>
+  <p>Les clés de vos assistants et les applications autorisées se gèrent maintenant dans <a href="/connexions">Connexions</a>.</p>
 </div>
 
 {recovery_card}
@@ -1723,9 +1624,6 @@ pub async fn account_page(
         identity_card = identity_card,
         passkey_card = passkey_card,
         recovery_card = recovery_card,
-        new_key_form = new_key_form,
-        rows = rows,
-        grants_table = grants_table
     );
     let mut response = page("Compte", &body).into_response();
     if flash.is_some() {
@@ -1739,6 +1637,137 @@ pub async fn account_page(
     response
 }
 
+
+/// Cartes « clés pour vos assistants » et « applications connectées », affichées dans Connexions.
+pub(crate) fn assistant_cards(app: &App, account: &str) -> String {
+    let keys = app
+        .store
+        .lock()
+        .ok()
+        .and_then(|store| store.list_keys(&account).ok())
+        .unwrap_or_default();
+    let now = arcula_core::now();
+
+    let mut rows = String::new();
+    let mut history_rows = String::new();
+    for key in &keys {
+        let expired = key.revoked_at.is_none() && key.expires_at.is_some_and(|end| end <= now);
+        let state = if key.revoked_at.is_some() {
+            "révoquée".to_string()
+        } else if expired {
+            "expirée".to_string()
+        } else {
+            "active".to_string()
+        };
+        let format = |value: Option<i64>| {
+            value
+                .and_then(|at| chrono::DateTime::from_timestamp(at, 0))
+                .map(|at| at.with_timezone(&chrono::Local).format("%d/%m/%Y").to_string())
+                .unwrap_or_else(|| "—".to_string())
+        };
+        let revoked = key.revoked_at.is_some();
+        let actions = if revoked {
+            String::new()
+        } else {
+            format!(
+                r#"<div class="actions"><form method="post" action="/account/keys/revoke"><input type="hidden" name="key_id" value="{id}"><button type="submit" class="danger small">Révoquer</button></form>
+<div class="key-edit">
+<form method="post" action="/account/keys/expiry"><input type="hidden" name="key_id" value="{id}"><input type="text" name="date" inputmode="numeric" pattern="[0-9]{{2}}/[0-9]{{2}}/[0-9]{{4}}" placeholder="jj/mm/aaaa" lang="fr" aria-label="Date de fin de la clé (jj/mm/aaaa)"><button type="submit" class="secondary small">Fixer la fin</button></form>
+<form method="post" action="/account/keys/rotate"><input type="hidden" name="key_id" value="{id}"><button type="submit" class="secondary small">Renouveler la clé</button></form>
+</div></div>"#,
+                id = escape(&key.key_id)
+            )
+        };
+        let row = format!(
+            "<tr><td>{name}</td><td>{access}</td><td>{created}</td><td>{used}</td><td>{expires}</td><td>{state}</td><td>{actions}</td></tr>",
+            name = escape(if key.name.is_empty() { "clé" } else { &key.name }),
+            access = escape(&key_access_label(&key.scope, key.spaces.as_deref())),
+            created = format(Some(key.created_at)),
+            used = format(key.last_used_at),
+            expires = format(key.expires_at),
+            state = state,
+            actions = actions,
+        );
+        if revoked || expired {
+            history_rows.push_str(&row);
+        } else {
+            rows.push_str(&row);
+        }
+    }
+
+    let oauth_rows = app
+        .store
+        .lock()
+        .ok()
+        .and_then(|store| store.oauth_grants(&account).ok())
+        .unwrap_or_default();
+    let mut grants = String::new();
+    for (client_id, client_name, scopes, created_at, last_used) in &oauth_rows {
+        let format = |value: Option<i64>| {
+            value
+                .and_then(|at| chrono::DateTime::from_timestamp(at, 0))
+                .map(|at| at.with_timezone(&chrono::Local).format("%d/%m/%Y").to_string())
+                .unwrap_or_else(|| "—".to_string())
+        };
+        grants.push_str(&format!(
+            r#"<tr><td>{name}</td><td>{scopes}</td><td>{created}</td><td>{used}</td><td>
+<form method="post" action="/account/oauth/revoke" style="display:inline"><input type="hidden" name="client_id" value="{id}"><button type="submit" class="danger small">Retirer l'accès</button></form>
+</td></tr>"#,
+            name = escape(client_name),
+            scopes = escape(scopes),
+            created = format(Some(*created_at)),
+            used = format(*last_used),
+            id = escape(client_id)
+        ));
+    }
+    let grants_table = if oauth_rows.is_empty() {
+        "<p class=\"muted\">Aucune application connectée pour l'instant. Pour en ajouter une, suivez l'étape 1 plus haut.</p>".to_string()
+    } else {
+        format!(
+            r#"<div class="table-wrap" tabindex="0" role="region" aria-label="Applications OAuth"><table>
+<tr><th>Application</th><th>Droits</th><th>Autorisée le</th><th>Dernier appel</th><th>Actions</th></tr>
+{grants}
+</table></div>"#
+        )
+    };
+
+    let admin_user = is_owner(&app, &account);
+    let tree = app
+        .memory(&account)
+        .and_then(|store| store.state().ok())
+        .map(|state| crate::ui::TreeData::build(&state, &account));
+    let new_key_form = new_key_form(tree.as_ref(), admin_user);
+    let keys_head = "<tr><th>Nom</th><th>Accès</th><th>Créée</th><th>Dernière utilisation</th><th>Fin</th><th>État</th><th></th></tr>";
+    let active_table = if rows.is_empty() {
+        "<p class=\"muted\">Aucune clé active.</p>".to_string()
+    } else {
+        format!("<div class=\"table-wrap\" tabindex=\"0\" role=\"region\" aria-label=\"Clés API\"><table>{keys_head}{rows}</table></div>")
+    };
+    let history = if history_rows.is_empty() {
+        String::new()
+    } else {
+        let count = history_rows.matches("<tr>").count();
+        format!(
+            "<details class=\"key-history\" id=\"historique-cles\"><summary>Historique : {count} {}</summary><div class=\"table-wrap\" tabindex=\"0\" role=\"region\" aria-label=\"Clés révoquées ou expirées\"><table>{keys_head}{history_rows}</table></div></details>",
+            if count == 1 { "clé révoquée ou expirée" } else { "clés révoquées ou expirées" }
+        )
+    };
+    format!(
+        r#"<div class="card" id="cles-api">
+  <h2>Clés pour vos assistants</h2>
+  <p>Une clé est un mot de passe long, réservé aux applications : assistants (Claude, ChatGPT…), applications de bureau, scripts. Elle donne accès à votre mémoire sans passer par cette page, et elle n'est affichée qu'une fois, à sa création. Pour la plupart des assistants, la connexion par autorisation (étape 1 ci-dessus) est plus simple.</p>
+  {active_table}
+  {history}
+  {new_key_form}
+</div>
+
+<div class="card" id="applications">
+  <h2>Applications connectées</h2>
+  <p>Les applications qui utilisent la page de connexion d'Arcula apparaissent ici avec les droits que vous leur avez accordés.</p>
+  {grants_table}
+</div>"#
+    )
+}
 
 fn key_access_label(scope: &str, spaces: Option<&str>) -> String {
     if scope == "admin" {
@@ -2025,7 +2054,7 @@ pub async fn create_key(State(app): State<App>, headers: HeaderMap, body: String
     let address = external_base(&app, &headers);
     let key_html = key_block(&account, &key, &address, "clé API");
     let body = format!(
-        r#"<h1>Clé créée</h1><p>{name}</p>{key_html}<p><a href="/account#cles-api">Retour à mes clés</a></p>"#,
+        r#"<h1>Clé créée</h1><p>{name}</p>{key_html}<p><a href="/connexions#cles-api">Retour à mes clés</a></p>"#,
         name = escape(name)
     );
     page("Clé créée", &body).into_response()
@@ -2082,7 +2111,7 @@ pub async fn revoke_key(
             serde_json::json!({ "key_id": form.key_id }),
         );
     }
-    Redirect::to("/account").into_response()
+    Redirect::to("/connexions#cles-api").into_response()
 }
 
 pub async fn key_expiry(
@@ -2116,7 +2145,7 @@ pub async fn key_expiry(
             return bad_request("Clé introuvable.");
         }
     }
-    Redirect::to("/account").into_response()
+    Redirect::to("/connexions#cles-api").into_response()
 }
 
 pub async fn rotate_key(
@@ -2168,7 +2197,7 @@ pub async fn rotate_key(
     let address = external_base(&app, &headers);
     let key_html = key_block(&account, &key, &address, "nouvelle clé");
     let body = format!(
-        r#"<h1>Nouvelle clé</h1><p>{name} — l'ancienne reste active jusqu'à sa révocation ou sa date de fin.</p>{key_html}<p><a href="/account">Connexions</a></p>"#,
+        r#"<h1>Nouvelle clé</h1><p>{name} — l'ancienne reste active jusqu'à sa révocation ou sa date de fin.</p>{key_html}<p><a href="/connexions#cles-api">Retour à Connexions</a></p>"#,
         name = escape(&name)
     );
     page("Nouvelle clé", &body).into_response()

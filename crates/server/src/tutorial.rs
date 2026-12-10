@@ -181,7 +181,7 @@ opencode mcp list</pre>
 </div>
 <div class="card">
   <h3>Retirer un accès</h3>
-  <p>Ouvrez <a href="/account">Compte</a>, section <strong>Applications connectées</strong>, puis <strong>Retirer l'accès</strong> sur la ligne de l'application. Pour une clé API, révoquez-la dans la section Clés API.</p>
+  <p>Ouvrez <a href="/connexions">Connexions</a>, section <strong>Applications connectées</strong>, puis <strong>Retirer l'accès</strong> sur la ligne de l'application. Pour une clé API, révoquez-la dans la section Clés pour vos assistants.</p>
   <p><img src="/brancher/acces.png" alt="Section Applications connectées avec le bouton Retirer l'accès" style="max-width:100%;border:1px solid var(--line);border-radius:12px"></p>
 </div>
 <p><a href="/">Retour à l'accueil</a> · <a href="/account">Mon compte</a></p>"##;

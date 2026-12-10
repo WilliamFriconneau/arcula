@@ -178,9 +178,12 @@ async fn texts_are_plain_and_admin_guides_stay_with_admins() {
     assert!(aide.contains("Restaurer une sauvegarde"));
     let (_, compte) = get(&f, "/account", &f.member).await;
     assert!(!compte.contains("OAuth"), "jargon dans la page Compte");
-    assert!(compte.contains("Clés pour vos assistants"));
-    assert!(compte.contains("Pour en ajouter une, ouvrez Connexions"));
-    assert!(compte.contains("class=\"danger small\"") || compte.contains("Aucune clé"), "boutons de retrait");
+    assert!(!compte.contains("Clés pour vos assistants"), "les clés ont quitté la page Compte");
+    assert!(compte.contains("href=\"/connexions\""), "renvoi vers Connexions");
+    let (_, connexions) = get(&f, "/connexions", &f.member).await;
+    assert!(connexions.contains("Clés pour vos assistants"));
+    assert!(connexions.contains("suivez l'étape 1 plus haut") || connexions.contains("Aucune application connectée"));
+    assert!(connexions.contains("class=\"danger small\"") || connexions.contains("Aucune clé"), "boutons de retrait");
     let (_, tableaux) = get(&f, "/app/dashboards", &f.member).await;
     assert!(tableaux.contains("Aucun tableau de bord pour l'instant"));
     let (_, janitor) = get(&f, "/janitor", &f.admin).await;
@@ -274,7 +277,8 @@ async fn a_loculus_account_sees_no_local_password_or_passkey_block() {
     for hidden in ["Changer le mot de passe", "Ajouter une clé d'accès", "Codes de récupération", "Enregistrer l'adresse"] {
         assert!(!linked.contains(hidden), "un compte Loculus voit « {hidden} »");
     }
-    assert!(linked.contains("Clés pour vos assistants"), "les clés restent utiles");
+    let (_, linked_connexions) = page(&f, "/connexions", &f.linked).await;
+    assert!(linked_connexions.contains("Clés pour vos assistants"), "les clés restent utiles");
     let (_, local) = page(&f, "/account", &f.member).await;
     assert!(!local.contains("Connecté avec votre compte Loculus"));
     for shown in ["Changer le mot de passe", "Ajouter une clé d'accès", "Codes de récupération"] {
@@ -294,12 +298,12 @@ async fn new_keys_are_chosen_in_plain_words() {
         }
         mcp_tool(&f, "space_create", args).await;
     }
-    let (_, html) = page(&f, "/account", &f.admin).await;
+    let (_, html) = page(&f, "/connexions", &f.admin).await;
     for expected in ["Toute ma mémoire", "Seulement certains espaces", "Lecture seule", "Lire et écrire", "name=\"space\" value=\"pro-clients\"", "Clé d'administration"] {
         assert!(html.contains(expected), "{expected}");
     }
     assert!(!html.contains("reunions:read") && !html.contains("Portée"), "jargon retiré du formulaire");
-    let (_, member) = page(&f, "/account", &f.member).await;
+    let (_, member) = page(&f, "/connexions", &f.member).await;
     assert!(!member.contains("Clé d'administration"), "case réservée aux administrateurs");
 
     let keys = || arcula_core::Store::open(&f.path).unwrap().list_keys("alice").unwrap();
@@ -323,17 +327,17 @@ async fn new_keys_are_chosen_in_plain_words() {
     assert_eq!(post(&f, "/account/keys", &f.admin, "csrf=c&name=f&admin=yes&expiry=never").await, StatusCode::OK);
     assert_eq!(keys().last().unwrap().scope, "admin");
     // Le tableau parle en clair.
-    let (_, html) = page(&f, "/account", &f.admin).await;
+    let (_, html) = page(&f, "/connexions", &f.admin).await;
     assert!(html.contains("Lecture seule · 1 espace") && html.contains("Administration") && html.contains("Toute la mémoire"));
 }
 
 #[tokio::test]
 async fn key_end_dates_use_the_french_format_and_stay_visible() {
     let f = account_fixture();
-    let (_, before) = page(&f, "/account", &f.member).await;
+    let (_, before) = page(&f, "/connexions", &f.member).await;
     assert!(!before.contains("class=\"key-edit\""), "rien à modifier sans clé");
     assert_eq!(post(&f, "/account/keys", &f.admin, "csrf=c&name=k&access=all&rights=rw&expiry=never").await, StatusCode::OK);
-    let (_, html) = page(&f, "/account", &f.admin).await;
+    let (_, html) = page(&f, "/connexions", &f.admin).await;
     assert!(html.contains("class=\"key-edit\"") && !html.contains("<details"));
     assert!(html.contains("placeholder=\"jj/mm/aaaa\""));
     assert!(!html.contains("type=\"date\""));
@@ -345,8 +349,29 @@ async fn key_end_dates_use_the_french_format_and_stay_visible() {
     // L'ancien format reste accepté.
     let status = post(&f, "/account/keys/expiry", &f.admin, &format!("csrf=c&key_id={key_id}&date=2032-01-31")).await;
     assert!(status.is_redirection());
-    let (_, html) = page(&f, "/account", &f.admin).await;
+    let (_, html) = page(&f, "/connexions", &f.admin).await;
     assert!(html.contains("31/01/2032"), "date affichée en français");
+}
+
+#[tokio::test]
+async fn revoked_keys_fold_into_a_history_on_the_connections_page() {
+    let f = account_fixture();
+    assert_eq!(post(&f, "/account/keys", &f.admin, "csrf=c&name=active-key&access=all&rights=rw&expiry=never").await, StatusCode::OK);
+    assert_eq!(post(&f, "/account/keys", &f.admin, "csrf=c&name=old-key&access=all&rights=rw&expiry=never").await, StatusCode::OK);
+    let (_, before) = page(&f, "/connexions", &f.admin).await;
+    assert!(!before.contains("Historique"), "pas d'historique sans clé révoquée");
+    let keys = arcula_core::Store::open(&f.path).unwrap().list_keys("alice").unwrap();
+    let old = keys.iter().find(|key| key.name == "old-key").unwrap().key_id.clone();
+    let status = post(&f, "/account/keys/revoke", &f.admin, &format!("csrf=c&key_id={old}")).await;
+    assert!(status.is_redirection());
+    let (_, after) = page(&f, "/connexions", &f.admin).await;
+    let history = after.find("id=\"historique-cles\"").expect("historique présent");
+    assert!(after[history..].contains("old-key") && after[history..].contains("révoquée"));
+    assert!(!after[..history].contains("old-key"), "une clé révoquée ne reste pas dans la liste active");
+    assert!(after[..history].contains("active-key"));
+    assert!(after.contains("1 clé révoquée ou expirée"));
+    let (_, account) = page(&f, "/account", &f.admin).await;
+    assert!(!account.contains("old-key") && !account.contains("active-key"), "plus de clés sur la page Compte");
 }
 
 #[tokio::test]
