@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: AGPL-3.0-only
-use std::collections::{BTreeMap, HashMap, HashSet};
+use std::collections::{HashMap, HashSet};
 
 use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
@@ -490,18 +490,148 @@ pub struct FileRecord {
     pub seq: u64,
 }
 
+/// Value shared between successive snapshots of the state. Cloning is a reference-count bump;
+/// the first mutable access copies just this value when a reader still holds the old one.
+#[derive(Debug, Default)]
+pub struct Shared<T>(std::sync::Arc<T>);
+
+impl<T> Shared<T> {
+    pub fn new(value: T) -> Self {
+        Shared(std::sync::Arc::new(value))
+    }
+}
+impl<T> From<T> for Shared<T> {
+    fn from(value: T) -> Self {
+        Shared::new(value)
+    }
+}
+impl<T> Clone for Shared<T> {
+    fn clone(&self) -> Self {
+        Shared(self.0.clone())
+    }
+}
+impl<T> std::ops::Deref for Shared<T> {
+    type Target = T;
+    fn deref(&self) -> &T {
+        &self.0
+    }
+}
+impl<T: Clone> std::ops::DerefMut for Shared<T> {
+    fn deref_mut(&mut self) -> &mut T {
+        std::sync::Arc::make_mut(&mut self.0)
+    }
+}
+impl<T: PartialEq> PartialEq for Shared<T> {
+    fn eq(&self, other: &Self) -> bool {
+        self.0 == other.0
+    }
+}
+
+/// Ordered map with structural sharing: cloning the whole state costs O(1), and an update copies
+/// only the path to the changed entry. Values are `Shared`, so a changed entry is copied alone.
+pub struct SharedMap<K: Ord + Clone, V: Clone>(im::OrdMap<K, Shared<V>>);
+
+impl<K: Ord + Clone, V: Clone> Default for SharedMap<K, V> {
+    fn default() -> Self {
+        SharedMap(im::OrdMap::new())
+    }
+}
+impl<K: Ord + Clone, V: Clone> Clone for SharedMap<K, V> {
+    fn clone(&self) -> Self {
+        SharedMap(self.0.clone())
+    }
+}
+impl<K: Ord + Clone + std::fmt::Debug, V: Clone + std::fmt::Debug> std::fmt::Debug for SharedMap<K, V> {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_map().entries(self.iter()).finish()
+    }
+}
+impl<K: Ord + Clone, V: Clone> SharedMap<K, V> {
+    pub fn get<Q: Ord + ?Sized>(&self, key: &Q) -> Option<&V>
+    where
+        K: std::borrow::Borrow<Q>,
+    {
+        self.0.get(key).map(|value| &**value)
+    }
+    pub fn get_mut<Q: Ord + ?Sized>(&mut self, key: &Q) -> Option<&mut V>
+    where
+        K: std::borrow::Borrow<Q>,
+    {
+        self.0.get_mut(key).map(|value| &mut **value)
+    }
+    pub fn contains_key<Q: Ord + ?Sized>(&self, key: &Q) -> bool
+    where
+        K: std::borrow::Borrow<Q>,
+    {
+        self.0.contains_key(key)
+    }
+    pub fn insert(&mut self, key: K, value: V) {
+        self.0.insert(key, Shared::new(value));
+    }
+    pub fn remove<Q: Ord + ?Sized>(&mut self, key: &Q) -> Option<Shared<V>>
+    where
+        K: std::borrow::Borrow<Q>,
+    {
+        self.0.remove(key)
+    }
+    pub fn values(&self) -> impl DoubleEndedIterator<Item = &V> {
+        self.0.values().map(|value| &**value)
+    }
+    pub fn iter(&self) -> impl DoubleEndedIterator<Item = (&K, &V)> {
+        self.0.iter().map(|(key, value)| (key, &**value))
+    }
+    pub fn keys(&self) -> impl DoubleEndedIterator<Item = &K> {
+        self.0.keys()
+    }
+    pub fn len(&self) -> usize {
+        self.0.len()
+    }
+    pub fn is_empty(&self) -> bool {
+        self.0.is_empty()
+    }
+    /// The entry for `key`, created with `make` when missing.
+    pub fn entry(&mut self, key: K) -> Entry<'_, K, V> {
+        Entry { map: self, key }
+    }
+}
+pub struct Entry<'a, K: Ord + Clone, V: Clone> {
+    map: &'a mut SharedMap<K, V>,
+    key: K,
+}
+impl<'a, K: Ord + Clone, V: Clone> Entry<'a, K, V> {
+    pub fn or_insert_with(self, make: impl FnOnce() -> V) -> &'a mut V {
+        &mut **self.map.0.entry(self.key).or_insert_with(|| Shared::new(make()))
+    }
+}
+impl<'a, K: Ord + Clone, V: Clone> IntoIterator for &'a SharedMap<K, V> {
+    type Item = (&'a K, &'a V);
+    type IntoIter = Box<dyn DoubleEndedIterator<Item = (&'a K, &'a V)> + 'a>;
+    fn into_iter(self) -> Self::IntoIter {
+        Box::new(self.iter())
+    }
+}
+impl<K: Ord + Clone, V: Clone, Q: Ord + ?Sized> std::ops::Index<&Q> for SharedMap<K, V>
+where
+    K: std::borrow::Borrow<Q>,
+{
+    type Output = V;
+    fn index(&self, key: &Q) -> &V {
+        self.get(key).expect("key present in the map")
+    }
+}
+
 /// Materialised view of the journal. Rebuilt by replay; never edited directly.
 #[derive(Clone, Debug, Default)]
 pub struct State {
-    pub spaces: BTreeMap<(String, String), Space>,
-    pub notes: BTreeMap<(String, String, String), Note>,
-    pub bases: BTreeMap<(String, String, String), Base>,
-    pub dashboards: BTreeMap<(String, String, String), Dashboard>,
+    pub spaces: SharedMap<(String, String), Space>,
+    pub notes: SharedMap<(String, String, String), Note>,
+    pub bases: SharedMap<(String, String, String), Base>,
+    pub dashboards: SharedMap<(String, String, String), Dashboard>,
     /// Dashboards whose journal event could not be decoded. They are kept aside
     /// so one broken dashboard only affects its own page, not the whole memory.
-    pub broken_dashboards: BTreeMap<(String, String, String), String>,
-    pub aliases: BTreeMap<String, String>,
-    pub files: BTreeMap<(String, String, String), FileRecord>,
+    pub broken_dashboards: im::OrdMap<(String, String, String), String>,
+    pub aliases: im::OrdMap<String, String>,
+    pub files: SharedMap<(String, String, String), FileRecord>,
     file_seq: u64,
     /// Retired spaces, hidden from listings but not erased: a `space_created` or
     /// `space_labeled` event on the same name brings the space back.
@@ -535,7 +665,7 @@ impl State {
                 self.retired_spaces.remove(&(event.account.clone(), event.space.clone()));
                 self.spaces
                     .entry((event.account.clone(), event.space.clone()))
-                    .or_insert(Space {
+                    .or_insert_with(|| Space {
                         account: event.account.clone(),
                         space: event.space.clone(),
                         created_at: event.at,
@@ -580,7 +710,7 @@ impl State {
                 }
                 self.spaces
                     .entry((event.account.clone(), event.space.clone()))
-                    .or_insert(Space {
+                    .or_insert_with(|| Space {
                         account: event.account.clone(),
                         space: event.space.clone(),
                         created_at: event.at,
@@ -598,7 +728,8 @@ impl State {
                         .notes
                         .get_mut(&key)
                         .ok_or_else(|| Error::NotFound("note to retract".into()))?;
-                    note.history.push(note.snapshot());
+                    let snapshot = note.snapshot();
+                    note.history.push(snapshot);
                     note.status = NoteStatus::Retracted;
                     note.version += 1;
                     note.updated_at = event.at;
@@ -620,7 +751,7 @@ impl State {
                 let space = self
                     .spaces
                     .entry((event.account.clone(), event.space.clone()))
-                    .or_insert(Space {
+                    .or_insert_with(|| Space {
                         account: event.account.clone(),
                         space: event.space.clone(),
                         created_at: event.at,
@@ -653,12 +784,12 @@ impl State {
                     rows: Vec::new(),
                     ..base
                 };
-                if let Some(old) = self.bases.remove(&key) {
-                    next.row_log = old.row_log;
-                    next.by_id = old.by_id;
-                    next.origins = old.origins;
-                    next.successor = old.successor;
-                    next.active = old.active;
+                if let Some(mut old) = self.bases.remove(&key) {
+                    next.row_log = std::mem::take(&mut old.row_log);
+                    next.by_id = std::mem::take(&mut old.by_id);
+                    next.origins = std::mem::take(&mut old.origins);
+                    next.successor = std::mem::take(&mut old.successor);
+                    next.active = std::mem::take(&mut old.active);
                 }
                 next.import_rows(rows, ids, ats, event);
                 self.bases.insert(key, next);
@@ -700,7 +831,7 @@ impl State {
                 }
                 self.spaces
                     .entry((event.account.clone(), event.space.clone()))
-                    .or_insert(Space {
+                    .or_insert_with(|| Space {
                         account: event.account.clone(),
                         space: event.space.clone(),
                         created_at: event.at,
@@ -825,7 +956,7 @@ impl State {
                 }
                 self.spaces
                     .entry((event.account.clone(), event.space.clone()))
-                    .or_insert(Space {
+                    .or_insert_with(|| Space {
                         account: event.account.clone(),
                         space: event.space.clone(),
                         created_at: event.at,
@@ -855,7 +986,8 @@ impl State {
                         .notes
                         .get_mut(&key)
                         .ok_or_else(|| Error::NotFound("note to confirm".into()))?;
-                    note.history.push(note.snapshot());
+                    let snapshot = note.snapshot();
+                    note.history.push(snapshot);
                     note.status = NoteStatus::Confirmed;
                     note.version += 1;
                     note.updated_at = event.at;
@@ -909,12 +1041,14 @@ impl State {
     pub fn live_bases<'a>(&'a self, account: &'a str) -> impl Iterator<Item = &'a Base> + 'a {
         self.bases
             .values()
+            .map(|base| base)
             .filter(move |base| base.account == account && !base.is_dropped())
     }
 
     pub fn notes_in(&self, account: &str, space: &str) -> Vec<&Note> {
         self.notes
             .values()
+            .map(|note| note)
             .filter(|note| note.account == account && note.space == space)
             .collect()
     }
@@ -922,6 +1056,7 @@ impl State {
     pub fn note(&self, account: &str, space: &str, note_id: &str) -> Option<&Note> {
         self.notes
             .get(&(account.to_string(), space.to_string(), note_id.to_string()))
+            .map(|note| note)
     }
 
     pub fn note_count(&self, account: &str, space: &str) -> usize {

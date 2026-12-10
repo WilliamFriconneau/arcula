@@ -3,6 +3,14 @@
 # Contrôle à passer avant tout déploiement : tests Rust puis bout en bout en navigateur.
 set -eu
 cd "$(dirname "$0")/.."
+# Sur une machine partagee, les builds sont bridés : 2 jobs, memoire plafonnee (la RAM ne se
+# "nice" pas), faible poids CPU, E/S en classe idle. Sans effet en CI ni sans systemd-run.
+if [ -z "${ARCULA_CHECK_SCOPED:-}" ] && [ -z "${CI:-}" ] && command -v systemd-run >/dev/null 2>&1 \
+  && systemd-run --user --scope -q -p MemoryMax=4G true >/dev/null 2>&1; then
+  export ARCULA_CHECK_SCOPED=1 CARGO_BUILD_JOBS="${CARGO_BUILD_JOBS:-2}"
+  exec systemd-run --user --scope -q -p MemoryMax=4G -p CPUWeight=20 nice -n 19 ionice -c 3 "$0" "$@"
+fi
+export CARGO_BUILD_JOBS="${CARGO_BUILD_JOBS:-2}"
 cargo test --locked
 cargo build --locked
 (cd scripts/e2e && npm ci --no-audit --no-fund && npx playwright install ${CI:+--with-deps} chromium)
