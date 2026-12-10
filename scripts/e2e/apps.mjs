@@ -38,6 +38,7 @@ const col = (name, kind = "text", required = false) => ({ name, kind, required }
 const put = (space, name, text, mime) => tool("file_put", { space, name, mime, base64: Buffer.from(text).toString("base64"), replace: true });
 const now = new Date();
 const today = [now.getFullYear(), now.getMonth() + 1, now.getDate()].map((n) => String(n).padStart(2, "0")).join("-");
+const daysAgo = (n) => { const d = new Date(now); d.setDate(d.getDate() - n); return [d.getFullYear(), d.getMonth() + 1, d.getDate()].map((x) => String(x).padStart(2, "0")).join("-"); };
 
 const ids = {};
 async function base(id, space, name, columns, rows) {
@@ -52,11 +53,16 @@ async function seed() {
     col("date", "date", true), col("seance"), col("ordre", "integer"), col("exercice", "text", true), col("serie", "integer"),
     col("charge_prevue", "number"), col("reps_prevues", "integer"), col("rpe_prevu", "number"), col("charge", "number"), col("reps", "integer"), col("rpe", "number"),
     col("remarque"), col("type"), col("statut"), col("heure_debut"), col("heure_fin"), col("echauffement", "bool"), col("repos_s", "integer"), col("douleur", "integer"), col("douleur_zone"), col("source"),
+    col("duree_min", "number"), col("charge_trimp", "number"), col("charge_srpe", "number"), col("methode_charge"),
   ], [
     { date: "2026-01-05", ordre: 1, exercice: "Presse d'exemple", serie: 1, charge: 40, reps: 10, statut: "fait" },
     // Nom saisi voisin de celui de la banque (« Curl d'exemple libre ») : doit compter pour le groupe Bras ; « Machine inventée » reste signalé.
     ...[1, 2, 3].map((serie) => ({ date: today, seance: "B", ordre: 9, exercice: "Curl d'exemple libre", serie, charge: 10, reps: 12, statut: "fait", type: "Musculation" })),
     { date: today, seance: "B", ordre: 10, exercice: "Machine inventée", serie: 1, charge: 20, reps: 10, statut: "fait", type: "Musculation" },
+    // Activités importées (une ligne chacune, sans série) : deux dans les 7 jours, une plus ancienne qui ne compte pas dans la charge.
+    { date: today, exercice: "Musculation", seance: "Activité", statut: "fait", type: "Musculation", duree_min: 50, charge_trimp: 40, methode_charge: "trimp", source: "sync" },
+    { date: daysAgo(3), exercice: "Marche", seance: "Activité", statut: "fait", type: "Marche", duree_min: 30, charge_trimp: 30, methode_charge: "trimp", source: "sync" },
+    { date: daysAgo(10), exercice: "Vélo", seance: "Activité", statut: "fait", type: "Cardio", duree_min: 60, charge_trimp: 99, methode_charge: "trimp", source: "sync" },
     ...["Presse d'exemple", "Tirage d'exemple"].flatMap((exercice, i) =>
       [1, 2].map((serie) => ({ date: today, seance: "A", ordre: i + 1, exercice, serie, charge_prevue: 40, reps_prevues: 10, rpe_prevu: 8, charge: 40, reps: 10, statut: "prévu", type: "Musculation" }))),
   ]);
@@ -155,7 +161,7 @@ try {
   await app.getByRole("heading", { name: "Séance terminée" }).waitFor();
   await shoot("seance-5-fin");
   const all = await rowsOf("carnet");
-  assert.equal(all.filter((v) => v.statut === "fait" && v.date === today && v.seance !== "B").length, 2);
+  assert.equal(all.filter((v) => v.statut === "fait" && v.date === today && v.seance !== "B" && v.seance !== "Activité").length, 2);
   assert.equal(all.filter((v) => v.heure_fin).length, 1);
 
   // Au rechargement, tout est retrouvé.
@@ -207,6 +213,12 @@ try {
   // Non-régression : un exercice saisi sous un nom voisin de la banque compte pour son groupe (3 séries saisies + 1 de la séance du jour) ; un exercice inconnu est signalé.
   await app.locator(".goal", { hasText: "Bras" }).getByText("4 / 6 séries").waitFor();
   await app.locator("#orphans", { hasText: "Machine inventée" }).waitFor();
+  // Charge sur 7 jours calculée depuis le carnet : 40 + 30 (l'activité de 10 jours est exclue) ; les activités ne comptent pas comme séries.
+  await app.locator(".card", { hasText: "charge sur 7 jours" }).getByText("70", { exact: true }).waitFor();
+  await app.locator(".card", { hasText: "charge sur 7 jours" }).getByText(/2 activités/).waitFor();
+  const sets = (await rowsOf("carnet")).filter((v) => v.statut === "fait" && !v.echauffement && v.date > daysAgo(7) && (v.serie != null || v.reps != null || v.charge != null)).length;
+  await app.locator(".card", { hasText: /séries sur 7 jours/ }).first().getByText(String(sets), { exact: true }).waitFor();
+  assert.ok(!(await app.locator("#orphans").innerText()).includes("Musculation"), "une activité importée n'est pas une série orpheline");
   await noOverflow(page.frames()[1]);
   await shoot("entrainement-ordinateur");
   await page.setViewportSize({ width: 390, height: 844 });
