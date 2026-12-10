@@ -1,0 +1,75 @@
+<!doctype html>
+<html lang="fr"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>Fichiers</title>
+<style>
+:root{color-scheme:light dark;--bg:#fffdf8;--ink:#2a261f;--muted:#6b665b;--line:#e7e2d6;--soft:#f2eee3;--bad:#b42318}
+@media (prefers-color-scheme:dark){:root{--bg:#1e1c19;--ink:#f1ede4;--muted:#aaa595;--line:#34312a;--soft:#191816;--bad:#f87171}}
+*{box-sizing:border-box}body{margin:0;padding:.6rem;font:15px/1.4 system-ui,sans-serif;background:var(--bg);color:var(--ink)}
+button,a.btn{min-height:44px;padding:0 .8rem;border:1px solid var(--line);border-radius:10px;background:var(--soft);color:inherit;font:inherit;display:inline-flex;align-items:center;cursor:pointer;text-decoration:none}
+#drop{display:flex;flex-direction:column;align-items:center;justify-content:center;gap:.3rem;min-height:7rem;border:2px dashed var(--line);border-radius:14px;text-align:center;cursor:pointer;padding:.6rem}
+#drop.over{background:var(--soft)}#drop input{position:absolute;width:1px;height:1px;opacity:0}
+#status{color:var(--muted);min-height:1.4em}#status.bad{color:var(--bad)}.muted{color:var(--muted)}
+ul{list-style:none;padding:0;margin:0}li{border-top:1px solid var(--line);padding:.5rem 0}
+.row{display:flex;flex-wrap:wrap;gap:.4rem;align-items:center}.row b{flex:1 1 100%;overflow-wrap:anywhere}
+.preview{overflow:auto;max-height:60vh;margin-top:.4rem}.preview img{max-width:100%}pre{white-space:pre-wrap;overflow-wrap:anywhere}
+table{border-collapse:collapse}td{border:1px solid var(--line);padding:.2rem .5rem;white-space:nowrap}
+</style></head><body>
+<label id="drop"><b>Ajouter un fichier</b><span class="muted">Glissez-le ici ou touchez pour choisir (PDF, CSV, OFX, image, tableur ; 8 Mo au maximum)</span>
+<input type="file" id="pick" multiple accept=".pdf,.csv,.tsv,.txt,.ofx,.qif,.png,.jpg,.jpeg,.webp,.heic,.xlsx,.ods"></label>
+<p id="status" role="status">Chargement…</p>
+<ul id="list"></ul>
+<script>
+const $=s=>document.querySelector(s);
+const el=(tag,props={},...kids)=>{const e=Object.assign(document.createElement(tag),props);e.append(...kids);return e};
+const say=(text,bad)=>{const s=$('#status');s.textContent=text;s.className=bad?'bad':''};
+const run=task=>task().catch(e=>say(e.message,true));
+const size=n=>n<1000?n+' o':n<1e6?Math.round(n/1000)+' ko':(n/1e6).toFixed(1).replace('.',',')+' Mo';
+const bytes=b64=>Uint8Array.from(atob(b64),c=>c.charCodeAt(0));
+const encode=file=>new Promise((ok,ko)=>{const r=new FileReader();r.onload=()=>ok(r.result.slice(r.result.indexOf(',')+1));r.onerror=()=>ko(new Error('Lecture impossible.'));r.readAsDataURL(file)});
+
+async function list(){
+  const files=[];let cursor;
+  do{const page=await arcula.call('files',cursor?{cursor}:{});files.push(...page.items);cursor=page.next_cursor}while(cursor&&files.length<1000);
+  $('#list').replaceChildren(...files.map(item));
+  say(files.length?`${files.length} fichier${files.length>1?'s':''}`:'Aucun fichier pour le moment.');
+}
+function item(f){
+  const box=el('div',{className:'preview'}), li=el('li');
+  const see=el('button',{type:'button',textContent:'Aperçu'}), get=el('button',{type:'button',textContent:'Télécharger'}), out=el('button',{type:'button',textContent:'Retirer'});
+  see.setAttribute('aria-label','Aperçu : '+f.name);get.setAttribute('aria-label','Télécharger : '+f.name);out.setAttribute('aria-label','Retirer : '+f.name);
+  see.onclick=()=>run(async()=>{
+    if(box.firstChild) return box.replaceChildren();
+    const full=await arcula.call('file',{id:f.id}), ext=f.name.split('.').pop().toLowerCase();
+    if(['png','jpg','jpeg','webp','heic'].includes(ext)) return box.replaceChildren(el('img',{alt:f.name,src:`data:image/${ext==='jpg'?'jpeg':ext};base64,${full.base64}`}));
+    if(!['csv','tsv','txt','ofx','qif'].includes(ext)) return box.replaceChildren(el('p',{className:'muted',textContent:'Pas d’aperçu pour ce type : téléchargez-le.'}));
+    const lines=new TextDecoder().decode(bytes(full.base64)).split(/\r?\n/).filter(Boolean).slice(0,30);
+    if(ext!=='csv'&&ext!=='tsv') return box.replaceChildren(el('pre',{textContent:lines.join('\n')}));
+    const sep=lines[0]?.includes('\t')?'\t':lines[0]?.includes(';')?';':',';
+    box.replaceChildren(el('table',{},...lines.map(l=>el('tr',{},...l.split(sep).map(c=>el('td',{textContent:c.replace(/^"|"$/g,'')}))))));
+  });
+  get.onclick=()=>run(async()=>{
+    const full=await arcula.call('file',{id:f.id});
+    const url=URL.createObjectURL(new Blob([bytes(full.base64)],{type:'application/octet-stream'}));
+    el('a',{href:url,download:f.name}).click();setTimeout(()=>URL.revokeObjectURL(url),60000);
+  });
+  out.onclick=()=>run(async()=>{
+    if(!out.textContent.startsWith('Confirmer')){out.textContent='Confirmer le retrait';return}
+    await arcula.call('retire_file',{id:f.id});await list();
+  });
+  li.append(el('div',{className:'row'},el('b',{textContent:f.name}),el('span',{className:'muted',textContent:`${size(f.size)} · ${new Date(f.created_at*1000).toLocaleDateString('fr-FR')}`}),see,get,out),box);
+  return li;
+}
+const add=files=>run(async()=>{
+  for(const file of files){
+    if(file.size>8000000) throw new Error(`${file.name} dépasse 8 Mo.`);
+    say('Envoi de '+file.name+'…');
+    await arcula.call('put_file',{name:file.name,mime:file.type||'application/octet-stream',base64:await encode(file)});
+  }
+  await list();
+});
+$('#pick').onchange=e=>{const files=[...e.target.files];e.target.value='';add(files)};
+const drop=$('#drop');
+addEventListener('dragover',e=>{e.preventDefault();drop.classList.add('over')});
+addEventListener('dragleave',()=>drop.classList.remove('over'));
+addEventListener('drop',e=>{e.preventDefault();drop.classList.remove('over');add([...e.dataTransfer.files])});
+run(list);
+</script></body></html>

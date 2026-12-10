@@ -304,6 +304,31 @@ try {
   await shoot("table-ordinateur");
   await page.goto(`${url}/app/bases`);
   await shoot("tables-liste");
+  // Fichiers : dépôt, aperçu, refus d'une page, téléchargement, import dans une table, retrait.
+  await page.setViewportSize({ width: 390, height: 844 });
+  await page.goto(`${url}/app/files/health`);
+  const demo = { name: "releve-demo.csv", mimeType: "text/csv", buffer: Buffer.from("date;groupe;objectif_series\n2026-04-01;Trapèzes;2\n") };
+  await app.locator("#pick").setInputFiles(demo);
+  await app.getByText("releve-demo.csv", { exact: true }).waitFor();
+  await app.getByRole("button", { name: "Aperçu : releve-demo.csv" }).click();
+  await app.getByRole("cell", { name: "Trapèzes" }).waitFor();
+  await noOverflow(page.frames()[1]);
+  await shoot("fichiers-telephone");
+  const download = page.waitForEvent("download");
+  await app.getByRole("button", { name: "Télécharger : releve-demo.csv" }).click();
+  assert.equal((await download).suggestedFilename(), "releve-demo.csv");
+  await app.locator("#pick").setInputFiles({ name: "piege.app.html", mimeType: "text/html", buffer: Buffer.from("<script></script>") });
+  await app.getByRole("status").filter({ hasText: "Rien n'a été enregistré" }).waitFor();
+  await page.goto(`${url}/app/bases`);
+  await page.getByRole("link", { name: "Objectifs", exact: true }).click();
+  await app.getByRole("combobox", { name: "Importer un fichier déposé" }).selectOption({ label: "releve-demo.csv" });
+  await app.getByRole("button", { name: "Ajouter 1 ligne" }).click();
+  await status("1 ligne ajoutée");
+  assert.ok((await goals()).includes("Trapèzes:2"));
+  await page.goto(`${url}/app/files/health`);
+  await app.getByRole("button", { name: "Retirer : releve-demo.csv" }).click();
+  await app.getByRole("button", { name: "Retirer : releve-demo.csv" }).click();
+  await app.getByText("releve-demo.csv", { exact: true }).waitFor({ state: "detached" });
   await browser.close();
   console.log("ok : entraînement, séance, journal, signes, isolement");
 } finally {

@@ -321,7 +321,11 @@ pub fn router_with_app(app: App) -> Router {
         .route("/app/dashboard/{space}/{id}/saisie", post(dash_web::dashboard_entry))
         .route("/app/page/{space}/{id}", get(apps::page))
         .route("/app/page/{space}/{id}/contenu", get(apps::content))
-        .route("/app/page/{space}/{id}/api", post(apps::api))
+        .route("/app/page/{space}/{id}/api", post(apps::api).layer(axum::extract::DefaultBodyLimit::max(apps::MAX_BODY)))
+        .route("/app/files", get(apps::files_list))
+        .route("/app/files/{space}", get(apps::files_page))
+        .route("/app/files/{space}/depot", get(apps::files_content))
+        .route("/app/files/{space}/api", post(apps::files_api).layer(axum::extract::DefaultBodyLimit::max(apps::MAX_BODY)))
         .fallback(site::not_found)
         .layer(axum::middleware::from_fn_with_state(app.clone(), ui::nav_middleware))
         .layer(axum::middleware::from_fn_with_state(
@@ -475,6 +479,7 @@ async fn security_headers(request: Request, next: Next) -> Response {
     }
     let mut response = next.run(request).await;
     let isolated = response.extensions().get::<apps::Isolated>().is_some();
+    let downloads = response.extensions().get::<apps::Downloads>().is_some();
     let headers = response.headers_mut();
     headers.insert(
         header::STRICT_TRANSPORT_SECURITY,
@@ -502,7 +507,10 @@ async fn security_headers(request: Request, next: Next) -> Response {
     // Contenu d'une page applicative : sa propre politique, plus stricte, et aucun nonce.
     if isolated {
         headers.remove(header::X_FRAME_OPTIONS);
-        headers.insert(header::CONTENT_SECURITY_POLICY, header::HeaderValue::from_static(apps::ISOLATED_CSP));
+        let policy = if downloads { apps::downloads_csp() } else { apps::ISOLATED_CSP.to_string() };
+        if let Ok(value) = header::HeaderValue::from_str(&policy) {
+            headers.insert(header::CONTENT_SECURITY_POLICY, value);
+        }
         return response;
     }
     if response

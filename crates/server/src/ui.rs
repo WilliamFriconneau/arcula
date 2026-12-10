@@ -117,6 +117,7 @@ fn nav_html(account: &str, admin: bool, path: &str, query: &str) -> String {
             ("/journal", "Journal", "pen"),
             ("/app/dashboards", "Tableaux de bord", "dash"),
             ("/app/bases", "Tables", "table"),
+            ("/app/files", "Fichiers", "folder"),
             ("/connexions", "Connexions", "plug"),
             ("/account", "Compte", "user"),
         ];
@@ -127,6 +128,8 @@ fn nav_html(account: &str, admin: bool, path: &str, query: &str) -> String {
     };
     let current = if is_admin_path(path) {
         Some("/admin")
+    } else if path.starts_with("/app/files/") {
+        Some("/app/files")
     } else if path.starts_with("/app/base/") {
         Some("/app/bases")
     } else if path.starts_with("/app/dashboard/") {

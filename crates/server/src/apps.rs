@@ -16,6 +16,11 @@ use crate::App;
 
 pub const SUFFIX: &str = ".app.html";
 const MAX_BYTES: u64 = 1024 * 1024;
+const MAX_UPLOAD: usize = 8_000_000;
+/// Corps d'une requête de page : un fichier de 8 Mo en base64, et son enveloppe.
+pub const MAX_BODY: usize = 12_000_000;
+const FILE_KINDS: &[&str] = &["pdf", "csv", "tsv", "txt", "ofx", "qif", "png", "jpg", "jpeg", "webp", "heic", "xlsx", "ods"];
+const FILES: &str = include_str!("files.html");
 
 /// Marque une réponse qui garde sa propre politique de sécurité (contenu isolé).
 #[derive(Clone, Copy)]
@@ -25,6 +30,14 @@ pub struct Isolated;
 pub const ISOLATED_CSP: &str = "sandbox allow-scripts allow-forms; default-src 'none'; \
      script-src 'unsafe-inline'; style-src 'unsafe-inline'; img-src data:; font-src data:; \
      webrtc 'block'; form-action 'none'; base-uri 'none'; frame-ancestors 'self'";
+
+/// Le dépôt de fichiers, écrit par Arcula, peut en plus faire télécharger un fichier.
+#[derive(Clone, Copy)]
+pub struct Downloads;
+
+pub fn downloads_csp() -> String {
+    ISOLATED_CSP.replacen("allow-forms", "allow-forms allow-downloads", 1)
+}
 
 /// Petit client injecté dans chaque page : `await arcula.call(op, arguments)`.
 const CLIENT: &str = "<script>(()=>{let n=0;const w=new Map();addEventListener('message',e=>{if(e.source!==parent)return;const p=w.get(e.data&&e.data.id);if(!p)return;w.delete(e.data.id);e.data.ok?p.ok(e.data.data):p.ko(new Error(e.data.error))});window.arcula={call(op,args){return new Promise((ok,ko)=>{const id=++n;w.set(id,{ok,ko});parent.postMessage({id,op,args:args||{}},'*')})}}})()</script>";
@@ -73,7 +86,7 @@ const TABLE: &str = include_str!("table.html");
 fn host(title: &str, back: (&str, &str), extra: &str, content: &str, api: &str, csrf: &str) -> Response {
     let (shown, back_url, back_label) = (escape(title), back.0, back.1);
     let body = format!(
-        "<p class=\"crumbs page-bar\"><a href=\"{back_url}\">‹ {back_label}</a> <span>{shown}</span>{extra}</p><iframe id=\"page-app\" class=\"page-app\" title=\"{shown}\" sandbox=\"allow-scripts allow-forms\" src=\"{content}\" data-api=\"{api}\" data-csrf=\"{}\"></iframe>{BRIDGE}",
+        "<p class=\"crumbs page-bar\"><a href=\"{back_url}\">‹ {back_label}</a> <span>{shown}</span>{extra}</p><iframe id=\"page-app\" class=\"page-app\" title=\"{shown}\" sandbox=\"allow-scripts allow-forms allow-downloads\" src=\"{content}\" data-api=\"{api}\" data-csrf=\"{}\"></iframe>{BRIDGE}",
         escape(csrf)
     );
     crate::site::page_public(title, &body).into_response()
@@ -121,7 +134,7 @@ pub async fn table_api(State(app): State<App>, headers: HeaderMap, Path((space, 
     let Some(base) = live_base(&app, &account, &space, &id) else { return refuse(StatusCode::NOT_FOUND, "Base introuvable.") };
     let op = request["op"].as_str().unwrap_or("").to_string();
     let mut args = request["args"].take();
-    if !args.is_object() || !["rows", "add", "update", "retire"].contains(&op.as_str()) {
+    if !args.is_object() || !["rows", "add", "update", "retire", "files", "file"].contains(&op.as_str()) {
         return refuse(StatusCode::BAD_REQUEST, "Opération inconnue.");
     }
     // La grille n'agit que sur sa base.
@@ -159,6 +172,61 @@ fn answer(done: Result<Value, String>) -> Response {
             (StatusCode::BAD_REQUEST, Json(json!({ "error": "Rien n'a été enregistré. Vérifiez les valeurs, puis réessayez." }))).into_response()
         }
     }
+}
+
+fn live_space(app: &App, account: &str, space: &str) -> bool {
+    let Some(state) = app.memory(account).and_then(|s| s.state().ok()) else { return false };
+    state.spaces.contains_key(&(account.to_string(), space.to_string())) && !state.is_retired(account, space)
+}
+
+fn no_space() -> Response {
+    (StatusCode::NOT_FOUND, crate::site::page("Espace introuvable", "<h1>Espace introuvable</h1><p><a href=\"/app/files\">Retour aux fichiers</a></p>")).into_response()
+}
+
+pub async fn files_list(State(app): State<App>, headers: HeaderMap) -> Response {
+    let Some(account) = current_account(&app, &headers) else { return Redirect::to("/").into_response() };
+    let Some(state) = app.memory(&account).and_then(|s| s.state().ok()) else { return no_space() };
+    let mut body = String::from("<h1>Fichiers</h1><p class=\"muted\">Un dépôt par espace. Vos assistants voient les fichiers déposés.</p><ul>");
+    for (_, space) in state.spaces.keys().filter(|(owner, space)| owner == &account && !state.is_retired(&account, space)) {
+        let count = state.files.values().filter(|f| f.account == account && &f.space == space && f.status == FileStatus::Active).count();
+        body += &format!("<li><a href=\"/app/files/{}\">{}</a> <span class=\"muted\">{count} fichier{}</span></li>", escape(space), escape(&crate::words::label(space)), if count > 1 { "s" } else { "" });
+    }
+    body += "</ul>";
+    crate::site::page("Fichiers", &body).into_response()
+}
+
+pub async fn files_page(State(app): State<App>, headers: HeaderMap, Path(space): Path<String>) -> Response {
+    let Some(account) = current_account(&app, &headers) else { return Redirect::to("/").into_response() };
+    if !live_space(&app, &account, &space) {
+        return no_space();
+    }
+    let url = format!("/app/files/{}", escape(&space));
+    host(&crate::words::label(&space), ("/app/files", "Fichiers"), "", &format!("{url}/depot"), &format!("{url}/api"), &csrf_token(&headers))
+}
+
+pub async fn files_content(State(app): State<App>, headers: HeaderMap, Path(space): Path<String>) -> Response {
+    let Some(account) = current_account(&app, &headers) else { return no_space() };
+    if !live_space(&app, &account, &space) {
+        return no_space();
+    }
+    let mut response = isolated(FILES.replacen("<head>", &format!("<head>{CLIENT}"), 1));
+    response.extensions_mut().insert(Downloads);
+    response
+}
+
+pub async fn files_api(State(app): State<App>, headers: HeaderMap, Path(space): Path<String>, Json(request): Json<Value>) -> Response {
+    let refuse = |status: StatusCode, text: &str| (status, Json(json!({ "error": text }))).into_response();
+    if !csrf_ok(&headers, request["csrf"].as_str().unwrap_or("")) {
+        return refuse(StatusCode::FORBIDDEN, "Session expirée. Rechargez la page.");
+    }
+    let Some(account) = current_account(&app, &headers) else { return refuse(StatusCode::FORBIDDEN, "Session expirée. Rechargez la page.") };
+    let op = request["op"].as_str().unwrap_or("");
+    if !live_space(&app, &account, &space) || !["files", "file", "put_file", "retire_file"].contains(&op) {
+        return refuse(StatusCode::BAD_REQUEST, "Opération inconnue.");
+    }
+    let mut auth = KeyAuth::local(&account);
+    auth.name = account.clone();
+    answer(operate(&app, &auth, &space, op, &request["args"]))
 }
 
 fn not_found() -> Response {
@@ -203,6 +271,11 @@ fn operate(app: &App, auth: &KeyAuth, space: &str, op: &str, args: &Value) -> Re
         let state = app.memory(&auth.account).and_then(|s| s.state().ok()).ok_or_else(outside)?;
         state.bases.values().any(|b| b.account == auth.account && b.space == space && b.row_log.iter().any(|r| r.id == wanted && r.status == RowStatus::Active)).then_some(()).ok_or_else(outside)
     };
+    // Les pages applicatives et les tableaux de bord eux-mêmes restent hors de portée.
+    let file_here = |wanted: &str| -> Result<(), String> {
+        let state = app.memory(&auth.account).and_then(|s| s.state().ok()).ok_or_else(outside)?;
+        state.files.values().any(|f| f.account == auth.account && f.space == space && f.id == wanted && f.status == FileStatus::Active).then_some(()).ok_or_else(outside)
+    };
     match op {
         "bases" => run("base_list", json!({ "space": space })),
         "rows" => {
@@ -231,6 +304,34 @@ fn operate(app: &App, auth: &KeyAuth, space: &str, op: &str, args: &Value) -> Re
         "retire" => {
             row_here(&text("row"))?;
             run("base_retire", json!({ "row": text("row"), "reason": "Retiré depuis une page" }))
+        }
+        // Les fichiers déposés dans l'espace : lus et rendus en base64, jamais servis tels quels.
+        "files" => {
+            let mut wanted = json!({ "space": space });
+            if args["cursor"].is_string() {
+                wanted["cursor"] = args["cursor"].clone();
+            }
+            run("file_list", wanted)
+        }
+        "file" => {
+            file_here(&text("id"))?;
+            run("file_get", json!({ "id": text("id") }))
+        }
+        "put_file" => {
+            let name = text("name");
+            let kind = name.rsplit_once('.').map(|(_, ext)| ext.to_ascii_lowercase()).unwrap_or_default();
+            // Une page applicative (.html) ne se dépose jamais par ici : elle s'exécuterait.
+            if !FILE_KINDS.contains(&kind.as_str()) {
+                return Err("Ce type de fichier n'est pas accepté.".to_string());
+            }
+            if text("base64").len() > MAX_UPLOAD / 3 * 4 + 4 {
+                return Err("Fichier trop gros (8 Mo au maximum).".to_string());
+            }
+            run("file_put", json!({ "space": space, "name": name, "mime": text("mime"), "base64": text("base64"), "if_absent": true }))
+        }
+        "retire_file" => {
+            file_here(&text("id"))?;
+            run("file_retire", json!({ "id": text("id"), "reason": "Retiré depuis une page" }))
         }
         _ => Err("Opération inconnue.".to_string()),
     }

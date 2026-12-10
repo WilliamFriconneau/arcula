@@ -5,7 +5,7 @@
 @media (prefers-color-scheme:dark){:root{--bg:#1e1c19;--ink:#f1ede4;--muted:#aaa595;--line:#34312a;--soft:#191816;--btn:#f1ede4;--btn-ink:#151412;--bad:#f87171}}
 *{box-sizing:border-box}body{margin:0;height:100vh;display:flex;flex-direction:column;font:15px/1.4 system-ui,sans-serif;background:var(--bg);color:var(--ink)}
 header{display:flex;flex-wrap:wrap;gap:.4rem;padding:.5rem;align-items:center;border-bottom:1px solid var(--line)}
-button,.file{min-height:44px;padding:0 .8rem;border:1px solid var(--line);border-radius:10px;background:var(--soft);color:inherit;font:inherit;display:inline-flex;align-items:center;cursor:pointer}
+button,select,.file{min-height:44px;padding:0 .8rem;border:1px solid var(--line);border-radius:10px;background:var(--soft);color:inherit;font:inherit;display:inline-flex;align-items:center;cursor:pointer}
 button.primary{background:var(--btn);color:var(--btn-ink)}button:disabled{opacity:.4}button.danger{color:var(--bad)}
 #status{flex:1 1 100%;margin:0;color:var(--muted);min-height:1.4em}#status.bad{color:var(--bad)}
 .wrap{flex:1;overflow:auto}table{border-collapse:collapse;min-width:100%}
@@ -21,6 +21,7 @@ tfoot td{background:var(--soft)}#preview{padding:.5rem;border-bottom:1px solid v
 <button id="undo" disabled>Annuler</button>
 <button id="retire" class="danger" disabled>Retirer la sélection</button>
 <label class="file" id="importer">Importer un CSV<input type="file" id="csv" accept=".csv,.tsv,text/csv,text/plain"></label>
+<select id="stored" aria-label="Importer un fichier déposé" hidden></select>
 <p id="status" role="status">Chargement…</p>
 </header>
 <div id="preview" hidden></div>
@@ -190,18 +191,33 @@ $('#csv').addEventListener('change',e=>{
   const file=e.target.files[0];e.target.value='';
   if(file) run(async()=>{
     if(file.size>1048576) throw new Error('Fichier trop gros (1 Mo au maximum).');
-    const list=convert(table((await file.text()).replace(/^\ufeff/,'')),0), box=$('#preview');
+    propose(await file.text());
+  });
+});
+$('#stored').addEventListener('change',e=>{
+  const id=e.target.value;e.target.value='';
+  if(id) run(async()=>{
+    const bytes=Uint8Array.from(atob((await arcula.call('file',{id})).base64),c=>c.charCodeAt(0));
+    if(bytes.length>1048576) throw new Error('Fichier trop gros (1 Mo au maximum).');
+    propose(new TextDecoder().decode(bytes));
+  });
+});
+function propose(text){
+    const list=convert(table(text.replace(/^\ufeff/,'')),0), box=$('#preview');
     if(!list.length) throw new Error('Aucune ligne à importer.');
     if(list.length>1000) throw new Error('1 000 lignes au maximum par import.');
     const ok=el('button',{type:'button',className:'primary',textContent:`Ajouter ${list.length} ligne${list.length>1?'s':''}`}), no=el('button',{type:'button',textContent:'Abandonner'});
     ok.onclick=()=>{box.hidden=true;run(()=>insert(list))};no.onclick=()=>box.hidden=true;
     box.replaceChildren(el('p',{textContent:`Aperçu : ${COLS.filter(c=>list[0][c.name]!=null).map(c=>`${c.label} = ${list[0][c.name]}`).join(', ')}`}),ok,' ',no);
     box.hidden=false;
-  });
-});
+}
 run(async()=>{
   let cursor;
   do{const page=await arcula.call('rows',{limit:200,oldest_first:true,...(cursor?{cursor}:{})});rows.push(...page.items);cursor=page.next_cursor}while(cursor&&rows.length<20000);
   head();foot();body();
+  if(!TABLE.readonly){
+    const found=(await arcula.call('files')).items.filter(f=>/\.(csv|tsv)$/i.test(f.name));
+    if(found.length){$('#stored').replaceChildren(el('option',{value:'',textContent:'Fichier déposé…'}),...found.map(f=>el('option',{value:f.id,textContent:f.name})));$('#stored').hidden=false}
+  }
 });
 </script></body></html>
