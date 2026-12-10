@@ -19,12 +19,12 @@ fn providers_are_listed_without_their_secret() {
     let store = arcula_core::Store::in_memory().unwrap();
     store.create_account("owner", None).unwrap();
     let id = store
-        .add_provider("AIRouter", "https://example.tld/v1", "model", "cipher")
+        .add_provider("Fournisseur d essai", "https://example.tld/v1", "model", "cipher")
         .unwrap();
     let providers = store.list_providers().unwrap();
     assert_eq!(providers.len(), 1);
     assert_eq!(providers[0].0, id);
-    assert_eq!(providers[0].1, "AIRouter");
+    assert_eq!(providers[0].1, "Fournisseur d essai");
     let (cipher, _) = store.provider_cipher(&id).unwrap().unwrap();
     assert_eq!(cipher, "cipher");
     assert!(store.delete_provider(&id).unwrap());
