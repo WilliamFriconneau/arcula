@@ -131,7 +131,7 @@ async fn session(app: &axum::Router, client_id: &str, redirect: &str) -> (String
     let session = cookie_value(&response, "arcula_session").unwrap();
     let csrf = cookie_value(&response, "arcula_csrf").unwrap_or_else(|| "csrf1".into());
     let (_, html) = read_body(response).await;
-    assert!(html.contains("Autoriser le dépôt de relevés"), "{html}");
+    assert!(html.contains("Envoi des données de bien-être"), "{html}");
     assert!(html.contains("carnet-a") && html.contains("carnet-b"), "{html}");
     assert!(!html.contains("scope_read"), "{html}");
     (format!("arcula_session={session}; arcula_csrf={csrf}"), csrf)
@@ -148,7 +148,7 @@ fn consent_pairs<'a>(client_id: &'a str, redirect: &'a str, csrf: &'a str, space
         ("scope", "health"),
         ("_csrf", csrf),
         ("decision", "allow"),
-        ("health_space", space),
+        ("space", space),
     ]
 }
 
@@ -202,7 +202,7 @@ async fn native_app_gets_a_deposit_token_limited_to_one_chosen_space() {
     // A choice outside the account is refused: the screen comes back instead of a code.
     let response = post_form(&app, "/authorize/consent", &cookie, &consent_pairs(&client_id, NATIVE, &csrf, "inconnu")).await;
     let (_, html) = read_body(response).await;
-    assert!(html.contains("Choisissez l'espace de dépôt."), "{html}");
+    assert!(html.contains("Choisissez un autre espace."), "{html}");
 
     let token = grant(&app, &cookie, &csrf, &client_id, NATIVE, "carnet-a").await;
 
@@ -240,11 +240,9 @@ async fn native_app_gets_a_deposit_token_limited_to_one_chosen_space() {
     let status = mcp(&app, &token, "health_status", json!({ "space": "carnet-a" })).await;
     assert_eq!(status["kinds"]["vitals_day"]["last"], "2026-01-06", "{status}");
     assert_eq!(status["kinds"]["vitals_day"]["first"], "2026-01-05");
-    assert_eq!(status["kinds"]["sleep_night"]["first"], "2026-01-06");
-    assert_eq!(status["kinds"]["sleep_night"]["last"], "2026-01-06");
+    assert_eq!(status["kinds"]["vitals_day"]["series"]["sommeil_total_h"], "2026-01-06", "{status}");
     assert_eq!(status["kinds"]["workout"]["last"], "2026-01-06");
     assert_eq!(status["kinds"]["workout"]["count"], 1);
-    assert_eq!(status["kinds"]["body"], Value::Null);
     assert_eq!(status["kinds"]["symptom"], Value::Null);
     let other = mcp(&app, &token, "health_status", json!({ "space": "carnet-b" })).await;
     assert_eq!(other["_is_error"], json!(true), "{other}");

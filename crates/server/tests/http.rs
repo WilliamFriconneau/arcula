@@ -2558,7 +2558,7 @@ async fn a_health_key_deposits_vitals_days_only_in_its_space() {
     let (key, _) = meta
         .create_key_full("alice", "client-sante", "health", None, Some("health"))
         .unwrap();
-    // Only the health tools, and whoami / spaces_list limited to the granted spaces, are offered.
+    // Only one tool is offered.
     let (_, listed) = call(
         h.app.clone(),
         &key,
@@ -2575,7 +2575,7 @@ async fn a_health_key_deposits_vitals_days_only_in_its_space() {
     // The targets list names the granted spaces and the accepted kinds, nothing stored.
     let (error, reply) = tool(&h.app, &key, "health_targets", json!({})).await;
     assert!(!error, "{reply}");
-    assert_eq!(reply, json!({ "spaces": ["health"], "default": null, "kinds": ["vitals_day", "sleep_night", "body", "workout", "symptom"] }));
+    assert_eq!(reply, json!({ "spaces": ["health"], "default": null, "kinds": ["vitals_day", "symptom"] }));
     let (error, _) = tool(&h.app, &key, "health_targets", json!({ "space": "health" })).await;
     assert!(error, "un argument est refus\u{e9}");
     // A day of vitals goes in.
@@ -2630,8 +2630,8 @@ async fn a_health_key_deposits_vitals_days_only_in_its_space() {
         let (error, reply) = put(json!([bad])).await;
         assert!(error || reply["records_ok"] == 0, "{field}: {reply}");
     }
-    // A kind that does not exist, another space, and any other tool are refused.
-    let (error, _) = tool(&h.app, &key, "health_ingest", json!({ "space": "health", "source": "apple-sante", "records": [{ "kind": "autre", "id": "w1", "data": {} }] })).await;
+    // Another kind, another space, and any other tool are refused.
+    let (error, _) = tool(&h.app, &key, "health_ingest", json!({ "space": "health", "source": "apple-sante", "records": [workout("w1")] })).await;
     assert!(error);
     let (error, reply) = tool(&h.app, &key, "health_ingest", json!({ "space": "other", "source": "apple-sante", "records": one })).await;
     assert!(error);
@@ -2696,7 +2696,7 @@ async fn health_status_gives_ranges_and_counts_never_a_value() {
     // Nothing stored yet: both kinds are null.
     let (error, reply) = tool(&h.app, &key, "health_status", json!({ "space": "health" })).await;
     assert!(!error, "{reply}");
-    assert_eq!(reply, json!({ "space": "health", "kinds": { "vitals_day": null, "sleep_night": null, "body": null, "workout": null, "symptom": null } }));
+    assert_eq!(reply, json!({ "space": "health", "kinds": { "vitals_day": null, "symptom": null, "workout": null } }));
     let days = json!([vitals("2026-01-01", json!(987654)), vitals("2026-01-02", json!(987654)), vitals("2026-01-05", json!(987654)), vitals("2026-01-09", json!(987654))]);
     let (error, reply) = tool(&h.app, &key, "health_ingest", json!({ "space": "health", "source": "apple-sante", "records": days })).await;
     assert!(!error, "{reply}");
@@ -2706,8 +2706,12 @@ async fn health_status_gives_ranges_and_counts_never_a_value() {
     let (error, reply) = tool(&h.app, &key, "health_status", json!({ "space": "health" })).await;
     assert!(!error, "{reply}");
     // Gaps are most recent first.
-    assert_eq!(reply["kinds"]["vitals_day"], json!({ "first": "2026-01-01", "last": "2026-01-09", "days": 4, "gaps": [["2026-01-06", "2026-01-08"], ["2026-01-03", "2026-01-04"]], "gaps_total": 2 }));
-    assert_eq!(reply["kinds"]["symptom"], json!({ "first": "2026-01-03", "last": "2026-01-03", "count": 1, "days": 1 }));
+    assert_eq!(reply["kinds"]["vitals_day"], json!({ "first": "2026-01-01", "last": "2026-01-09", "days": 4, "gaps": [["2026-01-06", "2026-01-08"], ["2026-01-03", "2026-01-04"]], "gaps_total": 2, "series": reply["kinds"]["vitals_day"]["series"] }));
+    // One date per measured column that holds a value, nothing else.
+    let series = reply["kinds"]["vitals_day"]["series"].as_object().unwrap();
+    assert!(!series.is_empty());
+    assert!(series.values().all(|last| last == "2026-01-09"), "{series:?}");
+    assert_eq!(reply["kinds"]["symptom"], json!({ "first": "2026-01-03", "last": "2026-01-03", "count": 1 }));
     // No stored value comes back, whatever the shape of the answer.
     for secret in ["987654", "libelle-secret", "note-secrete", "mood_note", "etat_d_esprit", "leger", "apple-sante"] {
         assert!(!reply.to_string().contains(secret), "{secret}: {reply}");
@@ -2715,7 +2719,7 @@ async fn health_status_gives_ranges_and_counts_never_a_value() {
     // Exact shape: nothing but first, last, days, gaps and gaps_total / count.
     let mut keys: Vec<&String> = reply["kinds"]["vitals_day"].as_object().unwrap().keys().collect();
     keys.sort();
-    assert_eq!(keys, vec!["days", "first", "gaps", "gaps_total", "last"]);
+    assert_eq!(keys, vec!["days", "first", "gaps", "gaps_total", "last", "series"]);
     // More than 100 gaps: the 100 most recent are listed, the total is exact.
     let many: Vec<Value> = (1..=12).flat_map(|month| (1..=27).step_by(2).map(move |day| vitals(&format!("2025-{month:02}-{day:02}"), json!(1)))).collect();
     let (error, reply) = tool(&h.app, &key, "health_ingest", json!({ "space": "health", "source": "apple-sante", "records": many })).await;

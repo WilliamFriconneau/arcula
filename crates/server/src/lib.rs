@@ -3,8 +3,10 @@ pub mod admin;
 pub mod bases;
 pub mod civil;
 pub mod cli;
-pub mod dash_web;
+pub mod apps;
+mod dash_web;
 pub mod dashboards;
+mod words;
 pub mod dedup;
 pub mod daily;
 pub mod compat;
@@ -244,6 +246,7 @@ pub fn router_with_app(app: App) -> Router {
         .route("/authorize", get(oauth::authorize).post(oauth::authorize_submit))
         .route("/authorize/consent", post(oauth::consent))
         .route("/token", post(oauth::token))
+        .route("/revoke", post(oauth::revoke))
         .route("/", get(site::index))
         .route("/onboarding", post(site::onboarding))
         .route("/login", post(site::login))
@@ -306,13 +309,23 @@ pub fn router_with_app(app: App) -> Router {
         .route("/app/note/{space}/{id}", get(site::note_page))
         .route("/app/search", get(site::search_page))
         .route("/app/bases", get(site::bases_page))
-        .route("/app/base/{space}/{id}", get(site::base_page))
+        .route("/app/base/{space}/{id}", get(apps::table_page))
+        .route("/app/base/{space}/{id}/grille", get(apps::table_content))
+        .route("/app/base/{space}/{id}/api", post(apps::table_api))
+        .route("/app/base/{space}/{id}/export.csv", get(apps::table_export))
         .route("/app/dashboards", get(site::dashboards_page))
         .route("/connexions", get(ui::connections_page))
         .route("/admin", get(ui::admin_page))
         .route("/regles", get(site::rules_page))
         .route("/app/dashboard/{space}/{id}", get(dash_web::dashboard_page))
         .route("/app/dashboard/{space}/{id}/saisie", post(dash_web::dashboard_entry))
+        .route("/app/page/{space}/{id}", get(apps::page))
+        .route("/app/page/{space}/{id}/contenu", get(apps::content))
+        .route("/app/page/{space}/{id}/api", post(apps::api).layer(axum::extract::DefaultBodyLimit::max(apps::MAX_BODY)))
+        .route("/app/files", get(apps::files_list))
+        .route("/app/files/{space}", get(apps::files_page))
+        .route("/app/files/{space}/depot", get(apps::files_content))
+        .route("/app/files/{space}/api", post(apps::files_api).layer(axum::extract::DefaultBodyLimit::max(apps::MAX_BODY)))
         .fallback(site::not_found)
         .layer(axum::middleware::from_fn_with_state(app.clone(), ui::nav_middleware))
         .layer(axum::middleware::from_fn_with_state(
@@ -465,6 +478,8 @@ async fn security_headers(request: Request, next: Next) -> Response {
         }
     }
     let mut response = next.run(request).await;
+    let isolated = response.extensions().get::<apps::Isolated>().is_some();
+    let downloads = response.extensions().get::<apps::Downloads>().is_some();
     let headers = response.headers_mut();
     headers.insert(
         header::STRICT_TRANSPORT_SECURITY,
@@ -473,7 +488,7 @@ async fn security_headers(request: Request, next: Next) -> Response {
     if let Ok(value) = header::HeaderValue::from_str(&format!(
         "default-src 'none'; script-src 'nonce-{nonce}'; style-src 'unsafe-inline'; \
          img-src 'self' data:; connect-src 'self'; form-action 'self'; \
-         base-uri 'none'; frame-ancestors 'none'; object-src 'none'"
+         base-uri 'none'; frame-ancestors 'none'; frame-src 'self'; object-src 'none'"
     )) {
         headers.insert(header::CONTENT_SECURITY_POLICY, value);
     }
@@ -489,6 +504,15 @@ async fn security_headers(request: Request, next: Next) -> Response {
         header::X_FRAME_OPTIONS,
         header::HeaderValue::from_static("DENY"),
     );
+    // Contenu d'une page applicative : sa propre politique, plus stricte, et aucun nonce.
+    if isolated {
+        headers.remove(header::X_FRAME_OPTIONS);
+        let policy = if downloads { apps::downloads_csp() } else { apps::ISOLATED_CSP.to_string() };
+        if let Ok(value) = header::HeaderValue::from_str(&policy) {
+            headers.insert(header::CONTENT_SECURITY_POLICY, value);
+        }
+        return response;
+    }
     if response
         .headers()
         .get(header::CONTENT_TYPE)
@@ -518,6 +542,7 @@ async fn cors(request: Request, next: Next) -> Response {
     let path = request.uri().path().to_string();
     let applies = path == "/mcp"
         || path == "/token"
+        || path == "/revoke"
         || path == "/register"
         || path.starts_with("/.well-known/");
     let origin = request

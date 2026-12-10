@@ -1353,30 +1353,39 @@ impl Store {
             .unwrap_or_else(|| "OAuth".to_string());
         // A health grant (`health:<space>`) is a health key limited to that one space: deposit of
         // wellbeing records, nothing else.
-        if let Some(space) = scopes
+        let health_space = scopes
             .split_whitespace()
             .find_map(|scope| scope.strip_prefix("health:"))
-            .filter(|space| !space.is_empty())
-        {
-            return Ok(Some(KeyAuth {
-                account,
-                key_id: format!("oauth:{client_id}"),
-                name,
-                scope: KeyScope::Health,
-                expires_at: Some(expires_at),
-                spaces: SpaceGrant::parse(space).map(|grant| vec![grant]),
-                rights: None,
-            }));
-        }
+            .filter(|space| !space.is_empty());
+        let (scope, spaces, rights) = match health_space {
+            Some(space) => (KeyScope::Health, SpaceGrant::parse(space).map(|grant| vec![grant]), None),
+            None => (KeyScope::Memory, None, Some(scopes)),
+        };
         Ok(Some(KeyAuth {
             account,
             key_id: format!("oauth:{client_id}"),
             name,
-            scope: KeyScope::Memory,
+            scope,
             expires_at: Some(expires_at),
-            spaces: None,
-            rights: Some(scopes),
+            spaces,
+            rights,
         }))
+    }
+
+    /// End the grant a token belongs to, when that token was issued to this client.
+    pub fn oauth_revoke_token(&self, client_id: &str, token: &str) -> Result<usize> {
+        let account: Option<String> = self
+            .conn
+            .query_row(
+                "SELECT account FROM oauth_tokens WHERE token_hash = ?1 AND client_id = ?2",
+                params![hash_key(token), client_id],
+                |row| row.get(0),
+            )
+            .optional()?;
+        match account {
+            Some(account) => self.oauth_revoke_client(&account, client_id),
+            None => Ok(0),
+        }
     }
 
     /// Redeem a refresh token: it is revoked and its client, account and scopes

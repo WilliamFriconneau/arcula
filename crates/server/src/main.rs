@@ -289,7 +289,7 @@ async fn run(cli: Cli) -> Result<(), Box<dyn std::error::Error>> {
         }
         Command::Mcp { account } => {
             let store = Store::open(&path)?;
-            arcula_server::stdio::run(store, &account)?;
+            arcula_server::stdio::run(store, &account, path.clone())?;
         }
         Command::Login { url, key } => {
             arcula_server::cli::login(&url, key)?;

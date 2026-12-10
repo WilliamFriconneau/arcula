@@ -271,6 +271,10 @@ const SHELL_CSS: &str = r#"
   :root { color-scheme: light dark; --bg:#f9f7f1; --surface:#fffdf8; --ink:#2a261f; --muted:#6b665b; --line:#e7e2d6; --soft:#f2eee3; --accent:#7a4b00; --hl:#f8e08e; --hl-ink:#2a261f; --btn:#2e2a22; --btn-ink:#fffdf8; --ok:#15803d; --bad:#b42318; --warn:#b45309; --radius:16px; --shadow:0 1px 2px rgba(60,45,10,.05), 0 6px 18px -10px rgba(60,45,10,.12); }
   @media (prefers-color-scheme: dark) { :root { --bg:#151412; --surface:#1e1c19; --ink:#f1ede4; --muted:#aaa595; --line:#34312a; --soft:#191816; --accent:#e9c46a; --hl:#4a3d14; --hl-ink:#f6e7b0; --btn:#f1ede4; --btn-ink:#151412; --ok:#4ade80; --bad:#f87171; --warn:#fbbf24; --shadow:none; } }
   * { box-sizing: border-box; }
+  body:has(.page-app) header { display: none; }
+  main:has(.page-app) { max-width: 76rem; padding: .4rem .5rem .5rem; }
+  .page-bar { display: flex; gap: .75rem; justify-content: space-between; margin: 0 0 .4rem; min-height: 2rem; align-items: center; }
+  .page-app { display: block; width: 100%; height: calc(100dvh - 3.4rem); min-height: 28rem; border: 1px solid var(--line); border-radius: var(--radius); background: var(--surface); }
   .secret-row { display: flex; gap: .5rem; align-items: center; }
   .secret-row input { flex: 1; min-width: 0; }
   .secret-row button { margin-top: 0; }
@@ -402,15 +406,43 @@ const SHELL_CSS: &str = r#"
   .picker > ul { padding-left: 0; }
   form:has(#access-some:checked) .picker { display: block; }
   /* Tableaux de bord */
-  .dcard { margin: 1.6rem 0; }
-  .dcard h2 { margin-bottom: .6rem; }
-  .entry-form { display: grid; grid-template-columns: repeat(auto-fit, minmax(10.5rem, 1fr)); gap: .75rem 1rem; align-items: end; max-width: 52rem; }
+  main:has(.dgrid), main:has(.dhome) { max-width: 76rem; }
+  input[type=date], input[type=time] { display: block; width: 100%; padding: .65rem .8rem; min-height: 46px; font: inherit; line-height: 1.4; color: var(--ink); background: var(--bg); border: 1px solid var(--line); border-radius: 12px; -webkit-appearance: none; appearance: none; }
+  input::-webkit-date-and-time-value { text-align: left; min-height: 1.4em; }
+  .dgrid { display: flex; flex-wrap: wrap; gap: 1rem; margin-top: 1.25rem; align-items: stretch; }
+  .dcard { flex: 1 1 100%; min-width: 0; margin: 0; background: var(--surface); border: 1px solid var(--line); border-radius: var(--radius); box-shadow: var(--shadow); padding: 1.1rem 1.25rem; scroll-margin-top: 1rem; }
+  .dcard h2, .dcard .sub, .dcard .tl-k + span { overflow-wrap: anywhere; }
+  .dcard .body { overflow-x: auto; }
+  .dcard th { overflow-wrap: normal; }
+  .dcard .body:has(table) { background: linear-gradient(to left, var(--surface) 30%, transparent) right / 2.5rem 100% no-repeat local, linear-gradient(to left, rgba(0,0,0,.35), transparent) right / 1rem 100% no-repeat scroll; }
+  @media (max-width: 47.99rem) { .dcard th, .dcard td { padding-left: .3rem; padding-right: .3rem; font-size: .85rem; } }
+  .dcard h2 { margin: 0 0 .15rem; font-size: 1.02rem; line-height: 1.35; }
+  .dcard .sub { margin: 0; color: var(--muted); font-size: .88rem; line-height: 1.5; }
+  .dcard .body { margin-top: .8rem; }
+  .dcard summary { cursor: pointer; list-style: none; display: block; min-height: 44px; position: relative; padding-right: 2rem; }
+  .dcard summary::-webkit-details-marker { display: none; }
+  .dcard summary::after { content: "+"; position: absolute; right: 0; top: -.15rem; font-size: 1.5rem; color: var(--accent); }
+  .dcard details[open] > summary::after { content: "−"; }
+  @media (min-width: 48rem) { .w3 { flex: 1 1 15rem; } .w6 { flex: 2 1 24rem; } .w8 { flex: 3 1 32rem; } }
+  .dhome { display: grid; grid-template-columns: repeat(auto-fill, minmax(min(17rem, 100%), 1fr)); grid-auto-flow: row dense; gap: 1rem; margin-top: 1.25rem; }
+  .dtile { display: flex; flex-direction: column; gap: .5rem; min-width: 0; min-height: 11rem; padding: 1.15rem 1.25rem; background: var(--surface); border: 1px solid var(--line); border-radius: var(--radius); box-shadow: var(--shadow); color: inherit; text-decoration: none; overflow-wrap: anywhere; }
+  .dtile:hover { border-color: var(--accent); }
+  .dtile-head { display: flex; align-items: center; gap: .6rem; }
+  .dtile-head .ic { color: var(--accent); width: 1.35rem; height: 1.35rem; }
+  .dtile-head strong { line-height: 1.3; }
+  .dtile .figure { font-size: 2.1rem; line-height: 1.1; font-weight: 650; letter-spacing: -.02em; }
+  .dtile .what { color: var(--muted); font-size: .88rem; display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; overflow: hidden; }
+  .dtile .when { margin-top: auto; color: var(--muted); font-size: .8rem; }
+  .spark { width: 100%; height: 3.5rem; fill: none; stroke: var(--accent); stroke-width: 2.5; stroke-linejoin: round; stroke-linecap: round; }
+  @media (min-width: 48rem) { .dtile.wide { grid-column: span 2; } }
+  .entry-form { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(10.5rem, 100%), 1fr)); gap: .75rem 1rem; align-items: end; }
   .entry-form .field { display: flex; flex-direction: column; gap: .25rem; min-width: 0; }
-  .entry-form input, .entry-form select { width: 100%; min-width: 0; margin: 0; }
+  .entry-form label { margin: 0; }
+  .entry-form input, .entry-form select { width: 100%; min-width: 0; height: 46px; margin: 0; }
   .entry-form button { grid-column: 1 / -1; justify-self: start; }
   .kpi { margin: 0; font-size: 2.2rem; line-height: 1.1; letter-spacing: -.02em; }
   .kpi-u { font-size: 1rem; color: var(--muted); font-weight: 500; }
-  .chart { width: 100%; height: auto; max-width: 46rem; background: var(--surface); border: 1px solid var(--line); border-radius: var(--radius); }
+  .chart { width: 100%; height: auto; }
   .chart .grid { stroke: var(--line); stroke-width: 1; }
   .chart .axis { fill: var(--muted); font-size: 11px; }
   .chart .ln { stroke-width: 2.2; }
@@ -420,7 +452,8 @@ const SHELL_CSS: &str = r#"
   .chart polyline.ln { fill: none; }
   .legend { list-style: none; display: flex; flex-wrap: wrap; gap: .3rem 1rem; padding: 0; margin: .5rem 0; }
   .legend .sw { display: inline-block; width: .8rem; height: .8rem; border-radius: 3px; margin-right: .4rem; vertical-align: -1px; stroke: none; }
-  .timeline { list-style: none; padding: 0; margin: 0; max-width: 46rem; }
+  .timeline { list-style: none; padding: 0; margin: 0; }
+  .timeline li:last-child { border-bottom: 0; }
   .timeline li { padding: .55rem 0; border-bottom: 1px solid var(--line); }
   .timeline .tl-d { color: var(--muted); }
   .timeline .tl-k { font-weight: 600; color: var(--ink); }
@@ -3172,6 +3205,11 @@ pub async fn search_page(
     page("Recherche", &crate::ui::memory_layout(&tree, None, &content)).into_response()
 }
 
+fn french_date(at: i64) -> String {
+    let (year, month, day) = crate::civil::civil_from_days(crate::civil::paris_today(at));
+    format!("{day:02}/{month:02}/{year}")
+}
+
 pub async fn bases_page(State(app): State<App>, headers: HeaderMap) -> Response {
     let Some(account) = current_account(&app, &headers) else {
         return Redirect::to("/").into_response();
@@ -3184,70 +3222,27 @@ pub async fn bases_page(State(app): State<App>, headers: HeaderMap) -> Response 
         Ok(state) => state,
         Err(_) => return unavailable(),
     };
-    let mut body = String::from("<h1>Bases</h1><ul>");
-    let mut bases: Vec<_> = state.live_bases(&account).collect();
-    bases.sort_by(|a, b| a.name.cmp(&b.name));
+    let mut body = String::from("<h1>Tables</h1><ul>");
+    let mut bases: Vec<_> = state.live_bases(&account).filter(|b| !state.is_retired(&account, &b.space)).collect();
+    bases.sort_by(|a, b| (&a.space, &a.name).cmp(&(&b.space, &b.name)));
     for base in &bases {
+        let count = base.active_count();
+        let last = base.row_log.iter().map(|row| row.created_at).max().unwrap_or(base.created_at);
         body.push_str(&format!(
-            "<li><a href=\"/app/base/{}/{}\">{}</a> <span class=\"muted\">{} lignes</span></li>",
+            "<li><a href=\"/app/base/{}/{}\">{}</a> <span class=\"muted\">{} · {count} ligne{} · modifiée le {}</span></li>",
             escape(&base.space),
             escape(&base.id),
             escape(&base.name),
-            base.rows.len()
+            escape(&crate::words::label(&base.space)),
+            if count > 1 { "s" } else { "" },
+            french_date(last)
         ));
     }
     if bases.is_empty() {
         body.push_str("<li class=\"muted\">Aucune base pour l'instant. Une base range des données en lignes et en colonnes ; elle se crée depuis votre assistant (voir Connexions pour le brancher).</li>");
     }
     body.push_str("</ul><p><a href=\"/app\">Retour à ma mémoire</a></p>");
-    page("Bases", &body).into_response()
-}
-
-pub async fn base_page(
-    State(app): State<App>,
-    headers: HeaderMap,
-    axum::extract::Path((space, id)): axum::extract::Path<(String, String)>,
-) -> Response {
-    let Some(account) = current_account(&app, &headers) else {
-        return Redirect::to("/").into_response();
-    };
-    let store = match app.memory(&account) {
-        Some(store) => store,
-        None => return unavailable(),
-    };
-    let state = match store.state() {
-        Ok(state) => state,
-        Err(_) => return unavailable(),
-    };
-    let Some(base) = state.bases.get(&(account, space.clone(), id.clone())).filter(|base| !base.is_dropped()) else {
-        return (
-            StatusCode::NOT_FOUND,
-            page(
-                "Base introuvable",
-                "<h1>Base introuvable</h1><p>Cette base n'existe pas ou a été retirée.</p><p><a href=\"/app/bases\">Retour aux bases</a></p>",
-            ),
-        )
-            .into_response();
-    };
-    let mut body = format!("<h1>{}</h1><div class=\"table-wrap\" tabindex=\"0\" role=\"region\" aria-label=\"Tableau\"><table border=\"1\" cellpadding=\"6\"><tr>", escape(&base.name));
-    for column in &base.columns {
-        body.push_str(&format!("<th>{}</th>", escape(&column.name)));
-    }
-    body.push_str("</tr>");
-    for row in base.rows.iter().take(500) {
-        body.push_str("<tr>");
-        for value in row {
-            body.push_str(&format!("<td>{}</td>", escape(value)));
-        }
-        body.push_str("</tr>");
-    }
-    body.push_str("</table></div>");
-    body.push_str(&format!(
-        "<p class=\"muted\">{} lignes affichées sur {}</p><p><a href=\"/app/bases\">Retour</a></p>",
-        base.rows.len().min(500),
-        base.rows.len()
-    ));
-    page(&base.name, &body).into_response()
+    page("Tables", &body).into_response()
 }
 
 pub async fn dashboards_page(State(app): State<App>, headers: HeaderMap) -> Response {
@@ -3262,35 +3257,13 @@ pub async fn dashboards_page(State(app): State<App>, headers: HeaderMap) -> Resp
         Ok(state) => state,
         Err(_) => return unavailable(),
     };
-    let mut body = String::from("<h1>Tableaux de bord</h1><ul>");
-    let dashboards = crate::dashboards::listing(&app, &account);
-    let broken: Vec<_> = state
+    let broken: Vec<(String, String)> = state
         .broken_dashboards
         .keys()
         .filter(|(acc, _, _)| acc == &account)
+        .map(|(_, space, id)| (space.clone(), id.clone()))
         .collect();
-    for (id, space, title) in &dashboards {
-        body.push_str(&format!(
-            "<li><a href=\"/app/dashboard/{}/{}\">{}</a> <span class=\"muted\">{}</span></li>",
-            escape(space),
-            escape(id),
-            escape(title),
-            escape(space)
-        ));
-    }
-    for (_, space, id) in &broken {
-        body.push_str(&format!(
-            "<li><a href=\"/app/dashboard/{}/{}\">Tableau de bord illisible</a> <span class=\"muted\">{}</span></li>",
-            escape(space),
-            escape(id),
-            escape(space)
-        ));
-    }
-    if dashboards.is_empty() && broken.is_empty() {
-        body.push_str("<li class=\"muted\">Aucun tableau de bord pour l'instant. Ils se créent depuis votre assistant (voir Connexions pour le brancher).</li>");
-    }
-    body.push_str("</ul><p><a href=\"/app\">Retour à ma mémoire</a></p>");
-    page("Tableaux de bord", &body).into_response()
+    page("Tableaux de bord", &crate::dash_web::home(&app, &account, &broken)).into_response()
 }
 
 pub async fn help_page(State(app): State<App>, headers: HeaderMap) -> Response {

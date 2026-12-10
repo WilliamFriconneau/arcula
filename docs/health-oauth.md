@@ -24,11 +24,9 @@ carries `health:<space>` and gives access to these tools only: `health_ingest`, 
 
 | series | content |
 |---|---|
-| `vitals_day` | `first`, `last`, `days`, `gaps` (most recent first), `gaps_total` |
-| `sleep_night` | same, over the days that hold a sleep total |
-| `body` | `first`, `last`, `days` (days that hold a weight) |
-| `workout` | `first`, `last`, `days`, `count` |
-| `symptom` | `first`, `last`, `days`, `count` |
+| `vitals_day` | `first`, `last`, `days`, `gaps` (most recent first), `gaps_total`, `series`: last date holding a value for each measured column (sleep total, weight, steps...) |
+| `workout` | `first`, `last`, `days`, `count`, `series` |
+| `symptom` | `first`, `last`, `days`, `count`, `series` |
 
 A series with nothing stored is `null`. To resume: send from `last` minus two days up to today, in
 chunks of at most 500 records. A replay is idempotent (`health_ingest` reports `identical` and

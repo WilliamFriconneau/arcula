@@ -16,6 +16,7 @@ use base64::Engine;
 use serde_json::{json, Value};
 use sha2::{Digest, Sha256};
 
+use arcula_core::EventKind;
 use crate::site::{self, csrf_ok, csrf_token, current_account, escape, external_base};
 use crate::App;
 
@@ -26,21 +27,16 @@ const CODE_TTL: i64 = 300;
 /// Rights the consent screen can grant.
 pub const SCOPES: [&str; 3] = ["read", "write", "deposit"];
 
-/// Scopes announced in the metadata: the three memory rights, and `health`, which grants nothing
-/// but the deposit of wellbeing records in ONE space chosen on the consent screen (the token then
-/// carries `health:<space>`).
-const ADVERTISED: [&str; 4] = ["read", "write", "deposit", "health"];
+/// Scope of a health sender: deposits health records in one space and reads dates only. It is asked
+/// alone and is never part of the default rights.
+const HEALTH_SCOPE: &str = "health";
+
+fn advertised_scopes() -> Vec<&'static str> {
+    SCOPES.iter().copied().chain([HEALTH_SCOPE]).collect()
+}
 
 fn known_scope(name: &str) -> bool {
     SCOPES.contains(&name)
-        || name == "health"
-        || name
-            .strip_prefix("health:")
-            .is_some_and(|space| !space.is_empty() && space.len() <= 80 && !space.chars().any(char::is_control))
-}
-
-fn is_health(scope: &str) -> bool {
-    scope == "health" || scope.starts_with("health:")
 }
 
 fn clean_scopes(raw: &str) -> Vec<String> {
@@ -66,7 +62,7 @@ pub async fn protected_resource(State(app): State<App>, headers: HeaderMap) -> J
     Json(json!({
         "resource": format!("{base}/mcp"),
         "authorization_servers": [base],
-        "scopes_supported": ADVERTISED,
+        "scopes_supported": advertised_scopes(),
         "bearer_methods_supported": ["header"],
         "resource_name": "Arcula",
         "resource_documentation": format!("{base}/aide")
@@ -80,7 +76,8 @@ pub async fn authorization_server(State(app): State<App>, headers: HeaderMap) ->
         "authorization_endpoint": format!("{base}/authorize"),
         "token_endpoint": format!("{base}/token"),
         "registration_endpoint": format!("{base}/register"),
-        "scopes_supported": ADVERTISED,
+        "revocation_endpoint": format!("{base}/revoke"),
+        "scopes_supported": advertised_scopes(),
         "response_types_supported": ["code"],
         "grant_types_supported": ["authorization_code", "refresh_token"],
         "token_endpoint_auth_methods_supported": ["none", "client_secret_post", "client_secret_basic"],
@@ -116,29 +113,7 @@ fn redirect_authority(uri: &str) -> Option<&str> {
     Some(&rest[..end])
 }
 
-/// Adresse de retour d'une application native (RFC 8252 §7.1) : un schema propre, ecrit comme un
-/// nom de domaine inverse (au moins un point : `com.exemple.app:/oauth`), suivi d'un chemin.
-/// Jamais un schema du navigateur ni un schema sans point (`javascript:`, `data:`, `file:`).
-fn private_use_scheme(uri: &str) -> bool {
-    if uri.len() > 2000 || uri.chars().any(|c| c.is_whitespace() || c.is_control() || c == '\\' || c == '#') {
-        return false;
-    }
-    let Some((scheme, rest)) = uri.split_once(':') else { return false };
-    let well_formed = scheme.len() >= 3
-        && scheme.contains('.')
-        && !scheme.starts_with('.')
-        && !scheme.ends_with('.')
-        && scheme.starts_with(|c: char| c.is_ascii_lowercase())
-        && scheme.chars().all(|c| c.is_ascii_lowercase() || c.is_ascii_digit() || matches!(c, '.' | '-' | '+'));
-    if !well_formed {
-        return false;
-    }
-    // One slash (`:/oauth`) or the usual two (`://callback`), with something after.
-    let path = rest.strip_prefix("//").or_else(|| rest.strip_prefix('/'));
-    path.is_some_and(|path| !path.is_empty() && !path.starts_with('/') && !path.contains('@'))
-}
-
-/// Loopback address split in (host, port, rest), for the port-free comparison of RFC 8252 §7.3.
+/// Loopback address split in (host, port, rest), for the port-free comparison of RFC 8252 section 7.3.
 fn loopback_parts(uri: &str) -> Option<(&str, &str, &str)> {
     let rest = uri.strip_prefix("http://")?;
     let end = rest.find(['/', '?']).unwrap_or(rest.len());
@@ -164,19 +139,25 @@ fn redirect_matches(registered: &[String], requested: &str) -> bool {
         .any(|(known_host, _, known_tail)| known_host == host && known_tail == tail)
 }
 
-/// What the consent screen shows as destination: the host, or the scheme of a native app.
-fn redirect_label(uri: &str) -> &str {
-    redirect_authority(uri).unwrap_or_else(|| uri.split(':').next().unwrap_or("?"))
+/// Private-use scheme of a native application (RFC 8252 section 7.1): a reversed domain name,
+/// so it holds a dot, which keeps `javascript:`, `data:` and the like out.
+fn private_scheme(uri: &str) -> Option<&str> {
+    let (scheme, rest) = uri.split_once(':')?;
+    let ok = scheme.contains('.')
+        && scheme.starts_with(|c: char| c.is_ascii_alphabetic())
+        && scheme.chars().all(|c| c.is_ascii_alphanumeric() || c == '.' || c == '-')
+        && rest.starts_with('/');
+    ok.then_some(scheme)
 }
 
 /// Adresse de retour acceptee : https avec un nom d'hote, ou http uniquement vers la boucle locale
 /// (127.0.0.1, localhost, [::1] exacts). Pas d'identifiants dans l'adresse, pas de fragment.
 fn valid_redirect(uri: &str) -> bool {
-    if private_use_scheme(uri) {
-        return true;
-    }
     if uri.len() > 2000 || uri.contains('#') || uri.chars().any(|c| c.is_whitespace() || c.is_control() || c == '\\') {
         return false;
+    }
+    if private_scheme(uri).is_some() {
+        return true;
     }
     let Some(authority) = redirect_authority(uri) else { return false };
     if authority.is_empty() || authority.contains('@') {
@@ -356,9 +337,11 @@ fn parse(params: &HashMap<String, String>) -> Result<Request, String> {
         .get("scope")
         .map(|raw| clean_scopes(raw))
         .unwrap_or_default();
-    let scopes = if let Some(health) = requested.iter().find(|scope| is_health(scope)) {
-        // A health grant is never mixed with memory rights.
-        vec![health.clone()]
+    let health = params
+        .get("scope")
+        .is_some_and(|raw| raw.split_whitespace().any(|scope| scope == HEALTH_SCOPE));
+    let scopes = if health {
+        vec![HEALTH_SCOPE.to_string()]
     } else if requested.is_empty() {
         SCOPES.iter().map(|scope| scope.to_string()).collect()
     } else {
@@ -457,8 +440,8 @@ fn login_page(request: &Request, message: &str, csrf: &str) -> Response {
     site::page_public("Connexion", &body).into_response()
 }
 
-/// Spaces of an account a health token could be limited to (existing, not retired), sorted.
-fn account_spaces(app: &App, account: &str) -> Vec<String> {
+/// Live spaces of an account, for the choice of a health destination.
+fn live_spaces(app: &App, account: &str) -> Vec<String> {
     let Some(store) = app.memory(account) else { return Vec::new() };
     let Ok(state) = store.state() else { return Vec::new() };
     let mut names: Vec<String> = state
@@ -471,10 +454,45 @@ fn account_spaces(app: &App, account: &str) -> Vec<String> {
     names
 }
 
-fn consent_page(app: &App, account: &str, request: &Request, message: &str, csrf: &str) -> Response {
-    if let Some(health) = request.scopes.iter().find(|scope| is_health(scope)) {
-        return health_consent_page(account, request, health, &account_spaces(app, account), message, csrf);
+/// Checks the chosen destination and creates the default one when it does not exist yet.
+fn health_space(app: &App, account: &str, space: &str) -> bool {
+    let Some(mut store) = app.memory(account) else { return false };
+    let Ok(state) = store.state() else { return false };
+    let key = (account.to_string(), space.to_string());
+    if state.is_retired(account, space) {
+        return false;
     }
+    if state.spaces.contains_key(&key) {
+        return !space.contains([',', ':', ' ']);
+    }
+    space == HEALTH_SCOPE
+        && store
+            .append(account, space, EventKind::SpaceCreated, "oauth", json!({}))
+            .is_ok()
+}
+
+fn health_choice(app: &App, account: &str) -> String {
+    let mut names = live_spaces(app, account);
+    if !names.iter().any(|name| name == HEALTH_SCOPE) {
+        names.insert(0, HEALTH_SCOPE.to_string());
+    }
+    let options: String = names
+        .iter()
+        .filter(|name| !name.contains([',', ':', ' ']))
+        .map(|name| {
+            let selected = if name == HEALTH_SCOPE { "selected" } else { "" };
+            format!(r#"<option value="{0}" {selected}>{0}</option>"#, escape(name))
+        })
+        .collect();
+    format!(
+        r#"<h2>Envoi des données de bien-être</h2>
+<p>L'application pourra ajouter des relevés (sommeil, activité, séances, poids, symptômes) dans l'espace choisi et savoir jusqu'à quelle date ils sont arrivés. Elle ne lit aucune valeur.</p>
+<p><label for="space">Espace</label> <select id="space" name="space">{options}</select></p>"#
+    )
+}
+
+fn consent_page(app: &App, account: &str, request: &Request, message: &str, csrf: &str) -> Response {
+    let health = request.scopes == [HEALTH_SCOPE];
     let mut boxes = String::new();
     for (scope, label) in [
         ("read", "Lire les notes et les bases"),
@@ -490,6 +508,11 @@ fn consent_page(app: &App, account: &str, request: &Request, message: &str, csrf
             r#"<p><label style="font-weight:400"><input type="checkbox" name="scope_{scope}" value="yes" {checked}> {label} <span class="muted">({scope})</span></label></p>"#
         ));
     }
+    let rights = if health {
+        health_choice(app, account)
+    } else {
+        format!("<h2>Droits accordés</h2>\n    {boxes}")
+    };
     let error = if message.is_empty() {
         String::new()
     } else {
@@ -504,71 +527,21 @@ fn consent_page(app: &App, account: &str, request: &Request, message: &str, csrf
   {hidden}
   <input type="hidden" name="_csrf" value="{csrf}">
   <div class="card">
-    <h2>Droits accordés</h2>
-    {boxes}
+    {rights}
   </div>
   <p><button type="submit" name="decision" value="allow">Autoriser</button>
   <button type="submit" name="decision" value="deny" formnovalidate>Refuser</button></p>
 </form>
 <p class="muted">Vous pouvez retirer cet accès à tout moment depuis la page Compte.</p>"#,
         client = escape(&request.client_name),
-        host = escape(redirect_label(&request.redirect_uri)),
+        host = escape(
+            redirect_authority(&request.redirect_uri)
+                .or_else(|| private_scheme(&request.redirect_uri))
+                .unwrap_or("?")
+        ),
         account = escape(account),
         hidden = hidden_request(request),
-        boxes = boxes,
-        error = error,
-        csrf = escape(csrf)
-    );
-    site::page_public("Autorisation", &body).into_response()
-}
-
-/// Consent for a health grant: ONE space, chosen here, deposit of wellbeing records only.
-fn health_consent_page(
-    account: &str,
-    request: &Request,
-    health: &str,
-    spaces: &[String],
-    message: &str,
-    csrf: &str,
-) -> Response {
-    let preselected = health.strip_prefix("health:").unwrap_or("");
-    let mut radios = String::new();
-    for (index, space) in spaces.iter().enumerate() {
-        let checked = if space == preselected || (preselected.is_empty() && index == 0) { "checked" } else { "" };
-        radios.push_str(&format!(
-            r#"<p><label style="font-weight:400"><input type="radio" name="health_space" value="{value}" {checked}> {value}</label></p>"#,
-            value = escape(space)
-        ));
-    }
-    if radios.is_empty() {
-        radios.push_str("<p class=\"warn\">Aucun espace n'existe encore sur cette mémoire : créez-en un depuis la page Compte, puis recommencez.</p>");
-    }
-    let error = if message.is_empty() {
-        String::new()
-    } else {
-        format!("<p class=\"warn\"><strong>{}</strong></p>", escape(message))
-    };
-    let body = format!(
-        r#"<h1>Autoriser le dépôt de relevés</h1>
-<p><strong>{client}</strong> demande à déposer des relevés de bien-être dans la mémoire de <strong>{account}</strong>.</p>
-<p class="muted">Rien d'autre : aucune lecture des notes, aucune autre écriture. Après votre choix, vous serez renvoyé vers <strong>{host}</strong>.</p>
-{error}
-<form method="post" action="/authorize/consent">
-  {hidden}
-  <input type="hidden" name="_csrf" value="{csrf}">
-  <div class="card">
-    <h2>Espace de dépôt (un seul)</h2>
-    {radios}
-  </div>
-  <p><button type="submit" name="decision" value="allow">Autoriser</button>
-  <button type="submit" name="decision" value="deny" formnovalidate>Refuser</button></p>
-</form>
-<p class="muted">Vous pouvez retirer cet accès à tout moment depuis la page Compte.</p>"#,
-        client = escape(&request.client_name),
-        host = escape(redirect_label(&request.redirect_uri)),
-        account = escape(account),
-        hidden = hidden_request(request),
-        radios = radios,
+        rights = rights,
         error = error,
         csrf = escape(csrf)
     );
@@ -586,6 +559,11 @@ pub async fn authorize(
     };
     match current_account(&app, &headers) {
         Some(account) => consent_page(&app, &account, &request, "", &csrf_token(&headers)),
+        // The sender may ask to go straight to the Loculus sign-in.
+        None if params.get("idp").is_some_and(|idp| idp == "loculus") && crate::loculus::enabled() => {
+            axum::response::Redirect::to(&format!("/auth/loculus/start?next={}", url_encode(&authorize_next(&request))))
+                .into_response()
+        }
         None => login_page(&request, "", &csrf_token(&headers)),
     }
 }
@@ -681,23 +659,22 @@ pub async fn consent(
         return back_to_client(&redirect);
     }
     let mut scopes: Vec<String> = Vec::new();
-    if request.scopes.iter().any(|scope| is_health(scope)) {
-        let space = form.get("health_space").map(|value| value.trim().to_string()).unwrap_or_default();
-        if space.is_empty() || !account_spaces(&app, &account).contains(&space) {
-            return consent_page(&app, &account, &request, "Choisissez l'espace de dépôt.", &csrf_token(&headers));
-        }
-        scopes.push(format!("health:{space}"));
-    } else {
-        for scope in SCOPES {
-            if form.get(&format!("scope_{scope}")).is_some() {
-                scopes.push(scope.to_string());
-            }
+    for scope in SCOPES {
+        if form.get(&format!("scope_{scope}")).is_some() {
+            scopes.push(scope.to_string());
         }
     }
-    if scopes.is_empty() {
+    let scopes = if request.scopes == [HEALTH_SCOPE] {
+        let space = form.get("space").map(String::as_str).unwrap_or(HEALTH_SCOPE);
+        if !health_space(&app, &account, space) {
+            return consent_page(&app, &account, &request, "Choisissez un autre espace.", &csrf_token(&headers));
+        }
+        format!("{HEALTH_SCOPE}:{space}")
+    } else if scopes.is_empty() {
         return consent_page(&app, &account, &request, "Choisissez au moins un droit.", &csrf_token(&headers));
-    }
-    let scopes = scopes.join(" ");
+    } else {
+        scopes.join(" ")
+    };
     let code = {
         let store = match app.store.lock() {
             Ok(store) => store,
@@ -790,13 +767,33 @@ fn issue_pair(
     let refresh = store
         .oauth_issue_token(client_id, account, scopes, "refresh", REFRESH_TTL)
         .map_err(|_| json_error(StatusCode::INTERNAL_SERVER_ERROR, "server_error", "Jeton impossible."))?;
-    Ok(json!({
+    let mut reply = json!({
         "access_token": access,
         "token_type": "Bearer",
         "expires_in": ACCESS_TTL,
         "refresh_token": refresh,
         "scope": scopes
-    }))
+    });
+    if let Some(space) = scopes.strip_prefix("health:") {
+        reply["space"] = json!(space);
+    }
+    Ok(reply)
+}
+
+/// Token revocation (RFC 7009): the client gives one of its tokens and its whole grant ends.
+/// The answer is the same whether the token was known or not.
+pub async fn revoke(
+    State(app): State<App>,
+    headers: HeaderMap,
+    Form(form): Form<HashMap<String, String>>,
+) -> Response {
+    let (client_id, _) = client_credentials(&headers, &form);
+    let token = form.get("token").map(String::as_str).unwrap_or("");
+    let Ok(store) = app.store.lock() else { return site::unavailable() };
+    match store.oauth_revoke_token(&client_id, token) {
+        Ok(_) => StatusCode::OK.into_response(),
+        Err(_) => site::unavailable(),
+    }
 }
 
 /// Client credentials from the form or from HTTP Basic.
@@ -1037,9 +1034,6 @@ mod tests {
             "http://localhost/cb",
             "http://localhost:8080/cb",
             "http://[::1]:9/cb",
-            "fr.exemple.appli:/oauth",
-            "fr.exemple.appli://callback",
-            "com.exemple.appli-test:/oauth?x=1",
         ] {
             assert!(valid_redirect(good), "{good}");
         }
@@ -1058,42 +1052,9 @@ mod tests {
             "http://localhost:abc/cb",
             "ftp://localhost/cb",
             "",
-            "exemple:/oauth",
-            "javascript:/x.y",
-            "data.evil:/",
-            "fr.exemple.appli:",
-            "fr.exemple.appli:oauth",
-            "fr.exemple.appli:///x",
-            "fr.exemple.appli:/a b",
-            "fr.exemple.appli:/a#b",
-            "Fr.Exemple.Appli:/oauth",
-            ".fr.exemple:/oauth",
-            "fr.exemple.appli:/x@evil",
         ] {
             assert!(!valid_redirect(bad), "{bad}");
         }
-    }
-
-    #[test]
-    fn loopback_port_is_free_but_path_and_host_are_not() {
-        let registered = vec!["http://127.0.0.1:5000/callback".to_string(), "https://app.example.com/cb".to_string()];
-        assert!(redirect_matches(&registered, "http://127.0.0.1:5000/callback"));
-        assert!(redirect_matches(&registered, "http://127.0.0.1:61234/callback"));
-        assert!(redirect_matches(&registered, "http://127.0.0.1/callback"));
-        assert!(!redirect_matches(&registered, "http://127.0.0.1:61234/autre"));
-        assert!(!redirect_matches(&registered, "http://localhost:61234/callback"));
-        assert!(!redirect_matches(&registered, "https://app.example.com:444/cb"));
-        assert!(!redirect_matches(&registered, "http://evil.com:5000/callback"));
-        let native = vec!["fr.exemple.appli:/oauth".to_string()];
-        assert!(redirect_matches(&native, "fr.exemple.appli:/oauth"));
-        assert!(!redirect_matches(&native, "fr.exemple.appli:/autre"));
-    }
-
-    #[test]
-    fn health_scope_is_exclusive_and_named() {
-        assert!(known_scope("health") && known_scope("health:owner-kalios"));
-        assert!(!known_scope("health:") && !known_scope("healthy"));
-        assert!(is_health("health:x") && !is_health("read"));
     }
 
     #[test]

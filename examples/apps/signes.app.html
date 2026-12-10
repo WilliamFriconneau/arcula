@@ -1,0 +1,290 @@
+<!doctype html>
+<html lang="fr">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Suivi des signes</title>
+<style>
+:root{color-scheme:light dark;--bg:#f9f7f1;--card:#fffdf8;--ink:#2a261f;--muted:#6b665b;--line:#e2ddd0;--btn:#2e2a22;--btn-ink:#fffdf8;--hl:#f8e08e;--hl-ink:#2a261f;--low:#7c9a6d;--mid:#d9a441;--high:#c4553b}
+@media(prefers-color-scheme:dark){:root{--bg:#151412;--card:#1e1c19;--ink:#f1ede4;--muted:#aaa595;--line:#3a362e;--btn:#f1ede4;--btn-ink:#151412;--hl:#e9c46a;--hl-ink:#201a08;--low:#8fb47e;--mid:#e0b052;--high:#e0735a}}
+*{box-sizing:border-box}
+body{margin:0;font:16px/1.45 system-ui,-apple-system,sans-serif;background:var(--bg);color:var(--ink);-webkit-tap-highlight-color:transparent}
+main{max-width:64rem;margin:0 auto;padding:.75rem .75rem 6rem}
+h2{font-size:1.05rem;margin:0 0 .5rem}
+p{margin:.35rem 0}
+.muted{color:var(--muted);font-size:.9rem}
+.card{background:var(--card);border:1px solid var(--line);border-radius:16px;padding:.85rem;margin:0 0 .75rem}
+button,input,textarea{font:inherit;color:inherit}
+button{min-height:44px;border:1px solid var(--line);border-radius:12px;background:var(--card);padding:.35rem .8rem;touch-action:manipulation;cursor:pointer}
+button.primary{background:var(--btn);color:var(--btn-ink);border-color:var(--btn);font-weight:650}
+button.on{background:var(--hl);color:var(--hl-ink);border-color:var(--hl);font-weight:650}
+.head{display:flex;gap:.6rem;align-items:center;justify-content:space-between;margin-bottom:.75rem}
+.head h1{font-size:1.3rem;line-height:1.2;margin:0}
+.head button{white-space:nowrap;flex:none}
+.chips{display:flex;flex-wrap:wrap;gap:.4rem}
+.chip{border-radius:999px}
+svg{display:block;width:100%;height:auto;overflow:visible}
+svg text{fill:var(--muted);font-size:11px}
+.spark{display:grid;grid-template-columns:7.5rem 1fr 3rem;align-items:center;gap:.5rem;margin:.35rem 0}
+.spark svg{height:34px}
+.spark b{text-align:right;font-variant-numeric:tabular-nums}
+.day{display:grid;grid-template-columns:3.6rem 1fr;gap:.6rem;border-top:1px solid var(--line);padding:.55rem 0}
+.day>b{font-size:.85rem;color:var(--muted)}
+.item{display:block;width:100%;text-align:left;border:0;border-left:4px solid var(--line);border-radius:4px;background:none;padding:.25rem .6rem;margin:.15rem 0;min-height:40px}
+.item.low{border-color:var(--low)}.item.mid{border-color:var(--mid)}.item.high{border-color:var(--high)}
+.year .mrow{display:flex;gap:.5rem;align-items:center;margin:3px 0}
+.year .mrow>span{width:2.4rem;font-size:.72rem;color:var(--muted)}
+.year .mrow>div{display:grid;grid-template-columns:repeat(31,1fr);gap:2px;flex:1}
+.year i{display:block;height:9px;border-radius:2px;background:var(--line)}
+.year i.ok{background:var(--muted)}.year i.low{background:var(--low)}.year i.mid{background:var(--mid)}.year i.high{background:var(--high)}
+.item small{display:block;color:var(--muted)}
+details summary{cursor:pointer;min-height:40px;font-weight:650}
+@media(min-width:56rem){.cols{display:grid;grid-template-columns:minmax(0,1fr) minmax(0,1fr);gap:.75rem;align-items:start}}
+#veil{position:fixed;inset:0;background:#0008;z-index:5;display:flex;align-items:flex-end;justify-content:center}
+#veil[hidden]{display:none}
+#sheet{background:var(--bg);width:100%;max-width:36rem;max-height:94vh;overflow:auto;border-radius:20px 20px 0 0;padding:.9rem .9rem 1.2rem}
+@media(min-width:56rem){#veil{align-items:center}#sheet{border-radius:20px}}
+.bar{display:flex;justify-content:space-between;gap:.5rem;align-items:center}
+#sheet>.top{position:sticky;top:-.9rem;z-index:1;background:var(--bg);margin:-.9rem 0 0;padding:.9rem 0 .5rem}
+textarea{width:100%;min-height:7rem;border:0;border-bottom:1px solid var(--line);background:none;resize:vertical;font-size:1.1rem;padding:.5rem 0}
+textarea:focus{outline:0}
+input[type=text],input[type=date],input[type=time]{min-height:44px;border:1px solid var(--line);border-radius:12px;background:var(--card);padding:.3rem .6rem;max-width:100%}
+input[type=range]{width:100%;min-height:36px;accent-color:var(--hl)}
+input[type=range].unset{opacity:.4}
+.slider{margin:.55rem 0}
+.slider div{display:flex;justify-content:space-between;gap:.5rem;font-size:.9rem}
+.err{border-color:var(--high);color:var(--high)}
+</style>
+</head>
+<body>
+<main id="app" aria-live="polite"><p class="muted">Chargement…</p></main>
+<div id="veil" hidden><div id="sheet" role="dialog" aria-modal="true" aria-label="Noter"></div></div>
+<script>
+(()=>{
+const $=s=>document.querySelector(s), app=$('#app'), veil=$('#veil'), sheet=$('#sheet');
+const esc=v=>String(v??'').replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
+const num=v=>esc(String(v).replace('.',','));
+const pad=n=>String(n).padStart(2,'0');
+const iso=d=>d.getFullYear()+'-'+pad(d.getMonth()+1)+'-'+pad(d.getDate());
+const ago=n=>{const d=new Date();d.setDate(d.getDate()-n);return iso(d)};
+const clock=()=>{const d=new Date();return pad(d.getHours())+':'+pad(d.getMinutes())};
+const at=(s,o)=>new Date(s+'T12:00').toLocaleDateString('fr-FR',o);
+const uid=()=>Date.now().toString(36)+Math.random().toString(36).slice(2,8);
+const call=(op,args)=>arcula.call(op,args);
+const RAS='Rien à signaler', NOTE='Note';
+// Chaque colonne numérique du journal devient un curseur ; son nom donne l'échelle.
+// LABELS peut remplacer les libellés déduits des noms de colonnes.
+const LABELS={};
+const OTHER=['intensite','duree_min','valeur'];
+const gauge=c=>{const pct=c.name.endsWith('_pct'), hours=c.name.endsWith('_h'), plain=c.name.replace(/_(pct|h)$/,'').replace(/_/g,' ');
+  return [c.name,LABELS[c.name]||plain.charAt(0).toUpperCase()+plain.slice(1),pct?100:hours?12:10,pct?5:hours?.5:1,pct?' %':hours?' h':'/10']};
+let GAUGES=[];
+const INVITES=['Qu\'avez-vous remarqué ?','Comment s\'est passée la journée ?','Qu\'est-ce qui a aidé, ou pesé ?'];
+let log=[], targets=[], base='', cols=new Set(), span=30, shown=10, draft=null, busy=false, error='';
+
+async function all(b){let out=[],cursor;do{const r=await call('rows',{base:b,limit:200,cursor});out=out.concat(r.items);cursor=r.next_cursor}while(cursor&&out.length<5000);return out}
+const has=(b,...c)=>c.every(n=>b.columns.some(x=>x.name===n));
+const fit=values=>Object.fromEntries(Object.entries(values).filter(([k,v])=>v!==''&&v!=null&&cols.has(k)));
+
+async function load(){
+  const bases=await call('bases'), list=Array.isArray(bases)?bases:bases.bases||bases.items||[];
+  const journal=list.find(b=>has(b,'date','signe','intensite'));
+  if(!journal) throw new Error('Le journal des signes est introuvable dans cet espace.');
+  base=journal.id;cols=new Set(journal.columns.map(c=>c.name));
+  GAUGES=journal.columns.filter(c=>(c.kind==='number'||c.kind==='integer')&&!OTHER.includes(c.name)).map(gauge);
+  const goal=list.find(b=>has(b,'cible','date_revue'));
+  log=await all(base);
+  if(goal) targets=(await all(goal.id)).map(r=>r.values);
+  render();
+}
+
+const isSign=v=>v.signe!==RAS&&v.signe!==NOTE&&!/absen/i.test(v.nature||'');
+const level=n=>n==null?'':n>=7?'high':n>=4?'mid':'low';
+const mean=l=>l.length?l.reduce((a,b)=>a+b,0)/l.length:null;
+const days=n=>[...Array(n)].map((_,i)=>ago(n-1-i));
+const sorted=()=>[...log].sort((a,b)=>b.values.date.localeCompare(a.values.date)||String(b.values.heure||'').localeCompare(String(a.values.heure||''))||b.created_at-a.created_at);
+function frequent(n){
+  const count=new Map();
+  for(const r of sorted()){const v=r.values;if(!isSign(v)||v.date<ago(90))continue;const k=v.signe.toLowerCase();if(!count.has(k))count.set(k,{name:v.signe,n:0});count.get(k).n++}
+  return [...count.values()].sort((a,b)=>b.n-a.n).slice(0,n);
+}
+
+function trend(){
+  const list=days(span), W=Math.max(300,app.clientWidth-60),H=130,base0=H-18,top=14,step=W/span;
+  const per=list.map(d=>{const of=log.map(r=>r.values).filter(v=>v.date===d&&isSign(v));const i=of.map(v=>v.intensite).filter(x=>x!=null);return {d,n:of.length,max:i.length?Math.max(...i):null}});
+  const most=Math.max(1,...per.map(p=>p.n));
+  const bars=per.map((p,i)=>{const h=(base0-top)*p.n/most, color=p.max==null?'var(--muted)':`var(--${level(p.max)})`;
+    return p.n?`<rect x="${i*step+step*.15}" y="${base0-h}" width="${step*.7}" height="${h}" rx="3" fill="${color}"><title>${esc(at(p.d,{day:'numeric',month:'short'}))} : ${p.n}</title></rect>`:''}).join('');
+  return `<svg viewBox="0 0 ${W} ${H}" role="img" aria-label="Signes notés par jour">${bars}<line x1="0" x2="${W}" y1="${base0}" y2="${base0}" stroke="var(--line)"/><text x="0" y="10">${most} au plus par jour</text><text x="0" y="${H-4}">${esc(at(list[0],{day:'numeric',month:'short'}))}</text><text x="${W}" y="${H-4}" text-anchor="end">aujourd'hui</text></svg><p class="muted">Couleur : intensité la plus forte du jour (vert 0-3, orange 4-6, rouge 7-10, gris non notée).</p>`;
+}
+
+function sparks(){
+  const list=days(span);
+  const out=GAUGES.map(([k,label,max,,unit])=>{
+    const pts=list.map((d,i)=>[i,mean(log.map(r=>r.values).filter(v=>v.date===d&&v[k]!=null).map(v=>v[k]))]).filter(p=>p[1]!=null);
+    if(!pts.length) return '';
+    const x=i=>3+i*294/(span-1), y=v=>31-28*v/max, last=Math.round(pts[pts.length-1][1]*10)/10;
+    return `<div class="spark"><span class="muted">${label}</span><svg viewBox="0 0 300 34" preserveAspectRatio="none" role="img" aria-label="Tendance : ${label}"><polyline fill="none" stroke="var(--hl)" stroke-width="2.5" vector-effect="non-scaling-stroke" points="${pts.map(p=>x(p[0])+','+y(p[1])).join(' ')}"/>${pts.map(p=>`<path d="M${x(p[0])} ${y(p[1])}h.01" stroke="var(--ink)" stroke-width="5" stroke-linecap="round" vector-effect="non-scaling-stroke"/>`).join('')}</svg><b>${num(last)}${unit}</b></div>`;
+  }).join('');
+  return out||'<p class="muted">Les curseurs de « Noter » dessineront les tendances ici.</p>';
+}
+
+function frieze(){
+  const list=sorted(), dates=[...new Set(list.map(r=>r.values.date))];
+  const item=r=>{const v=r.values;const detail=[v.zone,v.duree,v.contexte,v.remarque].filter(Boolean).join(' · ');
+    return `<button class="item ${level(v.intensite)}" data-act="edit" data-id="${r.id}">${v.signe===RAS?'✓ ':''}${esc(v.signe)}${v.intensite!=null?` <b>${num(v.intensite)}/10</b>`:''}${v.heure?` <span class="muted">${esc(v.heure)}</span>`:''}${detail?`<small>${esc(detail.length>160?detail.slice(0,160)+'…':detail)}</small>`:''}</button>`};
+  return dates.slice(0,shown).map(d=>`<div class="day"><b>${esc(at(d,{weekday:'short'}))}<br>${esc(at(d,{day:'numeric',month:'short'}))}</b><div>${list.filter(r=>r.values.date===d).map(item).join('')}</div></div>`).join('')
+    +(dates.length>shown?'<button data-act="older">Voir plus</button>':'')||'<p class="muted">Rien de noté pour le moment.</p>';
+}
+
+// Une observation en une phrase : la valeur d'un curseur les jours chargés en signes, et les autres.
+function corr(){
+  const list=days(90), out=[];
+  for(const [k,label,max,,unit] of GAUGES){
+    const pts=list.map(d=>{
+      const rows=log.map(r=>r.values).filter(v=>v.date===d);
+      const signs=rows.filter(isSign).length;
+      return {n:signs, v:mean(rows.filter(v=>v[k]!=null).map(v=>v[k]))};
+    }).filter(p=>p.v!=null);
+    if(pts.length<10) continue;
+    const cut=[...pts.map(p=>p.n)].sort((a,b)=>a-b)[Math.floor(pts.length/2)];
+    const hi=pts.filter(p=>p.n>cut), lo=pts.filter(p=>p.n<=cut);
+    if(hi.length<4||lo.length<4) continue;
+    const a=mean(hi.map(p=>p.v)), b=mean(lo.map(p=>p.v));
+    if(Math.abs(a-b)<max*.12) continue;
+    const f=x=>String(Math.round(x*10)/10).replace('.',',');
+    out.push(`${esc(label.toLowerCase())} : ${f(a)}${unit} les jours les plus chargés en signes, ${f(b)}${unit} les autres.`);
+  }
+  return out.length?`<details><summary>Ce que montrent vos 90 derniers jours</summary>${out.map(s=>`<p class="muted">${s}</p>`).join('')}<p class="muted">Une observation, pas un verdict.</p></details>`:'';
+}
+
+// Douze mois en une grille : une case par jour, la couleur dit l'intensité la plus forte.
+function yearPixels(){
+  const months=[];
+  for(let m=11;m>=0;m--){const d=new Date();d.setDate(1);d.setMonth(d.getMonth()-m);months.push(d)}
+  const rows=months.map(first=>{
+    const y=first.getFullYear(), mo=first.getMonth(), n=new Date(y,mo+1,0).getDate();
+    let cells='';
+    for(let i=1;i<=n;i++){
+      const key=iso(new Date(y,mo,i));
+      const rows=log.map(r=>r.values).filter(v=>v.date===key);
+      const signs=rows.filter(isSign), ints=signs.map(v=>v.intensite).filter(x=>x!=null);
+      const cls=ints.length?level(Math.max(...ints)):signs.length?'ok':'';
+      cells+=`<i class="${cls}" title="${esc(at(key,{day:'numeric',month:'short'}))} : ${signs.length} signe${signs.length>1?'s':''}"></i>`;
+    }
+    return `<div class="mrow"><span>${esc(first.toLocaleDateString('fr-FR',{month:'short'}))}</span><div>${cells}</div></div>`;
+  }).join('');
+  return `<details><summary>Année en cases</summary>${rows}<p class="muted">Vert : doux (0-3), orange : moyen (4-6), rouge : fort (7-10), gris clair : noté sans intensité.</p></details>`;
+}
+
+function render(){
+  const week=log.map(r=>r.values).filter(v=>v.date>ago(7)&&isSign(v)).length, before=log.map(r=>r.values).filter(v=>v.date<=ago(7)&&v.date>ago(14)&&isSign(v)).length;
+  const often=frequent(8);
+  app.innerHTML=`${error?`<div class="card err" role="alert">${esc(error)}</div>`:''}
+<div class="head"><div><h1>${esc(at(ago(0),{weekday:'long',day:'numeric',month:'long'}))}</h1><span class="muted">${week} signe${week>1?'s':''} sur 7 jours (${before} les 7 précédents)</span></div><button class="primary" data-act="new">+ Noter</button></div>
+<div class="card"><div class="bar"><h2>Tendance</h2><div class="chips">${[14,30,90].map(n=>`<button class="chip ${n===span?'on':''}" data-act="span" data-n="${n}">${n} j</button>`).join('')}</div></div>${trend()}${sparks()}${corr()}${yearPixels()}</div>
+<div class="cols"><div class="card"><h2>Frise des signes</h2>${frieze()}</div>
+<div><div class="card"><h2>Noter vite</h2><div class="chips">${often.map(s=>`<button class="chip" data-act="quick" data-name="${esc(s.name)}">${esc(s.name)} <span class="muted">${s.n}</span></button>`).join('')}<button class="chip" data-act="ras">✓ ${RAS}</button></div></div>
+${targets.length?`<div class="card"><details><summary>Cibles suivies (${targets.length})</summary>${targets.map(t=>`<p><strong>${esc(t.cible)}</strong>${t.suivi?`<br><span class="muted">${esc(t.suivi)}</span>`:''}<br><span class="muted">Revue le ${esc(at(t.date_revue,{day:'numeric',month:'long'}))}</span></p>`).join('')}</details></div>`:''}</div></div>`;
+}
+
+const blank=()=>({row:null,date:ago(0),heure:clock(),text:'',signs:{},gauges:{},invite:INVITES[new Date().getDate()%INVITES.length]});
+let kept=null;
+
+function open(name){
+  draft=kept||blank();kept=null;
+  if(name&&!(name in draft.signs)) draft.signs[name]=null;
+  paint();
+}
+function edit(row){
+  const v=row.values;
+  draft={...blank(),row,date:v.date,heure:v.heure||'',text:v.remarque||'',signs:{[v.signe]:v.intensite??null},gauges:{}};
+  for(const [k] of GAUGES) if(v[k]!=null) draft.gauges[k]=v[k];
+  paint();
+}
+function close(){if(draft&&!draft.row&&(draft.text||Object.keys(draft.signs).length||Object.keys(draft.gauges).length))kept=draft;draft=null;veil.hidden=true}
+
+function slider(id,label,max,step,unit,value){
+  return `<div class="slider"><div><span>${esc(label)}</span><span data-out="${esc(id)}">${value==null?'non noté':num(value)+unit}</span></div><input type="range" min="0" max="${max}" step="${step}" value="${value??max/2}" class="${value==null?'unset':''}" data-g="${esc(id)}" data-unit="${unit}" aria-label="${esc(label)}"></div>`;
+}
+function paint(){
+  const d=draft, names=[...new Set([...Object.keys(d.signs),...frequent(10).map(s=>s.name)])];
+  const heure=/^\d\d:\d\d$/.test(d.heure)||!d.heure?`<input type="time" id="heure" value="${esc(d.heure)}" aria-label="Heure">`:`<span class="muted">${esc(d.heure)}</span>`;
+  veil.hidden=false;
+  sheet.innerHTML=`${error?`<div class="card err" role="alert">${esc(error)}</div>`:''}<div class="bar top"><button data-act="close">Fermer</button><strong>${d.row?'Corriger':'Noter'}</strong><button class="primary" data-act="save" ${busy?'disabled':''}>Enregistrer</button></div>
+<p class="bar"><input type="date" id="date" value="${esc(d.date)}" aria-label="Date">${heure}</p>
+<textarea id="text" aria-label="Texte" placeholder="${esc(d.invite)}">${esc(d.text)}</textarea>
+<div class="card"><h2>Signes</h2><div class="chips">${names.map(n=>`<button class="chip ${n in d.signs?'on':''}" data-act="sign" data-name="${esc(n)}">${esc(n)}</button>`).join('')}</div>
+<p class="bar"><input type="text" id="other" placeholder="Autre signe" aria-label="Autre signe" style="flex:1"><button data-act="other">Ajouter</button></p>
+${Object.keys(d.signs).map(n=>slider('s:'+n,'Intensité : '+n,10,1,'/10',d.signs[n])).join('')}</div>
+<div class="card"><h2>Comment ça va</h2>${GAUGES.map(([k,label,max,step,unit])=>slider(k,label,max,step,unit,d.gauges[k])).join('')}</div>
+${d.row?'<button data-act="retire">Retirer cette entrée</button>':''}`;
+}
+
+const put=values=>call('add',{base,values:fit(values),origin:['app',uid()]}).then(out=>log.push(out[0].row));
+
+async function save(){
+  const d=draft, names=Object.keys(d.signs), text=d.text.trim();
+  if(!names.length&&!text&&!Object.keys(d.gauges).length) throw new Error('Rien à enregistrer : écrivez, touchez un signe ou un curseur.');
+  if(d.row){
+    const values={...d.row.values,date:d.date,heure:d.heure,remarque:text,...d.gauges};
+    if(names.length){values.signe=names[0];values.intensite=d.signs[names[0]]}
+    const next=await call('update',{row:d.row.id,values:fit(values)});
+    log=log.map(r=>r.id===d.row.id?next:r);
+    // Les signes ajoutés pendant la correction deviennent leurs propres lignes.
+    for(const n of names.slice(1)) await put({date:d.date,heure:d.heure,signe:n,intensite:d.signs[n],source:'application'});
+  }else{
+    // Une ligne par signe ; le texte et les curseurs accompagnent la première.
+    const list=names.length?names:[NOTE];
+    let first=true;
+    for(const n of list){
+      await put({date:d.date,heure:d.heure,signe:n,intensite:d.signs[n],source:'application',...(first?{remarque:text,...d.gauges}:{})});
+      // Ce qui est enregistré quitte le brouillon : un nouvel essai ne double rien.
+      first=false;delete d.signs[n];d.text='';d.gauges={};
+    }
+  }
+  draft=null;veil.hidden=true;
+}
+
+async function run(work){
+  if(busy) return;
+  busy=true;error='';
+  try{await work()}catch(e){error=e.message}
+  busy=false;render();if(draft)paint();
+}
+
+document.addEventListener('click',e=>{
+  if(e.target===veil) return close();
+  const t=e.target.closest('[data-act]');if(!t)return;
+  const a=t.dataset.act, name=t.dataset.name;
+  if(busy) return;
+  error='';
+  if(a==='new') return open();
+  if(a==='quick') return open(name);
+  if(a==='edit') return edit(log.find(r=>r.id===t.dataset.id));
+  if(a==='close') return close();
+  if(a==='span'){span=+t.dataset.n;return render()}
+  if(a==='older'){shown+=20;return render()}
+  if(a==='sign'){if(name in draft.signs)delete draft.signs[name];else draft.signs[name]=null;return paint()}
+  if(a==='other'){const n=$('#other').value.trim();if(n&&!(n in draft.signs))draft.signs[n]=null;return paint()}
+  if(a==='save') return run(save);
+  if(a==='ras') return run(()=>put({date:ago(0),heure:clock(),signe:RAS,source:'application'}));
+  if(a==='retire') return run(async()=>{await call('retire',{row:draft.row.id});log=log.filter(r=>r.id!==draft.row.id);draft=null;veil.hidden=true});
+});
+document.addEventListener('input',e=>{
+  const t=e.target;if(!draft)return;
+  if(t.id==='text'||t.id==='date'||t.id==='heure') draft[t.id]=t.value;
+  if(t.dataset.g){
+    const id=t.dataset.g, value=+t.value;
+    if(id.startsWith('s:'))draft.signs[id.slice(2)]=value;else draft.gauges[id]=value;
+    t.classList.remove('unset');t.previousElementSibling.querySelector('[data-out]').textContent=String(value).replace('.',',')+t.dataset.unit;
+  }
+});
+
+let wide=0;
+addEventListener('resize',()=>{if(base&&app.clientWidth!==wide){wide=app.clientWidth;render()}});
+load().catch(e=>{app.innerHTML=`<div class="card err" role="alert">${esc(e.message)}</div>`});
+})();
+</script>
+</body>
+</html>
