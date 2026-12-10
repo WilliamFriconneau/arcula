@@ -142,7 +142,7 @@ pub fn tools_for(auth: &KeyAuth) -> Vec<Value> {
     tools
 }
 
-const READ_ONLY: &[&str] = &[
+pub const READ_ONLY: &[&str] = &[
     "aide", "status", "whoami", "stats", "spaces_list", "memory_search", "memory_read", "todo",
     "keys_list", "storage_list", "import_status", "janitor_status", "janitor_review", "access",
     "start", "spaces", "list", "recall", "read", "tags", "history", "review", "anomalies",

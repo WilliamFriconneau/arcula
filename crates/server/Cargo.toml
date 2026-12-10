@@ -8,6 +8,10 @@ license.workspace = true
 name = "arcula"
 path = "src/main.rs"
 
+[[bin]]
+name = "arcula-buffer"
+path = "src/bin_buffer.rs"
+
 [dependencies]
 arcula-core = { path = "../core" }
 axum = { workspace = true }
@@ -33,8 +37,11 @@ thiserror = { workspace = true }
 webauthn-rs = "0.6.2"
 base64 = "0.22"
 sha2 = { workspace = true }
+rusqlite = { workspace = true }
+hyper-util = { version = "0.1", features = ["client-legacy", "http1", "tokio"] }
 
 [dev-dependencies]
+tokio = { workspace = true, features = ["io-util", "time"] }
 tower = { workspace = true }
 http-body-util = { workspace = true }
 tempfile = { workspace = true }

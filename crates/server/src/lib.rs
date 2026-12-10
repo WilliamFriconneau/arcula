@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 pub mod admin;
 pub mod bases;
+pub mod buffer;
 pub mod civil;
 pub mod cli;
 pub mod apps;
@@ -32,6 +33,7 @@ pub mod site;
 pub mod stdio;
 pub mod tpm;
 pub mod vaults;
+pub mod replay;
 pub mod watchdog;
 pub mod ui;
 
@@ -84,6 +86,8 @@ pub struct App {
     pub tpm_paths: TpmPaths,
     /// Guarded spaces for personal data, from the ARCULA_GUARD environment.
     pub guard: crate::guard::ContentGuard,
+    /// Ecritures deja rejouees par le tampon frontal (idempotence).
+    pub replay: Arc<replay::Ledger>,
 }
 
 /// How long a write waits for the account lock before answering "busy" (under the 10 s a
@@ -137,8 +141,14 @@ impl App {
             tpm: Arc::new(SystemTpm),
             tpm_paths: TpmPaths::from_env(&data),
             guard: crate::guard::ContentGuard::from_env(),
+            replay: Arc::new(replay::Ledger::open(None)),
         }
     }
+}
+
+fn replay_path(db_path: &std::path::Path) -> Option<PathBuf> {
+    let parent = db_path.parent().filter(|p| !p.as_os_str().is_empty())?;
+    Some(parent.join("replay.db"))
 }
 
 pub fn public_from_env() -> bool {
@@ -181,6 +191,7 @@ pub fn app_full(
     tpm: Arc<dyn Tpm + Send + Sync>,
     tpm_paths: TpmPaths,
 ) -> App {
+    let db_path_for_replay = db_path.clone();
     App {
         store: Arc::new(Mutex::new(store)),
         public,
@@ -199,6 +210,7 @@ pub fn app_full(
         tpm,
         tpm_paths,
         guard: crate::guard::ContentGuard::from_env(),
+        replay: Arc::new(replay::Ledger::open(replay_path(&db_path_for_replay).as_deref())),
     }
 }
 
@@ -346,6 +358,7 @@ pub fn router_with_app(app: App) -> Router {
             Arc::new(ratelimit::RateLimiter::default()),
             ratelimit::middleware,
         ))
+        .layer(axum::middleware::from_fn_with_state(app.clone(), replay::dedupe))
         .layer(axum::middleware::from_fn(watchdog::track))
         .with_state(app)
 }
