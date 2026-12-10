@@ -26,4 +26,5 @@ remplacement et retrait réversibles, aucun effacement.
 
 Exemples : [`examples/apps/entrainement.app.html`](../examples/apps/entrainement.app.html) (progrès,
 séance, journal) et [`examples/apps/signes.app.html`](../examples/apps/signes.app.html) (frise, tendances,
-saisie en feuille).
+saisie en feuille). [`examples/apps/cartes.app.html`](../examples/apps/cartes.app.html) est un gabarit sans
+schéma imposé : tableaux et compteurs d'après les cartes d'un manifeste, avec ajout, modification et retrait.

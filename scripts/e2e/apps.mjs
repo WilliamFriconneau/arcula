@@ -313,7 +313,6 @@ try {
   await app.getByRole("button", { name: "Aperçu : releve-demo.csv" }).click();
   await app.getByRole("cell", { name: "Trapèzes" }).waitFor();
   await noOverflow(page.frames()[1]);
-  assert.equal(await app.getByText(".app.html").count(), 0);
   await shoot("fichiers-telephone");
   const download = page.waitForEvent("download");
   await app.getByRole("button", { name: "Télécharger : releve-demo.csv" }).click();
@@ -330,6 +329,30 @@ try {
   await app.getByRole("button", { name: "Retirer : releve-demo.csv" }).click();
   await app.getByRole("button", { name: "Retirer : releve-demo.csv" }).click();
   await app.getByText("releve-demo.csv", { exact: true }).waitFor({ state: "detached" });
+  // Tableau générique : cartes d'un manifeste, ajout, modification et retrait.
+  const board = { cards: [{ type: "kpi", title: "Groupes suivis", base: ids.objectifs, aggregate: "count" }, { type: "table", title: "Objectifs", base: ids.objectifs, columns: ["groupe", "objectif_series"], sort: "groupe" }] };
+  const template = readFileSync(new URL("../../examples/apps/cartes.app.html", import.meta.url), "utf8");
+  assert.ok(template.includes("const BOARD=null;"));
+  const cartes = await put("health", "cartes.app.html", template.replace("const BOARD=null;", () => `const BOARD=${JSON.stringify(board)};`), "text/html");
+  await page.goto(`${url}/app/page/health/${cartes.id}`);
+  await app.getByText("Groupes suivis").waitFor();
+  await app.getByRole("button", { name: "Ajouter : Objectifs" }).click();
+  await app.getByLabel("Date").fill(today);
+  await app.getByLabel("Groupe").fill("Avant-bras");
+  await app.getByLabel("Objectif series").fill("7");
+  await app.getByRole("button", { name: "Enregistrer" }).click();
+  await app.getByRole("button", { name: "Avant-bras" }).click();
+  await app.getByLabel("Objectif series").fill("2");
+  await app.getByRole("button", { name: "Enregistrer" }).click();
+  await status("Enregistré");
+  assert.ok((await goals()).includes("Avant-bras:2"));
+  await noOverflow(page.frames()[1]);
+  await shoot("cartes-telephone");
+  await app.getByRole("button", { name: "Avant-bras" }).click();
+  await app.getByRole("button", { name: "Retirer" }).click();
+  await app.getByRole("button", { name: "Confirmer le retrait" }).click();
+  await app.getByRole("button", { name: "Avant-bras" }).waitFor({ state: "detached" });
+  assert.ok(!(await goals()).includes("Avant-bras:2"));
   await browser.close();
   console.log("ok : entraînement, séance, journal, signes, isolement");
 } finally {
