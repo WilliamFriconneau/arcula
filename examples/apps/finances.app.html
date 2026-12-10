@@ -43,6 +43,7 @@ label.field>span{display:block;font-size:.85rem;color:var(--muted);margin-bottom
 svg{display:block;width:100%;height:auto;overflow:visible}
 svg text{fill:var(--muted);font-size:11px}
 svg.fc text{font-size:21px}
+svg.fc{max-width:640px}
 .cat{margin:.5rem 0}
 .cat .t{display:flex;justify-content:space-between;gap:.5rem;font-size:.92rem}
 .cat .bar2{height:9px;border-radius:5px;background:var(--line);overflow:hidden;margin:.2rem 0}
@@ -268,7 +269,7 @@ function paieCard(){
 ${f.reliable&&f.days>=1?`<p>Plus probablement <b class="${f.prob<0?'down':''}">${esc(euro(Math.round(f.prob)))}</b>, avec les achats imprévus.</p>`:''}
 ${forecastChart(f)}
 ${f.days<1?'':`<div class="legend"><span><i></i>Prévue (budget)</span>${f.reliable?'<span><i class="p"></i>Probable (avec imprévus)</span>':''}</div>`}
-<p class="hyp">${esc(hyp)}</p>
+${f.days<1&&f.reliable?'':`<p class="hyp">${esc(hyp)}</p>`}
 ${payControl()}</div>`;
 }
 const readable=f=>/^text\//i.test(f.mime||'')||/\.(md|txt|csv)$/i.test(f.name||'');
@@ -314,7 +315,7 @@ function overview(){
 ${paieCard()}
 ${reportCard()}
 <div class="hero">
-  <div class="tile"><span class="k">Solde total</span><strong>${esc(euro(accounts.length?total:null))}</strong><small>${accounts.length?`${counted.length} compte${counted.length>1?'s':''}${accounts.some(isSavings)?', épargne incluse':''} · relevé du ${esc(date||'—')}`:'aucun solde enregistré'}</small></div>
+  <div class="tile"><span class="k">Solde total</span><strong>${esc(euro(accounts.length?total:null))}</strong><small>${accounts.length?`${counted.length} compte${counted.length>1?'s':''}${accounts.some(isSavings)?', épargne incluse':''} · relevé du ${esc(date?frDate(parseIso(date)):'—')}`:'aucun solde enregistré'}</small></div>
   <div class="tile"><span class="k">Flux de ${esc(monthLabel(k))}</span><strong class="${net>=0?'up':'down'}">${esc(euro(net))}</strong><small>${ops.length?`${monthOps(k).length} opération${monthOps(k).length>1?'s':''} ce mois`:'aucune opération ce mois'}</small></div>
   <div class="tile"><span class="k">Dépenses du mois</span><strong>${esc(euro(sum))}</strong><small>${cats.length?`${cats.length} catégorie${cats.length>1?'s':''}`:'à saisir ou à importer'}</small></div>
 </div>
