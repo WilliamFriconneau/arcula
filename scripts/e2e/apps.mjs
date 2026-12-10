@@ -54,6 +54,9 @@ async function seed() {
     col("remarque"), col("type"), col("statut"), col("heure_debut"), col("heure_fin"), col("echauffement", "bool"), col("repos_s", "integer"), col("douleur", "integer"), col("douleur_zone"), col("source"),
   ], [
     { date: "2026-01-05", ordre: 1, exercice: "Presse d'exemple", serie: 1, charge: 40, reps: 10, statut: "fait" },
+    // Nom saisi voisin de celui de la banque (« Curl d'exemple libre ») : doit compter pour le groupe Bras ; « Machine inventée » reste signalé.
+    ...[1, 2, 3].map((serie) => ({ date: today, seance: "B", ordre: 9, exercice: "Curl d'exemple libre", serie, charge: 10, reps: 12, statut: "fait", type: "Musculation" })),
+    { date: today, seance: "B", ordre: 10, exercice: "Machine inventée", serie: 1, charge: 20, reps: 10, statut: "fait", type: "Musculation" },
     ...["Presse d'exemple", "Tirage d'exemple"].flatMap((exercice, i) =>
       [1, 2].map((serie) => ({ date: today, seance: "A", ordre: i + 1, exercice, serie, charge_prevue: 40, reps_prevues: 10, rpe_prevu: 8, charge: 40, reps: 10, statut: "prévu", type: "Musculation" }))),
   ]);
@@ -68,7 +71,7 @@ async function seed() {
   await base("programme", "health", "Programme", [col("seance", "text", true), col("exercice", "text", true), col("regle_arret"), col("variante_1"), col("variante_2"), col("consigne"), col("increment_kg", "number"), col("ordre", "integer"), col("series", "integer"), col("actif", "bool")], [
     { seance: "A", exercice: "Presse d'exemple", regle_arret: "S'arrêter avant l'échec.", variante_1: "Fente d'exemple" },
   ]);
-  await base("objectifs", "health", "Objectifs", [col("date", "date", true), col("groupe", "text", true), col("objectif_series", "number")], [{ date: today, groupe: "Jambes", objectif_series: 6 }]);
+  await base("objectifs", "health", "Objectifs", [col("date", "date", true), col("groupe", "text", true), col("objectif_series", "number")], [{ date: today, groupe: "Jambes", objectif_series: 6 }, { date: today, groupe: "Bras (priorité)", objectif_series: 6 }]);
   const before = (n) => { const d = new Date(now); d.setDate(d.getDate() - n); return [d.getFullYear(), d.getMonth() + 1, d.getDate()].map((x) => String(x).padStart(2, "0")).join("-"); };
   await base("signes", "health", "Signes", [col("date", "date", true), col("heure"), col("signe", "text", true), col("nature"), col("intensite", "number"), col("zone"), col("duree"), col("contexte"), col("remarque"), col("fatigue", "number"), col("stress", "number"), col("humeur", "number"), col("energie_pct", "number"), col("sommeil_h", "number"), col("source")],
     Array.from({ length: 12 }, (_, i) => ({ date: before(i * 2 + 1), heure: "09:00", signe: ["Signe d'essai", "Autre essai"][i % 2], intensite: (i % 8) + 1, fatigue: (i % 5) + 3, humeur: 8 - (i % 4), sommeil_h: 6 + (i % 3) / 2 })));
@@ -122,7 +125,7 @@ try {
   await app.getByRole("button", { name: "Série 1 ✓" }).waitFor();
   await app.getByText(/Repos 1:/).waitFor();
   await shoot("seance-2-repos");
-  let done = (await rowsOf("carnet")).find((v) => v.date === today && v.statut === "fait");
+  let done = (await rowsOf("carnet")).find((v) => v.date === today && v.statut === "fait" && v.exercice === "Presse d'exemple");
   assert.deepEqual([done.reps, done.charge, done.rpe, done.douleur, done.douleur_zone, done.charge_prevue], [11, 45, 8, 1, "zone d'essai", 40]);
   assert.ok(done.heure_debut);
 
@@ -152,7 +155,7 @@ try {
   await app.getByRole("heading", { name: "Séance terminée" }).waitFor();
   await shoot("seance-5-fin");
   const all = await rowsOf("carnet");
-  assert.equal(all.filter((v) => v.statut === "fait" && v.date === today).length, 2);
+  assert.equal(all.filter((v) => v.statut === "fait" && v.date === today && v.seance !== "B").length, 2);
   assert.equal(all.filter((v) => v.heure_fin).length, 1);
 
   // Au rechargement, tout est retrouvé.
@@ -198,8 +201,12 @@ try {
   await page.goto(url + "/app/dashboards");
   await shoot("accueil-ordinateur");
   await page.locator("a.dtile", { hasText: "Entraînement" }).click();
+  await app.getByRole("button", { name: "Progrès", exact: true }).click();
   await app.getByRole("heading", { name: "Charge par exercice" }).waitFor();
-  await app.getByText(/3 \/ 6 séries|\d+ \/ 6 séries/).waitFor();
+  await app.getByText(/\d+ \/ 6 séries/).first().waitFor();
+  // Non-régression : un exercice saisi sous un nom voisin de la banque compte pour son groupe (3 séries saisies + 1 de la séance du jour) ; un exercice inconnu est signalé.
+  await app.locator(".goal", { hasText: "Bras" }).getByText("4 / 6 séries").waitFor();
+  await app.locator("#orphans", { hasText: "Machine inventée" }).waitFor();
   await noOverflow(page.frames()[1]);
   await shoot("entrainement-ordinateur");
   await page.setViewportSize({ width: 390, height: 844 });
@@ -269,10 +276,11 @@ try {
   await app.locator('#new [data-col="objectif_series"]').fill("8,5");
   await app.getByRole("button", { name: "Ajouter", exact: true }).click();
   await status("1 ligne ajoutée");
-  await cell("Objectif séries, ligne 2").or(app.locator('tbody tr:nth-child(2) [data-col="objectif_series"]')).fill("9");
-  await app.locator('tbody tr:nth-child(2) [data-col="groupe"]').click();
+  const dosRow = (await app.locator('tbody tr [data-col="groupe"]').evaluateAll((els) => els.findIndex((e) => (e.value ?? e.textContent).trim() === "Dos"))) + 1;
+  await app.locator(`tbody tr:nth-child(${dosRow}) [data-col="objectif_series"]`).fill("9");
+  await app.locator(`tbody tr:nth-child(${dosRow}) [data-col="groupe"]`).click();
   await status("Enregistré");
-  assert.deepEqual(await goals(), ["Dos:9", "Jambes:6"]);
+  assert.deepEqual(await goals(), ["Bras (priorité):6", "Dos:9", "Jambes:6"]);
   await app.locator('#new [data-col="groupe"]').evaluate((input) => {
     const data = new DataTransfer();
     data.setData("text/plain", "Bras\t4\nÉpaules\t5\n");
@@ -285,15 +293,15 @@ try {
     input.dispatchEvent(new ClipboardEvent("paste", { clipboardData: data, bubbles: true, cancelable: true }));
   });
   await status("2 lignes ajoutées");
-  assert.deepEqual(await goals(), ["Bras:4", "Dos:9", "Jambes:6", "Pectoraux:5"]);
+  assert.deepEqual(await goals(), ["Bras (priorité):6", "Bras:4", "Dos:9", "Jambes:6", "Pectoraux:5"]);
   await app.getByRole("button", { name: "Annuler", exact: true }).click();
   await status("Annulé");
-  assert.deepEqual(await goals(), ["Dos:9", "Jambes:6"]);
-  await app.getByRole("checkbox", { name: "Sélectionner la ligne 2" }).check();
+  assert.deepEqual(await goals(), ["Bras (priorité):6", "Dos:9", "Jambes:6"]);
+  await app.getByRole("checkbox", { name: `Sélectionner la ligne ${dosRow}` }).check();
   await app.getByRole("button", { name: "Retirer la sélection" }).click();
   await app.getByRole("button", { name: "Confirmer le retrait (1)" }).click();
   await status("retirée");
-  assert.deepEqual(await goals(), ["Jambes:6"]);
+  assert.deepEqual(await goals(), ["Bras (priorité):6", "Jambes:6"]);
   await app.locator("#csv").setInputFiles({ name: "demo.csv", mimeType: "text/csv", buffer: Buffer.from("date;groupe;objectif_series\n2026-03-01;=Mollets;3\n") });
   await app.getByRole("button", { name: "Ajouter 1 ligne" }).click();
   await status("1 ligne ajoutée");
