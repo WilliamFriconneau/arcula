@@ -828,12 +828,14 @@ fn compute_view(account: &str, view: &View, source: &Base, now: i64) -> Option<B
 
 /// Adds the computed views to a state read for one call: they are bases that are never stored, so every
 /// reader (base_list, base_rows, dashboards) sees figures computed from the journal at that moment.
-pub(crate) fn inject_views(app: &App, account: &str, state: &mut State) {
+pub(crate) fn inject_views(app: &App, account: &str, state: &mut std::sync::Arc<State>) {
     let views = load_views(app, account);
     if views.is_empty() {
         return;
     }
     let now = arcula_core::now();
+    // The state is shared with the cache: it is copied here, and only here, when a view must be added.
+    let state = std::sync::Arc::make_mut(state);
     for view in views {
         let Some(source) = state.live_bases(account).find(|b| b.space == view.space && norm(&b.name) == norm(&view.source)) else { continue };
         if let Some(base) = compute_view(account, &view, source, now) {
