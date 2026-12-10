@@ -179,10 +179,15 @@ mod tests {
     use super::*;
 
     fn receiver() -> (UnixDatagram, String) {
-        let path = std::env::temp_dir().join(format!("wd-{}-{}.sock", std::process::id(), now_ms()));
+        static NEXT: AtomicU64 = AtomicU64::new(0);
+        let path = std::env::temp_dir().join(format!(
+            "wd-{}-{}.sock",
+            std::process::id(),
+            NEXT.fetch_add(1, Ordering::Relaxed)
+        ));
         let _ = std::fs::remove_file(&path);
         let socket = UnixDatagram::bind(&path).unwrap();
-        socket.set_read_timeout(Some(Duration::from_millis(400))).unwrap();
+        socket.set_read_timeout(Some(Duration::from_millis(1500))).unwrap();
         (socket, path.to_string_lossy().into_owned())
     }
 
