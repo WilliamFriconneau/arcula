@@ -96,12 +96,59 @@ pub async fn handle(
         }
     };
 
+    // Une lecture lente peut etre abandonnee (« occupe », le client reessaie sans risque). Une
+    // ecriture ne l'est jamais a 25 s : le travail continue en arriere-plan et peut aboutir, donc
+    // repondre « occupe » ferait reessayer l'agent et creerait des doublons. On attend plus
+    // longtemps, et passe ce delai on dit la verite : le resultat est inconnu.
+    let read_only = is_read_only_request(&request);
+    let limit = if read_only { REQUEST_LIMIT } else { WRITE_LIMIT };
+    let id = request.get("id").cloned().unwrap_or(Value::Null);
     let work = tokio::task::spawn_blocking(move || dispatch(&app, &auth, &request));
-    match tokio::time::timeout(REQUEST_LIMIT, work).await {
+    match tokio::time::timeout(limit, work).await {
         Ok(Ok(Some(response))) => Json(response).into_response(),
         Ok(Ok(None)) => StatusCode::ACCEPTED.into_response(),
         Ok(Err(_)) => StatusCode::INTERNAL_SERVER_ERROR.into_response(),
-        Err(_) => busy_response(),
+        Err(_) if read_only => busy_response(),
+        Err(_) => rpc_error(
+            id,
+            -32000,
+            "Écriture encore en cours : le résultat est inconnu, elle peut avoir abouti. \
+             Vérifiez (lecture) avant de la renvoyer, pour ne pas créer de doublon.",
+        ),
+    }
+}
+
+/// Plafond d'attente d'une ecriture avant de repondre « resultat inconnu ».
+pub const WRITE_LIMIT: std::time::Duration = std::time::Duration::from_secs(110);
+
+/// `true` pour un appel d'outil de lecture seule (ou une methode sans effet) : seul cas ou l'on
+/// peut abandonner l'attente sans risque.
+pub fn is_read_only_request(request: &Value) -> bool {
+    match request.get("method").and_then(Value::as_str) {
+        Some("tools/call") => request
+            .pointer("/params/name")
+            .and_then(Value::as_str)
+            .is_some_and(|name| READ_ONLY.contains(&name)),
+        Some("initialize" | "ping" | "tools/list") => true,
+        _ => false,
+    }
+}
+
+#[cfg(test)]
+mod request_class_tests {
+    use super::*;
+
+    fn call(name: &str) -> Value {
+        json!({ "jsonrpc": "2.0", "id": 1, "method": "tools/call", "params": { "name": name } })
+    }
+
+    #[test]
+    fn only_reads_may_be_given_up_on() {
+        assert!(is_read_only_request(&call("recall")));
+        assert!(is_read_only_request(&json!({ "method": "tools/list" })));
+        assert!(!is_read_only_request(&call("supersede")));
+        assert!(!is_read_only_request(&call("remember")));
+        assert!(!is_read_only_request(&call("inconnu")));
     }
 }
 
