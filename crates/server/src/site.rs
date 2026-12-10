@@ -601,6 +601,7 @@ pub async fn index(State(app): State<App>, peer: Peer, headers: HeaderMap) -> Re
         "Connexion",
         &r#"<h1>Arcula</h1>
 <p class="muted">Cette instance est déjà configurée.</p>
+<p><a class="touch" href="/brancher">Brancher Arcula à votre IA : le tutoriel complet</a></p>
 LOCULUS_BUTTON
 <form method="post" action="/login">
   <div class="card">
@@ -745,7 +746,7 @@ pub async fn onboarding(
 
 <div class="card">
   <h2>Brancher un assistant</h2>
-  <p>Pour relier Claude, ChatGPT ou un autre assistant à votre mémoire, suivez les étapes de la page <a href="/connexions">Connexions</a>.</p>
+  <p>Pour relier Claude, ChatGPT ou un autre assistant à votre mémoire, suivez le tutoriel <a href="/brancher">Brancher Arcula à votre IA</a>.</p>
 </div>
 
 <p><a href="/app">Ouvrir ma mémoire</a></p>"#,
@@ -1396,7 +1397,7 @@ pub async fn app_home(State(app): State<App>, headers: HeaderMap) -> Response {
     let mut content = String::from("<h1>Ma mémoire</h1>");
     if notes.is_empty() && tree.total() == 0 {
         content.push_str(
-            "<div class=\"empty\"><strong>Votre mémoire est vide.</strong><p>Elle se remplit quand votre assistant y écrit des notes. Commencez par le brancher.</p><p><a class=\"btn\" href=\"/connexions\">Brancher un assistant</a></p></div>",
+            "<div class=\"empty\"><strong>Votre mémoire est vide.</strong><p>Elle se remplit quand votre assistant y écrit des notes. Commencez par le brancher.</p><p><a class=\"btn\" href=\"/brancher\">Brancher un assistant</a></p></div>",
         );
     } else {
         content.push_str(&format!(
@@ -1672,7 +1673,7 @@ pub async fn account_page(
 
 <div class="card">
   <h2>Brancher un assistant</h2>
-  <p>Pour relier Claude, ChatGPT ou un autre assistant à votre mémoire, suivez les étapes de la page <a href="/connexions">Connexions</a>.</p>
+  <p>Pour relier Claude, ChatGPT ou un autre assistant à votre mémoire, suivez le tutoriel <a href="/brancher">Brancher Arcula à votre IA</a>.</p>
 </div>
 
 <p style="margin-top:2rem"><a href="/app">Retour à ma mémoire</a></p>
@@ -3398,7 +3399,7 @@ pub async fn help_page(State(app): State<App>, headers: HeaderMap) -> Response {
 <p>Version {version} · stockage <strong>{storage}</strong> · état <strong>{state}</strong></p>
 <div class="card">
   <h2>Brancher un assistant</h2>
-  <p>Les étapes pour relier Claude, ChatGPT ou un autre assistant à votre mémoire sont sur la page <a href="/connexions">Connexions</a>.</p>
+  <p>Les étapes pour relier Claude, ChatGPT ou un autre assistant à votre mémoire sont dans le tutoriel <a href="/brancher">Brancher Arcula à votre IA</a>.</p>
 </div>
 {guides}
 <p class="muted">Tout reste sur cette instance. Aucun secret n'apparaît sur cette page.{admin_note}</p>"#,
