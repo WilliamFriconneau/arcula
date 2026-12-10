@@ -28,6 +28,7 @@ svg text{fill:var(--muted);font-size:11px}
 summary{cursor:pointer;min-height:44px;font-weight:650}label.field{display:block;margin:.4rem 0}input[type=number]{width:100%;min-height:48px;border:1px solid var(--line);border-radius:12px;background:var(--bg);padding:.4rem .7rem;appearance:textfield}
 .log{border-top:1px solid var(--line);padding:.4rem 0}.log b{display:block}
 @media(min-width:56rem){.grid{grid-template-columns:repeat(3,minmax(0,1fr))}.cols{display:grid;grid-template-columns:minmax(0,1fr) minmax(0,1fr);gap:1rem;align-items:start}}
+@media(max-width:56rem){.cols{display:block}.cols[hidden]{display:none}section[hidden]{display:none}nav.tabs button.on{background:var(--hl);color:var(--hl-ink);border-color:var(--hl);font-weight:650}}
 h1{font-size:1.45rem;line-height:1.2;margin:.4rem 0}
 p{margin:.35rem 0}
 .muted{color:var(--muted);font-size:.9rem}
@@ -64,7 +65,7 @@ label.check input{width:1.4rem;height:1.4rem}
 <main>
 <nav class="tabs" aria-label="Sections"><button data-go="stats">Progrès</button><button data-go="today">Séance</button><button data-go="journal">Journal</button><button data-go="manage">Banque</button></nav>
 <section id="stats" aria-label="Progrès"></section>
-<div class="cols">
+<div class="cols" id="cols">
 <section id="today" aria-label="Séance du jour"><div id="app" aria-live="polite"><p class="muted">Chargement…</p></div></section>
 <section id="journal" aria-label="Journal des séances"></section>
 </div>
@@ -82,7 +83,7 @@ const clock=()=>{const d=new Date();return pad(d.getHours())+':'+pad(d.getMinute
 const day=s=>new Date(s+'T12:00').toLocaleDateString('fr-FR',{weekday:'long',day:'numeric',month:'long'});
 const uid=()=>Date.now().toString(36)+Math.random().toString(36).slice(2,8);
 const TODO='prévu', DONE='fait';
-let bankRows=[], planRows=[], form=null, openBank=false, openPlan=false, trimp=null, B={}, bank=[], programme=[], rows=[], log=[], goals=[], chosen='', filter={ex:'',days:30}, shown=8, date=today(), idx=0, cur=null, draft=null, view='session', busy=false, error='', last={}, pain=false;
+let night=null, bankRows=[], planRows=[], form=null, openBank=false, openPlan=false, trimp=null, B={}, bank=[], programme=[], rows=[], log=[], goals=[], chosen='', filter={ex:'',days:30}, shown=8, date=today(), idx=0, cur=null, draft=null, view='session', busy=false, error='', last={}, pain=false;
 
 const call=(op,args)=>arcula.call(op,args);
 async function all(base,filters){let out=[],cursor;do{const r=await call('rows',{base,filters,limit:200,cursor});out=out.concat(r.items);cursor=r.next_cursor}while(cursor&&out.length<5000);return out}
@@ -103,6 +104,13 @@ async function load(){
   sync();
   if(B.goals) goals=(await all(B.goals.id)).map(r=>r.values);
   log=await all(B.log.id);
+  const signs=list.find(b=>has(b,'date','signe','sommeil_h'));
+  if(signs){
+    // La nuit dernière seulement : sommeil et énergie, sans interprétation.
+    const recent=await all(signs.id);
+    night=recent.map(r=>r.values).filter(v=>v.date>=ago(2)&&(v.sommeil_h!=null||v.energie_pct!=null))
+      .sort((a,b)=>String(b.date).localeCompare(String(a.date))||String(b.heure||'').localeCompare(String(a.heure||'')))[0]||null;
+  }
   const daily=list.find(b=>has(b,'date','charge_trimp_7j'));
   if(daily) trimp=(await all(daily.id)).map(r=>r.values).filter(v=>v.charge_trimp_7j!=null).sort((a,b)=>b.date.localeCompare(a.date))[0]||null;
   const on=d=>log.filter(r=>r.values.date===d);
@@ -111,6 +119,7 @@ async function load(){
   const first=groups().findIndex(g=>g.sets.some(r=>r.values.statut===TODO));
   idx=Math.max(0,first);
   await show();
+  setPanel(panel);
   // Une séance commencée reprend là où on en est.
   if(rows.some(r=>r.values.statut===DONE)&&rows.some(r=>r.values.statut===TODO)) $('#today').scrollIntoView();
 }
@@ -152,6 +161,18 @@ async function show(){
   render();
   stats();journal();manage();
 }
+
+// Sur un téléphone, une section à la fois : les onglets deviennent de vrais onglets.
+let panel='today';
+function setPanel(name){
+  panel=name;
+  const narrow=matchMedia('(max-width:56rem)').matches;
+  for(const id of ['stats','today','journal','manage']){const el=document.getElementById(id);if(el)el.hidden=narrow&&id!==name}
+  const cols=document.getElementById('cols');if(cols)cols.hidden=narrow&&name!=='today'&&name!=='journal';
+  document.querySelectorAll('nav.tabs button').forEach(b=>b.classList.toggle('on',b.dataset.go===name));
+  if(narrow)scrollTo({top:0,behavior:'smooth'});
+}
+addEventListener('resize',()=>setPanel(panel));
 
 function render(){
   const warn=error?`<div class="card err" role="alert">${esc(error)}</div>`:'';
@@ -329,7 +350,7 @@ function stats(){
   const perWeek=weeks.map(w=>({x:short(w),y:volume(done.filter(v=>monday(v.date)===w))}));
   const effort=weeks.map(w=>({x:short(w),y:mean(done.filter(v=>monday(v.date)===w&&v.rpe!=null).map(v=>v.rpe))})).filter(p=>p.y!=null).map(p=>({x:p.x,y:nice(p.y)}));
   const tile=(v,t)=>`<div class="card"><strong>${v}</strong><span>${t}</span></div>`;
-  $('#stats').innerHTML=`<div class="tiles">${tile(week.length,'séries sur 7 jours')}${tile(num(Math.round(volume(week))),'kg soulevés sur 7 jours')}${tile(rpe==null?'–':num(nice(rpe)),'effort moyen sur 10')}${tile(sessions,'séances sur 30 jours')}${trimp?tile(num(Math.round(trimp.charge_trimp_7j)),'charge sur 7 jours (TRIMP, effort cardiaque cumulé) au '+esc(short(trimp.date))):''}</div>
+  $('#stats').innerHTML=`<div class="tiles">${tile(week.length,'séries sur 7 jours')}${tile(num(Math.round(volume(week))),'kg soulevés sur 7 jours')}${tile(rpe==null?'–':num(nice(rpe)),'effort moyen sur 10')}${tile(sessions,'séances sur 30 jours')}${trimp?tile(num(Math.round(trimp.charge_trimp_7j)),'charge sur 7 jours (TRIMP, effort cardiaque cumulé) au '+esc(short(trimp.date))):''}${night?`<div class="card"><strong>${night.sommeil_h!=null?num(night.sommeil_h)+' h':num(night.energie_pct)+' %'}</strong><span>${night.sommeil_h!=null?'sommeil':'énergie'} la nuit dernière${night.sommeil_h!=null&&night.energie_pct!=null?' · énergie '+num(night.energie_pct)+' %':''}</span></div>`:''}</div>
 <div class="grid"><div class="card"><h2>Charge par exercice</h2><select id="ex" aria-label="Exercice suivi">${names.map(n=>`<option ${n===chosen?'selected':''}>${esc(n)}</option>`).join('')}</select>${chart(curve,'Charge maximale par séance : '+chosen)}${best.size?`<p class="muted">Record : ${num(Math.max(...best.values()))} kg</p><h2>Charge × répétitions par séance (kg)</h2>${chart(work,'Charge fois répétitions : '+chosen,true)}<h2>Dernières séries</h2>${last}`:''}</div>
 <div class="card"><h2>Volume par semaine (kg)</h2>${chart(perWeek,'Volume par semaine',true)}<h2>Effort moyen</h2>${chart(effort,'Effort moyen par semaine')}</div>
 <div class="card"><h2>Objectifs de la semaine</h2>${objectives(week)}</div></div>`;
@@ -424,7 +445,7 @@ async function run(work){
 }
 
 document.addEventListener('click',e=>{
-  const go=e.target.closest('[data-go]');if(go)return document.getElementById(go.dataset.go).scrollIntoView({behavior:'smooth'});
+  const go=e.target.closest('[data-go]');if(go){setPanel(go.dataset.go);if(!matchMedia('(max-width:56rem)').matches)document.getElementById(go.dataset.go).scrollIntoView({behavior:'smooth'});return}
   const t=e.target.closest('[data-act]');if(!t)return;
   const a=t.dataset.act;
   if(a==='older'){shown+=12;return journal()}
