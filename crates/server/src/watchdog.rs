@@ -26,6 +26,38 @@ static LAST_RUNTIME: AtomicU64 = AtomicU64::new(NEVER);
 static LOCK_WAIT_MS: AtomicU64 = AtomicU64::new(0);
 static FAILURES: AtomicU64 = AtomicU64::new(0);
 static IN_FLIGHT: AtomicUsize = AtomicUsize::new(0);
+/// Nombre de travaux de fond declares en cours, et date (ms) du plus ancien declare.
+static BACKGROUND: AtomicUsize = AtomicUsize::new(0);
+static BACKGROUND_SINCE: AtomicU64 = AtomicU64::new(NEVER);
+static TOLERATED: AtomicU64 = AtomicU64::new(0);
+/// Un verrou tenu par un travail de fond declare est tolere ce temps au plus : au-dela,
+/// c'est un vrai blocage et le battement est coupe.
+pub const BACKGROUND_LIMIT: Duration = Duration::from_secs(300);
+
+/// Garde d'un travail de fond long et sain (ex. passage du janitor).
+pub struct Background;
+
+/// Declare un travail de fond : tant que la garde vit (et au plus `BACKGROUND_LIMIT`),
+/// un verrou du store occupe n'est pas pris pour un blocage.
+pub fn background() -> Background {
+    if BACKGROUND.fetch_add(1, Ordering::SeqCst) == 0 {
+        BACKGROUND_SINCE.store(now_ms(), Ordering::SeqCst);
+    }
+    Background
+}
+
+impl Drop for Background {
+    fn drop(&mut self) {
+        if BACKGROUND.fetch_sub(1, Ordering::SeqCst) == 1 {
+            BACKGROUND_SINCE.store(NEVER, Ordering::SeqCst);
+        }
+    }
+}
+
+fn background_tolerates_lock() -> bool {
+    BACKGROUND.load(Ordering::SeqCst) > 0
+        && age_ms(&BACKGROUND_SINCE).is_some_and(|age| age <= BACKGROUND_LIMIT.as_millis() as u64)
+}
 
 fn now_ms() -> u64 {
     static ORIGIN: OnceLock<Instant> = OnceLock::new();
@@ -107,6 +139,15 @@ pub fn beat_once(store: &Mutex<Store>, socket: Option<&str>, lock_limit: Duratio
             }
             true
         }
+        Err(Failure::LockBusy) if background_tolerates_lock() => {
+            // Verrou pris par un travail de fond declare : la sonde ne prouve pas un blocage.
+            TOLERATED.fetch_add(1, Ordering::Relaxed);
+            LAST_BEAT.store(now_ms(), Ordering::Relaxed);
+            if let Some(socket) = socket {
+                let _ = notify_to(socket, "WATCHDOG=1");
+            }
+            true
+        }
         Err(failure) => {
             FAILURES.fetch_add(1, Ordering::Relaxed);
             eprintln!("watchdog: sonde en echec ({failure:?}), battement coupe");
@@ -170,6 +211,8 @@ pub fn report() -> serde_json::Value {
         "store_lock_wait_ms": LOCK_WAIT_MS.load(Ordering::Relaxed),
         "runtime_tick_age_ms": age_ms(&LAST_RUNTIME),
         "probe_failures": FAILURES.load(Ordering::Relaxed),
+        "background_tolerated": TOLERATED.load(Ordering::Relaxed),
+        "background_jobs": BACKGROUND.load(Ordering::Relaxed),
         "requests_in_flight": IN_FLIGHT.load(Ordering::Relaxed),
     })
 }
@@ -236,3 +279,4 @@ mod tests {
         assert!(value.get("last_beat_age_ms").is_some());
     }
 }
+
