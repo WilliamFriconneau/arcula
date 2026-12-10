@@ -501,6 +501,16 @@ pub(crate) fn home(app: &App, account: &str, broken: &[(String, String)]) -> Str
     let auth = arcula_core::KeyAuth::local(account);
     let now = arcula_core::now();
     let mut tiles = String::new();
+    for found in crate::apps::listing(app, account) {
+        tiles.push_str(&format!(
+            "<a class=\"dtile\" href=\"/app/page/{}/{}\"><span class=\"dtile-head\">{}<strong>{}</strong></span><span class=\"when\">{} · application</span></a>",
+            enc(&found.space),
+            enc(&found.id),
+            icon(icon_for(&format!("{} {}", found.title, found.space))),
+            escape(&found.title),
+            escape(&words::label(&found.space)),
+        ));
+    }
     for (id, space) in crate::dashboards::listing(app, account) {
         let href = format!("/app/dashboard/{}/{}", enc(&space), enc(&id));
         match crate::dashboards::web_snapshot(app, &auth, &id, now) {

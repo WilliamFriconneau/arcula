@@ -213,7 +213,7 @@ pub async fn nav_middleware(State(app): State<App>, request: Request, next: Next
         .get(header::CONTENT_TYPE)
         .and_then(|value| value.to_str().ok())
         .is_some_and(|value| value.starts_with("text/html"));
-    if !is_html {
+    if !is_html || response.extensions().get::<crate::apps::Isolated>().is_some() {
         return response;
     }
     let (mut parts, body) = response.into_parts();

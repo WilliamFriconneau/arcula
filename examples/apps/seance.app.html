@@ -1,0 +1,293 @@
+<!doctype html>
+<html lang="fr">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Séance du jour</title>
+<style>
+:root{color-scheme:light dark;--bg:#f9f7f1;--card:#fffdf8;--ink:#2a261f;--muted:#6b665b;--line:#e2ddd0;--btn:#2e2a22;--btn-ink:#fffdf8;--hl:#f8e08e;--hl-ink:#2a261f;--ok:#15803d;--bad:#b42318}
+@media(prefers-color-scheme:dark){:root{--bg:#151412;--card:#1e1c19;--ink:#f1ede4;--muted:#aaa595;--line:#3a362e;--btn:#f1ede4;--btn-ink:#151412;--hl:#e9c46a;--hl-ink:#201a08;--ok:#4ade80;--bad:#f87171}}
+*{box-sizing:border-box}
+body{margin:0;font:16px/1.45 system-ui,-apple-system,sans-serif;background:var(--bg);color:var(--ink);-webkit-tap-highlight-color:transparent}
+main{max-width:34rem;margin:0 auto;padding:.75rem .75rem 6rem}
+h1{font-size:1.45rem;line-height:1.2;margin:.4rem 0}
+p{margin:.35rem 0}
+.muted{color:var(--muted);font-size:.9rem}
+.card{background:var(--card);border:1px solid var(--line);border-radius:14px;padding:.75rem;margin:.6rem 0}
+button,select,input{font:inherit;color:inherit}
+button{min-height:48px;border:1px solid var(--line);border-radius:12px;background:var(--card);padding:.4rem .8rem;touch-action:manipulation;cursor:pointer}
+button.primary{background:var(--btn);color:var(--btn-ink);border-color:var(--btn);font-weight:650}
+button.on{background:var(--hl);color:var(--hl-ink);border-color:var(--hl);font-weight:650}
+button.big{width:100%;min-height:60px;font-size:1.15rem}
+select,input[type=text],input[type=search]{width:100%;min-height:48px;border:1px solid var(--line);border-radius:12px;background:var(--bg);padding:.4rem .7rem}
+.nav{display:flex;align-items:center;gap:.5rem;justify-content:space-between}
+.nav button{min-width:56px}
+.step{display:grid;grid-template-columns:64px 1fr 64px;align-items:center;gap:.5rem;margin:.5rem 0}
+.step button{min-height:60px;font-size:1.7rem}
+.step div{text-align:center}
+.step strong{font-size:2rem;font-variant-numeric:tabular-nums}
+.rpe{display:grid;grid-template-columns:repeat(5,1fr);gap:.4rem}
+.sets{display:flex;flex-wrap:wrap;gap:.4rem;margin:.5rem 0}
+.sets button{flex:1 1 4.5rem;font-size:.9rem}
+.sets button.done{border-color:var(--ok);color:var(--ok)}
+.sets button.cur{outline:3px solid var(--hl)}
+.row{display:flex;gap:.5rem;flex-wrap:wrap}
+.row>*{flex:1}
+#rest{position:fixed;left:0;right:0;bottom:0;background:var(--hl);color:var(--hl-ink);padding:.6rem .75rem;display:flex;gap:.5rem;align-items:center;justify-content:center}
+#rest[hidden]{display:none}
+#rest strong{font-size:1.8rem;font-variant-numeric:tabular-nums;margin-right:auto}
+#rest button{background:transparent;border-color:currentColor;color:inherit}
+.err{border-color:var(--bad);color:var(--bad)}
+label.check{display:flex;gap:.6rem;align-items:center;min-height:44px}
+label.check input{width:1.4rem;height:1.4rem}
+</style>
+</head>
+<body>
+<main id="app" aria-live="polite"><p class="muted">Chargement…</p></main>
+<div id="rest" hidden><strong id="left"></strong><button data-act="more">+30 s</button><button data-act="skip">Passer</button></div>
+<script>
+(()=>{
+const $=s=>document.querySelector(s), app=$('#app');
+const esc=v=>String(v??'').replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
+const num=v=>v==null?'–':esc(String(v).replace('.',','));
+const pad=n=>String(n).padStart(2,'0');
+const today=()=>{const d=new Date();return d.getFullYear()+'-'+pad(d.getMonth()+1)+'-'+pad(d.getDate())};
+const clock=()=>{const d=new Date();return pad(d.getHours())+':'+pad(d.getMinutes())};
+const day=s=>new Date(s+'T12:00').toLocaleDateString('fr-FR',{weekday:'long',day:'numeric',month:'long'});
+const uid=()=>Date.now().toString(36)+Math.random().toString(36).slice(2,8);
+const TODO='prévu', DONE='fait';
+let B={}, bank=[], programme=[], rows=[], date=today(), idx=0, cur=null, draft=null, view='session', busy=false, error='', last={}, pain=false;
+
+const call=(op,args)=>arcula.call(op,args);
+async function all(base,filters){let out=[],cursor;do{const r=await call('rows',{base,filters,limit:200,cursor});out=out.concat(r.items);cursor=r.next_cursor}while(cursor&&out.length<1000);return out}
+const has=(b,...c)=>c.every(n=>b.columns.some(x=>x.name===n));
+// Une base n'accepte que ses colonnes : tout le reste est écarté avant l'envoi.
+const fit=(base,values)=>Object.fromEntries(Object.entries(values).filter(([k,v])=>v!==''&&v!=null&&has(base,k)));
+
+async function load(){
+  const bases=await call('bases');
+  const list=Array.isArray(bases)?bases:bases.bases||bases.items||[];
+  B.log=list.find(b=>has(b,'date','exercice','serie','charge_prevue','statut'));
+  B.bank=list.find(b=>has(b,'exercice','repos_s','variantes','actif'));
+  B.plan=list.find(b=>has(b,'seance','exercice','regle_arret'));
+  if(!B.log) throw new Error("Le carnet d'entraînement est introuvable dans cet espace.");
+  if(B.bank) bank=(await all(B.bank.id)).map(r=>r.values).filter(v=>v.actif!==false).sort((a,b)=>a.exercice.localeCompare(b.exercice,'fr'));
+  if(B.plan) programme=(await all(B.plan.id)).map(r=>r.values);
+  const planned=await all(B.log.id,{statut:TODO});
+  rows=await all(B.log.id,{date});
+  if(!rows.length){const next=planned.map(r=>r.values.date).filter(d=>d>date).sort()[0];if(next){date=next;rows=await all(B.log.id,{date})}}
+  const first=groups().findIndex(g=>g.sets.some(r=>r.values.statut===TODO));
+  idx=Math.max(0,first);
+  await show();
+}
+
+function groups(){
+  const map=new Map();
+  for(const r of [...rows].sort((a,b)=>(a.values.ordre??999)-(b.values.ordre??999)||(a.values.serie??0)-(b.values.serie??0)||a.created_at-b.created_at)){
+    const key=(r.values.ordre??999)+'|'+r.values.exercice;
+    if(!map.has(key)) map.set(key,{name:r.values.exercice,sets:[]});
+    map.get(key).sets.push(r);
+  }
+  return [...map.values()];
+}
+const info=name=>bank.find(b=>b.exercice===name)||{};
+const planLine=g=>programme.find(p=>p.exercice===g.name&&p.seance===g.sets[0].values.seance)||programme.find(p=>p.exercice===g.name)||{};
+
+async function history(name){
+  if(!(name in last)){
+    const done=(await call('rows',{base:B.log.id,filters:{exercice:name,statut:DONE},limit:200})).items.map(r=>r.values).filter(v=>v.date<date&&!v.echauffement).sort((a,b)=>b.date.localeCompare(a.date)||(a.serie??0)-(b.serie??0));
+    last[name]=done.filter(v=>v.date===done[0]?.date);
+  }
+  return last[name];
+}
+
+function pick(set){
+  cur=set?set.id:null;
+  if(!set){draft=null;return}
+  const v=set.values;
+  draft={charge:v.charge??v.charge_prevue??null,reps:v.reps??v.reps_prevues??null,rpe:v.rpe??null};
+  pain=!!v.douleur;
+}
+
+async function show(){
+  const g=groups()[idx];
+  if(g){
+    if(!g.sets.some(r=>r.id===cur)) pick(g.sets.find(r=>r.values.statut!==DONE)||g.sets[g.sets.length-1]);
+    await history(g.name);
+  }
+  render();
+}
+
+function render(){
+  const warn=error?`<div class="card err" role="alert">${esc(error)}</div>`:'';
+  app.innerHTML=warn+(view==='session'?session():view==='add'?adder():view==='swap'?swapper():finished());
+}
+
+function stepper(key,label,value){
+  return `<div class="step"><button data-act="minus" data-k="${key}" aria-label="Moins : ${label}">−</button><div><strong data-v="${key}">${num(value)}</strong><br><span class="muted">${label}</span></div><button data-act="plus" data-k="${key}" aria-label="Plus : ${label}">+</button></div>`;
+}
+
+function session(){
+  const list=groups(), g=list[idx];
+  if(!g) return `<h1>Pas de séance prévue</h1><p class="muted">Rien n'est préparé pour le ${esc(day(date))}.</p><button class="big primary" data-act="add">Ajouter un exercice</button>`;
+  const set=g.sets.find(r=>r.id===cur), v=set.values, b=info(g.name), p=planLine(g), h=last[g.name]||[];
+  const labelOf=r=>r.values.echauffement?'Échauff.':'Série '+(r.values.serie??'');
+  const consigne=p.consigne||b.consigne;
+  return `<div class="nav"><button data-act="prev" aria-label="Exercice précédent" ${idx?'':'disabled'}>‹</button><span class="muted">${v.seance?'Séance '+esc(v.seance)+' · ':''}${esc(day(date))}<br>Exercice ${idx+1} sur ${list.length}</span><button data-act="next" aria-label="Exercice suivant" ${idx<list.length-1?'':'disabled'}>›</button></div>
+<h1>${esc(g.name)}</h1>
+${consigne?`<p>${esc(consigne)}</p>`:''}
+${p.regle_arret?`<p><strong>Arrêt :</strong> ${esc(p.regle_arret)}</p>`:''}
+${b.precaution?`<p><strong>Attention :</strong> ${esc(b.precaution)}</p>`:''}
+${h.length?`<p class="muted">La dernière fois : ${h.map(x=>`${num(x.reps)} × ${num(x.charge)} kg`).join(', ')}</p>`:''}
+<div class="sets">${g.sets.map(r=>`<button data-act="set" data-id="${r.id}" class="${r.values.statut===DONE?'done':''} ${r.id===cur?'cur':''}">${esc(labelOf(r))}${r.values.statut===DONE?' ✓':''}</button>`).join('')}<button data-act="addset">+ Série</button></div>
+<div class="card">
+${v.charge_prevue!=null||v.reps_prevues!=null?`<p class="muted">Prévu : ${num(v.reps_prevues)} répétitions × ${num(v.charge_prevue)} kg${v.rpe_prevu!=null?' · effort '+num(v.rpe_prevu):''}</p>`:''}
+${stepper('charge','kg',draft.charge)}
+${stepper('reps','répétitions',draft.reps)}
+<p class="muted">Effort ressenti (10 = maximum)</p>
+<div class="rpe">${[6,7,8,9,10].map(n=>`<button data-act="rpe" data-n="${n}" class="${draft.rpe===n?'on':''}">${n}</button>`).join('')}</div>
+<label class="check"><input type="checkbox" id="pain" ${pain?'checked':''}> Douleur sur cette série</label>
+<input type="text" id="zone" placeholder="Où ? (zone)" value="${esc(v.douleur_zone)}" ${pain?'':'hidden'}>
+<button class="big primary" data-act="done" ${busy?'disabled':''}>${v.statut===DONE?'Corriger la série':'Série faite'}</button>
+</div>
+<div class="row"><button data-act="swap">Machine prise</button><button data-act="add">Ajouter un exercice</button></div>
+<p></p><button class="big" data-act="finish">Fini</button>`;
+}
+
+function swapper(){
+  const g=groups()[idx], p=planLine(g), b=info(g.name);
+  const options=[...new Set([p.variante_1,p.variante_2,...String(b.variantes||'').split(/\s*[\/;\n]\s*/)].filter(Boolean))].filter(n=>n!==g.name);
+  return `<h1>Machine prise</h1><p class="muted">À la place de « ${esc(g.name)} », pour les séries restantes.</p>
+${options.map(n=>`<button class="big" data-act="variant" data-name="${esc(n)}">${esc(n)}</button><p></p>`).join('')||'<p>Aucune variante connue pour cet exercice.</p>'}
+<button data-act="back">Retour</button>`;
+}
+
+function adder(){
+  const groupsList=[...new Set(bank.map(b=>b.groupe).filter(Boolean))].sort();
+  const gear=[...new Set(bank.map(b=>b.materiel||b.type).filter(Boolean))].sort();
+  const opts=(l,t)=>`<option value="">${t}</option>`+l.map(x=>`<option>${esc(x)}</option>`).join('');
+  return `<h1>Ajouter un exercice</h1><div class="row"><select id="fg" aria-label="Groupe">${opts(groupsList,'Tous les groupes')}</select><select id="fm" aria-label="Matériel">${opts(gear,'Tout le matériel')}</select></div><p></p><input type="search" id="fq" placeholder="Chercher" aria-label="Chercher"><p></p><div id="found">${found('','','')}</div><button data-act="back">Retour</button>`;
+}
+function found(g,m,q){
+  const l=bank.filter(b=>(!g||b.groupe===g)&&(!m||(b.materiel||b.type)===m)&&b.exercice.toLowerCase().includes(q.toLowerCase()));
+  return l.map(b=>`<button class="big" data-act="choose" data-name="${esc(b.exercice)}">${esc(b.exercice)}</button><p></p>`).join('')||'<p class="muted">Aucun exercice trouvé.</p>';
+}
+
+function finished(){
+  const done=rows.filter(r=>r.values.statut===DONE), left=rows.filter(r=>r.values.statut===TODO).length;
+  const sets=done.filter(r=>!r.values.echauffement).length;
+  return `<h1>Séance terminée</h1><p>${sets} série${sets>1?'s':''} faite${sets>1?'s':''}${left?`, ${left} restante${left>1?'s':''}`:''}.</p><button class="big" data-act="back">Revenir à la séance</button>`;
+}
+
+const keep=r=>{const i=rows.findIndex(x=>x.id===r.replaced);if(i>=0)rows[i]=r.row;else rows.push(r.row)};
+async function save(row,changes,drop=[]){
+  const values={...row.values,...changes};
+  for(const k of drop) delete values[k];
+  const next=await call('update',{row:row.id,values:fit(B.log,values)});
+  keep({replaced:row.id,row:next});
+  if(cur===row.id) cur=next.id;
+  return next;
+}
+async function add(values){
+  const out=await call('add',{base:B.log.id,values:fit(B.log,values),origin:['app',uid()]});
+  const row=out[0].row;rows.push(row);return row;
+}
+
+async function done(){
+  const row=rows.find(r=>r.id===cur), was=row.values.statut===DONE, zone=$('#zone').value.trim();
+  const changes={statut:DONE,charge:draft.charge,reps:draft.reps,rpe:draft.rpe,douleur:pain?1:null,douleur_zone:pain?zone:null};
+  if(!rows.some(r=>r.values.heure_debut)) changes.heure_debut=clock();
+  const drop=Object.keys(changes).filter(k=>changes[k]==null||changes[k]==='');
+  const saved=await save(row,changes,drop);
+  if(was) return;
+  const g=groups()[idx], rest=saved.values.repos_s??info(g.name).repos_s??90;
+  const todo=g.sets.find(r=>r.values.statut!==DONE);
+  if(todo){
+    pick(todo);
+    // La charge réellement choisie vaut pour la série suivante prévue à la même charge.
+    if(!todo.values.echauffement&&todo.values.charge_prevue===saved.values.charge_prevue&&saved.values.charge!=null) draft.charge=saved.values.charge;
+  }
+  else if(idx<groups().length-1){idx++;cur=null}
+  if(groups().some(x=>x.sets.some(r=>r.values.statut!==DONE))) timer(rest);
+}
+
+async function addSet(){
+  const g=groups()[idx], ref=g.sets[g.sets.length-1].values;
+  const row=await add({date,seance:ref.seance,ordre:ref.ordre,exercice:ref.exercice,type:ref.type,serie:Math.max(0,...g.sets.map(r=>r.values.serie??0))+1,charge_prevue:ref.charge_prevue,reps_prevues:ref.reps_prevues,rpe_prevu:ref.rpe_prevu,charge:ref.charge,reps:ref.reps,statut:TODO,source:'application'});
+  pick(row);
+}
+
+async function choose(name){
+  const h=await history(name), b=info(name), plan=planLine({name,sets:[{values:{}}]});
+  const sample=rows[0]?.values||{};
+  const ordre=Math.max(0,...rows.map(r=>r.values.ordre??0))+1;
+  const row=await add({date,seance:sample.seance,ordre,exercice:name,type:sample.type||'Musculation',serie:1,charge:h[0]?.charge,reps:h[0]?.reps??plan.reps_min??b.reps_min,repos_s:b.repos_s,statut:TODO,source:'application'});
+  idx=groups().findIndex(g=>g.sets.some(r=>r.id===row.id));pick(row);view='session';
+}
+
+async function variant(name){
+  const g=groups()[idx], h=await history(name), b=info(name);
+  for(const row of g.sets.filter(r=>r.values.statut!==DONE)){
+    const note=[row.values.remarque,`Machine prise : à la place de ${g.name}`].filter(Boolean).join(' · ');
+    // La charge ne se transpose pas d'un appareil à l'autre : reprise de la dernière fois, sinon vide.
+    const drop=['charge_prevue','repos_s'];if(h[0]?.charge==null)drop.push('charge');
+    const changes={exercice:name,remarque:note};
+    if(h[0]?.charge!=null&&!row.values.echauffement) changes.charge=h[0].charge;
+    if(b.repos_s!=null) changes.repos_s=b.repos_s;
+    await save(row,changes,drop.filter(k=>!(k in changes)));
+  }
+  idx=groups().findIndex(x=>x.name===name&&x.sets.some(r=>r.values.statut!==DONE));idx=Math.max(0,idx);cur=null;view='session';
+}
+
+async function finish(){
+  const done=rows.filter(r=>r.values.statut===DONE);
+  if(done.length&&!done.some(r=>r.values.heure_fin)) await save(done.sort((a,b)=>a.created_at-b.created_at)[done.length-1],{heure_fin:clock()});
+  stop();view='end';
+}
+
+let end=0,tick=0;
+function timer(s){end=Date.now()+s*1000;$('#rest').hidden=false;clearInterval(tick);tick=setInterval(count,250);count()}
+function count(){const s=Math.max(0,Math.ceil((end-Date.now())/1000));$('#left').textContent=s?`Repos ${Math.floor(s/60)}:${pad(s%60)}`:'Repos terminé';if(!s)clearInterval(tick)}
+function stop(){clearInterval(tick);$('#rest').hidden=true}
+
+async function run(work){
+  if(busy) return;
+  busy=true;error='';
+  try{await work()}catch(e){error=e.message}
+  busy=false;await show().catch(e=>{error=e.message;render()});
+}
+
+document.addEventListener('click',e=>{
+  const t=e.target.closest('[data-act]');if(!t)return;
+  const a=t.dataset.act;
+  if(a==='more'){end=Math.max(end,Date.now())+30000;clearInterval(tick);tick=setInterval(count,250);return count()}
+  if(a==='skip') return stop();
+  if(a==='plus'||a==='minus'){
+    const k=t.dataset.k, g=groups()[idx];
+    const step=k==='reps'?1:(planLine(g).increment_kg||info(g.name).increment_kg||2.5);
+    draft[k]=Math.max(0,Math.round(((draft[k]??0)+(a==='plus'?step:-step))*100)/100);
+    document.querySelector(`[data-v="${k}"]`).textContent=num(draft[k]);return;
+  }
+  if(a==='rpe'){draft.rpe=draft.rpe===+t.dataset.n?null:+t.dataset.n;for(const b of document.querySelectorAll('[data-act=rpe]'))b.classList.toggle('on',+b.dataset.n===draft.rpe);return}
+  if(busy) return;
+  error='';
+  if(a==='prev'||a==='next'){idx+=a==='next'?1:-1;cur=null;return show()}
+  if(a==='set'){pick(rows.find(r=>r.id===t.dataset.id));return render()}
+  if(a==='swap'||a==='add'){view=a;return render()}
+  if(a==='back'){view='session';return show()}
+  if(a==='done') return run(done);
+  if(a==='addset') return run(addSet);
+  if(a==='choose') return run(()=>choose(t.dataset.name));
+  if(a==='variant') return run(()=>variant(t.dataset.name));
+  if(a==='finish') return run(finish);
+});
+document.addEventListener('input',e=>{
+  if(e.target.id==='pain'){pain=e.target.checked;$('#zone').hidden=!pain}
+  if(['fg','fm','fq'].includes(e.target.id)) $('#found').innerHTML=found($('#fg').value,$('#fm').value,$('#fq').value);
+});
+
+load().catch(e=>{app.innerHTML=`<div class="card err" role="alert">${esc(e.message)}</div>`});
+})();
+</script>
+</body>
+</html>

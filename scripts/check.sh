@@ -7,3 +7,4 @@ cargo test --locked
 cargo build --locked
 (cd scripts/e2e && npm ci --no-audit --no-fund && npx playwright install ${CI:+--with-deps} chromium)
 node scripts/e2e/dashboards.mjs "${CARGO_TARGET_DIR:-target}/debug/arcula"
+node scripts/e2e/apps.mjs "${CARGO_TARGET_DIR:-target}/debug/arcula"

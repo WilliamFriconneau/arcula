@@ -1,0 +1,173 @@
+// SPDX-License-Identifier: AGPL-3.0-only
+// Bout en bout des pages applicatives, au format téléphone, avec des données inventées :
+// la séance (saisie, variante, ajout, fin) et l'isolement d'une page.
+//
+//   node apps.mjs ../../target/debug/arcula      (SHOTS=dossier garde des captures)
+import { spawn, execFileSync } from "node:child_process";
+import { mkdtempSync, mkdirSync, readFileSync, rmSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join, resolve } from "node:path";
+import { createRequire } from "node:module";
+import assert from "node:assert/strict";
+
+const require = createRequire(import.meta.url);
+const { chromium } = require(process.env.PLAYWRIGHT_PATH || "playwright");
+
+const binary = resolve(process.argv[2] || "../../target/debug/arcula");
+const port = Number(process.env.E2E_PORT || 18798);
+const url = `http://127.0.0.1:${port}`;
+const shots = process.env.SHOTS;
+const dir = mkdtempSync(join(tmpdir(), "arcula-e2e-"));
+const env = { ...process.env, ARCULA_DB: join(dir, "arcula.db"), ARCULA_DATA_DIR: dir };
+const cli = (...args) => execFileSync(binary, args, { env, encoding: "utf8" });
+cli("init");
+const server = spawn(binary, ["serve", "--bind", `127.0.0.1:${port}`], { env, stdio: ["ignore", "ignore", "inherit"] });
+
+let key;
+async function tool(name, args) {
+  const response = await fetch(url + "/mcp", {
+    method: "POST",
+    headers: { authorization: `Bearer ${key}`, "content-type": "application/json" },
+    body: JSON.stringify({ jsonrpc: "2.0", id: 1, method: "tools/call", params: { name, arguments: args } }),
+  });
+  const { result } = await response.json();
+  if (result.isError) throw new Error(`${name}: ${result.content[0].text}`);
+  return JSON.parse(result.content[0].text);
+}
+const col = (name, kind = "text", required = false) => ({ name, kind, required });
+const put = (space, name, text, mime) => tool("file_put", { space, name, mime, base64: Buffer.from(text).toString("base64"), replace: true });
+const now = new Date();
+const today = [now.getFullYear(), now.getMonth() + 1, now.getDate()].map((n) => String(n).padStart(2, "0")).join("-");
+
+const ids = {};
+async function base(id, space, name, columns, rows) {
+  ids[id] = (await tool("base_create", { space, name, columns })).id;
+  if (rows.length) await tool("base_add", { base: ids[id], rows: rows.map((values) => ({ values })) });
+}
+const rowsOf = async (id) => (await tool("base_rows", { base: ids[id], limit: 200 })).items.map((r) => r.values);
+
+async function seed() {
+  for (const space of ["health", "ailleurs"]) await tool("space_create", { name: space });
+  await base("carnet", "health", "Carnet", [
+    col("date", "date", true), col("seance"), col("ordre", "integer"), col("exercice", "text", true), col("serie", "integer"),
+    col("charge_prevue", "number"), col("reps_prevues", "integer"), col("rpe_prevu", "number"), col("charge", "number"), col("reps", "integer"), col("rpe", "number"),
+    col("remarque"), col("type"), col("statut"), col("heure_debut"), col("heure_fin"), col("echauffement", "bool"), col("repos_s", "integer"), col("douleur", "integer"), col("douleur_zone"), col("source"),
+  ], [
+    { date: "2026-01-05", ordre: 1, exercice: "Presse d'exemple", serie: 1, charge: 40, reps: 10, statut: "fait" },
+    ...["Presse d'exemple", "Tirage d'exemple"].flatMap((exercice, i) =>
+      [1, 2].map((serie) => ({ date: today, seance: "A", ordre: i + 1, exercice, serie, charge_prevue: 40, reps_prevues: 10, rpe_prevu: 8, charge: 40, reps: 10, statut: "prévu", type: "Musculation" }))),
+  ]);
+  await base("banque", "health", "Banque", [
+    col("exercice", "text", true), col("groupe"), col("materiel"), col("type"), col("increment_kg", "number"), col("repos_s", "integer"),
+    col("reps_min", "integer"), col("variantes"), col("consigne"), col("precaution"), col("actif", "bool"),
+  ], [
+    { exercice: "Presse d'exemple", groupe: "Jambes", materiel: "Machine", increment_kg: 5, repos_s: 90, variantes: "Fente d'exemple / Squat d'exemple", consigne: "Mouvement régulier.", actif: true },
+    { exercice: "Tirage d'exemple", groupe: "Dos", materiel: "Poulie", increment_kg: 2.5, repos_s: 60, actif: true },
+    { exercice: "Curl d'exemple", groupe: "Bras", materiel: "Haltères", repos_s: 60, reps_min: 8, actif: true },
+  ]);
+  await base("programme", "health", "Programme", [col("seance", "text", true), col("exercice", "text", true), col("regle_arret"), col("variante_1"), col("variante_2"), col("consigne"), col("increment_kg", "number")], [
+    { seance: "A", exercice: "Presse d'exemple", regle_arret: "S'arrêter avant l'échec.", variante_1: "Fente d'exemple" },
+  ]);
+  await base("secret", "ailleurs", "Autre", [col("exercice", "text", true)], [{ exercice: "Hors de portée" }]);
+}
+
+const noOverflow = async (frame) => assert.ok((await frame.evaluate(() => document.documentElement.scrollWidth - document.documentElement.clientWidth)) <= 0, "la page déborde");
+
+try {
+  for (let i = 0; i < 100; i++) {
+    try { await fetch(url + "/"); break; } catch { await new Promise((r) => setTimeout(r, 100)); }
+  }
+  if (shots) mkdirSync(shots, { recursive: true });
+  const browser = await chromium.launch({ headless: true });
+  const context = await browser.newContext({ viewport: { width: 390, height: 844 }, locale: "fr-FR", colorScheme: "dark", deviceScaleFactor: 2, hasTouch: true });
+  const page = await context.newPage();
+  await page.goto(url + "/");
+  await page.fill('form[action="/onboarding"] input[name="account"]', "essai");
+  const accept = page.locator('form[action="/onboarding"] input[name="accept"]');
+  if (await accept.count()) await accept.check();
+  await page.click('form[action="/onboarding"] button[type="submit"]');
+  await page.waitForLoadState("networkidle");
+  key = cli("key", "create", "essai", "--label", "e2e").match(/\b[A-Za-z0-9_-]{32,}\b/)[0];
+  await seed();
+  const source = readFileSync(new URL("../../examples/apps/seance.app.html", import.meta.url), "utf8");
+  await put("health", "seance.app.html", source, "text/html");
+
+  await page.goto(url + "/app/dashboards");
+  await page.locator("a.dtile", { hasText: "Séance du jour" }).click();
+  const app = page.frameLocator("iframe.page-app");
+  const shoot = async (name) => { if (shots) await page.screenshot({ path: join(shots, `${name}.png`) }); };
+  await app.getByRole("heading", { name: "Presse d'exemple" }).waitFor();
+  await app.getByText("La dernière fois").waitFor();
+  await noOverflow(page.frames()[1]);
+  await shoot("seance-1-exercice");
+
+  // Série 1 : une répétition de plus, un cran de charge, effort 8, signalement.
+  await app.getByRole("button", { name: "Plus : répétitions" }).click();
+  await app.getByRole("button", { name: "Plus : kg" }).click();
+  await app.getByRole("button", { name: "8", exact: true }).click();
+  await app.getByRole("checkbox").check();
+  await app.getByPlaceholder("Où ? (zone)").fill("zone d'essai");
+  await app.getByRole("button", { name: "Série faite" }).click();
+  await app.getByRole("button", { name: "Série 1 ✓" }).waitFor();
+  await app.getByText(/Repos 1:/).waitFor();
+  await shoot("seance-2-repos");
+  let done = (await rowsOf("carnet")).find((v) => v.date === today && v.statut === "fait");
+  assert.deepEqual([done.reps, done.charge, done.rpe, done.douleur, done.douleur_zone, done.charge_prevue], [11, 45, 8, 1, "zone d'essai", 40]);
+  assert.ok(done.heure_debut);
+
+  // Machine prise : la série restante passe sur la variante, sans charge inventée.
+  await app.getByRole("button", { name: "Machine prise" }).click();
+  await shoot("seance-3-variante");
+  await app.getByRole("button", { name: "Fente d'exemple" }).click();
+  await app.getByRole("heading", { name: "Fente d'exemple" }).waitFor();
+  const swapped = (await rowsOf("carnet")).filter((v) => v.exercice === "Fente d'exemple");
+  assert.equal(swapped.length, 1);
+  assert.equal(swapped[0].charge, undefined);
+  assert.match(swapped[0].remarque, /Machine prise : à la place de Presse/);
+
+  await app.getByRole("button", { name: "+ Série" }).click();
+  await app.getByRole("button", { name: "Série 3" }).waitFor();
+
+  await app.getByRole("button", { name: "Ajouter un exercice" }).click();
+  await app.getByRole("combobox", { name: "Groupe" }).selectOption("Bras");
+  await shoot("seance-4-ajout");
+  await app.getByRole("button", { name: "Curl d'exemple" }).click();
+  await app.getByRole("heading", { name: "Curl d'exemple" }).waitFor();
+  await app.getByRole("button", { name: "Série faite" }).click();
+  await app.getByRole("button", { name: "Fini" }).click();
+  await app.getByRole("heading", { name: "Séance terminée" }).waitFor();
+  await shoot("seance-5-fin");
+  const all = await rowsOf("carnet");
+  assert.equal(all.filter((v) => v.statut === "fait" && v.date === today).length, 2);
+  assert.equal(all.filter((v) => v.heure_fin).length, 1);
+
+  // Au rechargement, tout est retrouvé.
+  await page.reload();
+  await app.getByRole("heading", { name: "Fente d'exemple" }).waitFor();
+
+  // Isolement : ni réseau, ni cookie, ni données d'un autre espace.
+  const probe = `<!doctype html><title>Essai d'isolement</title><body><pre id="out"></pre><script>(async()=>{
+    const out={};
+    try{await fetch('/healthz');out.network=true}catch{out.network=false}
+    try{out.cookie=document.cookie}catch{out.cookie='bloqué'}
+    for(const [k,op,args] of [['rows','rows',{base:'${ids.secret}'}],['add','add',{base:'${ids.secret}',values:{exercice:'x'}}],['tool','space_create',{name:'x'}]]){
+      try{await arcula.call(op,args);out[k]=true}catch(e){out[k]=false}}
+    out.bases=(await arcula.call('bases')).length;
+    document.getElementById('out').textContent=JSON.stringify(out)})()</script>`;
+  const stored = await put("health", "essai.app.html", probe, "text/html");
+  await page.goto(`${url}/app/page/health/${stored.id}`);
+  await app.getByText('"bases"').waitFor();
+  const seen = JSON.parse(await app.locator("#out").innerText());
+  assert.deepEqual(seen, { network: false, cookie: "bloqué", rows: false, add: false, tool: false, bases: 3 });
+  assert.equal((await rowsOf("secret")).length, 1);
+
+  const content = await context.request.get(`${url}/app/page/health/${stored.id}/contenu`);
+  assert.match(content.headers()["content-security-policy"], /^sandbox allow-scripts allow-forms; default-src 'none'/);
+  const forged = await context.request.post(`${url}/app/page/health/${stored.id}/api`, { data: { csrf: "faux", op: "bases" } });
+  assert.equal(forged.status(), 403);
+  await browser.close();
+  console.log("ok : séance, variante, ajout, fin, isolement");
+} finally {
+  server.kill();
+  rmSync(dir, { recursive: true, force: true });
+}

@@ -3,7 +3,8 @@ pub mod admin;
 pub mod bases;
 pub mod civil;
 pub mod cli;
-pub mod dash_web;
+pub mod apps;
+mod dash_web;
 pub mod dashboards;
 mod words;
 pub mod dedup;
@@ -314,6 +315,9 @@ pub fn router_with_app(app: App) -> Router {
         .route("/regles", get(site::rules_page))
         .route("/app/dashboard/{space}/{id}", get(dash_web::dashboard_page))
         .route("/app/dashboard/{space}/{id}/saisie", post(dash_web::dashboard_entry))
+        .route("/app/page/{space}/{id}", get(apps::page))
+        .route("/app/page/{space}/{id}/contenu", get(apps::content))
+        .route("/app/page/{space}/{id}/api", post(apps::api))
         .fallback(site::not_found)
         .layer(axum::middleware::from_fn_with_state(app.clone(), ui::nav_middleware))
         .layer(axum::middleware::from_fn_with_state(
@@ -466,6 +470,7 @@ async fn security_headers(request: Request, next: Next) -> Response {
         }
     }
     let mut response = next.run(request).await;
+    let isolated = response.extensions().get::<apps::Isolated>().is_some();
     let headers = response.headers_mut();
     headers.insert(
         header::STRICT_TRANSPORT_SECURITY,
@@ -474,7 +479,7 @@ async fn security_headers(request: Request, next: Next) -> Response {
     if let Ok(value) = header::HeaderValue::from_str(&format!(
         "default-src 'none'; script-src 'nonce-{nonce}'; style-src 'unsafe-inline'; \
          img-src 'self' data:; connect-src 'self'; form-action 'self'; \
-         base-uri 'none'; frame-ancestors 'none'; object-src 'none'"
+         base-uri 'none'; frame-ancestors 'none'; frame-src 'self'; object-src 'none'"
     )) {
         headers.insert(header::CONTENT_SECURITY_POLICY, value);
     }
@@ -490,6 +495,12 @@ async fn security_headers(request: Request, next: Next) -> Response {
         header::X_FRAME_OPTIONS,
         header::HeaderValue::from_static("DENY"),
     );
+    // Contenu d'une page applicative : sa propre politique, plus stricte, et aucun nonce.
+    if isolated {
+        headers.remove(header::X_FRAME_OPTIONS);
+        headers.insert(header::CONTENT_SECURITY_POLICY, header::HeaderValue::from_static(apps::ISOLATED_CSP));
+        return response;
+    }
     if response
         .headers()
         .get(header::CONTENT_TYPE)

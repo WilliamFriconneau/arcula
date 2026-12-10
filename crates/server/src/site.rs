@@ -271,6 +271,10 @@ const SHELL_CSS: &str = r#"
   :root { color-scheme: light dark; --bg:#f9f7f1; --surface:#fffdf8; --ink:#2a261f; --muted:#6b665b; --line:#e7e2d6; --soft:#f2eee3; --accent:#7a4b00; --hl:#f8e08e; --hl-ink:#2a261f; --btn:#2e2a22; --btn-ink:#fffdf8; --ok:#15803d; --bad:#b42318; --warn:#b45309; --radius:16px; --shadow:0 1px 2px rgba(60,45,10,.05), 0 6px 18px -10px rgba(60,45,10,.12); }
   @media (prefers-color-scheme: dark) { :root { --bg:#151412; --surface:#1e1c19; --ink:#f1ede4; --muted:#aaa595; --line:#34312a; --soft:#191816; --accent:#e9c46a; --hl:#4a3d14; --hl-ink:#f6e7b0; --btn:#f1ede4; --btn-ink:#151412; --ok:#4ade80; --bad:#f87171; --warn:#fbbf24; --shadow:none; } }
   * { box-sizing: border-box; }
+  body:has(.page-app) header { display: none; }
+  main:has(.page-app) { max-width: 76rem; padding: .4rem .5rem .5rem; }
+  .page-bar { display: flex; gap: .75rem; justify-content: space-between; margin: 0 0 .4rem; min-height: 2rem; align-items: center; }
+  .page-app { display: block; width: 100%; height: calc(100dvh - 3.4rem); min-height: 28rem; border: 1px solid var(--line); border-radius: var(--radius); background: var(--surface); }
   .secret-row { display: flex; gap: .5rem; align-items: center; }
   .secret-row input { flex: 1; min-width: 0; }
   .secret-row button { margin-top: 0; }
