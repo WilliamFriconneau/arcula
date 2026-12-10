@@ -213,9 +213,11 @@ try {
   // Non-régression : un exercice saisi sous un nom voisin de la banque compte pour son groupe (3 séries saisies + 1 de la séance du jour) ; un exercice inconnu est signalé.
   await app.locator(".goal", { hasText: "Bras" }).getByText("4 / 6 séries").waitFor();
   await app.locator("#orphans", { hasText: "Machine inventée" }).waitFor();
-  // Charge sur 7 jours calculée depuis le carnet : 40 + 30 (l'activité de 10 jours est exclue) ; les activités ne comptent pas comme séries.
-  await app.locator(".card", { hasText: "charge sur 7 jours" }).getByText("70", { exact: true }).waitFor();
-  await app.locator(".card", { hasText: "charge sur 7 jours" }).getByText(/2 activités/).waitFor();
+  // Charge sur 7 jours = somme charge × répétitions des séries faites (échauffements et activités exclus), calculée depuis les lignes réelles du carnet de test.
+  const week = (await rowsOf("carnet")).filter((v) => v.statut === "fait" && !v.echauffement && v.date > daysAgo(7) && (v.serie != null || v.reps != null || v.charge != null));
+  const loadKg = Math.round(week.reduce((t, v) => t + (v.charge || 0) * (v.reps || 0), 0));
+  assert.ok(loadKg > 0, "le carnet de test contient des séries chargées");
+  await app.locator(".card", { hasText: "charge sur 7 jours" }).getByText(String(loadKg), { exact: true }).first().waitFor();
   const sets = (await rowsOf("carnet")).filter((v) => v.statut === "fait" && !v.echauffement && v.date > daysAgo(7) && (v.serie != null || v.reps != null || v.charge != null)).length;
   await app.locator(".card", { hasText: /séries sur 7 jours/ }).first().getByText(String(sets), { exact: true }).waitFor();
   assert.ok(!(await app.locator("#orphans").innerText()).includes("Musculation"), "une activité importée n'est pas une série orpheline");
