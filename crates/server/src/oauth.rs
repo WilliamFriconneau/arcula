@@ -498,33 +498,44 @@ fn consent_page(app: &App, account: &str, request: &Request, message: &str, csrf
     let health = request.scopes == [HEALTH_SCOPE];
     let mut boxes = String::new();
     for (scope, label) in [
-        ("read", "Lire les notes et les bases"),
-        ("write", "Écrire, modifier et organiser"),
-        ("deposit", "Déposer des notes sans les relire"),
+        ("read", "Lire vos notes et vos tableaux"),
+        ("write", "Écrire, modifier et ranger vos notes et vos tableaux"),
+        ("deposit", "Ajouter de nouvelles notes, sans pouvoir lire les vôtres"),
     ] {
-        let checked = if request.scopes.iter().any(|granted| granted == scope) {
-            "checked"
-        } else {
-            ""
-        };
+        let wanted = request.scopes.iter().any(|granted| granted == scope);
+        // The deposit-only right is shown only to an application that asks for it.
+        if scope == "deposit" && !wanted {
+            continue;
+        }
+        let checked = if wanted { "checked" } else { "" };
         boxes.push_str(&format!(
-            r#"<p><label style="font-weight:400"><input type="checkbox" name="scope_{scope}" value="yes" {checked}> {label} <span class="muted">({scope})</span></label></p>"#
+            r#"<p><label style="font-weight:400"><input type="checkbox" name="scope_{scope}" value="yes" {checked}> {label}</label></p>"#
         ));
     }
     let rights = if health {
         health_choice(app, account)
     } else {
-        format!("<h2>Droits accordés</h2>\n    {boxes}")
+        format!("<h2>Ce que {} pourra faire</h2>\n    {boxes}", escape(&request.client_name))
     };
     let error = if message.is_empty() {
         String::new()
     } else {
         format!("<p class=\"warn\"><strong>{}</strong></p>", escape(message))
     };
+    // The person is named by their address when known, never by an internal identifier.
+    let who = app
+        .store
+        .lock()
+        .ok()
+        .and_then(|store| store.account_email(account).ok().flatten())
+        .filter(|email| !email.trim().is_empty())
+        .map(|email| format!(" (<strong>{}</strong>)", escape(&email)))
+        .unwrap_or_default();
     let body = format!(
         r#"<h1>Autoriser l'accès</h1>
-<p><strong>{client}</strong> demande l'accès à la mémoire de <strong>{account}</strong>.</p>
-<p class="muted">Après votre choix, vous serez renvoyé vers <strong>{host}</strong>.</p>
+<p><strong>{client}</strong> demande l'accès à votre mémoire{who}.</p>
+<p class="muted">Après votre choix, vous reviendrez dans <strong>{client}</strong>.</p>
+<p class="muted"><strong>Loculus</strong> est votre connexion unique : un seul compte pour tous vos services. <strong>Arcula</strong> est votre mémoire personnelle : vos applications et votre IA peuvent y lire ou la compléter, seulement avec votre accord.</p>
 {error}
 <form method="post" action="/authorize/consent">
   {hidden}
@@ -533,16 +544,11 @@ fn consent_page(app: &App, account: &str, request: &Request, message: &str, csrf
     {rights}
   </div>
   <p><button type="submit" name="decision" value="allow">Autoriser</button>
-  <button type="submit" name="decision" value="deny" formnovalidate>Refuser</button></p>
+  <button type="submit" class="secondary" name="decision" value="deny" formnovalidate>Refuser</button></p>
 </form>
 <p class="muted">Vous pouvez retirer cet accès à tout moment depuis la page Compte.</p>"#,
         client = escape(&request.client_name),
-        host = escape(
-            redirect_authority(&request.redirect_uri)
-                .or_else(|| private_scheme(&request.redirect_uri))
-                .unwrap_or("?")
-        ),
-        account = escape(account),
+        who = who,
         hidden = hidden_request(request),
         rights = rights,
         error = error,
@@ -562,8 +568,10 @@ pub async fn authorize(
     };
     match current_account(&app, &headers) {
         Some(account) => consent_page(&app, &account, &request, "", &csrf_token(&headers)),
-        // The sender may ask to go straight to the Loculus sign-in.
-        None if params.get("idp").is_some_and(|idp| idp == "loculus") && crate::loculus::enabled() => {
+        // Single sign-on: without a session the request goes straight to Loculus and comes back to this
+        // same request (`next`). The local password form stays reachable only on purpose (`idp=password`)
+        // or when Loculus is not configured on this instance.
+        None if crate::loculus::enabled() && params.get("idp").map(String::as_str) != Some("password") => {
             axum::response::Redirect::to(&format!("/auth/loculus/start?next={}", url_encode(&authorize_next(&request))))
                 .into_response()
         }
