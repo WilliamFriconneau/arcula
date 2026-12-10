@@ -1200,8 +1200,8 @@ mod sync_tests {
                 space: "health".into(),
                 kind: EventKind::NoteCreated,
                 at: 5000,
-                actor: "chef".into(),
-                payload: json!({ "note_id": "arcula-only", "title": "Chef", "body": "ecrit ici", "tags": [] }),
+                actor: "autre-acteur".into(),
+                payload: json!({ "note_id": "arcula-only", "title": "Autre", "body": "ecrit ici", "tags": [] }),
             }])
             .unwrap();
         let report = sync_incremental(&mut store, tmp.path(), "w", false).unwrap();
@@ -1264,7 +1264,7 @@ mod sync_tests {
                 space: "health".into(),
                 kind: EventKind::NoteUpdated,
                 at: 9000,
-                actor: "chef".into(),
+                actor: "autre-acteur".into(),
                 payload: json!({ "note_id": "n2", "title": "Deux", "body": "reecrit dans Arcula", "tags": [] }),
             }])
             .unwrap();
@@ -1437,7 +1437,7 @@ mod sync_tests {
                 space: "health".into(),
                 kind: EventKind::RowsAdded,
                 at: 9000,
-                actor: "chef".into(),
+                actor: "autre-acteur".into(),
                 payload: json!({ "base": "b1", "rows": [{ "id": "d".repeat(32), "values": { "a": "ici" }, "at": 9000 }] }),
             }])
             .unwrap();

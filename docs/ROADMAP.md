@@ -95,8 +95,7 @@ seulement sur le site. »
   multiples, accès local et Tailscale, assistants HTTP et STDIO, CLI et MCP
   (référence générée), fournisseurs et janitor, sauvegardes, sécurité, FAQ,
   aide « 3 ans après ».
-- Liste des fonctions réellement livrées fournie au Chef avant toute bascule
-  publique ; la vitrine loculus.dev passe par Lancement.
+- Liste des fonctions réellement livrées, relue avant toute bascule publique.
 
 ## Contrats à conserver
 
