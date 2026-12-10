@@ -1,5 +1,7 @@
 // SPDX-License-Identifier: AGPL-3.0-only
+use std::collections::HashMap;
 use std::path::Path;
+use std::sync::{Arc, Mutex, OnceLock};
 use std::time::{SystemTime, UNIX_EPOCH};
 
 use rusqlite::{params, Connection, OptionalExtension};
@@ -171,6 +173,27 @@ pub enum StorageKind {
 
 pub struct Store {
     conn: Connection,
+}
+
+const STATE_CACHE_MAX: usize = 4;
+
+struct CachedState {
+    seq: i64,
+    hash: String,
+    state: Arc<State>,
+    used: u64,
+}
+
+fn tick() -> u64 {
+    static CLOCK: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
+    CLOCK.fetch_add(1, std::sync::atomic::Ordering::Relaxed)
+}
+
+type Slot = Arc<Mutex<Option<CachedState>>>;
+
+fn state_cache() -> &'static Mutex<HashMap<String, (u64, Slot)>> {
+    static CACHE: OnceLock<Mutex<HashMap<String, (u64, Slot)>>> = OnceLock::new();
+    CACHE.get_or_init(|| Mutex::new(HashMap::new()))
 }
 
 impl Store {
@@ -1617,11 +1640,15 @@ impl Store {
     /// raw payload no longer parses is replaced by a marker instead of failing
     /// the whole read, so one broken dashboard cannot hide the rest.
     fn events_inner(&self, strict: bool) -> Result<Vec<Event>> {
+        self.events_after(strict, 0)
+    }
+
+    fn events_after(&self, strict: bool, after: i64) -> Result<Vec<Event>> {
         let mut statement = self.conn.prepare(
             "SELECT seq, id, account, space, kind, at, actor, payload, prev_hash, hash
-             FROM events ORDER BY seq ASC",
+             FROM events WHERE seq > ?1 ORDER BY seq ASC",
         )?;
-        let rows = statement.query_map([], |row| {
+        let rows = statement.query_map([after], |row| {
             let kind: String = row.get(4)?;
             let payload: String = row.get(7)?;
             Ok((
@@ -1665,9 +1692,79 @@ impl Store {
         Ok(events)
     }
 
-    pub fn state(&self) -> Result<State> {
+    /// The state of the journal, shared: it is kept in memory per database file and only
+    /// the events written since the last call are applied. The cached copy is used only
+    /// when the last event it knows is still the same row of the journal (same seq, same
+    /// hash); otherwise (file replaced, journal rewritten) the whole journal is replayed.
+    pub fn state(&self) -> Result<Arc<State>> {
         // A dashboard whose stored JSON is unreadable is isolated, not fatal.
-        State::replay(&self.events_inner(false)?)
+        let Some(path) = self.conn.path().filter(|p| !p.is_empty()).map(str::to_owned) else {
+            return Ok(Arc::new(State::replay(&self.events_inner(false)?)?));
+        };
+        // One slot per database file: concurrent readers wait for the one that updates it
+        // instead of each replaying the whole journal.
+        let slot = {
+            let mut map = state_cache().lock().unwrap_or_else(|e| e.into_inner());
+            if !map.contains_key(&path) && map.len() >= STATE_CACHE_MAX {
+                if let Some(oldest) = map.iter().min_by_key(|(_, (used, _))| *used).map(|(k, _)| k.clone()) {
+                    map.remove(&oldest);
+                }
+            }
+            let entry = map.entry(path).or_insert_with(|| (0, Arc::new(Mutex::new(None))));
+            entry.0 = tick();
+            entry.1.clone()
+        };
+        let mut guard = slot.lock().unwrap_or_else(|e| e.into_inner());
+        let entry = match guard.take() {
+            Some(entry) => match self.extend(entry) {
+                Some(result) => result?,
+                None => self.fresh()?,
+            },
+            None => self.fresh()?,
+        };
+        let shared = entry.state.clone();
+        *guard = Some(entry);
+        Ok(shared)
+    }
+
+    fn fresh(&self) -> Result<CachedState> {
+        let events = self.events_inner(false)?;
+        let state = State::replay(&events)?;
+        let (seq, hash) = events.last().map(|e| (e.seq, e.hash.clone())).unwrap_or((0, String::new()));
+        Ok(CachedState { seq, hash, state: Arc::new(state), used: tick() })
+    }
+
+    /// Brings a cached state up to date, or None when it cannot be trusted.
+    fn extend(&self, mut entry: CachedState) -> Option<Result<CachedState>> {
+        let at: Option<String> = self
+            .conn
+            .query_row("SELECT hash FROM events WHERE seq = ?1", [entry.seq], |row| row.get(0))
+            .optional()
+            .ok()?;
+        match (entry.seq, at) {
+            (0, None) => {}
+            (_, Some(hash)) if hash == entry.hash => {}
+            _ => return None,
+        }
+        let events = match self.events_after(false, entry.seq) {
+            Ok(events) => events,
+            Err(error) => return Some(Err(error)),
+        };
+        entry.used = tick();
+        if events.is_empty() {
+            return Some(Ok(entry));
+        }
+        let state = Arc::make_mut(&mut entry.state);
+        for event in &events {
+            if let Err(error) = state.apply(event) {
+                return Some(Err(error));
+            }
+        }
+        if let Some(last) = events.last() {
+            entry.seq = last.seq;
+            entry.hash = last.hash.clone();
+        }
+        Some(Ok(entry))
     }
 
     /// Recomputes the hash chain; returns the number of checked events.
@@ -1755,6 +1852,51 @@ mod tests {
         let state = store.state().unwrap();
         assert_eq!(state.broken_dashboards.len(), 1);
         assert_eq!(state.notes.len(), 1);
+    }
+
+    #[test]
+    fn cached_state_follows_writes_from_any_connection() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("arcula.db");
+        let mut writer = Store::open(&path).unwrap();
+        let reader = Store::open(&path).unwrap();
+        assert_eq!(reader.state().unwrap().notes.len(), 0);
+        writer.append("alice", "inbox", EventKind::NoteCreated, "test", payload("a")).unwrap();
+        let before = reader.state().unwrap();
+        assert_eq!(before.notes.len(), 1);
+        writer.append("alice", "inbox", EventKind::NoteCreated, "test", payload("b")).unwrap();
+        // A state already handed out is not changed by later writes.
+        assert_eq!(before.notes.len(), 1);
+        let after = reader.state().unwrap();
+        assert_eq!(after.notes.len(), 2);
+        // Same result as a full replay of the journal.
+        let replayed = State::replay(&reader.events().unwrap()).unwrap();
+        assert_eq!(replayed.notes.len(), after.notes.len());
+        assert_eq!(
+            replayed.notes.values().map(|n| n.title.clone()).collect::<std::collections::BTreeSet<_>>(),
+            after.notes.values().map(|n| n.title.clone()).collect::<std::collections::BTreeSet<_>>()
+        );
+    }
+
+    #[test]
+    fn cached_state_is_dropped_when_the_database_file_is_replaced() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("arcula.db");
+        {
+            let mut store = Store::open(&path).unwrap();
+            store.append("alice", "inbox", EventKind::NoteCreated, "test", payload("a")).unwrap();
+            store.append("alice", "inbox", EventKind::NoteCreated, "test", payload("b")).unwrap();
+            assert_eq!(store.state().unwrap().notes.len(), 2);
+        }
+        for suffix in ["", "-wal", "-shm"] {
+            let _ = std::fs::remove_file(format!("{}{suffix}", path.display()));
+        }
+        let mut other = Store::open(&path).unwrap();
+        assert_eq!(other.state().unwrap().notes.len(), 0);
+        other.append("alice", "inbox", EventKind::NoteCreated, "test", payload("c")).unwrap();
+        let state = other.state().unwrap();
+        assert_eq!(state.notes.len(), 1);
+        assert!(state.notes.values().any(|n| n.title == "c"));
     }
 
     #[test]

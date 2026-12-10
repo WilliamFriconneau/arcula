@@ -1155,7 +1155,7 @@ mod sync_tests {
     }
 
     fn account_state(store: &Store) -> arcula_core::State {
-        store.state().unwrap()
+        (*store.state().unwrap()).clone()
     }
 
     #[test]
