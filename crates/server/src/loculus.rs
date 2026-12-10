@@ -357,7 +357,20 @@ pub async fn callback(State(app): State<App>, headers: HeaderMap, Query(q): Quer
     };
     let (token, next) = outcome.split_once('\n').unwrap_or((&outcome, "/app"));
     eprintln!("loculus: connexion acceptee");
-    let response = Redirect::to(next).into_response();
+    // Une page de passage plutôt qu'une redirection : le cookie de session est SameSite=Strict, donc non
+    // envoyé tant que la navigation vient d'un autre site (le retour de Loculus). Le rafraîchissement
+    // lancé depuis cette page est interne au site et emporte la session : la demande d'origine reprend.
+    let shown = crate::site::escape(next);
+    let response = page_public(
+        "Connexion réussie",
+        &format!(
+            r#"<meta http-equiv="refresh" content="0;url={shown}">
+<h1>Connexion réussie</h1>
+<p>Vous êtes connecté avec Loculus, votre connexion unique. Poursuite en cours…</p>
+<p><a class="button" href="{shown}">Continuer</a></p>"#
+        ),
+    )
+    .into_response();
     let mut response = attach_session(&app, response, token);
     response.headers_mut().append(
         header::SET_COOKIE,

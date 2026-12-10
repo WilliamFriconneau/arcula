@@ -525,6 +525,7 @@ fn consent_page(app: &App, account: &str, request: &Request, message: &str, csrf
         r#"<h1>Autoriser l'accès</h1>
 <p><strong>{client}</strong> demande l'accès à la mémoire de <strong>{account}</strong>.</p>
 <p class="muted">Après votre choix, vous serez renvoyé vers <strong>{host}</strong>.</p>
+<p class="muted"><strong>Loculus</strong> est votre connexion unique : un seul compte pour tous vos services. <strong>Arcula</strong> est votre mémoire personnelle : vos applications et votre IA peuvent y lire ou la compléter, seulement avec votre accord.</p>
 {error}
 <form method="post" action="/authorize/consent">
   {hidden}
@@ -562,8 +563,10 @@ pub async fn authorize(
     };
     match current_account(&app, &headers) {
         Some(account) => consent_page(&app, &account, &request, "", &csrf_token(&headers)),
-        // The sender may ask to go straight to the Loculus sign-in.
-        None if params.get("idp").is_some_and(|idp| idp == "loculus") && crate::loculus::enabled() => {
+        // Single sign-on: without a session the request goes straight to Loculus and comes back to this
+        // same request (`next`). The local password form stays reachable only on purpose (`idp=password`)
+        // or when Loculus is not configured on this instance.
+        None if crate::loculus::enabled() && params.get("idp").map(String::as_str) != Some("password") => {
             axum::response::Redirect::to(&format!("/auth/loculus/start?next={}", url_encode(&authorize_next(&request))))
                 .into_response()
         }
