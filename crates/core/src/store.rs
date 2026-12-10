@@ -1351,6 +1351,23 @@ impl Store {
             .oauth_client(&client_id)?
             .map(|client| client.name)
             .unwrap_or_else(|| "OAuth".to_string());
+        // A health grant (`health:<space>`) is a health key limited to that one space: deposit of
+        // wellbeing records, nothing else.
+        if let Some(space) = scopes
+            .split_whitespace()
+            .find_map(|scope| scope.strip_prefix("health:"))
+            .filter(|space| !space.is_empty())
+        {
+            return Ok(Some(KeyAuth {
+                account,
+                key_id: format!("oauth:{client_id}"),
+                name,
+                scope: KeyScope::Health,
+                expires_at: Some(expires_at),
+                spaces: SpaceGrant::parse(space).map(|grant| vec![grant]),
+                rights: None,
+            }));
+        }
         Ok(Some(KeyAuth {
             account,
             key_id: format!("oauth:{client_id}"),

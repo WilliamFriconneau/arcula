@@ -258,8 +258,11 @@ pub fn targets(app: &App, auth: &KeyAuth, args: &Value) -> Result<Value, Fail> {
     spaces.sort_unstable();
     // The default destination is only offered when the key can really write there.
     let default = spaces.iter().find(|space| **space == DEFAULT_SPACE);
-    Ok(json!({ "spaces": spaces, "default": default, "kinds": ["vitals_day", "symptom"] }))
+    Ok(json!({ "spaces": spaces, "default": default, "kinds": HEALTH_KINDS }))
 }
+
+/// Kinds a health key may deposit, and the series `health_status` reports.
+const HEALTH_KINDS: [&str; 5] = ["vitals_day", "sleep_night", "body", "workout", "symptom"];
 
 /// Most recent gaps listed by `health_status`; older ones are counted only.
 const STATUS_GAP_LIMIT: usize = 100;
@@ -268,7 +271,7 @@ const STATUS_GAP_LIMIT: usize = 100;
 pub fn status_tool() -> Value {
     json!({
         "name": "health_status",
-        "description": "Plage déjà reçue par kind (première et dernière date, jours présents, trous) dans un espace autorisé, ou dans tous. Lecture seule : uniquement des dates et des comptes, jamais une valeur stockée.",
+        "description": "Plage déjà reçue par série (vitals_day, sleep_night, body, workout, symptom) : première et dernière date, nombre de jours, trous pour vitals_day et sleep_night, nombre d'entrées pour workout et symptom, dans un espace autorisé, ou dans tous. Pour reprendre un envoi sans doublon : repartir de la dernière date moins deux jours, un rejeu est idempotent. Lecture seule : uniquement des dates et des comptes, jamais une valeur stockée.",
         "inputSchema": {
             "type": "object",
             "properties": { "space": { "type": "string" } },
@@ -284,14 +287,20 @@ fn find_base<'a>(state: &'a State, account: &'a str, space: &str, name: &str) ->
         .find(|base| base.space == space && base.name.to_lowercase() == name.to_lowercase())
 }
 
-/// Days (sorted, distinct) of the `date` column of a base.
-fn base_days(base: &arcula_core::Base) -> Vec<chrono::NaiveDate> {
+/// Days (sorted, distinct) of the `date` column of a base. With `needs`, only the rows where that
+/// column holds a value count (the daily base mixes days, sleep nights and weights).
+fn base_days(base: &arcula_core::Base, needs: Option<&str>) -> Vec<chrono::NaiveDate> {
     let Some(column) = base.columns.iter().position(|column| column.name == "date") else {
         return Vec::new();
     };
+    let needed = needs.and_then(|name| base.columns.iter().position(|column| column.name == name));
+    if needs.is_some() && needed.is_none() {
+        return Vec::new();
+    }
     let mut days: Vec<chrono::NaiveDate> = base
         .rows
         .iter()
+        .filter(|row| needed.map_or(true, |index| row.get(index).is_some_and(|text| !text.is_empty())))
         .filter_map(|row| row.get(column))
         .filter_map(|text| chrono::NaiveDate::parse_from_str(text, "%Y-%m-%d").ok())
         .collect();
@@ -301,18 +310,31 @@ fn base_days(base: &arcula_core::Base) -> Vec<chrono::NaiveDate> {
 }
 
 /// Range of what is stored in one kind: dates and counts only, never a value.
+/// Series: `vitals_day` (any day row), `sleep_night` (days with a sleep total), `body` (days with
+/// a weight), `workout` (sessions, with a count), `symptom` (entries, with a count).
 fn kind_status(state: &State, account: &str, space: &str, kind: &str) -> Value {
-    let name = if kind == "vitals_day" { model::DAILY } else { model::SYMPTOMS };
+    let (name, needs, counted, with_gaps) = match kind {
+        "vitals_day" => (model::DAILY, None, false, true),
+        "sleep_night" => (model::DAILY, Some("sommeil_total_h"), false, true),
+        "body" => (model::DAILY, Some("poids_kg"), false, false),
+        "workout" => (model::ACTIVITIES, None, true, false),
+        _ => (model::SYMPTOMS, None, true, false),
+    };
     let Some(base) = find_base(state, account, space, name) else {
         return Value::Null;
     };
-    let days = base_days(base);
+    let days = base_days(base, needs);
     let (Some(first), Some(last)) = (days.first(), days.last()) else {
         return Value::Null;
     };
     let mut out = json!({ "first": first.to_string(), "last": last.to_string() });
-    if kind == "symptom" {
+    if counted {
         out["count"] = json!(base.rows.len());
+        out["days"] = json!(days.len());
+        return out;
+    }
+    out["days"] = json!(days.len());
+    if !with_gaps {
         return out;
     }
     let mut gaps = Vec::new();
@@ -330,10 +352,40 @@ fn kind_status(state: &State, account: &str, space: &str, kind: &str) -> Value {
         .take(STATUS_GAP_LIMIT)
         .map(|(from, to)| json!([from.to_string(), to.to_string()]))
         .collect();
-    out["days"] = json!(days.len());
     out["gaps"] = json!(listed);
     out["gaps_total"] = json!(total);
     out
+}
+
+/// `whoami` and `spaces_list` for a health token: the spaces it may deposit in (the ones that
+/// exist and are writable), never a stored value, never the other spaces of the account.
+pub fn token_spaces(app: &App, auth: &KeyAuth, whoami: bool) -> Value {
+    let granted: Vec<String> = app
+        .memory(&auth.account)
+        .and_then(|store| store.state().ok())
+        .map(|state| {
+            let mut names: Vec<String> = state
+                .spaces
+                .keys()
+                .filter(|(owner, _)| owner == &auth.account)
+                .map(|(_, space)| space.clone())
+                .filter(|space| writable(auth, &state, space).is_ok())
+                .collect();
+            names.sort_unstable();
+            names
+        })
+        .unwrap_or_default();
+    if whoami {
+        json!({
+            "scope": auth.scope,
+            "spaces": granted,
+            "kinds": HEALTH_KINDS,
+            "expires_at": auth.expires_at,
+            "version": env!("CARGO_PKG_VERSION"),
+        })
+    } else {
+        json!({ "spaces": granted })
+    }
 }
 
 /// `health_status`: what a health key already deposited, as ranges and counts.
@@ -346,10 +398,11 @@ pub fn status(app: &App, auth: &KeyAuth, args: &Value) -> Result<Value, Fail> {
         .state()
         .map_err(|_| ("internal_error", "Internal error".to_string()))?;
     let one = |space: &str| {
-        json!({
-            "vitals_day": kind_status(&state, &auth.account, space, "vitals_day"),
-            "symptom": kind_status(&state, &auth.account, space, "symptom"),
-        })
+        let kinds: serde_json::Map<String, Value> = HEALTH_KINDS
+            .iter()
+            .map(|kind| (kind.to_string(), kind_status(&state, &auth.account, space, kind)))
+            .collect();
+        Value::Object(kinds)
     };
     if let Some(space) = args.get("space").and_then(Value::as_str) {
         writable(auth, &state, space)?;
@@ -379,9 +432,9 @@ pub fn call(app: &App, auth: &KeyAuth, name: &str, args: &Value) -> Result<Value
         let input: Ingest = parse(args)?;
         check_source(&input.source)?;
         if auth.scope == arcula_core::KeyScope::Health
-            && input.records.iter().any(|record| !matches!(record.kind.as_str(), "vitals_day" | "symptom"))
+            && input.records.iter().any(|record| !HEALTH_KINDS.contains(&record.kind.as_str()))
         {
-            return Err(invalid("cette clé ne dépose que des relevés vitals_day et symptom"));
+            return Err(invalid("cette clé ne dépose que des relevés vitals_day, sleep_night, body, workout et symptom"));
         }
         if auth.scope == arcula_core::KeyScope::Health
             && input

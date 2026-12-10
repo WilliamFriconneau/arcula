@@ -2558,7 +2558,7 @@ async fn a_health_key_deposits_vitals_days_only_in_its_space() {
     let (key, _) = meta
         .create_key_full("alice", "client-sante", "health", None, Some("health"))
         .unwrap();
-    // Only one tool is offered.
+    // Only the health tools, and whoami / spaces_list limited to the granted spaces, are offered.
     let (_, listed) = call(
         h.app.clone(),
         &key,
@@ -2571,11 +2571,11 @@ async fn a_health_key_deposits_vitals_days_only_in_its_space() {
         .iter()
         .filter_map(|tool| tool["name"].as_str())
         .collect();
-    assert_eq!(names, vec!["health_ingest", "health_targets", "health_status"]);
+    assert_eq!(names, vec!["health_ingest", "health_targets", "health_status", "whoami", "spaces_list"]);
     // The targets list names the granted spaces and the accepted kinds, nothing stored.
     let (error, reply) = tool(&h.app, &key, "health_targets", json!({})).await;
     assert!(!error, "{reply}");
-    assert_eq!(reply, json!({ "spaces": ["health"], "default": null, "kinds": ["vitals_day", "symptom"] }));
+    assert_eq!(reply, json!({ "spaces": ["health"], "default": null, "kinds": ["vitals_day", "sleep_night", "body", "workout", "symptom"] }));
     let (error, _) = tool(&h.app, &key, "health_targets", json!({ "space": "health" })).await;
     assert!(error, "un argument est refus\u{e9}");
     // A day of vitals goes in.
@@ -2630,13 +2630,13 @@ async fn a_health_key_deposits_vitals_days_only_in_its_space() {
         let (error, reply) = put(json!([bad])).await;
         assert!(error || reply["records_ok"] == 0, "{field}: {reply}");
     }
-    // Another kind, another space, and any other tool are refused.
-    let (error, _) = tool(&h.app, &key, "health_ingest", json!({ "space": "health", "source": "apple-sante", "records": [workout("w1")] })).await;
+    // A kind that does not exist, another space, and any other tool are refused.
+    let (error, _) = tool(&h.app, &key, "health_ingest", json!({ "space": "health", "source": "apple-sante", "records": [{ "kind": "autre", "id": "w1", "data": {} }] })).await;
     assert!(error);
     let (error, reply) = tool(&h.app, &key, "health_ingest", json!({ "space": "other", "source": "apple-sante", "records": one })).await;
     assert!(error);
     assert_eq!(reply["error"]["code"], "space_not_allowed");
-    for name in ["memory_read", "memory_write", "spaces_list", "base_rows", "health_ingest_notes", "keys_list", "file_get"] {
+    for name in ["memory_read", "memory_write", "stats", "base_rows", "health_ingest_notes", "keys_list", "file_get"] {
         let (error, reply) = tool(&h.app, &key, name, json!({ "space": "health", "from_space": "health", "source": "x", "id": "x", "note_id": "x", "body": "x" })).await;
         assert!(error, "{name} doit être refusé");
         assert_eq!(reply["error"]["code"], "unknown_tool", "{name}");
@@ -2696,7 +2696,7 @@ async fn health_status_gives_ranges_and_counts_never_a_value() {
     // Nothing stored yet: both kinds are null.
     let (error, reply) = tool(&h.app, &key, "health_status", json!({ "space": "health" })).await;
     assert!(!error, "{reply}");
-    assert_eq!(reply, json!({ "space": "health", "kinds": { "vitals_day": null, "symptom": null } }));
+    assert_eq!(reply, json!({ "space": "health", "kinds": { "vitals_day": null, "sleep_night": null, "body": null, "workout": null, "symptom": null } }));
     let days = json!([vitals("2026-01-01", json!(987654)), vitals("2026-01-02", json!(987654)), vitals("2026-01-05", json!(987654)), vitals("2026-01-09", json!(987654))]);
     let (error, reply) = tool(&h.app, &key, "health_ingest", json!({ "space": "health", "source": "apple-sante", "records": days })).await;
     assert!(!error, "{reply}");
@@ -2707,7 +2707,7 @@ async fn health_status_gives_ranges_and_counts_never_a_value() {
     assert!(!error, "{reply}");
     // Gaps are most recent first.
     assert_eq!(reply["kinds"]["vitals_day"], json!({ "first": "2026-01-01", "last": "2026-01-09", "days": 4, "gaps": [["2026-01-06", "2026-01-08"], ["2026-01-03", "2026-01-04"]], "gaps_total": 2 }));
-    assert_eq!(reply["kinds"]["symptom"], json!({ "first": "2026-01-03", "last": "2026-01-03", "count": 1 }));
+    assert_eq!(reply["kinds"]["symptom"], json!({ "first": "2026-01-03", "last": "2026-01-03", "count": 1, "days": 1 }));
     // No stored value comes back, whatever the shape of the answer.
     for secret in ["987654", "libelle-secret", "note-secrete", "mood_note", "etat_d_esprit", "leger", "apple-sante"] {
         assert!(!reply.to_string().contains(secret), "{secret}: {reply}");
@@ -2750,5 +2750,5 @@ async fn health_status_gives_ranges_and_counts_never_a_value() {
     assert_eq!(reply["error"]["code"], "unknown_tool");
     let (_, listed) = call(h.app.clone(), &key, json!({ "jsonrpc": "2.0", "id": 4, "method": "tools/list" })).await;
     let names: Vec<&str> = listed["result"]["tools"].as_array().unwrap().iter().filter_map(|tool| tool["name"].as_str()).collect();
-    assert_eq!(names, vec!["health_ingest", "health_targets", "health_status"]);
+    assert_eq!(names, vec!["health_ingest", "health_targets", "health_status", "whoami", "spaces_list"]);
 }

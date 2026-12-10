@@ -184,6 +184,12 @@ fn tools_unannotated(auth: &KeyAuth) -> Vec<Value> {
             .map(commands::tool_json)
             .chain(auth.spaces.is_some().then(crate::health::targets_tool))
             .chain(auth.spaces.is_some().then(crate::health::status_tool))
+            .chain(
+                commands::COMMANDS
+                    .iter()
+                    .filter(|spec| auth.spaces.is_some() && matches!(spec.name, "whoami" | "spaces_list"))
+                    .map(commands::tool_json),
+            )
             .collect();
     }
     commands::COMMANDS
@@ -337,11 +343,16 @@ fn call_tool_inner(app: &App, auth: &KeyAuth, params: &Value) -> Value {
     let name = params.get("name").and_then(Value::as_str).unwrap_or("");
     let args = params.get("arguments").cloned().unwrap_or(json!({}));
 
-    // A health key reaches one tool only, and only in the spaces it was granted.
+    // A health key reaches a few tools only, and only in the spaces it was granted.
     if auth.scope == arcula_core::KeyScope::Health
-        && (!matches!(name, "health_ingest" | "health_targets" | "health_status") || auth.spaces.is_none())
+        && (!matches!(name, "health_ingest" | "health_targets" | "health_status" | "whoami" | "spaces_list")
+            || auth.spaces.is_none())
     {
         return text(guides::payload("unknown_tool", Some(name)), true);
+    }
+    if auth.scope == arcula_core::KeyScope::Health && matches!(name, "whoami" | "spaces_list") {
+        // The spaces of the token, to pick the destination at pairing: names only.
+        return text(crate::health::token_spaces(app, auth, name == "whoami"), false);
     }
     if name == "health_status" {
         if auth.scope != arcula_core::KeyScope::Health {
