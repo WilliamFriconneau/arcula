@@ -24,6 +24,8 @@ svg{display:block;width:100%;height:auto;overflow:visible}
 svg text{fill:var(--muted);font-size:11px}
 .goal{margin:.45rem 0}.goal div{display:flex;justify-content:space-between;gap:.5rem;font-size:.9rem}
 .bar{height:8px;border-radius:4px;background:var(--line);overflow:hidden}.bar i{display:block;height:100%;background:var(--hl)}
+.line{display:flex;gap:.4rem;align-items:center;border-top:1px solid var(--line);padding:.3rem 0}.line>span{flex:1;min-width:0}.line button{min-height:44px;min-width:44px}
+summary{cursor:pointer;min-height:44px;font-weight:650}label.field{display:block;margin:.4rem 0}input[type=number]{width:100%;min-height:48px;border:1px solid var(--line);border-radius:12px;background:var(--bg);padding:.4rem .7rem;appearance:textfield}
 .log{border-top:1px solid var(--line);padding:.4rem 0}.log b{display:block}
 @media(min-width:56rem){.grid{grid-template-columns:repeat(3,minmax(0,1fr))}.cols{display:grid;grid-template-columns:minmax(0,1fr) minmax(0,1fr);gap:1rem;align-items:start}}
 h1{font-size:1.45rem;line-height:1.2;margin:.4rem 0}
@@ -60,12 +62,13 @@ label.check input{width:1.4rem;height:1.4rem}
 </head>
 <body>
 <main>
-<nav class="tabs" aria-label="Sections"><button data-go="stats">Progrès</button><button data-go="today">Séance</button><button data-go="journal">Journal</button></nav>
+<nav class="tabs" aria-label="Sections"><button data-go="stats">Progrès</button><button data-go="today">Séance</button><button data-go="journal">Journal</button><button data-go="manage">Banque</button></nav>
 <section id="stats" aria-label="Progrès"></section>
 <div class="cols">
 <section id="today" aria-label="Séance du jour"><div id="app" aria-live="polite"><p class="muted">Chargement…</p></div></section>
 <section id="journal" aria-label="Journal des séances"></section>
 </div>
+<section id="manage" aria-label="Banque et programme"></section>
 </main>
 <div id="rest" hidden><strong id="left"></strong><button data-act="more">+30 s</button><button data-act="skip">Passer</button></div>
 <script>
@@ -79,7 +82,7 @@ const clock=()=>{const d=new Date();return pad(d.getHours())+':'+pad(d.getMinute
 const day=s=>new Date(s+'T12:00').toLocaleDateString('fr-FR',{weekday:'long',day:'numeric',month:'long'});
 const uid=()=>Date.now().toString(36)+Math.random().toString(36).slice(2,8);
 const TODO='prévu', DONE='fait';
-let trimp=null, B={}, bank=[], programme=[], rows=[], log=[], goals=[], chosen='', filter={ex:'',days:30}, shown=8, date=today(), idx=0, cur=null, draft=null, view='session', busy=false, error='', last={}, pain=false;
+let bankRows=[], planRows=[], form=null, openBank=false, openPlan=false, trimp=null, B={}, bank=[], programme=[], rows=[], log=[], goals=[], chosen='', filter={ex:'',days:30}, shown=8, date=today(), idx=0, cur=null, draft=null, view='session', busy=false, error='', last={}, pain=false;
 
 const call=(op,args)=>arcula.call(op,args);
 async function all(base,filters){let out=[],cursor;do{const r=await call('rows',{base,filters,limit:200,cursor});out=out.concat(r.items);cursor=r.next_cursor}while(cursor&&out.length<5000);return out}
@@ -95,8 +98,9 @@ async function load(){
   B.plan=list.find(b=>has(b,'seance','exercice','regle_arret'));
   B.goals=list.find(b=>has(b,'groupe','objectif_series'));
   if(!B.log) throw new Error("Le carnet d'entraînement est introuvable dans cet espace.");
-  if(B.bank) bank=(await all(B.bank.id)).map(r=>r.values).filter(v=>v.actif!==false).sort((a,b)=>a.exercice.localeCompare(b.exercice,'fr'));
-  if(B.plan) programme=(await all(B.plan.id)).map(r=>r.values);
+  if(B.bank) bankRows=await all(B.bank.id);
+  if(B.plan) planRows=await all(B.plan.id);
+  sync();
   if(B.goals) goals=(await all(B.goals.id)).map(r=>r.values);
   log=await all(B.log.id);
   const daily=list.find(b=>has(b,'date','charge_trimp_7j'));
@@ -113,8 +117,8 @@ async function load(){
 
 function groups(){
   const map=new Map();
-  for(const r of [...rows].sort((a,b)=>(a.values.ordre??999)-(b.values.ordre??999)||(a.values.serie??0)-(b.values.serie??0)||a.created_at-b.created_at)){
-    const key=(r.values.ordre??999)+'|'+r.values.exercice;
+  for(const r of [...rows].sort((a,b)=>(a.values.ordre??0)-(b.values.ordre??0)||(a.values.serie??0)-(b.values.serie??0)||a.created_at-b.created_at)){
+    const key=(r.values.ordre??0)+'|'+r.values.exercice;
     if(!map.has(key)) map.set(key,{name:r.values.exercice,sets:[]});
     map.get(key).sets.push(r);
   }
@@ -146,7 +150,7 @@ async function show(){
     await history(g.name);
   }
   render();
-  stats();journal();
+  stats();journal();manage();
 }
 
 function render(){
@@ -318,12 +322,15 @@ function stats(){
   const best=new Map();
   for(const v of loaded.filter(v=>v.exercice===chosen).sort((a,b)=>a.date.localeCompare(b.date))) best.set(v.date,Math.max(v.charge,best.get(v.date)||0));
   const curve=[...best].slice(-20).map(([d,c])=>({x:short(d),y:c}));
+  const mine=loaded.filter(v=>v.exercice===chosen), dates=[...best.keys()];
+  const work=dates.slice(-20).map(d=>({x:short(d),y:volume(mine.filter(v=>v.date===d))}));
+  const last=dates.slice(-3).reverse().map(d=>`<p>${esc(short(d))} <span class="muted">${mine.filter(v=>v.date===d).sort((a,b)=>(a.serie??0)-(b.serie??0)).map(v=>`${num(v.reps)} × ${num(v.charge)} kg`).join(', ')}</span></p>`).join('');
   const weeks=[...Array(8)].map((_,i)=>monday(ago(7*(7-i))));
   const perWeek=weeks.map(w=>({x:short(w),y:volume(done.filter(v=>monday(v.date)===w))}));
   const effort=weeks.map(w=>({x:short(w),y:mean(done.filter(v=>monday(v.date)===w&&v.rpe!=null).map(v=>v.rpe))})).filter(p=>p.y!=null).map(p=>({x:p.x,y:nice(p.y)}));
   const tile=(v,t)=>`<div class="card"><strong>${v}</strong><span>${t}</span></div>`;
   $('#stats').innerHTML=`<div class="tiles">${tile(week.length,'séries sur 7 jours')}${tile(num(Math.round(volume(week))),'kg soulevés sur 7 jours')}${tile(rpe==null?'–':num(nice(rpe)),'effort moyen sur 10')}${tile(sessions,'séances sur 30 jours')}${trimp?tile(num(Math.round(trimp.charge_trimp_7j)),'charge sur 7 jours (TRIMP, effort cardiaque cumulé) au '+esc(short(trimp.date))):''}</div>
-<div class="grid"><div class="card"><h2>Charge par exercice</h2><select id="ex" aria-label="Exercice suivi">${names.map(n=>`<option ${n===chosen?'selected':''}>${esc(n)}</option>`).join('')}</select>${chart(curve,'Charge maximale par séance : '+chosen)}${best.size?`<p class="muted">Record : ${num(Math.max(...best.values()))} kg</p>`:''}</div>
+<div class="grid"><div class="card"><h2>Charge par exercice</h2><select id="ex" aria-label="Exercice suivi">${names.map(n=>`<option ${n===chosen?'selected':''}>${esc(n)}</option>`).join('')}</select>${chart(curve,'Charge maximale par séance : '+chosen)}${best.size?`<p class="muted">Record : ${num(Math.max(...best.values()))} kg</p><h2>Charge × répétitions par séance (kg)</h2>${chart(work,'Charge fois répétitions : '+chosen,true)}<h2>Dernières séries</h2>${last}`:''}</div>
 <div class="card"><h2>Volume par semaine (kg)</h2>${chart(perWeek,'Volume par semaine',true)}<h2>Effort moyen</h2>${chart(effort,'Effort moyen par semaine')}</div>
 <div class="card"><h2>Objectifs de la semaine</h2>${objectives(week)}</div></div>`;
 }
@@ -333,7 +340,7 @@ function journal(){
   const days=[...new Set(done.map(v=>v.date))].sort().reverse();
   const names=[...new Set(log.filter(r=>r.values.statut===DONE).map(r=>r.values.exercice))].sort((a,b)=>a.localeCompare(b,'fr'));
   const line=v=>v.charge!=null||v.reps!=null?`${num(v.reps)} × ${num(v.charge??0)} kg`:[v.duree_min!=null?num(v.duree_min)+' min':'',v.distance_km!=null?num(v.distance_km)+' km':''].filter(Boolean).join(' · ')||'fait';
-  const entry=d=>{const of=done.filter(v=>v.date===d).sort((a,b)=>(a.ordre??999)-(b.ordre??999)||(a.serie??0)-(b.serie??0)), seance=of.find(v=>v.seance)?.seance;
+  const entry=d=>{const of=done.filter(v=>v.date===d).sort((a,b)=>(a.ordre??0)-(b.ordre??0)||(a.serie??0)-(b.serie??0)), seance=of.find(v=>v.seance)?.seance;
     return `<div class="log"><b>${esc(day(d))}${seance?' · séance '+esc(seance):''}</b>${[...new Set(of.map(v=>v.exercice))].map(n=>`<p>${esc(n)} <span class="muted">${of.filter(v=>v.exercice===n).map(v=>(v.echauffement?'(éch.) ':'')+line(v)).join(', ')}</span></p>`).join('')}</div>`};
   $('#journal').innerHTML=`<div class="card"><h2>Journal des séances</h2><div class="row"><select id="jx" aria-label="Filtrer par exercice"><option value="">Tous les exercices</option>${names.map(n=>`<option ${n===filter.ex?'selected':''}>${esc(n)}</option>`).join('')}</select><select id="jd" aria-label="Filtrer par période">${[[30,'30 jours'],[90,'3 mois'],[365,'1 an'],[0,'Tout']].map(([v,t])=>`<option value="${v}" ${v===filter.days?'selected':''}>${t}</option>`).join('')}</select></div>
 ${days.slice(0,shown).map(entry).join('')||'<p class="muted">Aucune séance sur cette période.</p>'}${days.length>shown?'<button class="big" data-act="older">Voir plus</button>':''}</div>`;
@@ -342,6 +349,66 @@ document.addEventListener('change',e=>{
   if(e.target.id==='ex'){chosen=e.target.value;stats()}
   if(e.target.id==='jx'){filter.ex=e.target.value;shown=8;journal()}
   if(e.target.id==='jd'){filter.days=+e.target.value;shown=8;journal()}
+});
+
+function sync(){
+  bank=bankRows.map(r=>r.values).filter(v=>v.actif!==false).sort((a,b)=>a.exercice.localeCompare(b.exercice,'fr'));
+  programme=planRows.map(r=>r.values).filter(v=>v.actif!==false).sort((a,b)=>(a.ordre??0)-(b.ordre??0));
+}
+// Les champs d'une fiche : colonne, libellé, nombre ou non.
+const FIELDS=[['groupe','Groupe'],['materiel','Matériel'],['increment_kg','Cran de charge (kg)',1],['repos_s','Repos (secondes)',1],['reps_min','Répétitions minimum',1],['reps_max','Répétitions maximum',1],['variantes','Variantes (séparées par /)'],['consigne','Consigne'],['precaution','Précaution']];
+
+function sheet(){
+  const v=form.row?.values||{};
+  return `<div class="card"><h2>${form.row?esc(v.exercice):'Nouvel exercice'}</h2>${form.row?'':'<label class="field">Nom<input type="text" data-f="exercice"></label>'}${FIELDS.filter(([k])=>has(B.bank,k)).map(([k,t,n])=>`<label class="field">${t}<input type="${n?'number':'text'}" ${n?'inputmode="decimal" step="any"':''} data-f="${k}" value="${esc(v[k])}"></label>`).join('')}
+<div class="row"><button class="primary" data-act="savecard">Enregistrer la fiche</button><button data-act="closecard">Annuler</button></div>
+${form.row?`<p></p><button class="big" data-act="toggle">${v.actif===false?'Réactiver':'Désactiver'} l'exercice</button>`:''}</div>`;
+}
+function manage(){
+  // Une fiche en cours de saisie n'est jamais redessinée sous les doigts.
+  if(form&&$('#manage [data-f]')) return;
+  const list=[...bankRows].sort((a,b)=>a.values.exercice.localeCompare(b.values.exercice,'fr'));
+  const seances=[...new Set(planRows.map(r=>r.values.seance))].sort();
+  const exercises=(s)=>planRows.filter(r=>r.values.seance===s&&r.values.actif!==false).sort((a,b)=>(a.values.ordre??0)-(b.values.ordre??0));
+  const bankBox=B.bank?`<details id="dbank" ${openBank?'open':''}><summary>Banque d'exercices (${bank.length})</summary>${form?sheet():'<button class="big" data-act="newcard">Créer un exercice</button>'}${list.map(r=>`<div class="line"><span>${esc(r.values.exercice)} <span class="muted">${esc(r.values.groupe||'')}${r.values.actif===false?' · désactivé':''}</span></span><button data-act="card" data-id="${r.id}" aria-label="Fiche : ${esc(r.values.exercice)}">Fiche</button></div>`).join('')}</details>`:'';
+  const planBox=B.plan?`<details id="dplan" ${openPlan?'open':''}><summary>Programme</summary>${seances.map(s=>`<h2>Séance ${esc(s)}</h2>${exercises(s).map((r,i,all)=>`<div class="line"><span>${esc(r.values.exercice)}</span><button data-act="up" data-id="${r.id}" aria-label="Monter : ${esc(r.values.exercice)}" ${i?'':'disabled'}>↑</button><button data-act="down" data-id="${r.id}" aria-label="Descendre : ${esc(r.values.exercice)}" ${i<all.length-1?'':'disabled'}>↓</button><button data-act="drop" data-id="${r.id}" aria-label="Retirer : ${esc(r.values.exercice)}">✕</button></div>`).join('')}<select data-plan="${esc(s)}" aria-label="Ajouter à la séance ${esc(s)}"><option value="">+ Ajouter un exercice…</option>${bank.map(b=>`<option>${esc(b.exercice)}</option>`).join('')}</select>`).join('')}</details>`:'';
+  $('#manage').innerHTML=bankBox||planBox?`<div class="card">${bankBox}${planBox}</div>`:'';
+}
+async function rewrite(base,list,row,changes){
+  const values={...row.values,...changes};
+  const next=await call('update',{row:row.id,values:fit(base,values)});
+  list[list.findIndex(x=>x.id===row.id)]=next;
+}
+async function saveCard(){
+  const values={};
+  for(const input of document.querySelectorAll('#manage [data-f]')){const v=input.value.trim();values[input.dataset.f]=input.type==='number'&&v!==''?+v:v}
+  if(form.row) await rewrite(B.bank,bankRows,form.row,values);
+  else{
+    if(!values.exercice) throw new Error("Donnez un nom à l'exercice.");
+    if(bankRows.some(r=>r.values.exercice.toLowerCase()===values.exercice.toLowerCase())) throw new Error('Cet exercice existe déjà.');
+    const out=await call('add',{base:B.bank.id,values:fit(B.bank,{...values,actif:true}),origin:['app',uid()]});
+    bankRows.push(out[0].row);
+  }
+  form=null;sync();
+}
+async function toggle(){await rewrite(B.bank,bankRows,form.row,{actif:form.row.values.actif===false});form=null;sync()}
+async function move(id,way){
+  const row=planRows.find(r=>r.id===id);
+  const list=planRows.filter(r=>r.values.seance===row.values.seance&&r.values.actif!==false).sort((a,b)=>(a.values.ordre??0)-(b.values.ordre??0));
+  const at=list.indexOf(row);list.splice(at,1);list.splice(at+way,0,row);
+  for(const [i,r] of list.entries()) if(r.values.ordre!==i+1) await rewrite(B.plan,planRows,r,{ordre:i+1});
+  sync();
+}
+async function drop(id){await call('retire',{row:id});planRows=planRows.filter(r=>r.id!==id);sync()}
+async function include(seance,name){
+  const b=info(name), same=planRows.filter(r=>r.values.seance===seance), ordre=Math.max(same.length,...same.map(r=>r.values.ordre??0))+1;
+  const out=await call('add',{base:B.plan.id,values:fit(B.plan,{seance,exercice:name,ordre,series:3,reps_min:b.reps_min,reps_max:b.reps_max,increment_kg:b.increment_kg,actif:true}),origin:['app',uid()]});
+  planRows.push(out[0].row);sync();
+}
+document.addEventListener('toggle',e=>{if(e.target.id==='dbank')openBank=e.target.open;if(e.target.id==='dplan')openPlan=e.target.open},true);
+document.addEventListener('change',e=>{
+  const s=e.target.dataset.plan;
+  if(s!==undefined&&e.target.value){const name=e.target.value;run(()=>include(s,name))}
 });
 
 let end=0,tick=0;
@@ -361,6 +428,8 @@ document.addEventListener('click',e=>{
   const t=e.target.closest('[data-act]');if(!t)return;
   const a=t.dataset.act;
   if(a==='older'){shown+=12;return journal()}
+  if(a==='newcard'||a==='card'){form={row:bankRows.find(r=>r.id===t.dataset.id)};openBank=true;$('#manage').innerHTML='';manage();return $('#manage h2').scrollIntoView()}
+  if(a==='closecard'){form=null;return manage()}
   if(a==='more'){end=Math.max(end,Date.now())+30000;clearInterval(tick);tick=setInterval(count,250);return count()}
   if(a==='skip') return stop();
   if(a==='plus'||a==='minus'){
@@ -381,6 +450,10 @@ document.addEventListener('click',e=>{
   if(a==='choose') return run(()=>choose(t.dataset.name));
   if(a==='variant') return run(()=>variant(t.dataset.name));
   if(a==='finish') return run(finish);
+  if(a==='savecard') return run(saveCard);
+  if(a==='toggle') return run(toggle);
+  if(a==='up'||a==='down') return run(()=>move(t.dataset.id,a==='up'?-1:1));
+  if(a==='drop') return run(()=>drop(t.dataset.id));
 });
 document.addEventListener('input',e=>{
   if(e.target.id==='pain'){pain=e.target.checked;$('#zone').hidden=!pain}

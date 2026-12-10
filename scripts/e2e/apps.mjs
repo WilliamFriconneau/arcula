@@ -65,7 +65,7 @@ async function seed() {
     { exercice: "Tirage d'exemple", groupe: "Dos", materiel: "Poulie", increment_kg: 2.5, repos_s: 60, actif: true },
     { exercice: "Curl d'exemple", groupe: "Bras", materiel: "Haltères", repos_s: 60, reps_min: 8, actif: true },
   ]);
-  await base("programme", "health", "Programme", [col("seance", "text", true), col("exercice", "text", true), col("regle_arret"), col("variante_1"), col("variante_2"), col("consigne"), col("increment_kg", "number")], [
+  await base("programme", "health", "Programme", [col("seance", "text", true), col("exercice", "text", true), col("regle_arret"), col("variante_1"), col("variante_2"), col("consigne"), col("increment_kg", "number"), col("ordre", "integer"), col("series", "integer"), col("actif", "bool")], [
     { seance: "A", exercice: "Presse d'exemple", regle_arret: "S'arrêter avant l'échec.", variante_1: "Fente d'exemple" },
   ]);
   await base("objectifs", "health", "Objectifs", [col("date", "date", true), col("groupe", "text", true), col("objectif_series", "number")], [{ date: today, groupe: "Jambes", objectif_series: 6 }]);
@@ -201,6 +201,34 @@ try {
   await app.getByRole("combobox", { name: "Filtrer par exercice" }).selectOption("Presse d'exemple");
   await page.waitForTimeout(600);
   await shoot("entrainement-journal-telephone");
+
+  await app.getByRole("heading", { name: "Dernières séries" }).waitFor();
+  // Banque et programme : créer, désactiver, ajouter à une séance, réordonner, retirer.
+  await app.getByRole("button", { name: "Banque", exact: true }).click();
+  await app.getByText("Banque d'exercices (3)").click();
+  await app.getByRole("button", { name: "Créer un exercice" }).click();
+  await app.getByRole("textbox", { name: "Nom" }).fill("Gainage d'exemple");
+  await app.getByRole("spinbutton", { name: "Repos (secondes)" }).fill("45");
+  await shoot("entrainement-fiche");
+  await app.getByRole("button", { name: "Enregistrer la fiche" }).click();
+  await app.getByText("Banque d'exercices (4)").waitFor();
+  await app.getByRole("button", { name: "Fiche : Gainage d'exemple" }).click();
+  await app.getByRole("button", { name: "Désactiver l'exercice" }).click();
+  await app.getByText("Banque d'exercices (3)").waitFor();
+  const card = (await rowsOf("banque")).find((v) => v.exercice === "Gainage d'exemple");
+  assert.deepEqual([card.repos_s, card.actif], [45, false]);
+  await app.getByText("Programme", { exact: true }).click();
+  await app.getByRole("combobox", { name: "Ajouter à la séance A" }).selectOption("Curl d'exemple");
+  await app.getByRole("button", { name: "Monter : Curl d'exemple" }).click();
+  await app.getByRole("button", { name: "Descendre : Presse d'exemple" }).waitFor();
+  await page.waitForTimeout(300);
+  const order = async () => (await rowsOf("programme")).sort((a, b) => a.ordre - b.ordre).map((v) => v.exercice);
+  assert.deepEqual(await order(), ["Curl d'exemple", "Presse d'exemple"]);
+  await shoot("entrainement-programme");
+  await app.getByRole("button", { name: "Retirer : Curl d'exemple" }).click();
+  await app.getByRole("button", { name: "Retirer : Curl d'exemple" }).waitFor({ state: "detached" });
+  assert.deepEqual(await order(), ["Presse d'exemple"]);
+  await noOverflow(page.frames()[1]);
 
   // Isolement : ni réseau, ni cookie, ni données d'un autre espace.
   const probe = `<!doctype html><title>Essai d'isolement</title><body><pre id="out"></pre><script>(async()=>{
