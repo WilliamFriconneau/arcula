@@ -84,7 +84,7 @@ new, note|index}. errors_by_kind is {reason: count} over all \
 errors; errors lists at most 50 of them. unknown_keys is [{key, count}] and \
 unknown_types [{type, count}], most frequent first, at most 50.";
 
-const HEALTH_INGEST_NOTES_SUMMARY: &str = "Read the notes of a space shaped \"[Kalios] <kind> <id>: <json>\" and ingest them like \
+const HEALTH_INGEST_NOTES_SUMMARY: &str = "Read the notes of a space shaped \"[import-sante] <kind> <id>: <json>\" (the label is configurable; the former \"[Kalios]\" label is still read) and ingest them like \
 health_ingest. dry_run (default true) writes nothing and creates no base. Returns \
 {dry_run, notes, ingest}: notes holds notes_scanned, ignored, by_kind and the summary \
 of health_ingest (records_ok, duplicates, identical, overwritten, overwrites, rounded, \

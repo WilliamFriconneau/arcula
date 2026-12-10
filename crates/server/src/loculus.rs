@@ -243,6 +243,14 @@ pub async fn start(State(app): State<App>, Query(q): Query<HashMap<String, Strin
     response
 }
 
+/// Every call to the account service or the identity provider has a global time limit.
+fn agent() -> ureq::Agent {
+    ureq::Agent::config_builder()
+        .timeout_global(Some(std::time::Duration::from_secs(10)))
+        .build()
+        .into()
+}
+
 struct Identity {
     sub: String,
     email: String,
@@ -251,7 +259,7 @@ struct Identity {
 fn exchange(c: &Cfg, code: &str, verifier: &str, nonce: &str) -> Result<Identity, String> {
     let basic = base64::engine::general_purpose::STANDARD.encode(format!("{}:{}", encode(&c.client_id), encode(&c.client_secret)));
     let host = c.issuer.trim_start_matches("https://").trim_start_matches("http://").to_string();
-    let mut response = ureq::post(&format!("{}/oauth/v2/token", c.backend))
+    let mut response = agent().post(&format!("{}/oauth/v2/token", c.backend))
         .header("Host", &host)
         .header("Authorization", &format!("Basic {basic}"))
         .send_form([
@@ -285,13 +293,22 @@ fn exchange(c: &Cfg, code: &str, verifier: &str, nonce: &str) -> Result<Identity
         return Err("réponse hors séquence".into());
     }
     let sub = claims["sub"].as_str().filter(|s| !s.is_empty()).ok_or("identifiant absent")?.to_string();
-    let email = claims["email"].as_str().unwrap_or("").to_string();
+    let email = verified_email(&claims);
     Ok(Identity { sub, email })
+}
+
+/// The e-mail address of the identity, only when the provider says it is verified: an unverified
+/// address is never stored in the memory.
+fn verified_email(claims: &Value) -> String {
+    match (claims["email"].as_str(), claims["email_verified"].as_bool()) {
+        (Some(email), Some(true)) => email.to_string(),
+        _ => String::new(),
+    }
 }
 
 fn entitlements(c: &Cfg, sub: &str) -> Vec<(i64, String, String)> {
     let url = format!("{}/internal/entitlements/{}", c.compte_url, encode(sub));
-    let Ok(mut r) = ureq::get(&url).header("X-Internal-Key", &c.compte_key).call() else { return Vec::new() };
+    let Ok(mut r) = agent().get(&url).header("X-Internal-Key", &c.compte_key).call() else { return Vec::new() };
     let Ok(v) = r.body_mut().read_json::<Value>() else { return Vec::new() };
     v["entitlements"]
         .as_array()
@@ -305,7 +322,7 @@ fn entitlements(c: &Cfg, sub: &str) -> Vec<(i64, String, String)> {
 }
 
 fn consume(c: &Cfg, id: i64) {
-    let _ = ureq::post(&format!("{}/internal/entitlements/{}/consume", c.compte_url, id)).header("X-Internal-Key", &c.compte_key).send_empty();
+    let _ = agent().post(&format!("{}/internal/entitlements/{}/consume", c.compte_url, id)).header("X-Internal-Key", &c.compte_key).send_empty();
 }
 
 /// Nom neutre pour une memoire neuve : jamais tire de l'adresse e-mail (non verifiee par ce service).
@@ -320,6 +337,11 @@ fn fresh_account_name(store: &arcula_core::Store) -> String {
 
 /// Une reprise est permise sauf si elle vise le compte proprietaire sans confirmation locale
 /// (`arcula account allow-claim <compte>`, valable une fois).
+///
+/// Pour un compte qui n'est pas le proprietaire, aucun second facteur n'est demande ici : le droit `claim`
+/// n'est cree que par l'administration du service de comptes (invitation en ligne de commande), il est
+/// lie a l'identite Loculus (dont l'authentification, passkey ou mot de passe, se fait chez Loculus),
+/// a usage unique, limite dans le temps, et une memoire ne peut etre liee qu'a un seul compte Loculus.
 pub(crate) fn claim_allowed(store: &arcula_core::Store, target: &str) -> bool {
     let is_owner = store.owner().ok().flatten().as_deref() == Some(target);
     if !is_owner {
@@ -531,7 +553,7 @@ pub async fn create(State(app): State<App>, headers: HeaderMap, axum::extract::F
 /// Demande a l'ecran de compte un lien d'invitation pour une nouvelle personne (nouvelle memoire, isolee).
 pub fn create_invitation(email: Option<&str>, by: &str) -> Result<String, String> {
     let c = cfg().ok_or("Loculus n'est pas activé sur cette instance")?;
-    let mut r = ureq::post(&format!("{}/internal/invitations", c.compte_url))
+    let mut r = agent().post(&format!("{}/internal/invitations", c.compte_url))
         .header("X-Internal-Key", &c.compte_key)
         .send_json(serde_json::json!({"email": email, "days": 7, "note": format!("invité depuis Arcula par {by}")}))
         .map_err(|e| format!("service de comptes injoignable ({e})"))?;
@@ -542,6 +564,15 @@ pub fn create_invitation(email: Option<&str>, by: &str) -> Result<String, String
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn email_is_kept_only_when_verified() {
+        let v = |c: Value| verified_email(&c);
+        assert_eq!(v(serde_json::json!({"email": "a@example.org", "email_verified": true})), "a@example.org");
+        assert_eq!(v(serde_json::json!({"email": "a@example.org", "email_verified": false})), "");
+        assert_eq!(v(serde_json::json!({"email": "a@example.org"})), "");
+        assert_eq!(v(serde_json::json!({"email_verified": true})), "");
+    }
 
     #[test]
     fn next_target_must_stay_on_this_site() {

@@ -510,7 +510,7 @@ fn read_json<T: serde::de::DeserializeOwned>(path: &Path) -> Option<T> {
 const SYNC_ACTOR: &str = "sync";
 
 /// Actors whose writes mean "came from the source": safe to refresh from it.
-fn pensine_owned(actor: Option<&String>) -> bool {
+fn imported_owned(actor: Option<&String>) -> bool {
     matches!(actor.map(String::as_str), None | Some("import") | Some(SYNC_ACTOR))
 }
 
@@ -688,7 +688,7 @@ pub fn sync_incremental_with(
             Some(space)
                 if (space.label != meta.label || space.parent != meta.parent)
                     && !retired
-                    && pensine_owned(label_owner.get(&meta.name)) =>
+                    && imported_owned(label_owner.get(&meta.name)) =>
             {
                 report.spaces_relabeled += 1;
                 batch.push(new_event(
@@ -744,7 +744,7 @@ pub fn sync_incremental_with(
                         && note.status != arcula_core::NoteStatus::Retracted;
                     if same {
                         report.notes_unchanged += 1;
-                    } else if !pensine_owned(note_owner.get(&owner_key)) {
+                    } else if !imported_owned(note_owner.get(&owner_key)) {
                         report.conflicts.push(format!(
                             "note {}/{} modifiée dans Arcula, non écrasée",
                             meta.name, id
@@ -811,7 +811,7 @@ pub fn sync_incremental_with(
                         arcula_core::NoteStatus::Active | arcula_core::NoteStatus::Confirmed
                     );
                     if live && !replaced_here.contains(&id) {
-                        if pensine_owned(note_owner.get(&(meta.name.clone(), id.clone()))) {
+                        if imported_owned(note_owner.get(&(meta.name.clone(), id.clone()))) {
                             batch.push(new_event(
                                 &meta.name,
                                 EventKind::NoteRetracted,
@@ -927,7 +927,7 @@ pub fn sync_incremental_with(
                         if same {
                             continue;
                         }
-                        if !pensine_owned(base_owner.get(&(meta.name.clone(), id.clone()))) {
+                        if !imported_owned(base_owner.get(&(meta.name.clone(), id.clone()))) {
                             report.conflicts.push(format!(
                                 "base {}/{} modifiée dans Arcula, non écrasée",
                                 meta.name, id
@@ -977,7 +977,7 @@ pub fn sync_incremental_with(
                         }
                         Some(dash) if dash.definition == definition && dash.title == title => {}
                         Some(_) => {
-                            if pensine_owned(dash_owner.get(&(meta.name.clone(), id.clone()))) {
+                            if imported_owned(dash_owner.get(&(meta.name.clone(), id.clone()))) {
                                 report.dashboards_updated += 1;
                                 batch.push(new_event(
                                     &meta.name,
@@ -1050,7 +1050,7 @@ pub fn sync_incremental_with(
                         && owner_space == &meta.name
                         && file.status == arcula_core::FileStatus::Active
                         && !seen.contains(id)
-                        && pensine_owned(file_owner.get(&(meta.name.clone(), id.clone())))
+                        && imported_owned(file_owner.get(&(meta.name.clone(), id.clone())))
                     {
                         report.files_retired += 1;
                         batch.push(new_event(
@@ -1234,7 +1234,7 @@ mod sync_tests {
     }
 
     #[test]
-    fn note_retired_in_pensine_is_retracted_here() {
+    fn note_retired_in_source_is_retracted_here() {
         let tmp = tempfile::tempdir().unwrap();
         export_with(tmp.path());
         let mut store = Store::in_memory().unwrap();
@@ -1277,7 +1277,7 @@ mod sync_tests {
     }
 
     #[test]
-    fn base_rows_added_in_pensine_are_synced_and_new_base_added() {
+    fn base_rows_added_in_source_are_synced_and_new_base_added() {
         let tmp = tempfile::tempdir().unwrap();
         export_with(tmp.path());
         let mut store = Store::in_memory().unwrap();

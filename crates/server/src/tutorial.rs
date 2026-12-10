@@ -26,7 +26,7 @@ const BODY: &str = r##"<h1>Brancher Arcula à votre IA</h1>
 <div class="card">
   <h3>Sur votre propre serveur</h3>
   <p>Arcula est un logiciel libre. Il vous faut un ordinateur sous Linux qui reste allumé, avec Git et Rust.</p>
-  <pre>git clone https://github.com/WilliamFriconneau/arcula
+  <pre>git clone &lt;adresse du dépôt Arcula&gt;
 cd arcula
 cargo build --release
 sudo ARCULA_BIN=./target/release/arcula sh scripts/install-linux.sh</pre>
