@@ -572,8 +572,12 @@ pub async fn authorize(
         // same request (`next`). The local password form stays reachable only on purpose (`idp=password`)
         // or when Loculus is not configured on this instance.
         None if crate::loculus::enabled() && params.get("idp").map(String::as_str) != Some("password") => {
-            axum::response::Redirect::to(&format!("/auth/loculus/start?next={}", url_encode(&authorize_next(&request))))
-                .into_response()
+            axum::response::Redirect::to(&format!(
+                "/auth/loculus/start?next={}&app={}",
+                url_encode(&authorize_next(&request)),
+                url_encode(&request.client_name)
+            ))
+            .into_response()
         }
         None => login_page(&request, "", &csrf_token(&headers)),
     }

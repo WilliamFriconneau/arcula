@@ -145,6 +145,34 @@ fn problem(message: &str) -> Response {
         .into_response()
 }
 
+/// Name of the requesting application, shown on the Loculus sign-in screen. It is chosen freely by the
+/// application when it registers: keep plain text only (no control characters, no angle brackets, 60 characters)
+/// and nothing at all when it looks like an address or a link.
+fn clean_app_name(raw: &str) -> String {
+    let cleaned: String = raw.chars().filter(|c| !c.is_control() && !matches!(c, '<' | '>')).collect();
+    let cleaned = cleaned.trim();
+    if cleaned.contains('/') || cleaned.contains('@') || cleaned.chars().count() > 60 {
+        return String::new();
+    }
+    cleaned.to_string()
+}
+
+#[cfg(test)]
+mod app_name_tests {
+    use super::clean_app_name;
+
+    #[test]
+    fn name_is_plain_and_short() {
+        assert_eq!(clean_app_name("  Application d'essai "), "Application d'essai");
+        assert_eq!(clean_app_name("<b>\"A&B\"</b>\n"), "");
+        assert_eq!(clean_app_name("<b>\"A&B\"<b>\n"), "b\"A&B\"b");
+        assert_eq!(clean_app_name(&"x".repeat(61)), "");
+        assert_eq!(clean_app_name("pirate@exemple.test"), "");
+        assert_eq!(clean_app_name("https://x.test"), "");
+        assert_eq!(clean_app_name(""), "");
+    }
+}
+
 pub async fn start(State(app): State<App>, Query(q): Query<HashMap<String, String>>) -> Response {
     let Some(c) = cfg() else { return problem("La connexion par Loculus n'est pas activée.") };
     let state = random();
@@ -163,15 +191,17 @@ pub async fn start(State(app): State<App>, Query(q): Query<HashMap<String, Strin
             Pending { nonce: nonce.clone(), verifier, next: safe_next(q.get("next").map(String::as_str).unwrap_or("/app")), expires: t + 600 },
         );
     }
+    let app_name = clean_app_name(q.get("app").map(String::as_str).unwrap_or(""));
     let url = format!(
-        "{}/oauth/v2/authorize?client_id={}&redirect_uri={}&response_type=code&scope={}&state={}&nonce={}&code_challenge={}&code_challenge_method=S256",
+        "{}/oauth/v2/authorize?client_id={}&redirect_uri={}&response_type=code&scope={}&state={}&nonce={}&code_challenge={}&code_challenge_method=S256{}",
         c.issuer,
         encode(&c.client_id),
         encode(&c.redirect_uri),
         encode("openid profile email"),
         state,
         nonce,
-        challenge
+        challenge,
+        if app_name.is_empty() { String::new() } else { format!("&login_hint={}", encode(&format!("app:{app_name}"))) }
     );
     let secure = if app.public { "; Secure" } else { "" };
     let mut response = Redirect::to(&url).into_response();
