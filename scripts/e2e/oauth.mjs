@@ -33,12 +33,12 @@ execFileSync(binary, ["init"], { env });
 
 // Moteur d'identité simulé : une page « Continuer », l'échange du code, un droit « nouvelle mémoire » consommé une fois.
 const codes = new Map();
-let hops = 0, consumed = false;
+let hops = 0, consumed = false, lastHint = null;
 const b64 = (o) => Buffer.from(JSON.stringify(o)).toString("base64url");
 const mock = createServer((req, res) => {
   const u = new URL(req.url, issuer); if (process.env.DBG) console.error("MOCK", req.method, req.url);
   if (u.pathname === "/oauth/v2/authorize") {
-    hops++;
+    hops++; lastHint = u.searchParams.get("login_hint");
     const code = randomBytes(8).toString("hex");
     codes.set(code, u.searchParams.get("nonce"));
     const back = `${u.searchParams.get("redirect_uri")}?code=${code}&state=${encodeURIComponent(u.searchParams.get("state"))}`;
@@ -100,6 +100,7 @@ try {
   const state1 = "état 1&a=b%c";
   await page.goto(authorize(state1));
   assert.ok(page.url().startsWith(issuer), "une demande sans session va directement à Loculus : " + page.url());
+  assert.equal(lastHint, "app:Application d'essai", "Loculus reçoit le nom de l'application : " + lastHint);
   await shoot(page, "1-loculus");
   await page.getByRole("link", { name: "Continuer" }).click();
   await page.waitForURL((u) => u.pathname === "/authorize", { timeout: 8000 }).catch(async () => { throw new Error("après Loculus on arrive sur " + page.url() + " : " + (await text(page)).slice(0, 160)); });
