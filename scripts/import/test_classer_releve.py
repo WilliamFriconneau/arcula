@@ -9,7 +9,7 @@ class Classement(unittest.TestCase):
     def test_categories(self):
         for lib, cat in [("CARTE LIDL VILLE-EXEMPLE 03/05", "Alimentation"), ("PRLV SEPA FOURNISSEUR EDF CLIENT", "Logement"),
                          ("PH VILLE-EXEMPLE 02/05 CARTE", "Soins"), ("PRLV SEPA OPERATEUR ORANGE", "Abonnements"),
-                         ("PRLV SEPA AMAZON PAYMENTS", "Loisirs"), ("CARTE AU MOULIN 04/05", "Divers"), ("PEAGE AUTOROUTE 04/05", "Transport")]:
+                         ("PRLV SEPA AMAZON PAYMENTS", "Loisirs"), ("CARTE AU MOULIN 04/05", "Divers"), ("CARTE TOTALEMENT BIO", "Divers"), ("CARTE ORANGERIE DU PARC", "Divers"), ("PRLV FREEBOX", "Abonnements"), ("CARTE OPTIQUE", "Soins"), ("PEAGE AUTOROUTE 04/05", "Transport")]:
             self.assertEqual(c.classer(lib, R), cat, lib)
 
     def test_transferts_internes_ecartes(self):

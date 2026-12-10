@@ -11,11 +11,11 @@
   ],
   "categories": [
     ["Alimentation", ["MAGASIN U", "STATION U", "SUPER U", "BIOCOOP", "INTERMARCHE", "PICARD", "LIDL", "LECLERC", "CARREFOUR", "AUCHAN", "BOULANG", "DOMINOS", "RESTAU", "SWILE"]],
-    ["Logement", ["ECH PRET", "HABITAT", "\\bEDF\\b", "ENGIE", "VEOLIA", "BRICOLAG", "ASSUR"]],
-    ["Transport", ["CARBURANT", "\\bTOTAL", "ESSENCE", "PEAGE", "SNCF", "COFIROUTE", "AUTOROUTE"]],
-    ["Soins", ["PHARM", "^PHCIE", "^PH ", "MEDEC", "MUTUELLE", "VETERI", "DENTIST", "KINE", "OPTIC"]],
-    ["Abonnements", ["FREE ", "ORANGE", "BOUYGUES", "\\bSFR\\b", "NETFLIX", "SPOTIFY", "AUDIBLE", "APPLE\\.COM", "F COTIS", "F COMM", "F INT/", "COTISATION", "ABONNEMENT"]],
-    ["Vêtements", ["CHAUSSEA", "KIABI", "ZARA", "VETEMENT", "\\bH&M"]],
+    ["Logement", ["ECH PRET", "\\bHABITAT(?:ION)?\\b", "\\bEDF\\b", "ENGIE", "VEOLIA", "BRICOLAG", "ASSUR"]],
+    ["Transport", ["CARBURANT", "\\bTOTAL\\b", "ESSENCE", "PEAGE", "SNCF", "COFIROUTE", "AUTOROUTE"]],
+    ["Soins", ["PHARM", "^PHCIE", "^PH ", "MEDEC", "MUTUELLE", "VETERI", "DENTIST", "\\bKINE\\b", "OPTIC", "OPTIQ"]],
+    ["Abonnements", ["\\bFREE\\b", "FREEBOX", "\\bORANGE\\b", "BOUYGUES", "\\bSFR\\b", "NETFLIX", "SPOTIFY", "AUDIBLE", "APPLE\\.COM", "F COTIS", "F COMM", "F INT/", "COTISATION", "ABONNEMENT"]],
+    ["Vêtements", ["CHAUSSEA", "KIABI", "\\bZARA\\b", "VETEMENT", "\\bH&M"]],
     ["Loisirs", ["LEBONCOIN", "AMAZON", "PAYPAL"]]
   ],
   "defaut": "Divers"
