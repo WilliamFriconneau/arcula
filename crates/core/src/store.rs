@@ -176,12 +176,49 @@ pub struct Store {
 }
 
 const STATE_CACHE_MAX: usize = 4;
+/// How long a caller waits for another one that is building the first copy.
+const STATE_WAIT: std::time::Duration = std::time::Duration::from_millis(1500);
 
+#[derive(Clone)]
 struct CachedState {
     seq: i64,
     hash: String,
     state: Arc<State>,
-    used: u64,
+}
+
+/// One per database file. The mutex only guards a pointer swap: it is never held while
+/// the database is read or the state computed.
+#[derive(Default)]
+struct Slot {
+    entry: Mutex<Option<CachedState>>,
+    building: std::sync::atomic::AtomicBool,
+}
+
+struct Building<'a>(&'a Slot);
+
+impl Drop for Building<'_> {
+    fn drop(&mut self) {
+        self.0.building.store(false, std::sync::atomic::Ordering::Release);
+    }
+}
+
+impl Slot {
+    fn get(&self) -> Option<CachedState> {
+        self.entry.lock().unwrap_or_else(|e| e.into_inner()).clone()
+    }
+
+    /// Keeps the most advanced copy.
+    fn put(&self, entry: CachedState) {
+        let mut current = self.entry.lock().unwrap_or_else(|e| e.into_inner());
+        if current.as_ref().is_none_or(|known| known.seq <= entry.seq) {
+            *current = Some(entry);
+        }
+    }
+
+    fn try_build(&self) -> Option<Building<'_>> {
+        use std::sync::atomic::Ordering::{Acquire, Relaxed};
+        self.building.compare_exchange(false, true, Acquire, Relaxed).ok().map(|_| Building(self))
+    }
 }
 
 fn tick() -> u64 {
@@ -189,11 +226,23 @@ fn tick() -> u64 {
     CLOCK.fetch_add(1, std::sync::atomic::Ordering::Relaxed)
 }
 
-type Slot = Arc<Mutex<Option<CachedState>>>;
-
-fn state_cache() -> &'static Mutex<HashMap<String, (u64, Slot)>> {
-    static CACHE: OnceLock<Mutex<HashMap<String, (u64, Slot)>>> = OnceLock::new();
+fn state_cache() -> &'static Mutex<HashMap<String, (u64, Arc<Slot>)>> {
+    static CACHE: OnceLock<Mutex<HashMap<String, (u64, Arc<Slot>)>>> = OnceLock::new();
     CACHE.get_or_init(|| Mutex::new(HashMap::new()))
+}
+
+/// Tests only: makes the next full replay of one database file slow (once).
+#[cfg(test)]
+static SLOW_REPLAY: Mutex<Option<(String, u64)>> = Mutex::new(None);
+
+#[cfg(test)]
+fn test_delay(path: &str) {
+    let mut guard = SLOW_REPLAY.lock().unwrap_or_else(|e| e.into_inner());
+    if guard.as_ref().is_some_and(|(slow, _)| slow == path) {
+        let (_, millis) = guard.take().unwrap();
+        drop(guard);
+        std::thread::sleep(std::time::Duration::from_millis(millis));
+    }
 }
 
 impl Store {
@@ -1696,13 +1745,15 @@ impl Store {
     /// the events written since the last call are applied. The cached copy is used only
     /// when the last event it knows is still the same row of the journal (same seq, same
     /// hash); otherwise (file replaced, journal rewritten) the whole journal is replayed.
+    ///
+    /// No lock is held while the database is read: a caller never waits for a lock that
+    /// another caller holds during slow disk access. At most one caller builds the first
+    /// copy; the others wait a bounded time for it, then build their own.
     pub fn state(&self) -> Result<Arc<State>> {
         // A dashboard whose stored JSON is unreadable is isolated, not fatal.
         let Some(path) = self.conn.path().filter(|p| !p.is_empty()).map(str::to_owned) else {
             return Ok(Arc::new(State::replay(&self.events_inner(false)?)?));
         };
-        // One slot per database file: concurrent readers wait for the one that updates it
-        // instead of each replaying the whole journal.
         let slot = {
             let mut map = state_cache().lock().unwrap_or_else(|e| e.into_inner());
             if !map.contains_key(&path) && map.len() >= STATE_CACHE_MAX {
@@ -1710,31 +1761,50 @@ impl Store {
                     map.remove(&oldest);
                 }
             }
-            let entry = map.entry(path).or_insert_with(|| (0, Arc::new(Mutex::new(None))));
+            let entry = map.entry(path.clone()).or_insert_with(|| (0, Arc::new(Slot::default())));
             entry.0 = tick();
             entry.1.clone()
         };
-        let mut guard = slot.lock().unwrap_or_else(|e| e.into_inner());
-        let entry = match guard.take() {
+        let mut known = slot.get();
+        let mut building = None;
+        if known.is_none() {
+            if let Some(guard) = slot.try_build() {
+                building = Some(guard);
+            } else {
+                // Someone else is building the first copy: wait for it, but not for long.
+                let deadline = std::time::Instant::now() + STATE_WAIT;
+                while known.is_none() && std::time::Instant::now() < deadline {
+                    std::thread::sleep(std::time::Duration::from_millis(10));
+                    known = slot.get();
+                }
+            }
+        }
+        let entry = match known {
             Some(entry) => match self.extend(entry) {
                 Some(result) => result?,
-                None => self.fresh()?,
+                None => self.fresh(&path)?,
             },
-            None => self.fresh()?,
+            None => self.fresh(&path)?,
         };
         let shared = entry.state.clone();
-        *guard = Some(entry);
+        slot.put(entry);
+        drop(building);
         Ok(shared)
     }
 
-    fn fresh(&self) -> Result<CachedState> {
+    fn fresh(&self, path: &str) -> Result<CachedState> {
+        #[cfg(test)]
+        test_delay(path);
+        #[cfg(not(test))]
+        let _ = path;
         let events = self.events_inner(false)?;
         let state = State::replay(&events)?;
         let (seq, hash) = events.last().map(|e| (e.seq, e.hash.clone())).unwrap_or((0, String::new()));
-        Ok(CachedState { seq, hash, state: Arc::new(state), used: tick() })
+        Ok(CachedState { seq, hash, state: Arc::new(state) })
     }
 
-    /// Brings a cached state up to date, or None when it cannot be trusted.
+    /// Brings a cached state up to date (on a copy: states already handed out are never
+    /// changed), or None when it cannot be trusted.
     fn extend(&self, mut entry: CachedState) -> Option<Result<CachedState>> {
         let at: Option<String> = self
             .conn
@@ -1750,7 +1820,6 @@ impl Store {
             Ok(events) => events,
             Err(error) => return Some(Err(error)),
         };
-        entry.used = tick();
         if events.is_empty() {
             return Some(Ok(entry));
         }
@@ -1897,6 +1966,88 @@ mod tests {
         let state = other.state().unwrap();
         assert_eq!(state.notes.len(), 1);
         assert!(state.notes.values().any(|n| n.title == "c"));
+    }
+
+    #[test]
+    fn a_slow_first_replay_never_blocks_the_other_callers() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("arcula.db");
+        let mut writer = Store::open(&path).unwrap();
+        for title in ["a", "b", "c"] {
+            writer.append("alice", "inbox", EventKind::NoteCreated, "test", payload(title)).unwrap();
+        }
+        let key = path.to_str().unwrap().to_owned();
+        *SLOW_REPLAY.lock().unwrap() = Some((key, 4000));
+        let slow_path = path.clone();
+        let slow = std::thread::spawn(move || Store::open(&slow_path).unwrap().state().unwrap().notes.len());
+        std::thread::sleep(std::time::Duration::from_millis(300));
+        // While the first replay sleeps, 8 other callers (one write in between) all answer
+        // within the bounded wait, and with the right content.
+        let started = std::time::Instant::now();
+        let handles: Vec<_> = (0..8)
+            .map(|_| {
+                let path = path.clone();
+                std::thread::spawn(move || Store::open(&path).unwrap().state().unwrap().notes.len())
+            })
+            .collect();
+        writer.append("alice", "inbox", EventKind::NoteCreated, "test", payload("d")).unwrap();
+        let sizes: Vec<usize> = handles.into_iter().map(|h| h.join().unwrap()).collect();
+        let waited = started.elapsed();
+        *SLOW_REPLAY.lock().unwrap() = None;
+        assert!(waited < std::time::Duration::from_millis(3500), "callers waited {waited:?}");
+        assert!(sizes.iter().all(|n| *n == 3 || *n == 4), "{sizes:?}");
+        slow.join().unwrap();
+        assert_eq!(Store::open(&path).unwrap().state().unwrap().notes.len(), 4);
+    }
+
+    #[test]
+    fn concurrent_readers_and_writers_agree_with_a_full_replay() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("arcula.db");
+        Store::open(&path).unwrap();
+        let writers: Vec<_> = (0..4)
+            .map(|w| {
+                let path = path.clone();
+                std::thread::spawn(move || {
+                    let mut store = Store::open(&path).unwrap();
+                    for i in 0..25 {
+                        let event = NewEvent {
+                            account: "alice".into(),
+                            space: "inbox".into(),
+                            kind: EventKind::NoteCreated,
+                            at: 1_700_000_000,
+                            actor: "test".into(),
+                            payload: payload(&format!("{w}-{i}")),
+                        };
+                        store.append_batch(vec![event]).unwrap();
+                        let seen = store.state().unwrap().notes.len();
+                        assert!(seen >= 1);
+                    }
+                })
+            })
+            .collect();
+        let readers: Vec<_> = (0..4)
+            .map(|_| {
+                let path = path.clone();
+                std::thread::spawn(move || {
+                    let store = Store::open(&path).unwrap();
+                    let mut last = 0;
+                    for _ in 0..50 {
+                        let now = store.state().unwrap().notes.len();
+                        assert!(now >= last, "the state went back from {last} to {now}");
+                        last = now;
+                    }
+                })
+            })
+            .collect();
+        for handle in writers.into_iter().chain(readers) {
+            handle.join().unwrap();
+        }
+        let store = Store::open(&path).unwrap();
+        let cached = store.state().unwrap();
+        let replayed = State::replay(&store.events().unwrap()).unwrap();
+        assert_eq!(cached.notes.len(), 100);
+        assert_eq!(cached.notes.len(), replayed.notes.len());
     }
 
     #[test]
