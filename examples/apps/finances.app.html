@@ -42,6 +42,7 @@ label.field>span{display:block;font-size:.85rem;color:var(--muted);margin-bottom
 .chip.on{background:var(--hl);color:var(--hl-ink);border-color:var(--hl);font-weight:650}
 svg{display:block;width:100%;height:auto;overflow:visible}
 svg text{fill:var(--muted);font-size:11px}
+svg.fc text{font-size:21px}
 .cat{margin:.5rem 0}
 .cat .t{display:flex;justify-content:space-between;gap:.5rem;font-size:.92rem}
 .cat .bar2{height:9px;border-radius:5px;background:var(--line);overflow:hidden;margin:.2rem 0}
@@ -175,9 +176,21 @@ const parseIso=s=>{const [y,m,d]=String(s).slice(0,10).split('-').map(Number);re
 const addDays=(d,n)=>new Date(d.getFullYear(),d.getMonth(),d.getDate()+n,12);
 const frDate=d=>pad(d.getDate())+'/'+pad(d.getMonth()+1);
 const fmtDate=v=>{if(v==null||v==='')return '';const d=typeof v==='number'?new Date(v<1e12?v*1000:v):new Date(v);return isNaN(d)?'':pad(d.getDate())+'/'+pad(d.getMonth()+1)+'/'+d.getFullYear()};
-function readPayday(){try{const v=parseInt(localStorage.getItem('finances.jour_paie'),10);return v>=1&&v<=31?v:28}catch(e){return 28}}
-let payday=readPayday(), reports=[], reportText=null, reportOpen=false;
-function savePayday(){try{localStorage.setItem('finances.jour_paie',String(payday))}catch(e){}}
+const PAY_FILE=/^reglage-jour-de-paie-(\d{1,2})\.txt$/;
+let payday=28, payTimer=null, reports=[], reportText=null, reportOpen=false;
+// La page est isolée (pas de stockage local) : le réglage est gardé dans l'espace, sous forme d'un petit fichier.
+function savePayday(){
+  clearTimeout(payTimer);
+  payTimer=setTimeout(async()=>{
+    const day=payday;
+    try{
+      const old=((await call('files',{})).items||[]).filter(f=>PAY_FILE.test(f.name||''));
+      const body=btoa('jour_paie='+day+'\n'+new Date().toISOString());
+      await call('put_file',{name:'reglage-jour-de-paie-'+day+'.txt',mime:'text/plain',base64:body});
+      for(const f of old) await call('retire_file',{id:f.id});
+    }catch(e){}
+  },700);
+}
 // Première date strictement après aujourd'hui qui tombe le jour de paie (dernier jour du mois si le mois est plus court).
 function nextPayday(from){
   for(let off=0;off<3;off++){
@@ -225,7 +238,7 @@ function forecastChart(f){
   const ticks=[0,Math.floor(f.days/2),f.days].filter((v,i,a)=>a.indexOf(v)===i).map((i,k,a)=>`<text x="${x(i)}" y="${H-6}" text-anchor="${i===0?'start':i===f.days?'end':'middle'}">${frDate(f.points[i].d)}</text>`).join('');
   const zero=min<0?`<line x1="${padL}" x2="${W-padR}" y1="${y(0)}" y2="${y(0)}" stroke="var(--bad)" stroke-dasharray="4 4"/><text x="${padL}" y="${y(0)-4}">0 €</text>`:'';
   const prob=f.reliable?`<path fill="none" stroke="var(--warn)" stroke-width="2.5" stroke-dasharray="6 5" vector-effect="non-scaling-stroke" d="${line('prob')}"/><circle cx="${x(f.days)}" cy="${y(last.prob)}" r="4" fill="var(--warn)"/><text x="${x(f.days)+8}" y="${y(last.prob)+(close?14:4)}" style="fill:var(--warn)">${esc(euro(Math.round(last.prob)))}</text>`:'';
-  return `<svg viewBox="0 0 ${W} ${H}" role="img" aria-label="Solde prévu et solde probable, d'aujourd'hui à la veille de la paie"><line x1="${padL}" x2="${W-padR}" y1="${padT}" y2="${padT}" stroke="var(--line)"/><line x1="${padL}" x2="${W-padR}" y1="${H-padB}" y2="${H-padB}" stroke="var(--line)"/>${zero}<path fill="none" stroke="var(--blue)" stroke-width="2.5" vector-effect="non-scaling-stroke" d="${line('prevu')}"/><circle cx="${x(0)}" cy="${y(f.points[0].prevu)}" r="4" fill="var(--blue)"/><circle cx="${x(f.days)}" cy="${y(last.prevu)}" r="4" fill="var(--blue)"/><text x="${x(f.days)+8}" y="${y(last.prevu)+4}" style="fill:var(--blue)">${esc(euro(Math.round(last.prevu)))}</text>${prob}${ticks}</svg>`;
+  return `<svg class="fc" viewBox="0 0 ${W} ${H}" role="img" aria-label="Solde prévu et solde probable, d'aujourd'hui à la veille de la paie"><line x1="${padL}" x2="${W-padR}" y1="${padT}" y2="${padT}" stroke="var(--line)"/><line x1="${padL}" x2="${W-padR}" y1="${H-padB}" y2="${H-padB}" stroke="var(--line)"/>${zero}<path fill="none" stroke="var(--blue)" stroke-width="2.5" vector-effect="non-scaling-stroke" d="${line('prevu')}"/><circle cx="${x(0)}" cy="${y(f.points[0].prevu)}" r="4" fill="var(--blue)"/><circle cx="${x(f.days)}" cy="${y(last.prevu)}" r="4" fill="var(--blue)"/><text x="${x(f.days)+8}" y="${y(last.prevu)+4}" style="fill:var(--blue)">${esc(euro(Math.round(last.prevu)))}</text>${prob}${ticks}</svg>`;
 }
 function payControl(){
   return `<div class="bar paycfg"><span class="muted">Jour de paie</span><div class="stepper"><button data-act="payminus" aria-label="Jour de paie, un jour plus tôt">−</button><strong aria-live="polite">${payday}</strong><button data-act="payplus" aria-label="Jour de paie, un jour plus tard">+</button></div></div>${payday>28?'<p class="muted">Les mois plus courts, la paie tombe le dernier jour du mois.</p>':''}`;
@@ -234,16 +247,16 @@ function paieCard(){
   const f=forecast();
   const head='<span class="k">Solde la veille de la prochaine paie</span>';
   if(!f) return `<div class="card paie" id="paie">${head}<p>Ajoute le solde d'un compte pour voir ce qu'il te restera avant la paie.</p>${payControl()}</div>`;
-  const rest=Math.round(f.prevu), r=f.rates;
+  const rest=Math.round(f.prevu)||0, r=f.rates;
   const phrase=rest>=0?`Il te restera ${euro(rest)} le ${frDate(f.eve)}.`:`Il te manquera ${euro(-rest)} le ${frDate(f.eve)}.`;
   const wait=f.days+1;
   const hyp=!r.span
     ?'Aucune dépense enregistrée récemment : rien n’est déduit du solde.'
     :f.reliable
-      ?`Hypothèse : ${euro(r.unforeseen,2)} d’achats imprévus par jour (${IMPREVU.join(', ')}), moyenne des ${r.span} derniers jours, en plus du budget courant de ${euro(r.planned,2)} par jour.`
+      ?`Hypothèse : ${euro(r.unforeseen,2)} d’imprévus par jour (${IMPREVU.join(', ')}), sur ${r.span} jours.`
       :`Historique trop court (${r.span} jour${r.span>1?'s':''} d’opérations, ${MIN_HISTORY} nécessaires) : la courbe probable suit la prévue. Budget courant : ${euro(r.planned,2)} par jour.`;
   return `<div class="card paie" id="paie">${head}
-<strong class="amount ${rest<0?'down':''}">${esc(euro(rest))}</strong>
+<strong class="amount ${rest<0?'down':''}">${esc(euro(Math.abs(rest)))}</strong>
 <p class="phrase">${esc(phrase)}</p>
 <p class="muted">Paie le ${frDate(f.pay)}, dans ${wait} jour${wait>1?'s':''}. Solde actuel ${esc(euro(f.total))}, moins ${esc(euro(Math.round(f.spent)))} de dépenses prévues.</p>
 ${f.reliable?`<p>Plus probablement <b class="${f.prob<0?'down':''}">${esc(euro(Math.round(f.prob)))}</b>, avec les achats imprévus.</p>`:''}
@@ -255,6 +268,8 @@ ${payControl()}</div>`;
 const readable=f=>/^text\//i.test(f.mime||'')||/\.(md|txt|csv)$/i.test(f.name||'');
 async function loadReports(){
   const r=await call('files',{});
+  const set=(r.items||[]).filter(f=>PAY_FILE.test(f.name||'')).sort((a,b)=>String(b.created_at||'').localeCompare(String(a.created_at||'')))[0];
+  if(set){const v=+set.name.match(PAY_FILE)[1];if(v>=1&&v<=31) payday=v}
   reports=(r.items||[]).filter(f=>/rapport|bilan|report/i.test(f.name||'')).sort((a,b)=>String(b.created_at||'').localeCompare(String(a.created_at||''),'fr',{numeric:true}));
 }
 function reportCard(){
@@ -435,7 +450,7 @@ function amountOf(cells){
 }
 async function listFiles(){
   const r=await call('files',{});
-  files=(r.items||[]).filter(f=>/csv|text|ofx|qif/i.test(f.mime||'')||/\.(csv|txt|ofx|qif)$/i.test(f.name||''));
+  files=(r.items||[]).filter(f=>!PAY_FILE.test(f.name||'')).filter(f=>/csv|text|ofx|qif/i.test(f.mime||'')||/\.(csv|txt|ofx|qif)$/i.test(f.name||''));
   render();
 }
 async function readFile(id){

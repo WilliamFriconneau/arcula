@@ -391,7 +391,16 @@ try {
   assert.equal(await app.locator("#paie .paycfg strong").innerText(), "28");
   await app.getByRole("button", { name: "Jour de paie, un jour plus tard" }).click();
   assert.equal(await app.locator("#paie .paycfg strong").innerText(), "29");
+  // Le réglage survit au rechargement de la page (stocké dans l'espace, pas dans le navigateur).
+  await page.waitForTimeout(1500);
+  await page.goto(`${url}/app/page/finances/${money.id}`);
+  await app.getByText("Solde la veille de la prochaine paie").waitFor();
+  assert.equal(await app.locator("#paie .paycfg strong").innerText(), "29");
   await app.getByRole("button", { name: "Jour de paie, un jour plus tôt" }).click();
+  assert.equal(await app.locator("#paie .paycfg strong").innerText(), "28");
+  await page.waitForTimeout(1500);
+  await page.goto(`${url}/app/page/finances/${money.id}`);
+  await app.getByText("Solde la veille de la prochaine paie").waitFor();
   assert.equal(await app.locator("#paie .paycfg strong").innerText(), "28");
   await app.getByRole("heading", { name: "rapport-essai.md" }).waitFor();
   await app.getByRole("button", { name: "Lire" }).click();
