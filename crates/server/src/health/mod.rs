@@ -5,6 +5,7 @@
 //! counters, same refusals. Rows live in ordinary bases of the space, created when missing.
 
 mod ingest;
+mod journal;
 mod model;
 mod normalize;
 mod notes;
@@ -160,12 +161,12 @@ fn valid_value(kind: Kind, value: &Value) -> bool {
                         object
                             .keys()
                             .all(|key| RECORD.iter().any(|(name, _, _)| key == name))
-                            && RECORD.iter().all(|(name, kind, required)| {
-                                match object.get(*name) {
+                            && RECORD
+                                .iter()
+                                .all(|(name, kind, required)| match object.get(*name) {
                                     Some(value) => valid_value(*kind, value),
                                     None => !required,
-                                }
-                            })
+                                })
                     })
                 })
         }),
@@ -400,7 +401,16 @@ pub fn symptoms(app: &App, auth: &KeyAuth, args: &Value) -> Result<Value, Fail> 
         return Ok(json!({ "space": space, "total": 0, "items": [] }));
     };
     let column = |name: &str| base.columns.iter().position(|c| c.name == name);
-    let names = ["id_entree", "date", "instant", "categorie", "intensite", "libelle", "note", "source"];
+    let names = [
+        "id_entree",
+        "date",
+        "instant",
+        "categorie",
+        "intensite",
+        "libelle",
+        "note",
+        "source",
+    ];
     let positions: Vec<Option<usize>> = names.iter().map(|name| column(name)).collect();
     let mut rows: Vec<serde_json::Map<String, Value>> = base
         .rows
@@ -410,7 +420,10 @@ pub fn symptoms(app: &App, auth: &KeyAuth, args: &Value) -> Result<Value, Fail> 
                 .iter()
                 .zip(&positions)
                 .map(|(name, at)| {
-                    let value = at.and_then(|i| row.get(i)).map(String::as_str).unwrap_or("");
+                    let value = at
+                        .and_then(|i| row.get(i))
+                        .map(String::as_str)
+                        .unwrap_or("");
                     ((*name).to_string(), Value::String(value.to_string()))
                 })
                 .collect()
@@ -434,7 +447,12 @@ pub fn symptoms(app: &App, auth: &KeyAuth, args: &Value) -> Result<Value, Fail> 
     Ok(json!({ "space": space, "total": total, "items": rows }))
 }
 
-fn find_base<'a>(state: &'a State, account: &'a str, space: &str, name: &str) -> Option<&'a arcula_core::Base> {
+fn find_base<'a>(
+    state: &'a State,
+    account: &'a str,
+    space: &str,
+    name: &str,
+) -> Option<&'a arcula_core::Base> {
     state
         .live_bases(account)
         .find(|base| base.space == space && base.name.to_lowercase() == name.to_lowercase())
@@ -479,7 +497,10 @@ fn kind_status(state: &State, account: &str, space: &str, kind: &str) -> Value {
     for pair in days.windows(2) {
         let (before, after) = (pair[0], pair[1]);
         if (after - before).num_days() > 1 {
-            gaps.push((before + chrono::Duration::days(1), after - chrono::Duration::days(1)));
+            gaps.push((
+                before + chrono::Duration::days(1),
+                after - chrono::Duration::days(1),
+            ));
         }
     }
     let total = gaps.len();
@@ -540,7 +561,16 @@ pub fn token_spaces(app: &App, auth: &KeyAuth, whoami: bool) -> Value {
         })
         .unwrap_or_default();
     if whoami {
-        let kinds: &[&str] = if auth.key_id.starts_with("oauth:") { &normalize::KINDS } else { &["vitals_day", "symptom"] };
+        let all: Vec<&str> = normalize::KINDS
+            .iter()
+            .chain(journal::KINDS.iter())
+            .copied()
+            .collect();
+        let kinds: &[&str] = if auth.key_id.starts_with("oauth:") {
+            &all
+        } else {
+            &["vitals_day", "symptom"]
+        };
         json!({
             "scope": auth.scope,
             "spaces": granted,
@@ -599,9 +629,14 @@ pub fn call(app: &App, auth: &KeyAuth, name: &str, args: &Value) -> Result<Value
         // A signed-in sender consented to every health kind; a deposit key keeps its two.
         if auth.scope == arcula_core::KeyScope::Health
             && !auth.key_id.starts_with("oauth:")
-            && input.records.iter().any(|record| !matches!(record.kind.as_str(), "vitals_day" | "symptom"))
+            && input
+                .records
+                .iter()
+                .any(|record| !matches!(record.kind.as_str(), "vitals_day" | "symptom"))
         {
-            return Err(invalid("cette clé ne dépose que des relevés vitals_day et symptom"));
+            return Err(invalid(
+                "cette clé ne dépose que des relevés vitals_day et symptom",
+            ));
         }
         if auth.scope == arcula_core::KeyScope::Health
             && input
@@ -609,13 +644,20 @@ pub fn call(app: &App, auth: &KeyAuth, name: &str, args: &Value) -> Result<Value
                 .iter()
                 .any(|record| record.data.values().any(serde_json::Value::is_null))
         {
-            return Err(invalid("cette clé ne peut pas effacer de valeur (null refusé)"));
+            return Err(invalid(
+                "cette clé ne peut pas effacer de valeur (null refusé)",
+            ));
         }
         (input.space, input.source, false, Some(input.records))
     } else {
         let input: IngestNotes = parse(args)?;
         check_source(&input.source)?;
-        (input.from_space, input.source, input.dry_run.unwrap_or(true), None)
+        (
+            input.from_space,
+            input.source,
+            input.dry_run.unwrap_or(true),
+            None,
+        )
     };
     let mut store = app
         .memory(&auth.account)
@@ -647,7 +689,10 @@ pub fn call(app: &App, auth: &KeyAuth, name: &str, args: &Value) -> Result<Value
             // The end of a batch arms the janitor (see `janitor_ingest_tick`); no right needed.
             if value["records_ok"].as_u64().unwrap_or(0) > 0 {
                 if let Ok(meta) = app.store.lock() {
-                    let _ = meta.set_setting(&format!("janitor_ingest_at:{}", auth.account), &arcula_core::now().to_string());
+                    let _ = meta.set_setting(
+                        &format!("janitor_ingest_at:{}", auth.account),
+                        &arcula_core::now().to_string(),
+                    );
                 }
             }
             // A deposit-only key must not read stored values back through the summary.
@@ -659,7 +704,16 @@ pub fn call(app: &App, auth: &KeyAuth, name: &str, args: &Value) -> Result<Value
                         .iter()
                         .filter_map(|field| map.get(*field).and_then(Value::as_u64))
                         .sum();
-                    for field in ["overwrites", "overwritten", "identical", "duplicates", "created", "updated", "unchanged", "view"] {
+                    for field in [
+                        "overwrites",
+                        "overwritten",
+                        "identical",
+                        "duplicates",
+                        "created",
+                        "updated",
+                        "unchanged",
+                        "view",
+                    ] {
                         map.remove(field);
                     }
                     map.insert("stored".into(), total.into());
@@ -669,7 +723,8 @@ pub fn call(app: &App, auth: &KeyAuth, name: &str, args: &Value) -> Result<Value
         }
         None => {
             let found = notes::run_notes(&mut ctx, dry_run).map_err(written)?;
-            let mut result = json!({"dry_run": dry_run, "notes": out(serde_json::to_value(found.scan))?});
+            let mut result =
+                json!({"dry_run": dry_run, "notes": out(serde_json::to_value(found.scan))?});
             if let Some(done) = found.written {
                 result["ingest"] = out(serde_json::to_value(done))?;
             }
@@ -691,7 +746,11 @@ fn anomalies(app: &App, auth: &KeyAuth, args: &Value) -> Result<Value, Fail> {
         .lock()
         .map_err(|_| ("store_unavailable", "magasin occupé".to_string()))?;
     let report = store
-        .anomalies(&auth.account, query.since, query.limit.unwrap_or(50) as usize)
+        .anomalies(
+            &auth.account,
+            query.since,
+            query.limit.unwrap_or(50) as usize,
+        )
         .map_err(|_| ("internal_error", "Internal error".to_string()))?;
     Ok(json!({
         "chain": if report.broken_at.is_some() { "broken" } else { "ok" },
