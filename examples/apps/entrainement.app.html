@@ -14,7 +14,7 @@ nav.tabs{position:sticky;top:0;z-index:3;display:flex;gap:.4rem;background:var(-
 nav.tabs button{flex:1;min-height:44px}
 h2{font-size:1.05rem;margin:0 0 .4rem}
 section{scroll-margin-top:60px}
-.tiles{display:grid;grid-template-columns:repeat(4,1fr);gap:.5rem}
+.tiles{display:grid;grid-template-columns:repeat(auto-fit,minmax(9rem,1fr));gap:.5rem}
 .tiles .card{margin:0;padding:.55rem;text-align:center}
 .tiles strong{display:block;font-size:1.45rem;font-variant-numeric:tabular-nums}
 .tiles span{font-size:.75rem;color:var(--muted)}
@@ -25,7 +25,6 @@ svg text{fill:var(--muted);font-size:11px}
 .goal{margin:.45rem 0}.goal div{display:flex;justify-content:space-between;gap:.5rem;font-size:.9rem}
 .bar{height:8px;border-radius:4px;background:var(--line);overflow:hidden}.bar i{display:block;height:100%;background:var(--hl)}
 .log{border-top:1px solid var(--line);padding:.4rem 0}.log b{display:block}
-@media(max-width:30rem){.tiles{grid-template-columns:repeat(2,1fr)}}
 @media(min-width:56rem){.grid{grid-template-columns:repeat(3,minmax(0,1fr))}.cols{display:grid;grid-template-columns:minmax(0,1fr) minmax(0,1fr);gap:1rem;align-items:start}}
 h1{font-size:1.45rem;line-height:1.2;margin:.4rem 0}
 p{margin:.35rem 0}
@@ -80,7 +79,7 @@ const clock=()=>{const d=new Date();return pad(d.getHours())+':'+pad(d.getMinute
 const day=s=>new Date(s+'T12:00').toLocaleDateString('fr-FR',{weekday:'long',day:'numeric',month:'long'});
 const uid=()=>Date.now().toString(36)+Math.random().toString(36).slice(2,8);
 const TODO='prévu', DONE='fait';
-let B={}, bank=[], programme=[], rows=[], log=[], goals=[], chosen='', filter={ex:'',days:30}, shown=8, date=today(), idx=0, cur=null, draft=null, view='session', busy=false, error='', last={}, pain=false;
+let trimp=null, B={}, bank=[], programme=[], rows=[], log=[], goals=[], chosen='', filter={ex:'',days:30}, shown=8, date=today(), idx=0, cur=null, draft=null, view='session', busy=false, error='', last={}, pain=false;
 
 const call=(op,args)=>arcula.call(op,args);
 async function all(base,filters){let out=[],cursor;do{const r=await call('rows',{base,filters,limit:200,cursor});out=out.concat(r.items);cursor=r.next_cursor}while(cursor&&out.length<5000);return out}
@@ -100,6 +99,8 @@ async function load(){
   if(B.plan) programme=(await all(B.plan.id)).map(r=>r.values);
   if(B.goals) goals=(await all(B.goals.id)).map(r=>r.values);
   log=await all(B.log.id);
+  const daily=list.find(b=>has(b,'date','charge_trimp_7j'));
+  if(daily) trimp=(await all(daily.id)).map(r=>r.values).filter(v=>v.charge_trimp_7j!=null).sort((a,b)=>b.date.localeCompare(a.date))[0]||null;
   const on=d=>log.filter(r=>r.values.date===d);
   rows=on(date);
   if(!rows.length){const next=log.filter(r=>r.values.statut===TODO&&r.values.date>date).map(r=>r.values.date).sort()[0];if(next){date=next;rows=on(date)}}
@@ -321,7 +322,7 @@ function stats(){
   const perWeek=weeks.map(w=>({x:short(w),y:volume(done.filter(v=>monday(v.date)===w))}));
   const effort=weeks.map(w=>({x:short(w),y:mean(done.filter(v=>monday(v.date)===w&&v.rpe!=null).map(v=>v.rpe))})).filter(p=>p.y!=null).map(p=>({x:p.x,y:nice(p.y)}));
   const tile=(v,t)=>`<div class="card"><strong>${v}</strong><span>${t}</span></div>`;
-  $('#stats').innerHTML=`<div class="tiles">${tile(week.length,'séries sur 7 jours')}${tile(num(Math.round(volume(week))),'kg soulevés sur 7 jours')}${tile(rpe==null?'–':num(nice(rpe)),'effort moyen sur 10')}${tile(sessions,'séances sur 30 jours')}</div>
+  $('#stats').innerHTML=`<div class="tiles">${tile(week.length,'séries sur 7 jours')}${tile(num(Math.round(volume(week))),'kg soulevés sur 7 jours')}${tile(rpe==null?'–':num(nice(rpe)),'effort moyen sur 10')}${tile(sessions,'séances sur 30 jours')}${trimp?tile(num(Math.round(trimp.charge_trimp_7j)),'charge sur 7 jours (TRIMP, effort cardiaque cumulé) au '+esc(short(trimp.date))):''}</div>
 <div class="grid"><div class="card"><h2>Charge par exercice</h2><select id="ex" aria-label="Exercice suivi">${names.map(n=>`<option ${n===chosen?'selected':''}>${esc(n)}</option>`).join('')}</select>${chart(curve,'Charge maximale par séance : '+chosen)}${best.size?`<p class="muted">Record : ${num(Math.max(...best.values()))} kg</p>`:''}</div>
 <div class="card"><h2>Volume par semaine (kg)</h2>${chart(perWeek,'Volume par semaine',true)}<h2>Effort moyen</h2>${chart(effort,'Effort moyen par semaine')}</div>
 <div class="card"><h2>Objectifs de la semaine</h2>${objectives(week)}</div></div>`;
