@@ -122,16 +122,47 @@ fn safe_next(next: &str) -> String {
     }
 }
 
-fn cookie_state(headers: &HeaderMap) -> String {
+fn cookie_value(headers: &HeaderMap, name: &str) -> String {
+    let prefix = format!("{name}=");
     headers
         .get(header::COOKIE)
         .and_then(|v| v.to_str().ok())
         .unwrap_or("")
         .split(';')
-        .filter_map(|p| p.trim().strip_prefix("arcula_lstate="))
+        .filter_map(|p| p.trim().strip_prefix(prefix.as_str()))
         .next()
         .unwrap_or("")
         .to_string()
+}
+
+fn cookie_state(headers: &HeaderMap) -> String {
+    cookie_value(headers, "arcula_lstate")
+}
+
+/// Une personne connectee par Loculus qui n'a pas encore de memoire : la creation n'a lieu que si elle
+/// la demande elle-meme (bouton), jamais en silence.
+struct Ticket {
+    sub: String,
+    email: String,
+    next: String,
+    entitlement: Option<i64>,
+    expires: i64,
+}
+
+fn tickets() -> &'static Mutex<HashMap<String, Ticket>> {
+    static T: OnceLock<Mutex<HashMap<String, Ticket>>> = OnceLock::new();
+    T.get_or_init(|| Mutex::new(HashMap::new()))
+}
+
+enum Resolved {
+    Account(String),
+    /// Aucune memoire liee : proposer d'en creer une.
+    Offer(Option<i64>),
+}
+
+enum Done {
+    Session { token: String, next: String },
+    Offer { ticket: String },
 }
 
 fn problem(message: &str) -> Response {
@@ -297,15 +328,16 @@ pub(crate) fn claim_allowed(store: &arcula_core::Store, target: &str) -> bool {
     store.setting(&format!("loculus_claim_ok:{target}")).ok().flatten().as_deref() == Some("ok")
 }
 
-/// Trouve ou etablit la memoire liee a ce compte Loculus.
-fn resolve_account(app: &App, c: &Cfg, who: &Identity) -> Result<String, String> {
+/// Trouve la memoire liee a ce compte Loculus. Une reprise (`claim`) est une autorisation donnee d'avance
+/// par invitation ; une memoire neuve, elle, n'est jamais creee ici : elle est proposee (voir `create`).
+fn resolve_account(app: &App, c: &Cfg, who: &Identity) -> Result<Resolved, String> {
     {
         let store = app.store.lock().map_err(|_| "base indisponible")?;
         if let Some(account) = store.identity_account(&who.sub).map_err(|e| e.to_string())? {
-            return Ok(account);
+            return Ok(Resolved::Account(account));
         }
     }
-    let mut chosen: Option<(i64, String)> = None;
+    let mut new_right: Option<i64> = None;
     for (id, kind, target) in entitlements(c, &who.sub) {
         let store = app.store.lock().map_err(|_| "base indisponible")?;
         let email = (!who.email.is_empty()).then_some(who.email.as_str());
@@ -325,26 +357,37 @@ fn resolve_account(app: &App, c: &Cfg, who: &Identity) -> Result<String, String>
                 store.bind_identity(&who.sub, &target, email).map_err(|e| e.to_string())?;
                 let _ = store.set_setting(&format!("loculus_claim_ok:{target}"), "used");
                 eprintln!("loculus: liaison sub={} compte={target} droit=claim", who.sub);
-                chosen = Some((id, target));
-                break;
+                consume(c, id);
+                return Ok(Resolved::Account(target));
             }
-            "new" => {
-                let name = fresh_account_name(&store);
-                store.create_account(&name, email).map_err(|e| e.to_string())?;
-                store.bind_identity(&who.sub, &name, email).map_err(|e| e.to_string())?;
-                eprintln!("loculus: liaison sub={} compte={name} droit=new", who.sub);
-                chosen = Some((id, name));
-                break;
-            }
+            "new" if new_right.is_none() => new_right = Some(id),
             _ => {}
         }
     }
-    match chosen {
-        Some((id, account)) => {
-            consume(c, id);
-            Ok(account)
-        }
-        None => Err("aucune mémoire Arcula n'est associée à ce compte Loculus".into()),
+    Ok(Resolved::Offer(new_right))
+}
+
+/// Page de passage apres une connexion : le cookie de session est SameSite=Strict, donc non envoye tant que
+/// la navigation vient d'un autre site (le retour de Loculus). Le rafraichissement lance depuis cette page
+/// est interne au site et emporte la session : la demande d'origine reprend.
+fn passage(app: &App, token: &str, next: &str, heading: &str, text: &str) -> Response {
+    let shown = crate::site::escape(next);
+    let response = page_public(
+        "Connexion",
+        &format!(
+            r#"<meta http-equiv="refresh" content="0;url={shown}">
+<h1>{heading}</h1>
+<p>{text}</p>
+<p>Si rien ne se passe, <a href="{shown}">continuez ici</a>.</p>"#
+        ),
+    )
+    .into_response();
+    attach_session(app, response, token)
+}
+
+fn clear_cookie(response: &mut Response, name: &str) {
+    if let Ok(v) = HeaderValue::from_str(&format!("{name}=; HttpOnly; SameSite=Lax; Path=/auth/loculus; Max-Age=0")) {
+        response.headers_mut().append(header::SET_COOKIE, v);
     }
 }
 
@@ -364,17 +407,31 @@ pub async fn callback(State(app): State<App>, headers: HeaderMap, Query(q): Quer
     }
     let code = code.clone();
     let app2 = app.clone();
-    let result = tokio::task::spawn_blocking(move || -> Result<String, String> {
+    let result = tokio::task::spawn_blocking(move || -> Result<Done, String> {
         let who = exchange(c, &code, &p.verifier, &p.nonce)?;
-        let account = resolve_account(&app2, c, &who)?;
-        let token = {
-            let store = app2.store.lock().map_err(|_| "base indisponible".to_string())?;
-            store.create_session(&account, SESSION_TTL).map_err(|e| e.to_string())?
-        };
-        Ok(format!("{token}\n{}", p.next))
+        match resolve_account(&app2, c, &who)? {
+            Resolved::Account(account) => {
+                let token = {
+                    let store = app2.store.lock().map_err(|_| "base indisponible".to_string())?;
+                    store.create_session(&account, SESSION_TTL).map_err(|e| e.to_string())?
+                };
+                Ok(Done::Session { token, next: p.next })
+            }
+            Resolved::Offer(entitlement) => {
+                let mut t = tickets().lock().unwrap();
+                let now = arcula_core::now();
+                t.retain(|_, v| v.expires > now);
+                if t.len() > 500 {
+                    return Err("trop de demandes en cours, réessayez dans un instant".into());
+                }
+                let ticket = random();
+                t.insert(ticket.clone(), Ticket { sub: who.sub, email: who.email, next: p.next, entitlement, expires: now + 600 });
+                Ok(Done::Offer { ticket })
+            }
+        }
     })
     .await;
-    let outcome = match result {
+    let done = match result {
         Ok(Ok(v)) => v,
         Ok(Err(e)) => {
             eprintln!("loculus: connexion refusee : {e}");
@@ -385,27 +442,89 @@ pub async fn callback(State(app): State<App>, headers: HeaderMap, Query(q): Quer
             return problem("Connexion impossible.");
         }
     };
-    let (token, next) = outcome.split_once('\n').unwrap_or((&outcome, "/app"));
-    eprintln!("loculus: connexion acceptee");
-    // Une page de passage plutôt qu'une redirection : le cookie de session est SameSite=Strict, donc non
-    // envoyé tant que la navigation vient d'un autre site (le retour de Loculus). Le rafraîchissement
-    // lancé depuis cette page est interne au site et emporte la session : la demande d'origine reprend.
-    let shown = crate::site::escape(next);
-    let response = page_public(
-        "Connexion réussie",
-        &format!(
-            r#"<meta http-equiv="refresh" content="0;url={shown}">
-<h1>Connexion réussie</h1>
-<p>Vous êtes connecté avec Loculus, votre connexion unique. Poursuite en cours…</p>
-<p><a class="button" href="{shown}">Continuer</a></p>"#
-        ),
-    )
-    .into_response();
-    let mut response = attach_session(&app, response, token);
-    response.headers_mut().append(
-        header::SET_COOKIE,
-        HeaderValue::from_static("arcula_lstate=; HttpOnly; SameSite=Lax; Path=/auth/loculus; Max-Age=0"),
-    );
+    let mut response = match done {
+        Done::Session { token, next } => {
+            eprintln!("loculus: connexion acceptee");
+            passage(&app, &token, &next, "Connexion réussie", "Vous êtes connecté avec Loculus, votre connexion unique. Poursuite en cours…")
+        }
+        Done::Offer { ticket } => {
+            eprintln!("loculus: compte sans memoire, creation proposee");
+            let mut r = page_public(
+                "Connexion",
+                &format!(
+                    r#"<h1>Créer ma mémoire Arcula</h1>
+<p>Vous êtes connecté avec Loculus, mais vous n'avez pas encore de mémoire Arcula.</p>
+<p>Arcula est votre mémoire personnelle : vos applications et votre IA peuvent y lire ou y ajouter des informations, avec votre accord.</p>
+<form method="post" action="/auth/loculus/create">
+<input type="hidden" name="ticket" value="{ticket}">
+<p><button type="submit" name="decision" value="create">Créer ma mémoire Arcula</button>
+<button type="submit" name="decision" value="cancel" class="secondary">Pas maintenant</button></p>
+</form>"#
+                ),
+            )
+            .into_response();
+            if let Ok(v) = HeaderValue::from_str(&format!("arcula_lcreate={ticket}; HttpOnly; SameSite=Strict; Path=/auth/loculus; Max-Age=600{}", if app.public { "; Secure" } else { "" })) {
+                r.headers_mut().append(header::SET_COOKIE, v);
+            }
+            r
+        }
+    };
+    clear_cookie(&mut response, "arcula_lstate");
+    response
+}
+
+/// Creation d'une memoire neuve, uniquement sur demande expresse de la personne (bouton) et seulement
+/// pour une identite Loculus verifiee par ce serveur (billet a usage unique, lie a un cookie).
+pub async fn create(State(app): State<App>, headers: HeaderMap, axum::extract::Form(form): axum::extract::Form<HashMap<String, String>>) -> Response {
+    let Some(c) = cfg() else { return problem("La connexion par Loculus n'est pas activée.") };
+    let ticket = form.get("ticket").cloned().unwrap_or_default();
+    if ticket.is_empty() || cookie_value(&headers, "arcula_lcreate") != ticket {
+        return problem("Session de connexion introuvable. Recommencez.");
+    }
+    let Some(t) = tickets().lock().unwrap().remove(&ticket) else { return problem("Session de connexion expirée. Recommencez.") };
+    if t.expires < arcula_core::now() {
+        return problem("Session de connexion expirée. Recommencez.");
+    }
+    if form.get("decision").map(String::as_str) != Some("create") {
+        eprintln!("loculus: creation de memoire declinee");
+        let mut r = page_public(
+            "Connexion",
+            r#"<h1>Rien n'a été créé</h1><p>Vous pouvez revenir quand vous le souhaitez : votre compte Loculus reste intact.</p>"#,
+        )
+        .into_response();
+        clear_cookie(&mut r, "arcula_lcreate");
+        return r;
+    }
+    let app2 = app.clone();
+    let next = t.next.clone();
+    let result = tokio::task::spawn_blocking(move || -> Result<String, String> {
+        let account = {
+            let store = app2.store.lock().map_err(|_| "base indisponible".to_string())?;
+            match store.identity_account(&t.sub).map_err(|e| e.to_string())? {
+                Some(existing) => existing,
+                None => {
+                    let email = (!t.email.is_empty()).then_some(t.email.as_str());
+                    let name = fresh_account_name(&store);
+                    store.create_account(&name, email).map_err(|e| e.to_string())?;
+                    store.bind_identity(&t.sub, &name, email).map_err(|e| e.to_string())?;
+                    eprintln!("loculus: liaison sub={} compte={name} creation=demandee", t.sub);
+                    if let Some(id) = t.entitlement {
+                        consume(c, id);
+                    }
+                    name
+                }
+            }
+        };
+        let store = app2.store.lock().map_err(|_| "base indisponible".to_string())?;
+        store.create_session(&account, SESSION_TTL).map_err(|e| e.to_string())
+    })
+    .await;
+    let token = match result {
+        Ok(Ok(token)) => token,
+        _ => return problem("Création impossible."),
+    };
+    let mut response = passage(&app, &token, &next, "Votre mémoire est prête", "Votre mémoire Arcula est créée. Poursuite en cours…");
+    clear_cookie(&mut response, "arcula_lcreate");
     response
 }
 
