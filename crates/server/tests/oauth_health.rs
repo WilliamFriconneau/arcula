@@ -479,6 +479,24 @@ async fn a_signed_in_app_deposits_signs_and_moods_in_the_existing_journals_only(
     assert_eq!(values["source"], "essai");
     assert_eq!(values["severite"], "mod\u{e9}r\u{e9}");
 
+    // A retirement is final: replaying the retired entry does not bring it back.
+    let row_id = rows["items"][0]["id"].as_str().unwrap().to_owned();
+    let retired = mcp(
+        &app,
+        &key,
+        "base_retire",
+        json!({ "row": row_id, "reason": "essai" }),
+    )
+    .await;
+    assert_ne!(retired["_is_error"], json!(true), "{retired}");
+    let replay = mcp(&app, &token, "health_ingest", json!({ "space": "carnet-a", "source": "essai", "records": [records[0].clone()] })).await;
+    assert_eq!(replay["records_ok"], 1, "{replay}");
+    let after = mcp(&app, &key, "base_rows", json!({ "base": "Journal des signes v2", "limit": 50 })).await;
+    assert_eq!(after["items"].as_array().unwrap().len(), 0, "{after}");
+    let out_of_range = json!([{ "kind": "mood", "id": "m9", "data": { "date": "2026-01-05", "heure": "10:00", "type": "moment", "valence": 9 } }]);
+    let refused = mcp(&app, &token, "health_ingest", json!({ "space": "carnet-a", "source": "essai", "records": out_of_range })).await;
+    assert_eq!(refused["errors_by_kind"]["bad_valence"], 1, "{refused}");
+
     // A journal that does not exist is never created by a deposit.
     let (cookie, csrf) = session(&app, &client_id, NATIVE).await;
     let other = grant(&app, &cookie, &csrf, &client_id, NATIVE, "carnet-b").await;

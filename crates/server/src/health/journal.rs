@@ -175,6 +175,10 @@ pub(super) fn validate(
     }
     if kind == "sign_v2" {
         sign_rules(&mut out)?;
+    } else if let Some(valence) = out.get("valence").and_then(Value::as_i64) {
+        if !(1..=7).contains(&valence) {
+            return Err(reject("bad_valence", "valence must be between 1 and 7"));
+        }
     }
     Ok(out)
 }
@@ -248,6 +252,19 @@ fn sign_rules(out: &mut Map<String, Value>) -> Result<(), Reject> {
 }
 
 /// Writes the records of the two journal kinds; the others are left to the model bases.
+/// Whether two rows are the same entry: same origin id for a sign, same day, time, type and
+/// source for a mood.
+fn same_entry(is_sign: bool, row: &Map<String, Value>, values: &Map<String, Value>) -> bool {
+    let same = |name: &str| {
+        row.get(name).and_then(Value::as_str) == values.get(name).and_then(Value::as_str)
+    };
+    if is_sign {
+        same("origine_id")
+    } else {
+        ["date", "heure", "type", "source"].iter().all(|name| same(name))
+    }
+}
+
 pub(super) fn run(
     ctx: &mut Context<'_>,
     records: &[Record],
@@ -290,19 +307,12 @@ pub(super) fn run(
         // The identity of a sign is the id of the entry of the sender; a mood has no id column, so
         // it is its day, time, type and source.
         let is_sign = record.kind == "sign_v2";
-        let key = |row: &Map<String, Value>| -> bool {
-            let same = |name: &str| {
-                row.get(name).and_then(Value::as_str) == values.get(name).and_then(Value::as_str)
-            };
-            if is_sign {
-                same("origine_id")
-            } else {
-                ["date", "heure", "type", "source"]
-                    .iter()
-                    .all(|name| same(name))
-            }
-        };
-        let existing = table.rows().any(|row| key(&row));
+        // Every row ever written counts, retired or replaced ones too: a retirement is final, a
+        // replay of the same entry never brings it back.
+        let existing = base
+            .row_log
+            .iter()
+            .any(|row| same_entry(is_sign, &row.values, &values));
         if existing {
             // A replay returns the stored row untouched.
             summary.duplicates += 1;
@@ -453,6 +463,18 @@ mod tests {
             .reason,
             "missing_field"
         );
+        for bad in [0, 8, -1] {
+            let out_of_range = json!({"date": "2026-01-05", "type": "moment", "valence": bad});
+            assert_eq!(
+                validate("mood", &columns, "m1", out_of_range.as_object().unwrap(), "app")
+                    .err()
+                    .unwrap()
+                    .reason,
+                "bad_valence"
+            );
+        }
+        let top = json!({"date": "2026-01-05", "type": "moment", "valence": 7});
+        assert!(validate("mood", &columns, "m1", top.as_object().unwrap(), "app").is_ok());
         let decimal = json!({"date": "2026-01-05", "type": "moment", "valence": 1.5});
         assert_eq!(
             validate("mood", &columns, "m1", decimal.as_object().unwrap(), "app")
@@ -461,5 +483,19 @@ mod tests {
                 .reason,
             "bad_number"
         );
+    }
+
+    #[test]
+    fn an_entry_is_the_same_by_origin_for_a_sign_and_by_slot_for_a_mood() {
+        let row = json!({"origine_id": "e1", "date": "2026-01-05", "heure": "08:00", "type": "moment", "source": "app"});
+        let same_sign = json!({"origine_id": "e1", "date": "2026-02-01"});
+        let other_sign = json!({"origine_id": "e2"});
+        let row = row.as_object().unwrap();
+        assert!(same_entry(true, row, same_sign.as_object().unwrap()));
+        assert!(!same_entry(true, row, other_sign.as_object().unwrap()));
+        let same_mood = json!({"date": "2026-01-05", "heure": "08:00", "type": "moment", "source": "app"});
+        let later_mood = json!({"date": "2026-01-05", "heure": "09:00", "type": "moment", "source": "app"});
+        assert!(same_entry(false, row, same_mood.as_object().unwrap()));
+        assert!(!same_entry(false, row, later_mood.as_object().unwrap()));
     }
 }
