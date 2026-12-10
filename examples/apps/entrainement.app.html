@@ -349,15 +349,12 @@ const monday=s=>{const d=new Date(s+'T12:00');d.setDate(d.getDate()-(d.getDay()+
 const short=s=>new Date(s+'T12:00').toLocaleDateString('fr-FR',{day:'numeric',month:'short'});
 const nice=n=>Math.round(n*10)/10;
 // <charge-activite>
-// Le carnet mêle séries (série, charge, répétitions) et activités importées (une ligne par activité, avec sa charge cardiaque ou ressentie).
+// Le carnet mêle séries (série, charge, répétitions) et activités importées (une ligne par activité, sans charge ni répétitions) : seules les séries comptent.
 const isSet=v=>v.serie!=null||v.reps!=null||v.charge!=null;
-const loadOf=v=>v.charge_trimp!=null?{n:v.charge_trimp,k:'trimp'}:v.charge_srpe!=null?{n:v.charge_srpe,k:'srpe'}:null;
-// Charge sur 7 jours glissants (aujourd'hui compris) : somme des charges des activités faites ; null s'il n'y en a aucune.
+// Charge sur 7 jours glissants (aujourd'hui compris) : somme charge × répétitions des séries faites, échauffements exclus. Les séries sans charge ou sans répétitions comptent pour 0.
 const weekLoad=(vals,from,to)=>{
-  const mine=vals.filter(v=>v.statut==='fait'&&v.date>from&&v.date<=to).map(v=>({v,l:loadOf(v)})).filter(x=>x.l);
-  if(!mine.length) return null;
-  const kind=mine.every(x=>x.l.k==='trimp')?'trimp':mine.every(x=>x.l.k==='srpe')?'srpe':'mixte';
-  return {total:mine.reduce((t,x)=>t+x.l.n,0),count:mine.length,kind,last:mine.map(x=>x.v.date).sort().pop()};
+  const mine=vals.filter(v=>v.statut==='fait'&&!v.echauffement&&isSet(v)&&v.date>from&&v.date<=to);
+  return {total:mine.reduce((t,v)=>t+(v.charge||0)*(v.reps||0),0),count:mine.length};
 };
 // </charge-activite>
 const doneRows=()=>log.map(r=>r.values).filter(v=>v.statut===DONE&&!v.echauffement);
@@ -410,7 +407,7 @@ function stats(){
   const perWeek=weeks.map(w=>({x:short(w),y:volume(done.filter(v=>monday(v.date)===w))}));
   const effort=weeks.map(w=>({x:short(w),y:mean(done.filter(v=>monday(v.date)===w&&v.rpe!=null).map(v=>v.rpe))})).filter(p=>p.y!=null).map(p=>({x:p.x,y:nice(p.y)}));
   const tile=(v,t)=>`<div class="card"><strong>${v}</strong><span>${t}</span></div>`;
-  $('#stats').innerHTML=`<div class="tiles">${tile(week.length,'séries sur 7 jours')}${tile(num(Math.round(volume(week))),'kg soulevés sur 7 jours')}${tile(rpe==null?'–':num(nice(rpe)),'effort moyen sur 10')}${tile(sessions,'séances sur 30 jours')}${load?tile(num(Math.round(load.total)),'charge sur 7 jours ('+(load.kind==='trimp'?'TRIMP, effort cardiaque cumulé':load.kind==='srpe'?'durée × effort ressenti':'effort cardiaque ou ressenti')+') · '+load.count+(load.count>1?' activités':' activité')):''}${night?`<div class="card"><strong>${night.sommeil_h!=null?num(night.sommeil_h)+' h':num(night.energie_pct)+' %'}</strong><span>${night.sommeil_h!=null?'sommeil':'énergie'} la nuit dernière${night.sommeil_h!=null&&night.energie_pct!=null?' · énergie '+num(night.energie_pct)+' %':''}</span></div>`:''}</div>
+  $('#stats').innerHTML=`<div class="tiles">${tile(week.length,'séries sur 7 jours')}${tile(num(Math.round(load.total)),'charge sur 7 jours (charge × répétitions, kg)')}${tile(rpe==null?'–':num(nice(rpe)),'effort moyen sur 10')}${tile(sessions,'séances sur 30 jours')}${night?`<div class="card"><strong>${night.sommeil_h!=null?num(night.sommeil_h)+' h':num(night.energie_pct)+' %'}</strong><span>${night.sommeil_h!=null?'sommeil':'énergie'} la nuit dernière${night.sommeil_h!=null&&night.energie_pct!=null?' · énergie '+num(night.energie_pct)+' %':''}</span></div>`:''}</div>
 <div class="grid"><div class="card"><h2>Charge par exercice</h2><select id="ex" aria-label="Exercice suivi">${names.map(n=>`<option ${n===chosen?'selected':''}>${esc(n)}</option>`).join('')}</select>${chart(curve,'Charge maximale par séance : '+chosen)}${best.size?`<p class="muted">Record : ${num(Math.max(...best.values()))} kg</p><h2>Charge × répétitions par séance (kg)</h2>${chart(work,'Charge fois répétitions : '+chosen,true)}<h2>Dernières séries</h2>${last}`:''}</div>
 <div class="card"><h2>Volume par semaine (kg)</h2>${chart(perWeek,'Volume par semaine',true)}<h2>Effort moyen</h2>${chart(effort,'Effort moyen par semaine')}</div>
 <div class="card"><h2>Objectifs de la semaine</h2>${objectives(done.filter(v=>v.date>=monday(today())))}</div></div>`;
