@@ -48,7 +48,7 @@ const mock = createServer((req, res) => {
   if (u.pathname === "/oauth/v2/token") {
     let body = ""; req.on("data", (c) => (body += c)); req.on("end", () => {
       const code = new URLSearchParams(body).get("code");
-      const claims = { iss: issuer, aud: "client-invente", exp: Math.floor(Date.now() / 1000) + 600, nonce: codes.get(code), sub: "sub-inventé-1", email: "membre@exemple.test" };
+      const claims = { iss: issuer, aud: "client-invente", exp: Math.floor(Date.now() / 1000) + 600, nonce: codes.get(code), sub: "sub-inventé-1", email: "membre@exemple.test", email_verified: true };
       res.setHeader("content-type", "application/json");
       res.end(JSON.stringify({ id_token: `${b64({ alg: "none" })}.${b64(claims)}.x` }));
     });

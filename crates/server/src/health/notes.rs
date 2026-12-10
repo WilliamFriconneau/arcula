@@ -1,4 +1,6 @@
-//! Reads raw health records back from notes shaped `[Kalios] <kind> <id>: <json>`.
+//! Reads raw health records back from notes shaped `[<label>] <kind> <id>: <json>`.
+//! The label is the source name; the neutral default `import-sante` and the legacy `Kalios` label
+//! are two names for the same notes and are both read.
 
 use super::ingest::{run_all, Context, Record, Summary, Written};
 use super::normalize::KINDS;
@@ -22,6 +24,31 @@ type Payload = (serde_json::Map<String, Value>, bool);
 
 const SHAPE: &str = "Expected \"[Source] kind id: json\"";
 
+/// Neutral label of the notes written for the imported health source (`ARCULA_NOTE_LABEL` overrides it).
+pub(super) const DEFAULT_NOTE_LABEL: &str = "import-sante";
+/// Label of the notes already stored under the former name: still read.
+const LEGACY_NOTE_LABEL: &str = "kalios";
+
+/// The label used when writing such notes: `ARCULA_NOTE_LABEL`, else the neutral default.
+pub(super) fn note_label() -> String {
+    std::env::var("ARCULA_NOTE_LABEL")
+        .ok()
+        .map(|v| v.trim().to_ascii_lowercase())
+        .filter(|v| !v.is_empty())
+        .unwrap_or_else(|| DEFAULT_NOTE_LABEL.to_owned())
+}
+
+/// The tag is the source itself, or (for the imported source) either of its two labels.
+fn tag_matches(tag: &str, source: &str) -> bool {
+    let tag = tag.trim();
+    if tag.eq_ignore_ascii_case(source) {
+        return true;
+    }
+    let label = note_label();
+    let ours = |name: &str| name.eq_ignore_ascii_case(LEGACY_NOTE_LABEL) || name.eq_ignore_ascii_case(&label);
+    ours(source) && ours(tag)
+}
+
 /// `[Tag] kind id: {json}` where the tag matches the source, ignoring case.
 pub(super) fn parse(text: &str, source: &str) -> Parsed {
     let Some(rest) = text.trim_start().strip_prefix('[') else {
@@ -30,7 +57,7 @@ pub(super) fn parse(text: &str, source: &str) -> Parsed {
     let Some((tag, rest)) = rest.split_once(']') else {
         return Parsed::Other;
     };
-    if !tag.trim().eq_ignore_ascii_case(source) {
+    if !tag_matches(tag, source) {
         return Parsed::Other;
     }
     let Some((kind, rest)) = rest.trim_start().split_once(' ') else {
@@ -202,6 +229,18 @@ mod tests {
         ] {
             assert_eq!(data(text).unwrap_err().0, reason, "{text}");
         }
+    }
+
+    #[test]
+    fn old_and_neutral_labels_are_both_read() {
+        let note = "[Kalios] body 2026-01-05: {\"weight_kg\":70}";
+        let neutral = "[import-sante] body 2026-01-05: {\"weight_kg\":70}";
+        for (text, source) in [(note, "kalios"), (note, DEFAULT_NOTE_LABEL), (neutral, DEFAULT_NOTE_LABEL), (neutral, "kalios")] {
+            assert!(matches!(parse(text, source), Parsed::Record(_)), "{text} / {source}");
+        }
+        // A label of another source stays untouched.
+        assert!(matches!(parse(note, "apple-sante"), Parsed::Other));
+        assert!(matches!(parse("[apple-sante] body x: {}", DEFAULT_NOTE_LABEL), Parsed::Other));
     }
 
     #[test]
