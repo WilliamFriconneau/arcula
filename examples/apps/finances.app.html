@@ -159,7 +159,7 @@ const isExpense=o=>+o.montant_eur<0;
 function dataMonths(){const cur=monthKey(today());return [...new Set(ops.map(o=>String(o.date||'').slice(0,7)).filter(k=>/^\d{4}-\d{2}$/.test(k)&&k<=cur))].sort().reverse()}
 function shownMonth(){const cur=monthKey(today()),ms=dataMonths();if(selMonth&&(ms.includes(selMonth)||selMonth===cur))return selMonth;return ms.includes(cur)||!ms.length?cur:ms[0]}
 function monthPicker(k){const cur=monthKey(today()),ms=dataMonths();const list=ms.includes(cur)?ms:[cur,...ms];
-  return `<label class="field"><span>Mois affiché</span><select id="monthsel" aria-label="Mois affiché">${list.slice(0,48).map(m=>`<option value="${esc(m)}"${m===k?' selected':''}>${esc(monthLabel(m))}</option>`).join('')}</select></label>${k!==cur&&!monthOps(cur).length?`<p class="muted">${esc(monthLabel(cur).replace(/^./,c=>c.toUpperCase()))} n’a pas encore d’opération : on affiche ${esc(monthLabel(k))}, le dernier mois avec des données.</p>`:''}`}
+  return `<label class="field"><span>Mois affiché</span><select id="monthsel" aria-label="Mois affiché">${list.slice(0,48).map(m=>`<option value="${esc(m)}"${m===k?' selected':''}>${esc(monthLabel(m))}</option>`).join('')}</select></label>${k!==cur&&!selMonth&&!monthOps(cur).length?`<p class="muted">${esc(monthLabel(cur).replace(/^./,c=>c.toUpperCase()))} n’a pas encore d’opération : on affiche ${esc(monthLabel(k))}, le dernier mois avec des données.</p>`:''}`}
 function monthNet(k){const l=monthOps(k);return l.reduce((a,o)=>a+(+o.montant_eur||0),0)}
 function categories(k){
   const map=new Map();
@@ -357,7 +357,7 @@ ${accounts.length?`<div class="card"><h2>Mes comptes</h2><div class="rows">${acc
 <div class="card"><h2>Solde de fin de mois</h2>${lineChart(series)}</div>
 <div class="card"><h2>Dépenses par catégorie</h2>${cats.length?cats.slice(0,6).map(c=>`<div class="cat"><div class="t"><span>${esc(c.name)}</span><span><b>${esc(euro(c.total,2))}</b> <span class="muted">${sum?Math.round(100*c.total/sum)+' %':''}</span></span></div><div class="bar2"><i style="width:${sum?Math.round(100*c.total/sum):0}%"></i></div></div>`).join(''):'<p class="muted">Aucune dépense dans ce mois. Une dépense saisie ou importée apparaît ici tout de suite.</p>'}</div>
 <div class="card bar"><div><h2>Dernières opérations</h2></div><button class="primary" data-act="add">+ Dépense</button></div>
-<div class="card rows">${ops.slice().sort((a,b)=>String(b.date||'').localeCompare(String(a.date||''))).slice(0,8).map(o=>`<div class="row"><span>${esc(o.libelle)}<small>${esc(o.date||'')} · ${esc(o.categorie||'sans catégorie')}</small></span><b class="${isExpense(o)?'down':'up'}">${esc(euro(+o.montant_eur,2))}</b><button data-act="retire" data-id="${esc(o.id)}" aria-label="Retirer ${esc(o.libelle)}">Retirer</button></div>`).join('')||'<p class="muted">Aucune opération. Ajoute-en une ou importe un relevé.</p>'}</div>
+<div class="card rows">${ops.slice().sort((a,b)=>String(b.date||'').localeCompare(String(a.date||''))).slice(0,8).map(o=>`<div class="row"><span>${esc(o.libelle)}<small>${esc(frFull(o.date))} · ${esc(o.categorie||'sans catégorie')}</small></span><b class="${isExpense(o)?'down':'up'}">${esc(euro(+o.montant_eur,2))}</b><button data-act="retire" data-id="${esc(o.id)}" aria-label="Retirer ${esc(o.libelle)}">Retirer</button></div>`).join('')||'<p class="muted">Aucune opération. Ajoute-en une ou importe un relevé.</p>'}</div>
 ${lastSolde?`<p class="muted">Dernier solde de fin de mois connu : ${esc(euro(lastSolde.solde))} (${esc(monthLabel(lastSolde.k))}).</p>`:''}`;
 }
 
@@ -371,7 +371,7 @@ function spend(){
 ${monthPicker(k)}
 <div class="tile"><span class="k">${esc(monthLabel(k))}</span><strong>${esc(euro(sum))}</strong><small>${!sum?'aucune dépense dans ce mois':prevTotal?`${esc(pct(sum/prevTotal-1))} par rapport à ${esc(monthLabel(prev))}`:'pas de mois précédent à comparer'}</small></div>
 <div class="card"><h2>Par catégorie</h2>${cats.length?cats.map(c=>{const p=before.find(x=>x.name===c.name);const d=p?c.total/p.total-1:null;return `<div class="cat"><div class="t"><span>${esc(c.name)}</span><span><b>${esc(euro(c.total,2))}</b> <span class="muted">${d==null?'nouveau':esc(pct(d))}</span></span></div><div class="bar2"><i style="width:${sum?Math.round(100*c.total/sum):0}%"></i></div></div>`}).join(''):'<p class="muted">Aucune dépense enregistrée dans ce mois.</p>'}</div>
-<div class="card"><h2>Le mois en opérations</h2><div class="rows">${monthOps(k).sort((a,b)=>String(b.date||'').localeCompare(String(a.date||''))).map(o=>`<div class="row"><span>${esc(o.libelle)}<small>${esc(o.date||'')} · ${esc(o.categorie||'sans catégorie')}</small></span><b class="${isExpense(o)?'down':'up'}">${esc(euro(+o.montant_eur,2))}</b></div>`).join('')||'<p class="muted">Aucune opération dans ce mois.</p>'}</div></div>`;
+<div class="card"><h2>Le mois en opérations</h2><div class="rows">${monthOps(k).sort((a,b)=>String(b.date||'').localeCompare(String(a.date||''))).map(o=>`<div class="row"><span>${esc(o.libelle)}<small>${esc(frFull(o.date))} · ${esc(o.categorie||'sans catégorie')}</small></span><b class="${isExpense(o)?'down':'up'}">${esc(euro(+o.montant_eur,2))}</b></div>`).join('')||'<p class="muted">Aucune opération dans ce mois.</p>'}</div></div>`;
 }
 
 function projectionSeries(){
@@ -532,7 +532,7 @@ function importView(){
 <button class="big primary" data-act="doimport">Importer les lignes cochées</button></div>`;
   }
   const dates=ops.map(o=>String(o.date||'').slice(0,10)).filter(Boolean).sort();
-  const stock=dates.length?`<p class="muted"><b>${ops.length} opération${ops.length>1?'s':''}</b> déjà importée${ops.length>1?'s':''}, du ${esc(frFull(dates[0]))} au ${esc(frFull(dates[dates.length-1]))} (dernier mouvement connu).</p>`:'<p class="muted">Aucune opération importée pour le moment.</p>';
+  const stock=dates.length?`<p class="muted"><b>${ops.length.toLocaleString('fr-FR')} opération${ops.length>1?'s':''}</b> déjà importée${ops.length>1?'s':''}, du ${esc(frFull(dates[0]))} au ${esc(frFull(dates[dates.length-1]))} (dernier mouvement connu).</p>`:'<p class="muted">Aucune opération importée pour le moment.</p>';
   return `<div class="card"><h2>Importer un relevé</h2>${stock}<p class="muted">Un fichier CSV déposé dans l’espace Finances. Rien n'entre sans aperçu : les doublons sont écartés et chaque ligne peut être décochée.</p>
 ${files.length?files.map(f=>`<button class="big" data-act="pick" data-id="${esc(f.id)}">${esc(f.name)}</button><p></p>`).join(''):'<p>Dépose d’abord un fichier CSV dans l’espace, puis reviens ici.</p>'}
 <p class="muted">Pour un relevé OFX ou QIF (d’autres formats de fichier bancaire), exporte-le en CSV depuis ta banque.</p></div>`;
