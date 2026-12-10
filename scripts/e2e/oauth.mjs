@@ -103,6 +103,20 @@ try {
   assert.equal(lastHint, "app:Application d'essai", "Loculus reçoit le nom de l'application : " + lastHint);
   await shoot(page, "1-loculus");
   await page.getByRole("link", { name: "Continuer" }).click();
+  // Compte Loculus sans mémoire : jamais de création en silence, une proposition claire et refusable.
+  await page.waitForURL((u) => u.pathname === "/auth/loculus/callback", { timeout: 8000 });
+  const offer = await text(page);
+  assert.ok(offer.includes("Créer ma mémoire Arcula") && /mémoire personnelle/.test(offer), "la création de mémoire est proposée : " + offer.slice(0, 200));
+  assert.ok(!offer.includes("Connexion impossible"), "plus de « Connexion impossible » pour un compte sans mémoire");
+  assert.equal(consumed, false, "rien n'est créé ni consommé avant le clic");
+  await shoot(page, "1b-creer-memoire");
+  await page.getByRole("button", { name: "Pas maintenant" }).click();
+  assert.ok((await text(page)).includes("Rien n'a été créé"), "la création est refusable");
+  assert.equal(consumed, false, "refuser ne crée rien");
+  // On recommence la même demande, puis on accepte.
+  await page.goto(authorize(state1));
+  await page.getByRole("link", { name: "Continuer" }).click();
+  await page.getByRole("button", { name: "Créer ma mémoire Arcula" }).click();
   await page.waitForURL((u) => u.pathname === "/authorize", { timeout: 8000 }).catch(async () => { throw new Error("après Loculus on arrive sur " + page.url() + " : " + (await text(page)).slice(0, 160)); });
   const consent = await text(page);
   assert.ok(consent.includes("Autoriser l'accès") && consent.includes("Application d'essai"), "la page d'accord nomme l'application : " + consent.slice(0, 200));
@@ -115,8 +129,13 @@ try {
   assert.ok((await page.getByRole("button", { name: "Refuser" }).getAttribute("class")).includes("secondary"), "Refuser est un bouton secondaire");
   assert.ok(!(await page.getByRole("button", { name: "Autoriser" }).getAttribute("class")), "Autoriser est le bouton principal");
   await shoot(page, "2-accord");
+  const consentReply = page.waitForResponse((r) => r.url().endsWith("/authorize/consent"));
   await page.getByRole("button", { name: "Autoriser" }).click();
+  const returnPage = await (await consentReply).text();
+  assert.ok(/C’est fait, retour dans Application d(&#39;|&#x27;|&apos;|')essai/.test(returnPage), "la page de retour nomme l'application : " + returnPage.slice(returnPage.indexOf("<main"), returnPage.indexOf("<main") + 400));
+  assert.ok(returnPage.includes('http-equiv="refresh"') && returnPage.includes("<header") && returnPage.includes("retournez dans"), "retour automatique, habillage Arcula, lien de secours");
   await back(page);
+  const hopsAfterLogin = hops;
   const got = new URL(page.url());
   assert.equal(got.searchParams.get("state"), state1, "l'état revient tel quel");
   assert.ok((await text(page)).includes("Connexion à Arcula réussie"));
@@ -128,7 +147,7 @@ try {
     const c = new URL(p.url()); assert.equal(c.searchParams.get("state"), "etat-2"); await p.close(); return c.searchParams.get("code");
   })()))).json();
   assert.ok(second.access_token, "le jeton est délivré avec le vérificateur PKCE d'origine");
-  assert.equal(hops, 1, "un seul aller-retour vers Loculus : la deuxième demande utilise la session ouverte");
+  assert.equal(hops, hopsAfterLogin, "un seul aller-retour vers Loculus par connexion : les demandes suivantes utilisent la session ouverte");
 
   // 2. Session ouverte : la page d'accord s'affiche d'emblée (sans nouveau passage par Loculus).
   const page2 = await context.newPage();
@@ -142,8 +161,18 @@ try {
   assert.equal(denied.searchParams.get("error"), "access_denied"); assert.equal(denied.searchParams.get("state"), "etat-3");
   assert.ok((await text(page2)).includes("Accès refusé"), "le refus est expliqué dans l'application");
   await shoot(page2, "5-session-ouverte-refus-retour");
-  assert.equal(hops, 1, "la session ouverte ne repasse pas par Loculus");
+  assert.equal(hops, hopsAfterLogin, "la session ouverte ne repasse pas par Loculus");
   assert.equal(new Set(hashes.values()).size, hashes.size, "toutes les captures sont distinctes");
+
+  // Compte déjà doté d'une mémoire, session vierge : droit à la page d'accord, sans proposition de création.
+  const again = await browser.newContext({ viewport: { width: 390, height: 844 }, locale: "fr-FR" });
+  const pageAgain = await again.newPage();
+  await pageAgain.goto(authorize("etat-5"));
+  await pageAgain.getByRole("link", { name: "Continuer" }).click();
+  await pageAgain.waitForURL((u) => u.pathname === "/authorize", { timeout: 8000 });
+  const known = await text(pageAgain);
+  assert.ok(known.includes("Autoriser l'accès") && !known.includes("Créer ma mémoire"), "un compte avec mémoire va droit à la page d'accord");
+  await again.close();
 
   // Les noms de clients sont échappés (apostrophe conservée, balises neutralisées).
   const page3 = await context.newPage();

@@ -671,7 +671,7 @@ pub async fn consent(
                 url_encode(&request.state)
             ));
         }
-        return back_to_client(&redirect);
+        return back_to_client(&redirect, &request.client_name, false);
     }
     let mut scopes: Vec<String> = Vec::new();
     for scope in SCOPES {
@@ -711,7 +711,7 @@ pub async fn consent(
     if !request.state.is_empty() {
         redirect.push_str(&format!("&state={}", url_encode(&request.state)));
     }
-    back_to_client(&redirect)
+    back_to_client(&redirect, &request.client_name, true)
 }
 
 /// Sends the browser back to the client after the consent form. A plain HTTP
@@ -719,19 +719,21 @@ pub async fn consent(
 /// `form-action 'self'` policy when the client listens on another origin
 /// (loopback callback of a desktop or server MCP client), so the return goes
 /// through a page that navigates on its own.
-fn back_to_client(target: &str) -> Response {
+fn back_to_client(target: &str, client: &str, accepted: bool) -> Response {
     let url = escape(target);
+    let name = escape(client);
+    let (title, message) = if accepted {
+        (format!("C’est fait, retour dans {name}"), format!("Vous avez autorisé <strong>{name}</strong>. Retour dans l’application…"))
+    } else {
+        ("Accès refusé".to_string(), format!("Vous avez refusé l’accès à <strong>{name}</strong>. Retour dans {name}…"))
+    };
     let body = format!(
-        "<!doctype html><html lang=\"fr\"><head><meta charset=\"utf-8\">\
-         <meta http-equiv=\"refresh\" content=\"0;url={url}\">\
-         <meta name=\"viewport\" content=\"width=device-width, initial-scale=1\">\
-         <title>Retour à l’application</title></head><body>\
-         <p>Autorisation enregistrée. Retour à l’application…</p>\
-         <p><a href=\"{url}\">Continuer</a></p></body></html>"
+        "<meta http-equiv=\"refresh\" content=\"0;url={url}\">\n<h1>{title}</h1>\n<p>{message}</p>\n\
+         <p>Si rien ne se passe, <a class=\"button\" href=\"{url}\">retournez dans {name}</a>.</p>"
     );
     let mut response = (
         [(axum::http::header::CACHE_CONTROL, "no-store")],
-        axum::response::Html(body),
+        crate::site::page_public("Retour à l’application", &body),
     )
         .into_response();
     // Kept for non-browser clients and tests; browsers ignore it on a 200.

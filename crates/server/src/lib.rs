@@ -220,6 +220,7 @@ pub fn router_with_app(app: App) -> Router {
         .route("/apple-touch-icon.png", get(site::apple_touch_icon))
         .route("/auth/loculus/start", get(loculus::start))
         .route("/auth/loculus/callback", get(loculus::callback))
+        .route("/auth/loculus/create", post(loculus::create))
         .route(
             "/mcp",
             post(mcp::handle)
