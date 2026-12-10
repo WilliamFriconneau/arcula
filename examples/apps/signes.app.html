@@ -32,6 +32,11 @@ svg text{fill:var(--muted);font-size:11px}
 .day>b{font-size:.85rem;color:var(--muted)}
 .item{display:block;width:100%;text-align:left;border:0;border-left:4px solid var(--line);border-radius:4px;background:none;padding:.25rem .6rem;margin:.15rem 0;min-height:40px}
 .item.low{border-color:var(--low)}.item.mid{border-color:var(--mid)}.item.high{border-color:var(--high)}
+.year .mrow{display:flex;gap:.5rem;align-items:center;margin:3px 0}
+.year .mrow>span{width:2.4rem;font-size:.72rem;color:var(--muted)}
+.year .mrow>div{display:grid;grid-template-columns:repeat(31,1fr);gap:2px;flex:1}
+.year i{display:block;height:9px;border-radius:2px;background:var(--line)}
+.year i.ok{background:var(--muted)}.year i.low{background:var(--low)}.year i.mid{background:var(--mid)}.year i.high{background:var(--high)}
 .item small{display:block;color:var(--muted)}
 details summary{cursor:pointer;min-height:40px;font-weight:650}
 @media(min-width:56rem){.cols{display:grid;grid-template-columns:minmax(0,1fr) minmax(0,1fr);gap:.75rem;align-items:start}}
@@ -132,12 +137,52 @@ function frieze(){
     +(dates.length>shown?'<button data-act="older">Voir plus</button>':'')||'<p class="muted">Rien de noté pour le moment.</p>';
 }
 
+// Une observation en une phrase : la valeur d'un curseur les jours chargés en signes, et les autres.
+function corr(){
+  const list=days(90), out=[];
+  for(const [k,label,max,,unit] of GAUGES){
+    const pts=list.map(d=>{
+      const rows=log.map(r=>r.values).filter(v=>v.date===d);
+      const signs=rows.filter(isSign).length;
+      return {n:signs, v:mean(rows.filter(v=>v[k]!=null).map(v=>v[k]))};
+    }).filter(p=>p.v!=null);
+    if(pts.length<10) continue;
+    const cut=[...pts.map(p=>p.n)].sort((a,b)=>a-b)[Math.floor(pts.length/2)];
+    const hi=pts.filter(p=>p.n>cut), lo=pts.filter(p=>p.n<=cut);
+    if(hi.length<4||lo.length<4) continue;
+    const a=mean(hi.map(p=>p.v)), b=mean(lo.map(p=>p.v));
+    if(Math.abs(a-b)<max*.12) continue;
+    const f=x=>String(Math.round(x*10)/10).replace('.',',');
+    out.push(`${esc(label.toLowerCase())} : ${f(a)}${unit} les jours les plus chargés en signes, ${f(b)}${unit} les autres.`);
+  }
+  return out.length?`<details><summary>Ce que montrent vos 90 derniers jours</summary>${out.map(s=>`<p class="muted">${s}</p>`).join('')}<p class="muted">Une observation, pas un verdict.</p></details>`:'';
+}
+
+// Douze mois en une grille : une case par jour, la couleur dit l'intensité la plus forte.
+function yearPixels(){
+  const months=[];
+  for(let m=11;m>=0;m--){const d=new Date();d.setDate(1);d.setMonth(d.getMonth()-m);months.push(d)}
+  const rows=months.map(first=>{
+    const y=first.getFullYear(), mo=first.getMonth(), n=new Date(y,mo+1,0).getDate();
+    let cells='';
+    for(let i=1;i<=n;i++){
+      const key=iso(new Date(y,mo,i));
+      const rows=log.map(r=>r.values).filter(v=>v.date===key);
+      const signs=rows.filter(isSign), ints=signs.map(v=>v.intensite).filter(x=>x!=null);
+      const cls=ints.length?level(Math.max(...ints)):signs.length?'ok':'';
+      cells+=`<i class="${cls}" title="${esc(at(key,{day:'numeric',month:'short'}))} : ${signs.length} signe${signs.length>1?'s':''}"></i>`;
+    }
+    return `<div class="mrow"><span>${esc(first.toLocaleDateString('fr-FR',{month:'short'}))}</span><div>${cells}</div></div>`;
+  }).join('');
+  return `<details><summary>Année en cases</summary>${rows}<p class="muted">Vert : doux (0-3), orange : moyen (4-6), rouge : fort (7-10), gris clair : noté sans intensité.</p></details>`;
+}
+
 function render(){
   const week=log.map(r=>r.values).filter(v=>v.date>ago(7)&&isSign(v)).length, before=log.map(r=>r.values).filter(v=>v.date<=ago(7)&&v.date>ago(14)&&isSign(v)).length;
   const often=frequent(8);
   app.innerHTML=`${error?`<div class="card err" role="alert">${esc(error)}</div>`:''}
 <div class="head"><div><h1>${esc(at(ago(0),{weekday:'long',day:'numeric',month:'long'}))}</h1><span class="muted">${week} signe${week>1?'s':''} sur 7 jours (${before} les 7 précédents)</span></div><button class="primary" data-act="new">+ Noter</button></div>
-<div class="card"><div class="bar"><h2>Tendance</h2><div class="chips">${[14,30,90].map(n=>`<button class="chip ${n===span?'on':''}" data-act="span" data-n="${n}">${n} j</button>`).join('')}</div></div>${trend()}${sparks()}</div>
+<div class="card"><div class="bar"><h2>Tendance</h2><div class="chips">${[14,30,90].map(n=>`<button class="chip ${n===span?'on':''}" data-act="span" data-n="${n}">${n} j</button>`).join('')}</div></div>${trend()}${sparks()}${corr()}${yearPixels()}</div>
 <div class="cols"><div class="card"><h2>Frise des signes</h2>${frieze()}</div>
 <div><div class="card"><h2>Noter vite</h2><div class="chips">${often.map(s=>`<button class="chip" data-act="quick" data-name="${esc(s.name)}">${esc(s.name)} <span class="muted">${s.n}</span></button>`).join('')}<button class="chip" data-act="ras">✓ ${RAS}</button></div></div>
 ${targets.length?`<div class="card"><details><summary>Cibles suivies (${targets.length})</summary>${targets.map(t=>`<p><strong>${esc(t.cible)}</strong>${t.suivi?`<br><span class="muted">${esc(t.suivi)}</span>`:''}<br><span class="muted">Revue le ${esc(at(t.date_revue,{day:'numeric',month:'long'}))}</span></p>`).join('')}</details></div>`:''}</div></div>`;
