@@ -3,13 +3,30 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width,initial-scale=1">
-<title>Séance du jour</title>
+<title>Entraînement</title>
 <style>
 :root{color-scheme:light dark;--bg:#f9f7f1;--card:#fffdf8;--ink:#2a261f;--muted:#6b665b;--line:#e2ddd0;--btn:#2e2a22;--btn-ink:#fffdf8;--hl:#f8e08e;--hl-ink:#2a261f;--ok:#15803d;--bad:#b42318}
 @media(prefers-color-scheme:dark){:root{--bg:#151412;--card:#1e1c19;--ink:#f1ede4;--muted:#aaa595;--line:#3a362e;--btn:#f1ede4;--btn-ink:#151412;--hl:#e9c46a;--hl-ink:#201a08;--ok:#4ade80;--bad:#f87171}}
 *{box-sizing:border-box}
 body{margin:0;font:16px/1.45 system-ui,-apple-system,sans-serif;background:var(--bg);color:var(--ink);-webkit-tap-highlight-color:transparent}
-main{max-width:34rem;margin:0 auto;padding:.75rem .75rem 6rem}
+main{max-width:72rem;margin:0 auto;padding:0 .75rem 6rem}
+nav.tabs{position:sticky;top:0;z-index:3;display:flex;gap:.4rem;background:var(--bg);padding:.5rem 0}
+nav.tabs button{flex:1;min-height:44px}
+h2{font-size:1.05rem;margin:0 0 .4rem}
+section{scroll-margin-top:60px}
+.tiles{display:grid;grid-template-columns:repeat(4,1fr);gap:.5rem}
+.tiles .card{margin:0;padding:.55rem;text-align:center}
+.tiles strong{display:block;font-size:1.45rem;font-variant-numeric:tabular-nums}
+.tiles span{font-size:.75rem;color:var(--muted)}
+.grid{display:grid;align-items:start;gap:.6rem;margin:.6rem 0;grid-template-columns:minmax(0,1fr)}
+.grid>.card{margin:0}
+svg{display:block;width:100%;height:auto;overflow:visible}
+svg text{fill:var(--muted);font-size:11px}
+.goal{margin:.45rem 0}.goal div{display:flex;justify-content:space-between;gap:.5rem;font-size:.9rem}
+.bar{height:8px;border-radius:4px;background:var(--line);overflow:hidden}.bar i{display:block;height:100%;background:var(--hl)}
+.log{border-top:1px solid var(--line);padding:.4rem 0}.log b{display:block}
+@media(max-width:30rem){.tiles{grid-template-columns:repeat(2,1fr)}}
+@media(min-width:56rem){.grid{grid-template-columns:repeat(3,minmax(0,1fr))}.cols{display:grid;grid-template-columns:minmax(0,1fr) minmax(0,1fr);gap:1rem;align-items:start}}
 h1{font-size:1.45rem;line-height:1.2;margin:.4rem 0}
 p{margin:.35rem 0}
 .muted{color:var(--muted);font-size:.9rem}
@@ -43,7 +60,14 @@ label.check input{width:1.4rem;height:1.4rem}
 </style>
 </head>
 <body>
-<main id="app" aria-live="polite"><p class="muted">Chargement…</p></main>
+<main>
+<nav class="tabs" aria-label="Sections"><button data-go="stats">Progrès</button><button data-go="today">Séance</button><button data-go="journal">Journal</button></nav>
+<section id="stats" aria-label="Progrès"></section>
+<div class="cols">
+<section id="today" aria-label="Séance du jour"><div id="app" aria-live="polite"><p class="muted">Chargement…</p></div></section>
+<section id="journal" aria-label="Journal des séances"></section>
+</div>
+</main>
 <div id="rest" hidden><strong id="left"></strong><button data-act="more">+30 s</button><button data-act="skip">Passer</button></div>
 <script>
 (()=>{
@@ -56,10 +80,10 @@ const clock=()=>{const d=new Date();return pad(d.getHours())+':'+pad(d.getMinute
 const day=s=>new Date(s+'T12:00').toLocaleDateString('fr-FR',{weekday:'long',day:'numeric',month:'long'});
 const uid=()=>Date.now().toString(36)+Math.random().toString(36).slice(2,8);
 const TODO='prévu', DONE='fait';
-let B={}, bank=[], programme=[], rows=[], date=today(), idx=0, cur=null, draft=null, view='session', busy=false, error='', last={}, pain=false;
+let B={}, bank=[], programme=[], rows=[], log=[], goals=[], chosen='', filter={ex:'',days:30}, shown=8, date=today(), idx=0, cur=null, draft=null, view='session', busy=false, error='', last={}, pain=false;
 
 const call=(op,args)=>arcula.call(op,args);
-async function all(base,filters){let out=[],cursor;do{const r=await call('rows',{base,filters,limit:200,cursor});out=out.concat(r.items);cursor=r.next_cursor}while(cursor&&out.length<1000);return out}
+async function all(base,filters){let out=[],cursor;do{const r=await call('rows',{base,filters,limit:200,cursor});out=out.concat(r.items);cursor=r.next_cursor}while(cursor&&out.length<5000);return out}
 const has=(b,...c)=>c.every(n=>b.columns.some(x=>x.name===n));
 // Une base n'accepte que ses colonnes : tout le reste est écarté avant l'envoi.
 const fit=(base,values)=>Object.fromEntries(Object.entries(values).filter(([k,v])=>v!==''&&v!=null&&has(base,k)));
@@ -70,15 +94,20 @@ async function load(){
   B.log=list.find(b=>has(b,'date','exercice','serie','charge_prevue','statut'));
   B.bank=list.find(b=>has(b,'exercice','repos_s','variantes','actif'));
   B.plan=list.find(b=>has(b,'seance','exercice','regle_arret'));
+  B.goals=list.find(b=>has(b,'groupe','objectif_series'));
   if(!B.log) throw new Error("Le carnet d'entraînement est introuvable dans cet espace.");
   if(B.bank) bank=(await all(B.bank.id)).map(r=>r.values).filter(v=>v.actif!==false).sort((a,b)=>a.exercice.localeCompare(b.exercice,'fr'));
   if(B.plan) programme=(await all(B.plan.id)).map(r=>r.values);
-  const planned=await all(B.log.id,{statut:TODO});
-  rows=await all(B.log.id,{date});
-  if(!rows.length){const next=planned.map(r=>r.values.date).filter(d=>d>date).sort()[0];if(next){date=next;rows=await all(B.log.id,{date})}}
+  if(B.goals) goals=(await all(B.goals.id)).map(r=>r.values);
+  log=await all(B.log.id);
+  const on=d=>log.filter(r=>r.values.date===d);
+  rows=on(date);
+  if(!rows.length){const next=log.filter(r=>r.values.statut===TODO&&r.values.date>date).map(r=>r.values.date).sort()[0];if(next){date=next;rows=on(date)}}
   const first=groups().findIndex(g=>g.sets.some(r=>r.values.statut===TODO));
   idx=Math.max(0,first);
   await show();
+  // Une séance commencée reprend là où on en est.
+  if(rows.some(r=>r.values.statut===DONE)&&rows.some(r=>r.values.statut===TODO)) $('#today').scrollIntoView();
 }
 
 function groups(){
@@ -116,6 +145,7 @@ async function show(){
     await history(g.name);
   }
   render();
+  stats();journal();
 }
 
 function render(){
@@ -179,7 +209,8 @@ function finished(){
   return `<h1>Séance terminée</h1><p>${sets} série${sets>1?'s':''} faite${sets>1?'s':''}${left?`, ${left} restante${left>1?'s':''}`:''}.</p><button class="big" data-act="back">Revenir à la séance</button>`;
 }
 
-const keep=r=>{const i=rows.findIndex(x=>x.id===r.replaced);if(i>=0)rows[i]=r.row;else rows.push(r.row)};
+const put=(list,r)=>{const i=list.findIndex(x=>x.id===r.replaced);if(i>=0)list[i]=r.row;else list.push(r.row)};
+const keep=r=>{put(rows,r);put(log,r)};
 async function save(row,changes,drop=[]){
   const values={...row.values,...changes};
   for(const k of drop) delete values[k];
@@ -190,7 +221,7 @@ async function save(row,changes,drop=[]){
 }
 async function add(values){
   const out=await call('add',{base:B.log.id,values:fit(B.log,values),origin:['app',uid()]});
-  const row=out[0].row;rows.push(row);return row;
+  const row=out[0].row;keep({row});return row;
 }
 
 async function done(){
@@ -245,6 +276,73 @@ async function finish(){
   stop();view='end';
 }
 
+const iso=d=>d.getFullYear()+'-'+pad(d.getMonth()+1)+'-'+pad(d.getDate());
+const ago=n=>{const d=new Date();d.setDate(d.getDate()-n);return iso(d)};
+const monday=s=>{const d=new Date(s+'T12:00');d.setDate(d.getDate()-(d.getDay()+6)%7);return iso(d)};
+const short=s=>new Date(s+'T12:00').toLocaleDateString('fr-FR',{day:'numeric',month:'short'});
+const nice=n=>Math.round(n*10)/10;
+const doneSets=()=>log.map(r=>r.values).filter(v=>v.statut===DONE&&!v.echauffement);
+const volume=l=>l.reduce((t,v)=>t+(v.charge||0)*(v.reps||0),0);
+const mean=l=>l.length?l.reduce((a,b)=>a+b,0)/l.length:null;
+
+// Un graphique en SVG : barres ou courbe, les valeurs aux extrémités suffisent.
+function chart(points,label,bars){
+  if(!points.length) return '<p class="muted">Pas encore de séries enregistrées.</p>';
+  const W=320,H=110,top=16,base=H-18,max=Math.max(...points.map(p=>p.y),1),min=bars?0:Math.min(...points.map(p=>p.y))*.9;
+  const y=v=>base-(base-top)*((v-min)/((max-min)||1)), step=W/points.length, x=i=>step*(i+.5);
+  const marks=bars?points.map((p,i)=>`<rect x="${x(i)-step*.35}" y="${y(p.y)}" width="${step*.7}" height="${base-y(p.y)}" rx="3" fill="var(--hl)"><title>${esc(p.x)} : ${num(nice(p.y))}</title></rect>`).join('')
+    :`<polyline fill="none" stroke="var(--hl)" stroke-width="3" stroke-linejoin="round" points="${points.map((p,i)=>x(i)+','+y(p.y)).join(' ')}"/>`+points.map((p,i)=>`<circle cx="${x(i)}" cy="${y(p.y)}" r="3.5" fill="var(--ink)"><title>${esc(p.x)} : ${num(p.y)}</title></circle>`).join('');
+  const end=points.length-1, tag=i=>`<text x="${x(i)}" y="${y(points[i].y)-7}" text-anchor="middle">${num(Math.round(points[i].y))}</text>`;
+  return `<svg viewBox="0 0 ${W} ${H}" role="img" aria-label="${esc(label)}">${marks}<line x1="0" x2="${W}" y1="${base}" y2="${base}" stroke="var(--line)"/>${points[end].y?tag(end):''}${end&&points[0].y?tag(0):''}<text x="0" y="${H-4}">${esc(points[0].x)}</text>${end?`<text x="${W}" y="${H-4}" text-anchor="end">${esc(points[end].x)}</text>`:''}</svg>`;
+}
+
+const plain=g=>String(g||'').toLowerCase().replace(/\(.*?\)/g,'').trim();
+function objectives(recent){
+  const latest=new Map();
+  for(const g of [...goals].sort((a,b)=>String(a.date).localeCompare(String(b.date)))) latest.set(g.groupe,g);
+  return [...latest.values()].filter(g=>g.objectif_series).map(g=>{
+    const parts=plain(g.groupe).split('/').map(p=>p.trim());
+    const known=bank.some(b=>parts.includes(plain(b.groupe)));
+    const n=known?recent.filter(v=>parts.includes(plain(info(v.exercice).groupe))).length:(g.series_semaine||0);
+    return `<div class="goal"><div><span>${esc(g.groupe)}</span><span>${n} / ${num(g.objectif_series)} séries</span></div><div class="bar"><i style="width:${Math.min(100,100*n/g.objectif_series)}%"></i></div>${g.pret_le&&g.pret_le>today()?`<p class="muted">Prêt le ${esc(short(g.pret_le))}</p>`:''}</div>`;
+  }).join('')||'<p class="muted">Aucun objectif enregistré.</p>';
+}
+
+function stats(){
+  const done=doneSets(), week=done.filter(v=>v.date>ago(7)), rpe=mean(week.map(v=>v.rpe).filter(x=>x!=null));
+  const sessions=new Set(done.filter(v=>v.date>ago(30)).map(v=>v.date)).size;
+  const loaded=done.filter(v=>v.charge>0);
+  const names=[...new Set([...loaded].sort((a,b)=>b.date.localeCompare(a.date)).map(v=>v.exercice))];
+  if(!names.includes(chosen)) chosen=names[0]||'';
+  const best=new Map();
+  for(const v of loaded.filter(v=>v.exercice===chosen).sort((a,b)=>a.date.localeCompare(b.date))) best.set(v.date,Math.max(v.charge,best.get(v.date)||0));
+  const curve=[...best].slice(-20).map(([d,c])=>({x:short(d),y:c}));
+  const weeks=[...Array(8)].map((_,i)=>monday(ago(7*(7-i))));
+  const perWeek=weeks.map(w=>({x:short(w),y:volume(done.filter(v=>monday(v.date)===w))}));
+  const effort=weeks.map(w=>({x:short(w),y:mean(done.filter(v=>monday(v.date)===w&&v.rpe!=null).map(v=>v.rpe))})).filter(p=>p.y!=null).map(p=>({x:p.x,y:nice(p.y)}));
+  const tile=(v,t)=>`<div class="card"><strong>${v}</strong><span>${t}</span></div>`;
+  $('#stats').innerHTML=`<div class="tiles">${tile(week.length,'séries sur 7 jours')}${tile(num(Math.round(volume(week))),'kg soulevés sur 7 jours')}${tile(rpe==null?'–':num(nice(rpe)),'effort moyen sur 10')}${tile(sessions,'séances sur 30 jours')}</div>
+<div class="grid"><div class="card"><h2>Charge par exercice</h2><select id="ex" aria-label="Exercice suivi">${names.map(n=>`<option ${n===chosen?'selected':''}>${esc(n)}</option>`).join('')}</select>${chart(curve,'Charge maximale par séance : '+chosen)}${best.size?`<p class="muted">Record : ${num(Math.max(...best.values()))} kg</p>`:''}</div>
+<div class="card"><h2>Volume par semaine (kg)</h2>${chart(perWeek,'Volume par semaine',true)}<h2>Effort moyen</h2>${chart(effort,'Effort moyen par semaine')}</div>
+<div class="card"><h2>Objectifs de la semaine</h2>${objectives(week)}</div></div>`;
+}
+
+function journal(){
+  const done=log.map(r=>r.values).filter(v=>v.statut===DONE&&(!filter.ex||v.exercice===filter.ex)&&(!filter.days||v.date>ago(filter.days)));
+  const days=[...new Set(done.map(v=>v.date))].sort().reverse();
+  const names=[...new Set(log.filter(r=>r.values.statut===DONE).map(r=>r.values.exercice))].sort((a,b)=>a.localeCompare(b,'fr'));
+  const line=v=>v.charge!=null||v.reps!=null?`${num(v.reps)} × ${num(v.charge??0)} kg`:[v.duree_min!=null?num(v.duree_min)+' min':'',v.distance_km!=null?num(v.distance_km)+' km':''].filter(Boolean).join(' · ')||'fait';
+  const entry=d=>{const of=done.filter(v=>v.date===d).sort((a,b)=>(a.ordre??999)-(b.ordre??999)||(a.serie??0)-(b.serie??0)), seance=of.find(v=>v.seance)?.seance;
+    return `<div class="log"><b>${esc(day(d))}${seance?' · séance '+esc(seance):''}</b>${[...new Set(of.map(v=>v.exercice))].map(n=>`<p>${esc(n)} <span class="muted">${of.filter(v=>v.exercice===n).map(v=>(v.echauffement?'(éch.) ':'')+line(v)).join(', ')}</span></p>`).join('')}</div>`};
+  $('#journal').innerHTML=`<div class="card"><h2>Journal des séances</h2><div class="row"><select id="jx" aria-label="Filtrer par exercice"><option value="">Tous les exercices</option>${names.map(n=>`<option ${n===filter.ex?'selected':''}>${esc(n)}</option>`).join('')}</select><select id="jd" aria-label="Filtrer par période">${[[30,'30 jours'],[90,'3 mois'],[365,'1 an'],[0,'Tout']].map(([v,t])=>`<option value="${v}" ${v===filter.days?'selected':''}>${t}</option>`).join('')}</select></div>
+${days.slice(0,shown).map(entry).join('')||'<p class="muted">Aucune séance sur cette période.</p>'}${days.length>shown?'<button class="big" data-act="older">Voir plus</button>':''}</div>`;
+}
+document.addEventListener('change',e=>{
+  if(e.target.id==='ex'){chosen=e.target.value;stats()}
+  if(e.target.id==='jx'){filter.ex=e.target.value;shown=8;journal()}
+  if(e.target.id==='jd'){filter.days=+e.target.value;shown=8;journal()}
+});
+
 let end=0,tick=0;
 function timer(s){end=Date.now()+s*1000;$('#rest').hidden=false;clearInterval(tick);tick=setInterval(count,250);count()}
 function count(){const s=Math.max(0,Math.ceil((end-Date.now())/1000));$('#left').textContent=s?`Repos ${Math.floor(s/60)}:${pad(s%60)}`:'Repos terminé';if(!s)clearInterval(tick)}
@@ -258,8 +356,10 @@ async function run(work){
 }
 
 document.addEventListener('click',e=>{
+  const go=e.target.closest('[data-go]');if(go)return document.getElementById(go.dataset.go).scrollIntoView({behavior:'smooth'});
   const t=e.target.closest('[data-act]');if(!t)return;
   const a=t.dataset.act;
+  if(a==='older'){shown+=12;return journal()}
   if(a==='more'){end=Math.max(end,Date.now())+30000;clearInterval(tick);tick=setInterval(count,250);return count()}
   if(a==='skip') return stop();
   if(a==='plus'||a==='minus'){

@@ -24,4 +24,6 @@ ressource externe. Scripts et styles sont écrits dans le fichier.
 Les écritures suivent les règles des assistants : vérification des types, historique,
 remplacement et retrait réversibles, aucun effacement.
 
-Exemple : [`examples/apps/seance.app.html`](../examples/apps/seance.app.html).
+Exemples : [`examples/apps/entrainement.app.html`](../examples/apps/entrainement.app.html) (progrès,
+séance, journal) et [`examples/apps/signes.app.html`](../examples/apps/signes.app.html) (frise, tendances,
+saisie en feuille).

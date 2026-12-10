@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 // Bout en bout des pages applicatives, au format téléphone, avec des données inventées :
-// la séance (saisie, variante, ajout, fin) et l'isolement d'une page.
+// l'entraînement (progrès, séance, journal), les signes (feuille de saisie) et l'isolement d'une page.
 //
 //   node apps.mjs ../../target/debug/arcula      (SHOTS=dossier garde des captures)
 import { spawn, execFileSync } from "node:child_process";
@@ -68,6 +68,10 @@ async function seed() {
   await base("programme", "health", "Programme", [col("seance", "text", true), col("exercice", "text", true), col("regle_arret"), col("variante_1"), col("variante_2"), col("consigne"), col("increment_kg", "number")], [
     { seance: "A", exercice: "Presse d'exemple", regle_arret: "S'arrêter avant l'échec.", variante_1: "Fente d'exemple" },
   ]);
+  await base("objectifs", "health", "Objectifs", [col("date", "date", true), col("groupe", "text", true), col("objectif_series", "number")], [{ date: today, groupe: "Jambes", objectif_series: 6 }]);
+  const before = (n) => { const d = new Date(now); d.setDate(d.getDate() - n); return [d.getFullYear(), d.getMonth() + 1, d.getDate()].map((x) => String(x).padStart(2, "0")).join("-"); };
+  await base("signes", "health", "Signes", [col("date", "date", true), col("heure"), col("signe", "text", true), col("nature"), col("intensite", "number"), col("zone"), col("duree"), col("contexte"), col("remarque"), col("fatigue", "number"), col("stress", "number"), col("humeur", "number"), col("energie_pct", "number"), col("sommeil_h", "number"), col("source")],
+    Array.from({ length: 12 }, (_, i) => ({ date: before(i * 2 + 1), heure: "09:00", signe: ["Signe d'essai", "Autre essai"][i % 2], intensite: (i % 8) + 1, fatigue: (i % 5) + 3, humeur: 8 - (i % 4), sommeil_h: 6 + (i % 3) / 2 })));
   await base("secret", "ailleurs", "Autre", [col("exercice", "text", true)], [{ exercice: "Hors de portée" }]);
 }
 
@@ -89,11 +93,12 @@ try {
   await page.waitForLoadState("networkidle");
   key = cli("key", "create", "essai", "--label", "e2e").match(/\b[A-Za-z0-9_-]{32,}\b/)[0];
   await seed();
-  const source = readFileSync(new URL("../../examples/apps/seance.app.html", import.meta.url), "utf8");
-  await put("health", "seance.app.html", source, "text/html");
+  const source = readFileSync(new URL("../../examples/apps/entrainement.app.html", import.meta.url), "utf8");
+  await put("health", "entrainement.app.html", source, "text/html");
+  await put("health", "signes.app.html", readFileSync(new URL("../../examples/apps/signes.app.html", import.meta.url), "utf8"), "text/html");
 
   await page.goto(url + "/app/dashboards");
-  await page.locator("a.dtile", { hasText: "Séance du jour" }).click();
+  await page.locator("a.dtile", { hasText: "Entraînement" }).click();
   const app = page.frameLocator("iframe.page-app");
   const shoot = async (name) => { if (shots) await page.screenshot({ path: join(shots, `${name}.png`) }); };
   await app.getByRole("heading", { name: "Presse d'exemple" }).waitFor();
@@ -145,6 +150,55 @@ try {
   await page.reload();
   await app.getByRole("heading", { name: "Fente d'exemple" }).waitFor();
 
+  // Les signes : rien de saisi en permanence ; une feuille, des curseurs, une ligne par signe.
+  await page.goto(url + "/app/dashboards");
+  await page.locator("a.dtile", { hasText: "Suivi des signes" }).click();
+  await app.getByRole("heading", { name: "Frise des signes" }).waitFor();
+  assert.equal(await app.locator("input, textarea").filter({ visible: true }).count(), 0);
+  await noOverflow(page.frames()[1]);
+  await shoot("signes-1-accueil");
+  await app.getByRole("button", { name: "+ Noter" }).click();
+  await app.getByRole("textbox", { name: "Texte" }).fill("Ligne d'essai");
+  await app.getByRole("button", { name: "Signe d'essai", exact: true }).click();
+  await app.getByRole("slider", { name: "Intensité : Signe d'essai" }).fill("6");
+  await app.getByRole("textbox", { name: "Autre signe" }).fill("Troisième essai");
+  await app.getByRole("button", { name: "Ajouter", exact: true }).click();
+  await app.getByRole("slider", { name: "Stress" }).fill("4");
+  await shoot("signes-2-feuille");
+  await app.getByRole("button", { name: "Enregistrer" }).click();
+  await app.getByRole("dialog").waitFor({ state: "hidden" });
+  let noted = (await rowsOf("signes")).filter((v) => v.date === today);
+  assert.equal(noted.length, 2);
+  const first = noted.find((v) => v.signe === "Signe d'essai");
+  assert.deepEqual([first.intensite, first.stress, first.remarque, first.fatigue], [6, 4, "Ligne d'essai", undefined]);
+  assert.equal(noted.find((v) => v.signe === "Troisième essai").intensite, undefined);
+  await app.getByRole("button", { name: /Troisième essai/ }).first().click();
+  await app.getByRole("button", { name: "Retirer cette entrée" }).click();
+  await app.getByRole("dialog").waitFor({ state: "hidden" });
+  await app.getByRole("button", { name: "✓ Rien à signaler" }).click();
+  await app.getByRole("button", { name: /✓ Rien à signaler [0-9]/ }).waitFor();
+  noted = (await rowsOf("signes")).filter((v) => v.date === today);
+  assert.deepEqual(noted.map((v) => v.signe).sort(), ["Rien à signaler", "Signe d'essai"]);
+
+  // Grand écran : les deux pages tiennent sans débordement.
+  await page.setViewportSize({ width: 1440, height: 900 });
+  await page.waitForTimeout(300);
+  await noOverflow(page.frames()[1]);
+  await page.frames()[1].evaluate(() => window.scrollTo(0, 0));
+  await shoot("signes-3-ordinateur");
+  await page.goto(url + "/app/dashboards");
+  await shoot("accueil-ordinateur");
+  await page.locator("a.dtile", { hasText: "Entraînement" }).click();
+  await app.getByRole("heading", { name: "Charge par exercice" }).waitFor();
+  await app.getByText(/3 \/ 6 séries|\d+ \/ 6 séries/).waitFor();
+  await noOverflow(page.frames()[1]);
+  await shoot("entrainement-ordinateur");
+  await page.setViewportSize({ width: 390, height: 844 });
+  await app.getByRole("button", { name: "Journal", exact: true }).click();
+  await app.getByRole("combobox", { name: "Filtrer par exercice" }).selectOption("Presse d'exemple");
+  await page.waitForTimeout(600);
+  await shoot("entrainement-journal-telephone");
+
   // Isolement : ni réseau, ni cookie, ni données d'un autre espace.
   const probe = `<!doctype html><title>Essai d'isolement</title><body><pre id="out"></pre><script>(async()=>{
     const out={};
@@ -158,7 +212,7 @@ try {
   await page.goto(`${url}/app/page/health/${stored.id}`);
   await app.getByText('"bases"').waitFor();
   const seen = JSON.parse(await app.locator("#out").innerText());
-  assert.deepEqual(seen, { network: false, cookie: "bloqué", rows: false, add: false, tool: false, bases: 3 });
+  assert.deepEqual(seen, { network: false, cookie: "bloqué", rows: false, add: false, tool: false, bases: 5 });
   assert.equal((await rowsOf("secret")).length, 1);
 
   const content = await context.request.get(`${url}/app/page/health/${stored.id}/contenu`);
@@ -166,7 +220,7 @@ try {
   const forged = await context.request.post(`${url}/app/page/health/${stored.id}/api`, { data: { csrf: "faux", op: "bases" } });
   assert.equal(forged.status(), 403);
   await browser.close();
-  console.log("ok : séance, variante, ajout, fin, isolement");
+  console.log("ok : entraînement, séance, journal, signes, isolement");
 } finally {
   server.kill();
   rmSync(dir, { recursive: true, force: true });
