@@ -313,6 +313,7 @@ try {
   await app.getByRole("button", { name: "Aperçu : releve-demo.csv" }).click();
   await app.getByRole("cell", { name: "Trapèzes" }).waitFor();
   await noOverflow(page.frames()[1]);
+  assert.equal(await app.getByText(".app.html").count(), 0);
   await shoot("fichiers-telephone");
   const download = page.waitForEvent("download");
   await app.getByRole("button", { name: "Télécharger : releve-demo.csv" }).click();

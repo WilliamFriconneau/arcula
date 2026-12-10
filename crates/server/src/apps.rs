@@ -174,6 +174,11 @@ fn answer(done: Result<Value, String>) -> Response {
     }
 }
 
+/// Les pages et tableaux de bord ne sont pas des fichiers déposés : on ne les retire pas d'ici.
+fn is_page(name: &str) -> bool {
+    name.ends_with(SUFFIX) || name.ends_with(".dashboard.json")
+}
+
 fn live_space(app: &App, account: &str, space: &str) -> bool {
     let Some(state) = app.memory(account).and_then(|s| s.state().ok()) else { return false };
     state.spaces.contains_key(&(account.to_string(), space.to_string())) && !state.is_retired(account, space)
@@ -188,7 +193,7 @@ pub async fn files_list(State(app): State<App>, headers: HeaderMap) -> Response 
     let Some(state) = app.memory(&account).and_then(|s| s.state().ok()) else { return no_space() };
     let mut body = String::from("<h1>Fichiers</h1><p class=\"muted\">Un dépôt par espace. Vos assistants voient les fichiers déposés.</p><ul>");
     for (_, space) in state.spaces.keys().filter(|(owner, space)| owner == &account && !state.is_retired(&account, space)) {
-        let count = state.files.values().filter(|f| f.account == account && &f.space == space && f.status == FileStatus::Active).count();
+        let count = state.files.values().filter(|f| f.account == account && &f.space == space && f.status == FileStatus::Active && !is_page(&f.name)).count();
         body += &format!("<li><a href=\"/app/files/{}\">{}</a> <span class=\"muted\">{count} fichier{}</span></li>", escape(space), escape(&crate::words::label(space)), if count > 1 { "s" } else { "" });
     }
     body += "</ul>";
@@ -274,7 +279,7 @@ fn operate(app: &App, auth: &KeyAuth, space: &str, op: &str, args: &Value) -> Re
     // Les pages applicatives et les tableaux de bord eux-mêmes restent hors de portée.
     let file_here = |wanted: &str| -> Result<(), String> {
         let state = app.memory(&auth.account).and_then(|s| s.state().ok()).ok_or_else(outside)?;
-        state.files.values().any(|f| f.account == auth.account && f.space == space && f.id == wanted && f.status == FileStatus::Active).then_some(()).ok_or_else(outside)
+        state.files.values().any(|f| f.account == auth.account && f.space == space && f.id == wanted && f.status == FileStatus::Active && !is_page(&f.name)).then_some(()).ok_or_else(outside)
     };
     match op {
         "bases" => run("base_list", json!({ "space": space })),
@@ -311,7 +316,11 @@ fn operate(app: &App, auth: &KeyAuth, space: &str, op: &str, args: &Value) -> Re
             if args["cursor"].is_string() {
                 wanted["cursor"] = args["cursor"].clone();
             }
-            run("file_list", wanted)
+            let mut found = run("file_list", wanted)?;
+            if let Some(items) = found["items"].as_array_mut() {
+                items.retain(|f| !f["name"].as_str().is_some_and(is_page));
+            }
+            Ok(found)
         }
         "file" => {
             file_here(&text("id"))?;
