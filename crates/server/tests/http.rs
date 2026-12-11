@@ -714,11 +714,12 @@ async fn narrow_screens_scroll_a_table_wrapper() {
 async fn long_urls_wrap_and_tables_take_keyboard_focus() {
     let store = arcula_core::Store::in_memory().unwrap();
     store.create_account("alice", None).unwrap();
+    store.create_key("alice", Some("clé de test")).unwrap();
     let token = store.create_session("alice", 3600).unwrap();
     let app = arcula_server::router_with(store, false);
     let response = app
         .oneshot(
-            Request::get("/account")
+            Request::get("/connexions")
                 .header("cookie", format!("arcula_session={token}; arcula_csrf=good"))
                 .body(Body::empty())
                 .unwrap(),

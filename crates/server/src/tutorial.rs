@@ -166,7 +166,7 @@ opencode mcp list</pre>
 
 <div class="card">
   <h3>Un autre outil</h3>
-  <p>S'il accepte un serveur MCP distant, donnez-lui l'adresse ci-dessus. S'il ne sait pas ouvrir la page d'autorisation, créez une clé dans <a href="/account">Compte</a>, section Clés API, et ajoutez l'en-tête <code>Authorization: Bearer votre-clé</code>. La clé n'est affichée qu'une fois : ne la partagez pas.</p>
+  <p>S'il accepte un serveur MCP distant, donnez-lui l'adresse ci-dessus. S'il ne sait pas ouvrir la page d'autorisation, créez une clé dans <a href="/connexions#cles-api">Connexions</a>, section « Clés pour vos assistants », et ajoutez l'en-tête <code>Authorization: Bearer votre-clé</code>. La clé n'est affichée qu'une fois : ne la partagez pas.</p>
 </div>
 
 <h2 id="acces">4. Ce que l'IA peut faire, et comment l'arrêter</h2>
@@ -181,7 +181,7 @@ opencode mcp list</pre>
 </div>
 <div class="card">
   <h3>Retirer un accès</h3>
-  <p>Ouvrez <a href="/account">Compte</a>, section <strong>Applications connectées</strong>, puis <strong>Retirer l'accès</strong> sur la ligne de l'application. Pour une clé API, révoquez-la dans la section Clés API.</p>
+  <p>Ouvrez <a href="/connexions">Connexions</a>, section <strong>Applications connectées</strong>, puis <strong>Retirer l'accès</strong> sur la ligne de l'application. Pour une clé API, révoquez-la dans la section Clés pour vos assistants.</p>
   <p><img src="/brancher/acces.png" alt="Section Applications connectées avec le bouton Retirer l'accès" style="max-width:100%;border:1px solid var(--line);border-radius:12px"></p>
 </div>
 <p><a href="/">Retour à l'accueil</a> · <a href="/account">Mon compte</a></p>"##;

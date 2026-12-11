@@ -13,7 +13,7 @@ use axum::http::{header, HeaderMap, StatusCode};
 use axum::middleware::Next;
 use axum::response::{IntoResponse, Redirect, Response};
 
-use crate::site::{current_account, escape, external_base, page};
+use crate::site::{current_account, escape, external_base, page, FLASH_COOKIE};
 use crate::App;
 
 pub const NAV_MARKER: &str = "<!--arcula-nav-->";
@@ -187,8 +187,6 @@ fn side_nav(path: &str, admin: bool, linked: bool) -> Option<(String, String)> {
         if !linked {
             items.push(("#passkey", "Clé d'accès", "key"));
         }
-        items.push(("#cles-api", "Clés pour assistants", "code"));
-        items.push(("#applications", "Applications connectées", "plug"));
         if !linked {
             items.push(("#recuperation", "Codes de récupération", "lifebuoy"));
         }
@@ -301,12 +299,23 @@ pub async fn admin_page(State(app): State<App>, headers: HeaderMap) -> Response 
 }
 
 pub async fn connections_page(State(app): State<App>, headers: HeaderMap) -> Response {
-    if current_account(&app, &headers).is_none() {
+    let Some(account) = current_account(&app, &headers) else {
         return Redirect::to("/").into_response();
-    }
+    };
+    let flashed = headers
+        .get(header::COOKIE)
+        .and_then(|value| value.to_str().ok())
+        .is_some_and(|cookies| cookies.split(';').any(|part| part.trim() == format!("{FLASH_COOKIE}=oauth")));
+    let saved_line = if flashed {
+        "<p><strong>Accès retiré.</strong> L'application ne peut plus lire ni écrire votre mémoire.</p>"
+    } else {
+        ""
+    };
+    let cards = crate::site::assistant_cards(&app, &account);
     let address = external_base(&app, &headers);
     let body = format!(
         r#"<h1>Connexions</h1>
+{saved_line}
 <p class="muted">Branchez vos assistants (Claude, ChatGPT ou tout autre outil compatible MCP) à votre mémoire. Ils pourront lire et écrire des notes, dans la limite des droits que vous leur donnez.</p>
 <div class="card">
   <h2>1. Connexion par autorisation (recommandée)</h2>
@@ -315,22 +324,34 @@ pub async fn connections_page(State(app): State<App>, headers: HeaderMap) -> Res
   <ol>
     <li>Dans l'assistant, ajoutez un serveur MCP (ou « connecteur personnalisé ») avec cette adresse.</li>
     <li>L'assistant ouvre une page Arcula : connectez-vous, puis choisissez ce qu'il peut faire (lire, écrire, déposer).</li>
-    <li>Il apparaît ensuite dans <a href="/account">Compte</a>, section « Applications connectées », où vous pouvez lui retirer l'accès à tout moment.</li>
+    <li>Il apparaît ensuite dans la section « Applications connectées » plus bas, où vous pouvez lui retirer l'accès à tout moment.</li>
   </ol>
 </div>
 <div class="card">
   <h2>2. Connexion par clé</h2>
-  <p>Pour un outil qui ne sait pas passer par la page d'autorisation, créez une clé dans <a href="/account">Compte</a>, section « Clés API ». Donnez-la à l'outil avec la même adresse. Vous pouvez limiter une clé à certains espaces, lui donner une date de fin, et la révoquer.</p>
+  <p>Pour un outil qui ne sait pas passer par la page d'autorisation, créez une clé dans la section « Clés pour vos assistants » plus bas. Donnez-la à l'outil avec la même adresse. Vous pouvez limiter une clé à certains espaces, lui donner une date de fin, et la révoquer.</p>
   <p class="muted">Une clé est affichée une seule fois à sa création : gardez-la dans un endroit sûr.</p>
 </div>
 <div class="card">
   <h2>Guides pas à pas</h2>
   <p><a href="/brancher">Brancher Arcula à votre IA</a> : les étapes pour Claude, ChatGPT, Gemini, Mistral et les autres.</p>
   <p>Des guides plus détaillés (stockage, application sur ordinateur, etc.) sont dans <a href="/aide">l'aide</a>.</p>
-</div>"#,
-        address = escape(&address)
+</div>
+{cards}"#,
+        address = escape(&address),
+        saved_line = saved_line,
+        cards = cards
     );
-    page("Connexions", &body).into_response()
+    let mut response = page("Connexions", &body).into_response();
+    if flashed {
+        if let Ok(value) = header::HeaderValue::from_str(&format!(
+            "{}=; HttpOnly; SameSite=Strict; Path=/connexions; Max-Age=0",
+            FLASH_COOKIE
+        )) {
+            response.headers_mut().append(header::SET_COOKIE, value);
+        }
+    }
+    response
 }
 
 // ---------------------------------------------------------------------------
