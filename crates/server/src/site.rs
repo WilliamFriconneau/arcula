@@ -300,6 +300,7 @@ const SHELL_CSS: &str = r#"
   input[type=checkbox], input[type=radio] { width: 1.15rem; height: 1.15rem; margin: .32rem .6rem 0 0; accent-color: var(--btn); flex: none; }
   label:has(> input[type=checkbox]), label:has(> input[type=radio]) { display: flex; align-items: flex-start; font-weight: 400; margin: .45rem 0; }
   button, .btn { display: inline-flex; align-items: center; justify-content: center; gap: .5rem; margin-top: 1.1rem; padding: .65rem 1.35rem; min-height: 46px; font: inherit; font-weight: 600; color: var(--btn-ink); background: var(--btn); border: 1px solid transparent; border-radius: 999px; cursor: pointer; text-decoration: none; }
+  .btn-block { display: flex; width: 100%; padding: .85rem 1.35rem; min-height: 52px; font-size: 1.05rem; }
   button:hover, .btn:hover { opacity: .88; }
   button.secondary, .btn.quiet, .who .quiet { background: transparent; color: var(--ink); border-color: var(--line); font-weight: 500; }
   button.secondary:hover, .btn.quiet:hover { background: var(--soft); opacity: 1; }
@@ -608,11 +609,11 @@ pub async fn index(State(app): State<App>, peer: Peer, headers: HeaderMap) -> Re
     let loculus = crate::loculus::button_html("/app");
     page_public(
         "Connexion",
-        &r#"<h1>Arcula</h1>
-<p class="muted">Cette instance est déjà configurée.</p>
-<p><a class="touch" href="/brancher">Brancher Arcula à votre IA : le tutoriel complet</a></p>
-LOCULUS_BUTTON
-"#.replace("LOCULUS_BUTTON", &loculus),
+        &format!(
+            r#"{loculus}
+<p class="muted" style="font-size:.92rem"><a href="/brancher" style="color:inherit">Brancher Arcula à votre IA : le tutoriel complet</a></p>"#,
+            loculus = loculus
+        ),
     )
     .into_response()
 }

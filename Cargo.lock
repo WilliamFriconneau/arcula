@@ -133,7 +133,7 @@ dependencies = [
 
 [[package]]
 name = "arcula-core"
-version = "0.1.9"
+version = "0.1.10"
 dependencies = [
  "im",
  "rusqlite",
@@ -147,7 +147,7 @@ dependencies = [
 
 [[package]]
 name = "arcula-server"
-version = "0.1.9"
+version = "0.1.10"
 dependencies = [
  "arcula-core",
  "argon2 0.5.3",

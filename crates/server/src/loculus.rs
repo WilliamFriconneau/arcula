@@ -77,7 +77,7 @@ pub fn button_html(next: &str) -> String {
         return String::new();
     }
     format!(
-        r#"<div class="card"><h2>Compte Loculus</h2><p><a class="button" href="/auth/loculus/start?next={}">Se connecter avec Loculus</a></p></div>"#,
+        r#"<div class="card"><h2>Compte Loculus</h2><a class="btn btn-block" href="/auth/loculus/start?next={}">Se connecter avec Loculus</a></div>"#,
         encode(next)
     )
 }
