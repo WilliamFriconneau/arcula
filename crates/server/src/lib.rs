@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 pub mod admin;
+pub mod base_copy;
 pub mod bases;
 pub mod buffer;
 pub mod civil;
