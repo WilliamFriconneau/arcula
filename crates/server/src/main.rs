@@ -102,6 +102,23 @@ enum Command {
         #[arg(long)]
         dry_run: bool,
     },
+    /// Copy the active rows of one base into another (idempotent, key by columns,
+    /// `--dry-run` first). Use with --db of the account.
+    BaseCopy {
+        #[arg(long)]
+        account: String,
+        #[arg(long)]
+        from: String,
+        #[arg(long)]
+        to: String,
+        #[arg(long, default_value = "copie")]
+        origin_app: String,
+        /// Key columns, comma separated.
+        #[arg(long, default_value = "date,source")]
+        key: String,
+        #[arg(long)]
+        dry_run: bool,
+    },
     /// Per-space counts of the account memory (active notes, pins, bases, active rows, files), as JSON.
     SpaceCounts {
         #[arg(long)]
@@ -435,6 +452,24 @@ async fn run(cli: Cli) -> Result<(), Box<dyn std::error::Error>> {
                     std::process::exit(1);
                 }
                 None => std::process::exit(1),
+            }
+        }
+        Command::BaseCopy { account, from, to, origin_app, key, dry_run } => {
+            let mut store = Store::open(&path).map_err(|e| format!("base illisible : {e}"))?;
+            let options = arcula_server::base_copy::CopyOptions {
+                account: &account,
+                from: &from,
+                to: &to,
+                origin_app: &origin_app,
+                key: key.split(',').map(|k| k.trim().to_owned()).filter(|k| !k.is_empty()).collect(),
+                dry_run,
+            };
+            match arcula_server::base_copy::copy_rows(&mut store, &options) {
+                Ok(report) => println!("{}", serde_json::to_string_pretty(&report)?),
+                Err(error) => {
+                    eprintln!("base-copy failed: {error}");
+                    std::process::exit(1);
+                }
             }
         }
         Command::SpaceCounts { account } => {
