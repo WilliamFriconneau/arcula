@@ -11,8 +11,10 @@ use super::normalize::Reject;
 use super::table::{Table, WriteError};
 use arcula_core::BaseColumn;
 use serde_json::{Map, Value};
+use std::collections::HashSet;
 
 pub(super) const KINDS: [&str; 2] = ["sign_v2", "mood"];
+const JOURNAL_ORIGIN: &str = "health_ingest";
 
 pub(super) fn handles(kind: &str) -> bool {
     KINDS.contains(&kind)
@@ -251,19 +253,6 @@ fn sign_rules(out: &mut Map<String, Value>) -> Result<(), Reject> {
     Ok(())
 }
 
-/// Whether two rows are the same entry: same origin id for a sign, same day, time, type and
-/// source for a mood.
-fn same_entry(is_sign: bool, row: &Map<String, Value>, values: &Map<String, Value>) -> bool {
-    let same = |name: &str| {
-        row.get(name).and_then(Value::as_str) == values.get(name).and_then(Value::as_str)
-    };
-    if is_sign {
-        same("origine_id")
-    } else {
-        ["date", "heure", "type", "source"].iter().all(|name| same(name))
-    }
-}
-
 /// Writes the records of the two journal kinds; the others are left to the model bases.
 pub(super) fn run(
     ctx: &mut Context<'_>,
@@ -273,7 +262,7 @@ pub(super) fn run(
 ) -> Result<(), WriteError> {
     let mut tables: [Option<Table>; 2] = [None, None];
     // What this call already accepted, by journal: a twin inside the same batch is a replay.
-    let mut accepted: [Vec<Map<String, Value>>; 2] = [Vec::new(), Vec::new()];
+    let mut accepted: [HashSet<&str>; 2] = [HashSet::new(), HashSet::new()];
     for (index, record) in records.iter().enumerate() {
         if !handles(&record.kind) {
             continue;
@@ -305,17 +294,14 @@ pub(super) fn run(
             }
         };
         summary.records_ok += 1;
-        let table = tables[slot].get_or_insert_with(|| Table::from_base(base));
-        // The identity of a sign is the id of the entry of the sender; a mood has no id column, so
-        // it is its day, time, type and source.
-        let is_sign = record.kind == "sign_v2";
-        // Every row ever written counts, retired or replaced ones too: a retirement is final, a
-        // replay of the same entry never brings it back.
-        let existing = base
-            .row_log
-            .iter()
-            .any(|row| same_entry(is_sign, &row.values, &values))
-            || accepted[slot].iter().any(|row| same_entry(is_sign, row, &values));
+        // Row origins also work for journals without an origine_id column. Check historical
+        // rows so retiring or editing a row does not make the original event new again.
+        let id = record.id.as_str();
+        let existing = base.origin_row(JOURNAL_ORIGIN, id).is_some()
+            || base.row_log.iter().any(|row| {
+                row.values.get("origine_id").and_then(Value::as_str) == Some(id)
+            })
+            || accepted[slot].contains(id);
         if existing {
             // A replay returns the stored row untouched.
             summary.duplicates += 1;
@@ -323,8 +309,9 @@ pub(super) fn run(
             written.rows.unchanged += 1;
             continue;
         }
-        table.upsert(|_| false, |_| values.clone());
-        accepted[slot].push(values);
+        let table = tables[slot].get_or_insert_with(|| Table::from_base(base));
+        table.insert(values, Some((JOURNAL_ORIGIN.into(), id.into())));
+        accepted[slot].insert(id);
         written.rows.created += 1;
     }
     for table in tables.iter_mut().flatten() {
@@ -489,17 +476,4 @@ mod tests {
         );
     }
 
-    #[test]
-    fn an_entry_is_the_same_by_origin_for_a_sign_and_by_slot_for_a_mood() {
-        let row = json!({"origine_id": "e1", "date": "2026-01-05", "heure": "08:00", "type": "moment", "source": "app"});
-        let same_sign = json!({"origine_id": "e1", "date": "2026-02-01"});
-        let other_sign = json!({"origine_id": "e2"});
-        let row = row.as_object().unwrap();
-        assert!(same_entry(true, row, same_sign.as_object().unwrap()));
-        assert!(!same_entry(true, row, other_sign.as_object().unwrap()));
-        let same_mood = json!({"date": "2026-01-05", "heure": "08:00", "type": "moment", "source": "app"});
-        let later_mood = json!({"date": "2026-01-05", "heure": "09:00", "type": "moment", "source": "app"});
-        assert!(same_entry(false, row, same_mood.as_object().unwrap()));
-        assert!(!same_entry(false, row, later_mood.as_object().unwrap()));
-    }
 }
