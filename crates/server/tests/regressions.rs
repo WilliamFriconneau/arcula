@@ -1,5 +1,7 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 //! Régressions du banc de concurrence : verrous, origine rejouée, fourches de versions.
+#[path = "common/scratch.rs"]
+mod scratch;
 use std::net::SocketAddr;
 
 use axum::body::Body;
@@ -34,13 +36,12 @@ async fn call(app: &axum::Router, key: &str, name: &str, args: Value) -> Result<
 }
 
 fn fixture() -> (std::path::PathBuf, axum::Router, String) {
-    let dir = std::env::temp_dir().join(format!("arcula-regr-{}", uuid::Uuid::new_v4().simple()));
-    std::fs::create_dir_all(&dir).unwrap();
+    let (dir, guard) = scratch::scratch();
     let path = dir.join("arcula.db");
     let store = arcula_core::Store::open(&path).unwrap();
     store.create_account("alice", None).unwrap();
     let (key, _) = store.create_key_full("alice", "poste", "admin", None, None).unwrap();
-    let app = arcula_server::router_at(store, false, path)
+    let app = scratch::keep(arcula_server::router_at(store, false, path), guard)
         .layer(axum::Extension(ConnectInfo(SocketAddr::from(([127, 0, 0, 1], 4242)))));
     (dir, app, key)
 }

@@ -1,5 +1,7 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 //! Write-time checks: duplicates, similar notes, force, tag registry and tag drift (invented data).
+#[path = "common/scratch.rs"]
+mod scratch;
 use axum::body::Body;
 use axum::http::Request;
 use http_body_util::BodyExt;
@@ -29,14 +31,13 @@ async fn tool(app: &axum::Router, key: &str, name: &str, args: Value) -> (bool, 
 }
 
 async fn setup() -> (axum::Router, String) {
-    let dir = std::env::temp_dir().join(format!("arcula-wc-{}", uuid::Uuid::new_v4().simple()));
-    std::fs::create_dir_all(&dir).unwrap();
+    let (dir, guard) = scratch::scratch();
     let path = dir.join("arcula.db");
     let store = arcula_core::Store::open(&path).unwrap();
     store.create_account("alice", None).unwrap();
     store.set_setting("tag_synonyms:alice", r#"{"load":"charge","meeting":"reunion"}"#).unwrap();
     let (key, _) = store.create_key_full("alice", "poste", "admin", None, None).unwrap();
-    let app = arcula_server::router_at(store, false, path);
+    let app = scratch::keep(arcula_server::router_at(store, false, path), guard);
     for name in ["labo", "autre"] {
         let (err, _) = tool(&app, &key, "space_create", json!({ "name": name, "label": name })).await;
         assert!(!err);

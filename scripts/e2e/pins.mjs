@@ -3,7 +3,7 @@
 //
 //   node pins.mjs ../../target/debug/arcula      (SHOTS=dossier garde des captures)
 import { spawn, execFileSync } from "node:child_process";
-import { mkdtempSync, mkdirSync } from "node:fs";
+import { rmSync, mkdtempSync, mkdirSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
 import { createRequire } from "node:module";
@@ -102,4 +102,5 @@ try {
   console.log("ok : épinglées (bloc, aperçu, repli mémorisé, épingler et désépingler, ordinateur et téléphone)");
 } finally {
   server.kill();
+  rmSync(dir, { recursive: true, force: true });
 }

@@ -67,3 +67,4 @@ curl -s -X POST $BASE/mcp -H "authorization: Bearer $KEY" -H 'content-type: appl
   -d '{"jsonrpc":"2.0","id":1,"method":"initialize","params":{}}' | head -c 80
 echo
 pkill -f "arcula serve --bind 127.0.0.1:8793" || true
+rm -rf "$DIR"

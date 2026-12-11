@@ -1,4 +1,6 @@
 // SPDX-License-Identifier: AGPL-3.0-only
+#[path = "common/scratch.rs"]
+mod scratch;
 use std::collections::BTreeSet;
 
 use arcula_core::{KeyAuth, KeyScope};
@@ -92,11 +94,7 @@ fn cli_aliases_still_work() {
 }
 
 async fn router_with_keys() -> (axum::Router, String, String) {
-    let dir = std::env::temp_dir().join(format!(
-        "arcula-test-{}",
-        uuid::Uuid::new_v4().simple()
-    ));
-    std::fs::create_dir_all(&dir).unwrap();
+    let (dir, guard) = scratch::scratch();
     let path = dir.join("arcula.db");
     let store = arcula_core::Store::open(&path).unwrap();
     store.create_account("alice", None).unwrap();
@@ -106,7 +104,7 @@ async fn router_with_keys() -> (axum::Router, String, String) {
     let (memory, _) = store
         .create_key_full("alice", "téléphone", "memory", None, Some("inbox"))
         .unwrap();
-    (arcula_server::router_at(store, false, path), admin, memory)
+    (scratch::keep(arcula_server::router_at(store, false, path), guard), admin, memory)
 }
 
 #[tokio::test]

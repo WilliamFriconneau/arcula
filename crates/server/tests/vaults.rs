@@ -1,5 +1,7 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 //! Coffres et chemins : noms courts en alias, descendants, clés aux anciens noms, page du jour.
+#[path = "common/scratch.rs"]
+mod scratch;
 use std::net::SocketAddr;
 
 use axum::body::Body;
@@ -45,13 +47,12 @@ struct Fixture {
 
 /// Données inventées : « sante » (id interne `health`) a deux enfants ; « ancien-nom » vise `inbox2`.
 async fn fixture() -> Fixture {
-    let dir = std::env::temp_dir().join(format!("arcula-vaults-{}", uuid::Uuid::new_v4().simple()));
-    std::fs::create_dir_all(&dir).unwrap();
+    let (dir, guard) = scratch::scratch();
     let path = dir.join("arcula.db");
     let store = arcula_core::Store::open(&path).unwrap();
     store.create_account("alice", None).unwrap();
     let (admin, _) = store.create_key_full("alice", "poste", "admin", None, None).unwrap();
-    let app = arcula_server::router_at(store, false, path)
+    let app = scratch::keep(arcula_server::router_at(store, false, path), guard)
         .layer(axum::Extension(ConnectInfo(SocketAddr::from(([127, 0, 0, 1], 4242)))));
     let f = Fixture { dir, app, admin };
     for (name, parent) in [("health", None), ("owner-kalios", Some("health")), ("owner-sante", Some("health")), ("inbox2", None), ("maison", None)] {
