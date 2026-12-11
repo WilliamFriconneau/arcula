@@ -33,6 +33,7 @@ label.field>span{display:block;font-size:.85rem;color:var(--muted);margin-bottom
 @media(min-width:44rem){.hero{grid-template-columns:1.2fr 1fr 1fr}.hero .tile:first-child{grid-column:auto}}
 .tile{background:var(--card);border:1px solid var(--line);border-radius:16px;padding:.85rem}
 .tile strong{display:block;font-size:1.75rem;font-variant-numeric:tabular-nums;line-height:1.15}
+.paie-montant{display:block;font-size:1.75rem;font-variant-numeric:tabular-nums;line-height:1.15;margin:.1rem 0 .2rem}
 .tile .k{font-size:.78rem;color:var(--muted);text-transform:none}
 .tile small{display:block;font-size:.82rem;color:var(--muted);margin-top:.2rem}
 .up{color:var(--ok)}.down{color:var(--bad)}
@@ -85,6 +86,8 @@ const today=()=>iso(new Date());
 const call=(op,args)=>arcula.call(op,args);
 // Comptes affichés mais hors du total (à renseigner au dépôt de la page).
 const HORS_TOTAL=[];
+// Jour du mois de la paie (à renseigner au dépôt de la page).
+const JOUR_PAIe=28;
 const uid=()=>Date.now().toString(36)+Math.random().toString(36).slice(2,8);
 const euro=(v,dec=0)=>v==null?'—':new Intl.NumberFormat('fr-FR',{style:'currency',currency:'EUR',maximumFractionDigits:dec,minimumFractionDigits:dec}).format(v);
 const pct=v=>v==null?'—':(v>0?'+':'')+Math.round(v*100)+' %';
@@ -151,6 +154,22 @@ function monthlySeries(){
   }
   return [...map.values()].sort((a,b)=>a.k.localeCompare(b.k));
 }
+function paye(){
+  const t0=new Date();
+  let d=new Date(t0.getFullYear(),t0.getMonth(),JOUR_PAIe);
+  if(d<=t0) d=new Date(t0.getFullYear(),t0.getMonth()+1,JOUR_PAIe);
+  const veille=new Date(d);veille.setDate(veille.getDate()-1);
+  return {paye:d,veille};
+}
+function payeCard(){
+  const b=balances(),{paye:prochaine,veille}=paye();
+  if(!b.accounts.length) return `<div class="card"><h2>Solde la veille de la prochaine paie</h2><p class="muted">Aucun solde enregistré.</p></div>`;
+  const t=iso(new Date()),v=iso(veille);
+  const prevu=ops.filter(o=>+o.montant_eur<0&&String(o.date||'')>=t&&String(o.date||'')<=v).reduce((a,o)=>a+Math.abs(+o.montant_eur||0),0);
+  const restera=b.total-prevu;
+  const dm=d=>pad(d.getDate())+'/'+pad(d.getMonth()+1);
+  return `<div class="card"><h2>Solde la veille de la prochaine paie</h2><strong class="paie-montant">${esc(euro(restera,2))}</strong><p>Il te restera ${esc(euro(restera,2))} le ${dm(veille)}.</p><p class="muted">Paie le ${dm(prochaine)} · ${esc(euro(prevu,2))} de dépenses prévues entre aujourd’hui et le ${dm(veille)}.</p></div>`;
+}
 
 /* ---------- dessins ---------- */
 function lineChart(points,extra){
@@ -178,6 +197,7 @@ function overview(){
   const lastSolde=series.filter(s=>s.solde!=null).slice(-1)[0];
   return `${error?`<div class="card err" role="alert">${esc(error)}</div>`:''}
 <h1>Finances</h1>
+${payeCard()}
 <div class="hero">
   <div class="tile"><span class="k">Solde total</span><strong>${esc(euro(accounts.length?total:null))}</strong><small>${accounts.length?`${counted.length} compte${counted.length>1?'s':''} · relevé du ${esc(date||'—')}`:'aucun solde enregistré'}</small></div>
   <div class="tile"><span class="k">Flux de ${esc(monthLabel(k))}</span><strong class="${net>=0?'up':'down'}">${esc(euro(net))}</strong><small>${ops.length?`${monthOps(k).length} opération${monthOps(k).length>1?'s':''} ce mois`:'aucune opération ce mois'}</small></div>

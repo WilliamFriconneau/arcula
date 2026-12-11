@@ -362,6 +362,17 @@ try {
   assert.equal(await app.getByRole("dialog").filter({ visible: true }).count(), 0);
   assert.deepEqual((await rowsOf("operations")).map((v) => v.montant_eur).sort((a, b) => a - b), [-12.5, -4.2, 300]);
   await app.getByRole("button", { name: "Aperçu", exact: true }).click();
+  // Carte « Solde la veille de la prochaine paie » : solde actuel moins les dépenses prévues d’ici la veille.
+  {
+    const payDay = 28, t0 = new Date();
+    let paye = new Date(t0.getFullYear(), t0.getMonth(), payDay);
+    if (paye <= t0) paye = new Date(t0.getFullYear(), t0.getMonth() + 1, payDay);
+    const veille = new Date(paye); veille.setDate(veille.getDate() - 1);
+    const dm = (d) => `${String(d.getDate()).padStart(2, "0")}/${String(d.getMonth() + 1).padStart(2, "0")}`;
+    await app.getByRole("heading", { name: "Solde la veille de la prochaine paie" }).waitFor();
+    await app.getByText(new RegExp(`Il te restera 1\\s?183,30\\s€ le ${dm(veille)}`)).waitFor();
+    await app.getByText(new RegExp(`Paie le ${dm(paye)}`)).waitFor();
+  }
   await noOverflow(page.frames()[1]);
   await shoot("finances-apercu-telephone");
   await page.setViewportSize({ width: 1440, height: 900 });
