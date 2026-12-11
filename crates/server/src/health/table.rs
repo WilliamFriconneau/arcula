@@ -19,7 +19,11 @@ pub(super) enum WriteError {
 
 /// A change waiting for the next flush.
 enum Op {
-    Add { id: String, values: Map<String, Value> },
+    Add {
+        id: String,
+        values: Map<String, Value>,
+        origin: Option<(String, String)>,
+    },
     Supersede { old: String, id: String, values: Map<String, Value> },
 }
 
@@ -92,6 +96,17 @@ impl Table {
         self.rows.iter().map(|(_, cells)| self.typed(cells))
     }
 
+    pub(super) fn insert(
+        &mut self,
+        values: Map<String, Value>,
+        origin: Option<(String, String)>,
+    ) {
+        let cells = self.cells(&values);
+        let id = new_id();
+        self.pending.push(Op::Add { id: id.clone(), values: self.typed(&cells), origin });
+        self.rows.push((id, cells));
+    }
+
     /// Adds the row, or replaces the first row `found` accepts when the values differ.
     pub(super) fn upsert(
         &mut self,
@@ -100,10 +115,7 @@ impl Table {
     ) -> Change {
         let position = self.rows.iter().position(|(_, cells)| found(&self.typed(cells)));
         let Some(position) = position else {
-            let cells = self.cells(&desired(None));
-            let id = new_id();
-            self.pending.push(Op::Add { id: id.clone(), values: self.typed(&cells) });
-            self.rows.push((id, cells));
+            self.insert(desired(None), None);
             return Change::Created;
         };
         let existing = self.typed(&self.rows[position].1);
@@ -157,7 +169,13 @@ impl Table {
         };
         for op in pending {
             match op {
-                Op::Add { id, values } => added.push(row(&id, &values)),
+                Op::Add { id, values, origin } => {
+                    let mut item = row(&id, &values);
+                    if let Some((app, id)) = origin {
+                        item["origin"] = json!([app, id]);
+                    }
+                    added.push(item);
+                }
                 Op::Supersede { old, id, values } => {
                     flush_added(&mut added, &mut events, &self.id);
                     events.push(event(

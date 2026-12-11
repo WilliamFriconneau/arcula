@@ -467,6 +467,36 @@ async fn a_signed_in_app_deposits_signs_and_moods_in_the_existing_journals_only(
         .await;
         assert_eq!(base["items"].as_array().unwrap().len(), 1, "{name}: {base}");
     }
+    // A distinct event at the same minute must be stored, including when retried in its batch.
+    let another_mood = json!({
+        "kind": "mood", "id": "m3",
+        "data": { "date": "2026-01-05", "heure": "09:00", "type": "moment", "valence": 6 }
+    });
+    let moods = mcp(
+        &app,
+        &token,
+        "health_ingest",
+        json!({ "space": "carnet-a", "source": "essai", "records": [
+            records[2].clone(), another_mood.clone(), another_mood
+        ] }),
+    )
+    .await;
+    assert_eq!(moods["errors_total"], 0, "{moods}");
+    let mood_rows = mcp(
+        &app,
+        &key,
+        "base_rows",
+        json!({ "base": "Humeur (\u{e9}tat d'esprit)", "limit": 50 }),
+    )
+    .await;
+    let items = mood_rows["items"].as_array().unwrap();
+    assert_eq!(items.len(), 2, "{mood_rows}");
+    let mut valences: Vec<_> = items.iter()
+        .map(|row| row["values"]["valence"].as_i64().unwrap())
+        .collect();
+    valences.sort_unstable();
+    assert_eq!(valences, [2, 6], "{mood_rows}");
+
     let rows = mcp(
         &app,
         &key,
@@ -495,6 +525,7 @@ async fn a_signed_in_app_deposits_signs_and_moods_in_the_existing_journals_only(
     assert_eq!(after["items"].as_array().unwrap().len(), 0, "{after}");
     let out_of_range = json!([{ "kind": "mood", "id": "m9", "data": { "date": "2026-01-05", "heure": "10:00", "type": "moment", "valence": 9 } }]);
     let refused = mcp(&app, &token, "health_ingest", json!({ "space": "carnet-a", "source": "essai", "records": out_of_range })).await;
+    assert_eq!(refused["errors_total"], 1, "{refused}");
     assert_eq!(refused["errors_by_kind"]["bad_valence"], 1, "{refused}");
 
     // Two identical entries in one batch make one row.
