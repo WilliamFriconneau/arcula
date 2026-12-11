@@ -350,7 +350,19 @@ const SHELL_CSS: &str = r#"
   th { font-size: .8rem; font-weight: 600; color: var(--muted); text-transform: none; border-bottom: 2px solid var(--line); }
   td form { margin: 0; }
   td .key-edit form { display: flex; flex-wrap: wrap; gap: .4rem; align-items: center; margin: .4rem 0; }
-  td input[type=text] { min-height: 36px; width: 9rem; }
+  td input[type=text] { min-height: 36px; width: 9rem; max-width: 100%; }
+  .keys-table td .actions { display: flex; flex-direction: column; align-items: flex-start; gap: .3rem; }
+  .keys-table td .dates { display: grid; gap: .15rem; white-space: nowrap; }
+  .keys-table td .dates span, .keys-table td .dates b { font-size: .85rem; }
+  .keys-table td .dates b { font-weight: 600; color: var(--muted); }
+  @media (max-width: 40rem) {
+    .cards-table, .cards-table tbody, .cards-table tr, .cards-table td { display: block; width: 100%; }
+    .cards-table thead { position: absolute; left: -9999px; width: 1px; height: 1px; overflow: hidden; }
+    .cards-table tr { border: 1px solid var(--line); border-radius: var(--radius); background: var(--surface); padding: .35rem .2rem; margin: .7rem 0; }
+    .cards-table td { border: 0; padding: .3rem .6rem; }
+    .cards-table td[data-label]::before { content: attr(data-label); display: block; font-size: .75rem; font-weight: 600; color: var(--muted); }
+    .keys-table td .dates { white-space: normal; }
+  }
   img, input, select, textarea, button { max-width: 100%; }
   pre.note { white-space: pre-wrap; overflow-wrap: anywhere; word-break: break-word; background: var(--surface); border: 1px solid var(--line); padding: 1.25rem 1.5rem; font-family: inherit; font-size: 1.02rem; line-height: 1.7; border-radius: var(--radius); }
   .empty { background: var(--surface); border: 1px dashed var(--line); border-radius: var(--radius); padding: 1.5rem; color: var(--muted); }
@@ -1668,6 +1680,12 @@ pub(crate) fn assistant_cards(app: &App, account: &str) -> String {
         let revoked = key.revoked_at.is_some();
         let actions = if revoked {
             String::new()
+        } else if expired {
+            // Une clé expirée ne se règle plus : seul le renouvellement a un sens.
+            format!(
+                r#"<div class="actions"><form method="post" action="/account/keys/rotate"><input type="hidden" name="key_id" value="{id}"><button type="submit" class="secondary small">Renouveler la clé</button></form></div>"#,
+                id = escape(&key.key_id)
+            )
         } else {
             format!(
                 r#"<div class="actions"><form method="post" action="/account/keys/revoke"><input type="hidden" name="key_id" value="{id}"><button type="submit" class="danger small">Révoquer</button></form>
@@ -1679,7 +1697,7 @@ pub(crate) fn assistant_cards(app: &App, account: &str) -> String {
             )
         };
         let row = format!(
-            "<tr><td>{name}</td><td>{access}</td><td>{created}</td><td>{used}</td><td>{expires}</td><td>{state}</td><td>{actions}</td></tr>",
+            "<tr><td data-label=\"Nom\">{name}</td><td data-label=\"Accès\">{access}</td><td data-label=\"Dates\"><div class=\"dates\"><span><b>Créée</b> {created}</span><span><b>Utilisée</b> {used}</span><span><b>Fin</b> {expires}</span></div></td><td data-label=\"État\">{state}</td><td data-label=\"Actions\">{actions}</td></tr>",
             name = escape(if key.name.is_empty() { "clé" } else { &key.name }),
             access = escape(&key_access_label(&key.scope, key.spaces.as_deref())),
             created = format(Some(key.created_at)),
@@ -1710,11 +1728,11 @@ pub(crate) fn assistant_cards(app: &App, account: &str) -> String {
                 .unwrap_or_else(|| "—".to_string())
         };
         grants.push_str(&format!(
-            r#"<tr><td>{name}</td><td>{scopes}</td><td>{created}</td><td>{used}</td><td>
+            r#"<tr><td data-label="Application">{name}</td><td data-label="Droits">{scopes}</td><td data-label="Autorisée le">{created}</td><td data-label="Dernier appel">{used}</td><td data-label="Actions">
 <form method="post" action="/account/oauth/revoke" style="display:inline"><input type="hidden" name="client_id" value="{id}"><button type="submit" class="danger small">Retirer l'accès</button></form>
 </td></tr>"#,
             name = escape(client_name),
-            scopes = escape(scopes),
+            scopes = escape(&grant_scopes_label(scopes)),
             created = format(Some(*created_at)),
             used = format(*last_used),
             id = escape(client_id)
@@ -1724,9 +1742,9 @@ pub(crate) fn assistant_cards(app: &App, account: &str) -> String {
         "<p class=\"muted\">Aucune application connectée pour l'instant. Pour en ajouter une, suivez l'étape 1 plus haut.</p>".to_string()
     } else {
         format!(
-            r#"<div class="table-wrap" tabindex="0" role="region" aria-label="Applications OAuth"><table>
-<tr><th>Application</th><th>Droits</th><th>Autorisée le</th><th>Dernier appel</th><th>Actions</th></tr>
-{grants}
+            r#"<div class="table-wrap" tabindex="0" role="region" aria-label="Applications OAuth"><table class="cards-table">
+<thead><tr><th>Application</th><th>Droits</th><th>Autorisée le</th><th>Dernier appel</th><th>Actions</th></tr></thead>
+<tbody>{grants}</tbody>
 </table></div>"#
         )
     };
@@ -1737,18 +1755,18 @@ pub(crate) fn assistant_cards(app: &App, account: &str) -> String {
         .and_then(|store| store.state().ok())
         .map(|state| crate::ui::TreeData::build(&state, &account));
     let new_key_form = new_key_form(tree.as_ref(), admin_user);
-    let keys_head = "<tr><th>Nom</th><th>Accès</th><th>Créée</th><th>Dernière utilisation</th><th>Fin</th><th>État</th><th></th></tr>";
+    let keys_head = "<thead><tr><th>Nom</th><th>Accès</th><th>Dates</th><th>État</th><th>Actions</th></tr></thead>";
     let active_table = if rows.is_empty() {
         "<p class=\"muted\">Aucune clé active.</p>".to_string()
     } else {
-        format!("<div class=\"table-wrap\" tabindex=\"0\" role=\"region\" aria-label=\"Clés API\"><table>{keys_head}{rows}</table></div>")
+        format!("<div class=\"table-wrap\" tabindex=\"0\" role=\"region\" aria-label=\"Clés API\"><table class=\"keys-table cards-table\">{keys_head}<tbody>{rows}</tbody></table></div>")
     };
     let history = if history_rows.is_empty() {
         String::new()
     } else {
         let count = history_rows.matches("<tr>").count();
         format!(
-            "<details class=\"key-history\" id=\"historique-cles\"><summary>Historique : {count} {}</summary><div class=\"table-wrap\" tabindex=\"0\" role=\"region\" aria-label=\"Clés révoquées ou expirées\"><table>{keys_head}{history_rows}</table></div></details>",
+            "<details class=\"key-history\" id=\"historique-cles\"><summary>Historique : {count} {}</summary><div class=\"table-wrap\" tabindex=\"0\" role=\"region\" aria-label=\"Clés révoquées ou expirées\"><table class=\"keys-table cards-table\">{keys_head}<tbody>{history_rows}</tbody></table></div></details>",
             if count == 1 { "clé révoquée ou expirée" } else { "clés révoquées ou expirées" }
         )
     };
@@ -1769,12 +1787,36 @@ pub(crate) fn assistant_cards(app: &App, account: &str) -> String {
     )
 }
 
+/// Les droits d'une application connectée, en français : « read write deposit » devient
+/// « lire, écrire, déposer » ; « health:<espace> » devient un dépôt de relevés de bien-être.
+pub(crate) fn grant_scopes_label(scopes: &str) -> String {
+    let mut parts: Vec<String> = Vec::new();
+    for scope in scopes.split_whitespace() {
+        let part = match scope {
+            "read" => "lire".to_string(),
+            "write" => "écrire".to_string(),
+            "deposit" => "déposer".to_string(),
+            "health" => "déposer des relevés de bien-être".to_string(),
+            other => match other.strip_prefix("health:") {
+                Some(space) if !space.is_empty() => {
+                    format!("déposer des relevés de bien-être (espace {space})")
+                }
+                _ => other.to_string(),
+            },
+        };
+        if !parts.contains(&part) {
+            parts.push(part);
+        }
+    }
+    if parts.is_empty() { "—".to_string() } else { parts.join(", ") }
+}
+
 fn key_access_label(scope: &str, spaces: Option<&str>) -> String {
     if scope == "admin" {
         return "Administration".to_string();
     }
     if scope == "health" {
-        return "Dépôt de relevés de santé".to_string();
+        return "Dépôt de relevés de bien-être".to_string();
     }
     match spaces {
         None => "Toute la mémoire".to_string(),
@@ -5045,4 +5087,22 @@ pub async fn apple_touch_icon() -> Response {
 
 fn asset(kind: &'static str, bytes: &'static [u8]) -> Response {
     ([(header::CONTENT_TYPE, kind), (header::CACHE_CONTROL, "public, max-age=86400")], bytes).into_response()
+}
+
+#[cfg(test)]
+mod grant_label_tests {
+    use super::grant_scopes_label;
+
+    #[test]
+    fn connected_app_rights_read_in_french() {
+        assert_eq!(grant_scopes_label("read write deposit"), "lire, écrire, déposer");
+        assert_eq!(
+            grant_scopes_label("read health:cible"),
+            "lire, déposer des relevés de bien-être (espace cible)"
+        );
+        assert_eq!(grant_scopes_label("read read"), "lire");
+        assert_eq!(grant_scopes_label(""), "—");
+        let text = grant_scopes_label("read write deposit health:cible");
+        assert!(!text.contains("deposit") && !text.contains("health:"), "{text}");
+    }
 }
