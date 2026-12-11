@@ -5088,3 +5088,21 @@ pub async fn apple_touch_icon() -> Response {
 fn asset(kind: &'static str, bytes: &'static [u8]) -> Response {
     ([(header::CONTENT_TYPE, kind), (header::CACHE_CONTROL, "public, max-age=86400")], bytes).into_response()
 }
+
+#[cfg(test)]
+mod grant_label_tests {
+    use super::grant_scopes_label;
+
+    #[test]
+    fn connected_app_rights_read_in_french() {
+        assert_eq!(grant_scopes_label("read write deposit"), "lire, écrire, déposer");
+        assert_eq!(
+            grant_scopes_label("read health:cible"),
+            "lire, déposer des relevés de bien-être (espace cible)"
+        );
+        assert_eq!(grant_scopes_label("read read"), "lire");
+        assert_eq!(grant_scopes_label(""), "—");
+        let text = grant_scopes_label("read write deposit health:cible");
+        assert!(!text.contains("deposit") && !text.contains("health:"), "{text}");
+    }
+}

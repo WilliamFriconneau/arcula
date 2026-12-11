@@ -90,6 +90,12 @@ try {
   const expired = page.locator("tr", { hasText: "Clé ancienne à faire expirer" });
   soft((await expired.locator('button:has-text("Révoquer")').count()) === 0, "clé expirée sans Révoquer");
   soft((await expired.locator('button:has-text("Renouveler la clé")').count()) === 1, "clé expirée : Renouveler");
+  const revoked = page.locator("tr", { hasText: "Clé à révoquer" });
+  soft((await revoked.locator("button").count()) === 0, "clé révoquée sans bouton");
+  await page.goto(url + "/account");
+  soft((await page.locator("nav, .side, aside").first().innerText().catch(() => "")).includes("Identifiants") || (await page.locator("body").innerText()).includes("Identifiants"), "menu du compte : Identifiants");
+  await page.goto(url + "/connexions");
+  await page.evaluate(() => document.querySelectorAll("details").forEach((d) => (d.open = true)));
   const text = await page.locator("body").innerText();
   for (const english of ["read write deposit", "health:health"]) soft(!text.includes(english), `texte anglais : ${english}`);
   console.log("connexions : 1280 px et 390 px OK");
