@@ -183,7 +183,7 @@ fn side_nav(path: &str, admin: bool, linked: bool) -> Option<(String, String)> {
         }
     } else if path == "/account" {
         html.push_str("<p class=\"group\">Mon compte</p>");
-        let mut items: Vec<(&str, &str, &str)> = vec![("#identite", "Connexion", "user")];
+        let mut items: Vec<(&str, &str, &str)> = vec![("#identite", "Identifiants", "user")];
         if !linked {
             items.push(("#passkey", "Clé d'accès", "key"));
         }
