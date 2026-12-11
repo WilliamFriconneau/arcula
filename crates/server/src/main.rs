@@ -103,7 +103,7 @@ enum Command {
         dry_run: bool,
     },
     /// Copy the active rows of one base into another (idempotent, key by columns,
-    /// `--dry-run` first). Use with --db of the account.
+    /// `--dry-run` first). Use with --db of the instance and --account (the account base is opened for you).
     BaseCopy {
         #[arg(long)]
         account: String,
@@ -118,6 +118,9 @@ enum Command {
         key: String,
         #[arg(long)]
         dry_run: bool,
+        /// Base du compte à ouvrir (par défaut `<instance>/accounts/<compte>/arcula.db`) ; sert à simuler sur une copie.
+        #[arg(long)]
+        account_db: Option<std::path::PathBuf>,
     },
     /// Per-space counts of the account memory (active notes, pins, bases, active rows, files), as JSON.
     SpaceCounts {
@@ -455,8 +458,19 @@ async fn run(cli: Cli) -> Result<(), Box<dyn std::error::Error>> {
                 None => std::process::exit(1),
             }
         }
-        Command::BaseCopy { account, from, to, origin_app, key, dry_run } => {
-            let mut store = Store::open(&path).map_err(|e| format!("base illisible : {e}"))?;
+        Command::BaseCopy { account, from, to, origin_app, key, dry_run, account_db } => {
+            if account.is_empty() || account == "." || account == ".." || account.contains(['/', '\\', '\0']) {
+                return Err("compte invalide".into());
+            }
+            let account_dir = path.parent().unwrap_or_else(|| std::path::Path::new(".")).join("accounts").join(&account);
+            if arcula_server::keyring::Keyring::path(&account_dir).exists() {
+                return Err("compte chiffré : la copie en ligne de commande n'est pas prise en charge".into());
+            }
+            let target = account_db.unwrap_or_else(|| account_dir.join("arcula.db"));
+            if !target.exists() {
+                return Err(format!("base du compte introuvable : {}", target.display()).into());
+            }
+            let mut store = Store::open(&target).map_err(|e| format!("base illisible : {e}"))?;
             let options = arcula_server::base_copy::CopyOptions {
                 account: &account,
                 from: &from,
