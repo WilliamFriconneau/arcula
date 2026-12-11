@@ -456,7 +456,7 @@ async fn password_login_and_recovery_codes() {
         .unwrap()
         .to_string();
     assert!(cookie_header.contains("HttpOnly"));
-    assert!(cookie_header.contains("SameSite=Strict"));
+    assert!(cookie_header.contains("SameSite=Lax"));
     assert!(cookie_header.contains("Secure"));
 
     let bad = app
@@ -1889,7 +1889,7 @@ async fn csrf_cookie_is_secure_on_a_public_instance() {
         .find(|cookie| cookie.starts_with("arcula_csrf="))
         .expect("cookie csrf présent");
     assert!(csrf.contains("Secure"), "{csrf}");
-    assert!(csrf.contains("SameSite=Strict"), "{csrf}");
+    assert!(csrf.contains("SameSite=Lax"), "{csrf}");
     assert!(csrf.contains("Max-Age="), "{csrf}");
     assert!(
         !csrf.contains("HttpOnly"),

@@ -439,7 +439,7 @@ async fn ensure_csrf_cookie(State(app): State<App>, request: Request, next: Next
         let token = uuid::Uuid::new_v4().simple().to_string();
         let secure = if app.public { "; Secure" } else { "" };
         let cookie = format!(
-            "arcula_csrf={token}; SameSite=Strict; Path=/; Max-Age={}{secure}",
+            "arcula_csrf={token}; SameSite=Lax; Path=/; Max-Age={}{secure}",
             crate::site::SESSION_TTL
         );
         if let Ok(value) = header::HeaderValue::from_str(&cookie) {
