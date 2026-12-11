@@ -44,7 +44,7 @@ const SESSION_COOKIE: &str = "arcula_session";
 const CSRF_COOKIE: &str = "arcula_csrf";
 /// One-shot message shown once on the account page after a real change, so a
 /// crafted `?saved=` link cannot fake a confirmation.
-const FLASH_COOKIE: &str = "arcula_flash";
+pub(crate) const FLASH_COOKIE: &str = "arcula_flash";
 pub(crate) const SESSION_TTL: i64 = 60 * 60 * 24 * 30;
 
 #[derive(Deserialize)]

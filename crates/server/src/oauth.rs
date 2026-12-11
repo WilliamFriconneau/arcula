@@ -546,7 +546,7 @@ fn consent_page(app: &App, account: &str, request: &Request, message: &str, csrf
   <p><button type="submit" name="decision" value="allow">Autoriser</button>
   <button type="submit" class="secondary" name="decision" value="deny" formnovalidate>Refuser</button></p>
 </form>
-<p class="muted">Vous pouvez retirer cet accès à tout moment depuis la page Compte.</p>"#,
+<p class="muted">Vous pouvez retirer cet accès à tout moment depuis la page Connexions.</p>"#,
         client = escape(&request.client_name),
         who = who,
         hidden = hidden_request(request),

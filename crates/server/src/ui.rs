@@ -13,7 +13,7 @@ use axum::http::{header, HeaderMap, StatusCode};
 use axum::middleware::Next;
 use axum::response::{IntoResponse, Redirect, Response};
 
-use crate::site::{current_account, escape, external_base, page};
+use crate::site::{current_account, escape, external_base, page, FLASH_COOKIE};
 use crate::App;
 
 pub const NAV_MARKER: &str = "<!--arcula-nav-->";
@@ -305,7 +305,7 @@ pub async fn connections_page(State(app): State<App>, headers: HeaderMap) -> Res
     let flashed = headers
         .get(header::COOKIE)
         .and_then(|value| value.to_str().ok())
-        .is_some_and(|cookies| cookies.split(';').any(|part| part.trim() == "arcula_flash=oauth"));
+        .is_some_and(|cookies| cookies.split(';').any(|part| part.trim() == format!("{FLASH_COOKIE}=oauth")));
     let saved_line = if flashed {
         "<p><strong>Accès retiré.</strong> L'application ne peut plus lire ni écrire votre mémoire.</p>"
     } else {
@@ -342,7 +342,16 @@ pub async fn connections_page(State(app): State<App>, headers: HeaderMap) -> Res
         saved_line = saved_line,
         cards = cards
     );
-    page("Connexions", &body).into_response()
+    let mut response = page("Connexions", &body).into_response();
+    if flashed {
+        if let Ok(value) = header::HeaderValue::from_str(&format!(
+            "{}=; HttpOnly; SameSite=Strict; Path=/connexions; Max-Age=0",
+            FLASH_COOKIE
+        )) {
+            response.headers_mut().append(header::SET_COOKIE, value);
+        }
+    }
+    response
 }
 
 // ---------------------------------------------------------------------------

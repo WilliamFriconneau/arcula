@@ -166,7 +166,7 @@ opencode mcp list</pre>
 
 <div class="card">
   <h3>Un autre outil</h3>
-  <p>S'il accepte un serveur MCP distant, donnez-lui l'adresse ci-dessus. S'il ne sait pas ouvrir la page d'autorisation, créez une clé dans <a href="/account">Compte</a>, section Clés API, et ajoutez l'en-tête <code>Authorization: Bearer votre-clé</code>. La clé n'est affichée qu'une fois : ne la partagez pas.</p>
+  <p>S'il accepte un serveur MCP distant, donnez-lui l'adresse ci-dessus. S'il ne sait pas ouvrir la page d'autorisation, créez une clé dans <a href="/connexions#cles-api">Connexions</a>, section « Clés pour vos assistants », et ajoutez l'en-tête <code>Authorization: Bearer votre-clé</code>. La clé n'est affichée qu'une fois : ne la partagez pas.</p>
 </div>
 
 <h2 id="acces">4. Ce que l'IA peut faire, et comment l'arrêter</h2>
