@@ -5,7 +5,7 @@
 //   node oauth.mjs ../../target/debug/arcula      (SHOTS=dossier garde les captures de chaque étape)
 import { spawn, execFileSync } from "node:child_process";
 import { createServer } from "node:http";
-import { mkdtempSync, mkdirSync, writeFileSync } from "node:fs";
+import { rmSync, mkdtempSync, mkdirSync, writeFileSync } from "node:fs";
 import { createHash, randomBytes } from "node:crypto";
 import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
@@ -190,5 +190,5 @@ try {
   assert.ok(local.includes('name="password"'), "le formulaire local reste joignable avec idp=password");
   console.log("ok : OAuth avec Loculus (session vierge, session ouverte, PKCE, état, refus)");
 } finally {
-  await browser.close(); mock.close(); server.kill();
+  await browser.close(); mock.close(); server.kill(); rmSync(dir, { recursive: true, force: true });
 }

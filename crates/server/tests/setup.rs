@@ -1,5 +1,7 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 //! Page unique « Validate the proposed setup » : pré-remplie, à plat, appliquée une seule fois.
+#[path = "common/scratch.rs"]
+mod scratch;
 use std::net::SocketAddr;
 
 use axum::body::Body;
@@ -15,13 +17,12 @@ struct Fixture {
 }
 
 fn fixture() -> Fixture {
-    let dir = std::env::temp_dir().join(format!("arcula-setup-{}", uuid::Uuid::new_v4().simple()));
-    std::fs::create_dir_all(&dir).unwrap();
+    let (dir, guard) = scratch::scratch();
     let path = dir.join("arcula.db");
     let store = arcula_core::Store::open(&path).unwrap();
     store.create_account("alice", None).unwrap();
     let cookie = format!("arcula_session={}; arcula_csrf=c", store.create_session("alice", 3600).unwrap());
-    let app = arcula_server::router_at(store, false, path)
+    let app = scratch::keep(arcula_server::router_at(store, false, path), guard)
         .layer(axum::Extension(ConnectInfo(SocketAddr::from(([127, 0, 0, 1], 4242)))));
     Fixture { dir, app, cookie }
 }

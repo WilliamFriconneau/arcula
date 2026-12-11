@@ -1,5 +1,7 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 //! Write rules imposed by the server, one-call note + row, debt and computed views (invented data).
+#[path = "common/scratch.rs"]
+mod scratch;
 use axum::body::Body;
 use axum::http::Request;
 use http_body_util::BodyExt;
@@ -32,14 +34,13 @@ async fn tool(app: &axum::Router, key: &str, name: &str, args: Value) -> (bool, 
 
 /// Two invented spaces with different rules, and a third without any.
 async fn setup() -> (axum::Router, String, String) {
-    let dir = std::env::temp_dir().join(format!("arcula-rl-{}", uuid::Uuid::new_v4().simple()));
-    std::fs::create_dir_all(&dir).unwrap();
+    let (dir, guard) = scratch::scratch();
     let path = dir.join("arcula.db");
     let store = arcula_core::Store::open(&path).unwrap();
     store.create_account("alice", None).unwrap();
     let (key, _) = store.create_key_full("alice", "poste", "admin", None, None).unwrap();
     let (hkey, _) = store.create_key_full("alice", "capteur", "health", None, None).unwrap();
-    let app = arcula_server::router_at(store, false, path);
+    let app = scratch::keep(arcula_server::router_at(store, false, path), guard);
     for name in ["atelier", "cave", "libre"] {
         let (err, _) = tool(&app, &key, "space_create", json!({ "name": name, "label": name })).await;
         assert!(!err);

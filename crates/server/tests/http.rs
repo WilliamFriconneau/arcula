@@ -1,4 +1,6 @@
 // SPDX-License-Identifier: AGPL-3.0-only
+#[path = "common/scratch.rs"]
+mod scratch;
 use std::net::SocketAddr;
 
 use axum::body::Body;
@@ -2023,15 +2025,14 @@ async fn tool(app: &axum::Router, key: &str, name: &str, args: Value) -> (bool, 
 
 /// An instance with two accounts, a space "health" and a space "other" for alice.
 async fn health_setup() -> Health {
-    let dir = std::env::temp_dir().join(format!("arcula-health-{}", uuid::Uuid::new_v4().simple()));
-    std::fs::create_dir_all(&dir).unwrap();
+    let (dir, guard) = scratch::scratch();
     let path = dir.join("arcula.db");
     let store = arcula_core::Store::open(&path).unwrap();
     store.create_account("alice", None).unwrap();
     store.create_account("bob", None).unwrap();
     let (admin, _) = store.create_key_full("alice", "poste", "admin", None, None).unwrap();
     let (bob, _) = store.create_key_full("bob", "autre", "admin", None, None).unwrap();
-    let app = arcula_server::router_at(store, false, path);
+    let app = scratch::keep(arcula_server::router_at(store, false, path), guard);
     for space in ["health", "other"] {
         let (error, _) = tool(&app, &admin, "space_create", json!({ "name": space })).await;
         assert!(!error);

@@ -1,5 +1,7 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 //! Janitor : normalisation en masse des étiquettes synonymes, réversible (données inventées).
+#[path = "common/scratch.rs"]
+mod scratch;
 use std::net::SocketAddr;
 
 use axum::body::Body;
@@ -42,14 +44,13 @@ struct F {
 
 /// a: [load] ; b: [load, charge] ; c: [meeting, x] ; d: [load] mais retirée ; e: [autre]
 async fn fixture() -> F {
-    let dir = std::env::temp_dir().join(format!("arcula-jt-{}", uuid::Uuid::new_v4().simple()));
-    std::fs::create_dir_all(&dir).unwrap();
+    let (dir, guard) = scratch::scratch();
     let path = dir.join("arcula.db");
     let store = arcula_core::Store::open(&path).unwrap();
     store.create_account("alice", None).unwrap();
     let (key, _) = store.create_key_full("alice", "poste", "admin", None, None).unwrap();
     let registry_path = path.clone();
-    let app = arcula_server::router_at(store, false, path)
+    let app = scratch::keep(arcula_server::router_at(store, false, path), guard)
         .layer(axum::Extension(ConnectInfo(SocketAddr::from(([127, 0, 0, 1], 4242)))));
     call(&app, &key, "space_create", json!({ "name": "inbox" })).await.unwrap();
     let mut ids = Vec::new();
