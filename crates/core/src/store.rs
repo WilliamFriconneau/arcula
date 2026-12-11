@@ -2,7 +2,7 @@
 use std::collections::HashMap;
 use std::path::Path;
 use std::sync::{Arc, Mutex, OnceLock};
-use std::time::{SystemTime, UNIX_EPOCH};
+use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
 use rusqlite::{params, Connection, OptionalExtension};
 use serde_json::Value;
@@ -11,6 +11,8 @@ use sha2::{Digest, Sha256};
 use crate::error::{Error, Result};
 use crate::event::{hex, Event, EventKind, NotePayload};
 use crate::state::State;
+
+const BUSY_TIMEOUT: Duration = Duration::from_secs(5);
 
 const SCHEMA: &str = r#"
 PRAGMA journal_mode = WAL;
@@ -522,25 +524,58 @@ pub struct NewEvent {
 
 impl Store {
     pub fn open(path: impl AsRef<Path>) -> Result<Self> {
-        let conn = Connection::open(path)?;
-        Self::from_connection(conn)
+        Self::open_file(path.as_ref(), None)
     }
 
     pub fn in_memory() -> Result<Self> {
-        Self::from_connection(Connection::open_in_memory()?)
+        let conn = Connection::open_in_memory()?;
+        conn.busy_timeout(BUSY_TIMEOUT)?;
+        Self::from_connection(conn)
     }
 
     /// Open a database protected by a passphrase (SQLCipher).
     pub fn open_with_key(path: impl AsRef<Path>, passphrase: &str) -> Result<Self> {
-        let conn = Connection::open(path)?;
-        apply_key(&conn, passphrase)?;
-        // Force a read so a wrong passphrase fails here, not later.
-        conn.query_row("SELECT count(*) FROM sqlite_master", [], |row| {
-            row.get::<_, i64>(0)
-        })?;
-        let mut store = Self::from_connection(conn)?;
-        store.key = Some(passphrase.to_string());
+        Self::open_file(path.as_ref(), Some(passphrase))
+    }
+
+    fn open_file(path: &Path, passphrase: Option<&str>) -> Result<Self> {
+        let store = Self::retry_open(|timeout| Self::try_open_file(path, passphrase, timeout))?;
+        store.conn.busy_timeout(BUSY_TIMEOUT)?;
         Ok(store)
+    }
+
+    fn try_open_file(path: &Path, passphrase: Option<&str>, timeout: Duration) -> Result<Self> {
+        let conn = Connection::open(path)?;
+        conn.busy_timeout(timeout)?;
+        if let Some(key) = passphrase {
+            apply_key(&conn, key)?;
+            // Force a read so a wrong passphrase fails here, not later.
+            conn.query_row("SELECT count(*) FROM sqlite_master", [], |row| {
+                row.get::<_, i64>(0)
+            })?;
+        }
+        let mut store = Self::from_connection(conn)?;
+        store.key = passphrase.map(str::to_owned);
+        Ok(store)
+    }
+
+    fn retry_open(mut open: impl FnMut(Duration) -> Result<Self>) -> Result<Self> {
+        // WAL cleanup and recovery can report SQLITE_BUSY before the busy timeout.
+        // Reopen with a fresh connection, within the same retry window.
+        let started = Instant::now();
+        loop {
+            let timeout = BUSY_TIMEOUT.saturating_sub(started.elapsed());
+            let result = open(timeout);
+            match result {
+                Err(Error::Sqlite(ref err))
+                    if err.sqlite_error_code() == Some(rusqlite::ErrorCode::DatabaseBusy)
+                        && started.elapsed() < BUSY_TIMEOUT =>
+                {
+                    std::thread::sleep(Duration::from_millis(10));
+                }
+                _ => return result,
+            }
+        }
     }
 
     /// A second, read-only connection on the same database file (WAL: it never waits for the
@@ -556,7 +591,7 @@ impl Store {
         if let Some(key) = &self.key {
             apply_key(&conn, key)?;
         }
-        conn.busy_timeout(std::time::Duration::from_secs(5))?;
+        conn.busy_timeout(BUSY_TIMEOUT)?;
         // Reads only: a reader that tried to write would queue behind the single writer.
         conn.execute_batch("PRAGMA query_only = ON;")?;
         Ok(Some(Store { conn, key: self.key.clone() }))
@@ -627,8 +662,6 @@ impl Store {
     }
 
     fn from_connection(conn: Connection) -> Result<Self> {
-        // Wait for a competing writer instead of failing at once with "database is locked".
-        conn.busy_timeout(std::time::Duration::from_secs(5))?;
         conn.execute_batch(SCHEMA)?;
         let version: Option<i64> = conn
             .query_row("SELECT version FROM schema_version LIMIT 1", [], |row| {
@@ -2050,6 +2083,32 @@ mod tests {
             replayed.notes.values().map(|n| n.title.clone()).collect::<std::collections::BTreeSet<_>>(),
             after.notes.values().map(|n| n.title.clone()).collect::<std::collections::BTreeSet<_>>()
         );
+    }
+
+    #[test]
+    fn opening_retries_when_sqlite_returns_busy_before_the_wait_limit() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("arcula.db");
+        let writer = Store::open(&path).unwrap();
+        writer.conn.execute_batch("BEGIN IMMEDIATE").unwrap();
+
+        let mut attempts = 0;
+        Store::retry_open(|_| {
+            attempts += 1;
+            // Disable SQLite's own wait to exercise the retry on an immediate SQLITE_BUSY.
+            let result = Store::try_open_file(&path, None, Duration::ZERO);
+            if attempts == 1 {
+                assert!(matches!(
+                    result,
+                    Err(Error::Sqlite(ref err))
+                        if err.sqlite_error_code() == Some(rusqlite::ErrorCode::DatabaseBusy)
+                ));
+                writer.conn.execute_batch("ROLLBACK").unwrap();
+            }
+            result
+        })
+        .unwrap();
+        assert_eq!(attempts, 2);
     }
 
     #[test]
