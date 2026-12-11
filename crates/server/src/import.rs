@@ -865,7 +865,11 @@ pub fn sync_incremental_with(
                         if same_shape && !source_ids.is_empty() && source_ids.len() == incoming.rows.len() {
                             // Row by row, by id: new rows are added, rows gone from the source are
                             // retired (only those that came from the synchronisation or the import).
-                            let have: std::collections::BTreeSet<&str> = active.iter().map(|r| r.id.as_str()).collect();
+                            // Une ligne retirée dans Arcula (à la main, avec une raison) est définitive :
+                            // on compte toutes les lignes connues, quel que soit leur état, pour ne
+                            // jamais la ré-ajouter depuis la source (pierre tombale respectée).
+                            let have: std::collections::BTreeSet<&str> =
+                                base.row_log.iter().map(|r| r.id.as_str()).collect();
                             let wanted: std::collections::BTreeSet<&str> = source_ids.iter().map(String::as_str).collect();
                             let ats: Vec<i64> = payload
                                 .get("row_at")
@@ -1457,5 +1461,41 @@ mod sync_tests {
         assert_eq!(active, vec![b.clone(), c.clone(), "d".repeat(32)]);
         let again = sync_incremental(&mut store, tmp.path(), "w", false).unwrap();
         assert_eq!((again.rows_added, again.rows_retired), (0, 0), "{again:?}");
+    }
+
+    #[test]
+    fn a_row_retired_here_is_never_added_back_from_the_source() {
+        let tmp = tempfile::tempdir().unwrap();
+        export_with(tmp.path());
+        let dir = tmp.path().join("health");
+        let (a, b) = ("a".repeat(32), "b".repeat(32));
+        base_files(&dir, "b1", &format!("{a},1,x\n{b},2,y\n"));
+        let mut store = Store::in_memory().unwrap();
+        sync_incremental(&mut store, tmp.path(), "w", false).unwrap();
+        // Retrait manuel, avec raison, dans Arcula.
+        store
+            .append_batch(vec![NewEvent {
+                account: "w".into(),
+                space: "health".into(),
+                kind: EventKind::RowRetired,
+                at: 9000,
+                actor: "autre-acteur".into(),
+                payload: json!({ "base": "b1", "row": a, "reason": "refusé par le propriétaire" }),
+            }])
+            .unwrap();
+        // La source contient toujours la ligne retirée : plusieurs passages ne la ressuscitent pas.
+        for _ in 0..3 {
+            let report = sync_incremental(&mut store, tmp.path(), "w", false).unwrap();
+            assert_eq!(report.rows_added, 0, "{report:?}");
+        }
+        let state = store.state().unwrap();
+        let base = state.bases.get(&("w".into(), "health".into(), "b1".into())).unwrap();
+        let active: Vec<String> = base
+            .row_log
+            .iter()
+            .filter(|r| r.status == arcula_core::RowStatus::Active)
+            .map(|r| r.id.clone())
+            .collect();
+        assert_eq!(active, vec![b.clone()]);
     }
 }

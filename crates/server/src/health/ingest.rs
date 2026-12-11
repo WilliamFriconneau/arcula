@@ -1,6 +1,9 @@
 //! Idempotent upsert of normalized records into the health bases.
 
-use super::model::{self, ACTIVITIES, ACTIVITY_COLUMNS, DAILY, DAILY_COLUMNS, DAILY_VIEW, SYMPTOMS, SYMPTOM_COLUMNS};
+use super::journal;
+use super::model::{
+    self, ACTIVITIES, ACTIVITY_COLUMNS, DAILY, DAILY_COLUMNS, DAILY_VIEW, SYMPTOMS, SYMPTOM_COLUMNS,
+};
 use super::normalize::{normalize, Delta, Reject, Target, KINDS};
 use super::table::{same, Change, Table, WriteError};
 use arcula_core::{Base, State, Store};
@@ -139,7 +142,6 @@ pub(super) struct Report {
     pub written: Written,
 }
 
-
 pub(super) struct Context<'a> {
     pub store: &'a mut Store,
     /// The state of the memory when the call started.
@@ -181,7 +183,8 @@ pub(super) fn run(ctx: &mut Context<'_>, records: &[Record]) -> Result<Report, W
         )));
     }
     let mut report = Report::default();
-    report.written = run_all(ctx, records, false, &mut report.summary)?;
+    report.written = run_model(ctx, records, false, &mut report.summary, true)?;
+    journal::run(ctx, records, &mut report.summary, &mut report.written)?;
     Ok(report)
 }
 
@@ -198,12 +201,26 @@ pub(super) fn run_all(
     dry_run: bool,
     summary: &mut Summary,
 ) -> Result<Written, WriteError> {
+    run_model(ctx, records, dry_run, summary, false)
+}
+
+/// `journals`: the records of the two journals are left to `journal::run`, not counted as unknown.
+fn run_model(
+    ctx: &mut Context<'_>,
+    records: &[Record],
+    dry_run: bool,
+    summary: &mut Summary,
+    journals: bool,
+) -> Result<Written, WriteError> {
     let mut groups: Vec<Group> = Vec::new();
     let mut positions: HashMap<(Target, String), usize> = HashMap::new();
     // The identity of a record is its kind and the key of its row: the date of a day, the id of
     // a workout. Two records with the same one are the same record, whatever their `id`.
     let mut seen: HashSet<(&'static str, Target, String)> = HashSet::new();
     for (index, record) in records.iter().enumerate() {
+        if journals && journal::handles(&record.kind) {
+            continue;
+        }
         if !KINDS.contains(&record.kind.as_str()) {
             *summary
                 .unknown_types
@@ -319,7 +336,6 @@ fn stored_row(base: &Base, group: &Group, source: &str) -> Option<Map<String, Va
     });
     found
 }
-
 
 /// What one group adds to the summary, held back until the group is known to be kept.
 #[derive(Default)]
@@ -549,9 +565,9 @@ fn refresh_view(
             .rows()
             .filter(|row| row.get("date").and_then(Value::as_str) == Some(date.as_str()))
             .collect();
-        let winner = rows.iter().min_by_key(|row| {
-            model::rank(row.get("source").and_then(Value::as_str).unwrap_or(""))
-        });
+        let winner = rows
+            .iter()
+            .min_by_key(|row| model::rank(row.get("source").and_then(Value::as_str).unwrap_or("")));
         let Some(winner) = winner else { continue };
         let change = view.upsert(
             |row| row.get("date").and_then(Value::as_str) == Some(date.as_str()),
@@ -561,4 +577,3 @@ fn refresh_view(
     }
     Ok(())
 }
-

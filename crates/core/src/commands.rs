@@ -70,7 +70,7 @@ pub const STRICT_TOOLS: &[&str] = &["anomalies", "health_ingest", "health_ingest
 const HEALTH_INGEST_SUMMARY: &str = "Store raw health records in the bases \"Sant\u{e9} quotidienne\" (one row per source and \
 date), \"Sant\u{e9} quotidienne (priorit\u{e9})\" (one row per date, apple-sante before \
 kalios) and \"Activit\u{e9}s\", created when missing. records holds 1 to 500 of \
-{kind, id, data}; kinds: vitals_day, sleep_night, body, workout, symptom (base \"Sympt\u{f4}mes\", one row per id: data {at (ISO 8601 with offset), category [a-z0-9_]{1,40}, intensity absent|leger|modere|severe, label?, note?}, no null, no other field). Replays are \
+{kind, id, data}; kinds: vitals_day, sleep_night, body, workout, symptom (base \"Sympt\u{f4}mes\", one row per id: data {at (ISO 8601 with offset), category [a-z0-9_]{1,40}, intensity absent|leger|modere|severe, label?, note?}, no null, no other field), sign_v2 (into the existing base \"Journal des signes v2\", one row per id: the columns of the base as data, signe holds one concept with no comma and no strength word, code_snomed with statut_code verifie|a_confirmer), mood (into the existing base \"Humeur (\u{e9}tat d'esprit)\", one row per date, heure, type and source: the columns of the base as data); these two are never created. Replays are \
 idempotent; a changed record supersedes its row. Unknown keys go to the extra column. \
 A decimal in a whole-number field (steps) is rounded to the nearest integer and \
 counted in rounded; text, a negative or a non-finite number is an error. Returns \

@@ -441,6 +441,18 @@ mod tests {
         }
     }
 
+    #[test]
+    fn a_workout_heart_rate_lands_in_its_columns_under_a_stable_key() {
+        let data = serde_json::json!({"start": "2026-01-05T08:30:00+01:00", "type": "running", "avg_hr_bpm": 142.5, "max_hr_bpm": 156});
+        let first = normalize("workout", "w1", data.as_object().unwrap()).unwrap();
+        let again = normalize("workout", "w1", data.as_object().unwrap()).unwrap();
+        assert_eq!(first.values["fc_moy"], 142.5);
+        assert_eq!(first.values["fc_max"], 156.0);
+        // The key of the row is the workout id: a re-sent record is the same row, not a new one.
+        assert_eq!((first.key.as_str(), again.key.as_str()), ("w1", "w1"));
+        assert_eq!(first.values, again.values);
+    }
+
     use super::*;
 
     fn vitals(steps: Value) -> Result<Delta, Reject> {
