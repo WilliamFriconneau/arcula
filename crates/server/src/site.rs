@@ -612,79 +612,7 @@ pub async fn index(State(app): State<App>, peer: Peer, headers: HeaderMap) -> Re
 <p class="muted">Cette instance est déjà configurée.</p>
 <p><a class="touch" href="/brancher">Brancher Arcula à votre IA : le tutoriel complet</a></p>
 LOCULUS_BUTTON
-<form method="post" action="/login">
-  <div class="card">
-    <label for="account">Identifiant</label>
-    <input type="text" id="account" name="account" required autocomplete="username">
-    <label for="password">Mot de passe</label>
-    <input type="password" id="password" name="password" required autocomplete="current-password">
-    <label for="code">Code à deux facteurs (si activé)</label>
-    <input type="text" id="code" name="code" inputmode="numeric" autocomplete="one-time-code">
-    <button type="submit">Se connecter</button>
-  </div>
-</form>
-<div class="card">
-  <h2>Sans mot de passe</h2>
-  <p>Utilisez une clé d'accès (passkey) déjà enregistrée sur cet appareil.</p>
-  <button type="button" id="passkey-login">Se connecter avec une clé d'accès</button>
-  <p id="passkey-login-msg" class="muted"></p>
-</div>
-<p class="muted"><a class="touch" href="/login/recovery">Mot de passe oublié : utiliser un code de récupération</a></p>
-<p class="muted"><a class="touch" href="/login/key">Se connecter avec une clé API</a> (première connexion d'un compte existant).</p>
-<script>
-(function () {
-  function csrf() {
-    var match = document.cookie.match(/(?:^|; )arcula_csrf=([^;]+)/);
-    return match ? decodeURIComponent(match[1]) : "";
-  }
-  function b64(buffer) {
-    var bytes = new Uint8Array(buffer), text = "";
-    for (var i = 0; i < bytes.length; i++) text += String.fromCharCode(bytes[i]);
-    return btoa(text).replace(/\+/g, "-").replace(/\//g, "_").replace(/=+$/, "");
-  }
-  var button = document.getElementById("passkey-login");
-  var message = document.getElementById("passkey-login-msg");
-  button.addEventListener("click", async function () {
-    message.textContent = "Préparation…";
-    var started = await fetch("/login/passkey/start", { method: "POST", headers: { "x-csrf": csrf() } });
-    if (!started.ok) {
-      var failed = await started.json().catch(function () { return { error: "Passkey indisponible." }; });
-      message.textContent = failed.error || "Passkey indisponible.";
-      return;
-    }
-    var challenge = await started.json();
-    var credential;
-    try {
-      credential = await navigator.credentials.get(challenge.options);
-    } catch (error) {
-      message.textContent = "Connexion annulée : " + error;
-      return;
-    }
-    var payload = {
-      id: credential.id, rawId: b64(credential.rawId), type: credential.type,
-      response: {
-        clientDataJSON: b64(credential.response.clientDataJSON),
-        authenticatorData: b64(credential.response.authenticatorData),
-        signature: b64(credential.response.signature),
-        userHandle: credential.response.userHandle ? b64(credential.response.userHandle) : null
-      },
-      clientExtensionResults: credential.getClientExtensionResults()
-    };
-    var finished = await fetch("/login/passkey/finish", {
-      method: "POST",
-      headers: { "content-type": "application/json", "x-csrf": csrf() },
-      body: JSON.stringify({ ceremony: challenge.ceremony, credential: payload })
-    });
-    if (finished.ok) {
-      var data = await finished.json();
-      location.href = data.redirect || "/app";
-    } else {
-      var error = await finished.json().catch(function () { return { error: "Clé d'accès refusée." }; });
-      message.textContent = error.error || "Clé d'accès refusée.";
-    }
-  });
-})();
-</script>"#.replace("LOCULUS_BUTTON", &loculus),
+"#.replace("LOCULUS_BUTTON", &loculus),
     )
     .into_response()
 }
@@ -848,8 +776,8 @@ pub(crate) fn attach_session(app: &App, mut response: Response, token: &str) -> 
     let csrf = uuid::Uuid::new_v4().simple().to_string();
     let secure = if app.public { "; Secure" } else { "" };
     for cookie in [
-        format!("{SESSION_COOKIE}={token}; HttpOnly; SameSite=Strict; Path=/; Max-Age={SESSION_TTL}{secure}"),
-        format!("{CSRF_COOKIE}={csrf}; SameSite=Strict; Path=/; Max-Age={SESSION_TTL}{secure}"),
+        format!("{SESSION_COOKIE}={token}; HttpOnly; SameSite=Lax; Path=/; Max-Age={SESSION_TTL}{secure}"),
+        format!("{CSRF_COOKIE}={csrf}; SameSite=Lax; Path=/; Max-Age={SESSION_TTL}{secure}"),
     ] {
         if let Ok(value) = header::HeaderValue::from_str(&cookie) {
             response.headers_mut().append(header::SET_COOKIE, value);
@@ -860,7 +788,7 @@ pub(crate) fn attach_session(app: &App, mut response: Response, token: &str) -> 
 
 fn session_cookie(app: &App, token: &str) -> String {
     let secure = if app.public { "; Secure" } else { "" };
-    format!("{SESSION_COOKIE}={token}; HttpOnly; SameSite=Strict; Path=/; Max-Age={SESSION_TTL}{secure}")
+    format!("{SESSION_COOKIE}={token}; HttpOnly; SameSite=Lax; Path=/; Max-Age={SESSION_TTL}{secure}")
 }
 
 /// Sends the browser back to the account page with a one-shot success message.

@@ -128,9 +128,13 @@ pub async fn table_content(State(app): State<App>, headers: HeaderMap, Path((spa
 pub async fn table_api(State(app): State<App>, headers: HeaderMap, Path((space, id)): Path<(String, String)>, Json(mut request): Json<Value>) -> Response {
     let refuse = |status: StatusCode, text: &str| (status, Json(json!({ "error": text }))).into_response();
     if !csrf_ok(&headers, request["csrf"].as_str().unwrap_or("")) {
+        eprintln!("apps: refus table_api /app/{space}/{id} : csrf absent ou different");
         return refuse(StatusCode::FORBIDDEN, "Session expirée. Rechargez la page.");
     }
-    let Some(account) = current_account(&app, &headers) else { return refuse(StatusCode::FORBIDDEN, "Session expirée. Rechargez la page.") };
+    let Some(account) = current_account(&app, &headers) else {
+        eprintln!("apps: refus table_api /app/{space}/{id} : session inconnue");
+        return refuse(StatusCode::FORBIDDEN, "Session expirée. Rechargez la page.")
+    };
     let Some(base) = live_base(&app, &account, &space, &id) else { return refuse(StatusCode::NOT_FOUND, "Base introuvable.") };
     let op = request["op"].as_str().unwrap_or("").to_string();
     let mut args = request["args"].take();
@@ -222,9 +226,13 @@ pub async fn files_content(State(app): State<App>, headers: HeaderMap, Path(spac
 pub async fn files_api(State(app): State<App>, headers: HeaderMap, Path(space): Path<String>, Json(request): Json<Value>) -> Response {
     let refuse = |status: StatusCode, text: &str| (status, Json(json!({ "error": text }))).into_response();
     if !csrf_ok(&headers, request["csrf"].as_str().unwrap_or("")) {
+        eprintln!("apps: refus files_api /fichiers/{space} : csrf absent ou different");
         return refuse(StatusCode::FORBIDDEN, "Session expirée. Rechargez la page.");
     }
-    let Some(account) = current_account(&app, &headers) else { return refuse(StatusCode::FORBIDDEN, "Session expirée. Rechargez la page.") };
+    let Some(account) = current_account(&app, &headers) else {
+        eprintln!("apps: refus files_api /fichiers/{space} : session inconnue");
+        return refuse(StatusCode::FORBIDDEN, "Session expirée. Rechargez la page.")
+    };
     let op = request["op"].as_str().unwrap_or("");
     if !live_space(&app, &account, &space) || !["files", "file", "put_file", "retire_file"].contains(&op) {
         return refuse(StatusCode::BAD_REQUEST, "Opération inconnue.");
@@ -352,9 +360,13 @@ fn operate(app: &App, auth: &KeyAuth, space: &str, op: &str, args: &Value) -> Re
 pub async fn api(State(app): State<App>, headers: HeaderMap, Path((space, id)): Path<(String, String)>, Json(request): Json<Value>) -> Response {
     let refuse = |status: StatusCode, text: &str| (status, Json(json!({ "error": text }))).into_response();
     if !csrf_ok(&headers, request["csrf"].as_str().unwrap_or("")) {
+        eprintln!("apps: refus api /app/{space}/{id} : csrf absent ou different");
         return refuse(StatusCode::FORBIDDEN, "Session expirée. Rechargez la page.");
     }
-    let Some(account) = current_account(&app, &headers) else { return refuse(StatusCode::FORBIDDEN, "Session expirée. Rechargez la page.") };
+    let Some(account) = current_account(&app, &headers) else {
+        eprintln!("apps: refus api /app/{space}/{id} : session inconnue");
+        return refuse(StatusCode::FORBIDDEN, "Session expirée. Rechargez la page.")
+    };
     if find(&app, &account, &id).filter(|(p, _)| p.space == space).is_none() {
         return refuse(StatusCode::NOT_FOUND, "Page introuvable.");
     }
