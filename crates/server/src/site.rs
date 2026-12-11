@@ -1556,7 +1556,7 @@ pub async fn account_page(
     };
     let body = format!(
         r#"<h1>Compte</h1>
-<p class="lead">Votre connexion, les clés de vos assistants et les applications autorisées.</p>
+<p class="lead">Votre connexion et la sécurité de votre compte. Les assistants et applications se gèrent dans <a href="/connexions">Connexions</a>.</p>
 
 {identity_card}
 
