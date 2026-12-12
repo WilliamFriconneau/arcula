@@ -413,6 +413,27 @@ const SHELL_CSS: &str = r#"
   .daynav a[aria-current="date"] { background: var(--surface); box-shadow: 0 1px 3px rgba(16,24,40,.12); }
   .daynav .ic { width: 1rem; height: 1rem; stroke-width: 2.2; }
   .day-title { white-space: nowrap; font-size: clamp(1.3rem, 6.2vw, 2rem); }
+  .entries { display: grid; gap: .75rem; margin: 0 0 1.25rem; }
+  .entry { background: var(--surface); border: 1px solid var(--line); border-radius: 14px; padding: .8rem 1rem .85rem; box-shadow: var(--shadow); min-width: 0; }
+  .entry-meta { margin: 0 0 .25rem; font-size: .82rem; color: var(--muted); }
+  .entry-meta time { font-variant-numeric: tabular-nums; font-weight: 600; color: var(--ink); }
+  .entry-who { font-weight: 600; }
+  .entry-sum { margin: 0; font-size: 1.05rem; line-height: 1.4; font-weight: 600; overflow-wrap: anywhere; display: -webkit-box; -webkit-line-clamp: 3; -webkit-box-orient: vertical; overflow: hidden; }
+  .entry-more > summary { cursor: pointer; list-style: none; display: inline-flex; align-items: center; gap: .3rem; min-height: 44px; margin-bottom: -.5rem; color: var(--accent); font-weight: 600; font-size: .9rem; }
+  .entry-more > summary::-webkit-details-marker { display: none; }
+  .entry-more > summary::after { content: ""; width: .45rem; height: .45rem; border-right: 2px solid currentColor; border-bottom: 2px solid currentColor; transform: rotate(-45deg); }
+  .entry-more[open] > summary { margin-bottom: .25rem; }
+  .entry-more[open] > summary::after { transform: rotate(45deg); }
+  .entry-text { white-space: pre-wrap; overflow-wrap: anywhere; font-size: .88rem; line-height: 1.5; color: var(--muted); max-height: 55vh; overflow: auto; padding: .6rem .75rem; background: var(--soft); border-radius: 10px; }
+  .entries-empty { margin: 0; padding: 1.25rem 1rem; text-align: center; color: var(--muted); background: var(--surface); border: 1px dashed var(--line); border-radius: 14px; }
+  details.fold { border: 1px solid var(--line); border-radius: 14px; padding: 0 1rem; margin: .75rem 0; background: var(--surface); }
+  details.fold[open] { padding-bottom: 1rem; }
+  details.fold > summary { cursor: pointer; list-style: none; display: flex; align-items: center; justify-content: space-between; min-height: 48px; font-weight: 600; }
+  details.fold > summary::-webkit-details-marker { display: none; }
+  details.fold > summary::after { content: "+"; font-size: 1.35rem; line-height: 1; color: var(--accent); }
+  details.fold[open] > summary::after { content: "\2212"; }
+  .fold-h { font-size: 1rem; margin: 1.25rem 0 .5rem; }
+  .routing { padding-left: 1.1rem; font-size: .9rem; overflow-wrap: anywhere; }
   nav.tabs a[aria-current="page"] { background: var(--hl); color: var(--hl-ink); }
   /* Mémoire : arbre + contenu */
   .mem { display: grid; grid-template-columns: 19rem minmax(0, 1fr); gap: 2.5rem; align-items: start; }

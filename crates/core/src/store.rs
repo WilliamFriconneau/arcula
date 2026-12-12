@@ -1897,6 +1897,31 @@ impl Store {
     fn events_after(&self, strict: bool, after: i64) -> Result<Vec<Event>> {
         events_after_on(&self.conn, strict, after)
     }
+
+    /// The writes of one note, oldest first: time, actor and body of each
+    /// creation or update event that carries this note id.
+    pub fn note_writes(&self, account: &str, space: &str, note_id: &str) -> Result<Vec<(i64, String, String)>> {
+        let needle = format!("\"{note_id}\"");
+        let mut statement = self.conn.prepare(
+            "SELECT at, actor, payload FROM events
+             WHERE account = ?1 AND space = ?2 AND kind IN ('note_created', 'note_updated') AND instr(payload, ?3) > 0
+             ORDER BY seq ASC",
+        )?;
+        let rows = statement.query_map(rusqlite::params![account, space, needle], |row| {
+            Ok((row.get::<_, i64>(0)?, row.get::<_, String>(1)?, row.get::<_, String>(2)?))
+        })?;
+        let mut writes = Vec::new();
+        for row in rows {
+            let (at, actor, payload) = row?;
+            let Ok(payload) = serde_json::from_str::<Value>(&payload) else { continue };
+            if payload["note_id"].as_str() != Some(note_id) {
+                continue;
+            }
+            let body = payload["body"].as_str().unwrap_or_default().to_string();
+            writes.push((at, actor, body));
+        }
+        Ok(writes)
+    }
 }
 
 /// Reads the journal from `after` (exclusive) in order, on the given
