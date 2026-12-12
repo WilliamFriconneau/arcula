@@ -1,6 +1,6 @@
 #!/bin/sh
 # SPDX-License-Identifier: AGPL-3.0-only
-# Contrôle à passer avant tout déploiement : tests Rust puis bout en bout en navigateur.
+# Contrôle à passer avant tout déploiement : site statique, tests Rust, puis bout en bout en navigateur.
 set -eu
 cd "$(dirname "$0")/.."
 # Sur une machine partagee, les builds sont bridés : 2 jobs, memoire plafonnee (la RAM ne se
@@ -11,6 +11,8 @@ if [ -z "${ARCULA_CHECK_SCOPED:-}" ] && [ -z "${CI:-}" ] && command -v systemd-r
   exec systemd-run --user --scope -q -p MemoryMax=4G -p CPUWeight=20 nice -n 19 ionice -c 3 "$0" "$@"
 fi
 export CARGO_BUILD_JOBS="${CARGO_BUILD_JOBS:-2}"
+# Site public statique : liens, titres, aucune ressource externe (bibliothèque standard seulement).
+python3 site/check.py
 cargo test --locked
 cargo build --locked
 (cd scripts/e2e && npm ci --no-audit --no-fund && npx playwright install ${CI:+--with-deps} chromium)

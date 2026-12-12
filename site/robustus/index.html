@@ -1,0 +1,121 @@
+<!doctype html>
+<html lang="fr">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Robustus, une mini-appli d’entraînement · Arcula</title>
+<meta name="description" content="Robustus, ma mini-appli d’entraînement&nbsp;: saisie rapide des séries, progrès, onglet Signes. Le calendrier en cartes est en chantier.">
+<meta property="og:title" content="Robustus, une mini-appli d’entraînement · Arcula">
+<meta property="og:description" content="Robustus, ma mini-appli d’entraînement&nbsp;: saisie rapide des séries, progrès, onglet Signes. Le calendrier en cartes est en chantier.">
+<meta property="og:type" content="website">
+<meta property="og:locale" content="fr_FR">
+<meta name="theme-color" content="#f9f7f1" media="(prefers-color-scheme: light)">
+<meta name="theme-color" content="#1a1813" media="(prefers-color-scheme: dark)">
+<link rel="icon" href="../favicon.svg" type="image/svg+xml">
+<link rel="apple-touch-icon" href="../apple-touch-icon.png">
+<link rel="stylesheet" href="../style.css">
+</head>
+<body>
+<a class="skip" href="#contenu">Aller au contenu</a>
+<header class="site-header">
+  <a class="brand" href="../">Arcula</a>
+  <nav class="site-nav" aria-label="Pages du site">
+    <a href="../">Accueil</a>
+    <a href="../robustus/" aria-current="page">Robustus</a>
+  </nav>
+</header>
+<main id="contenu">
+
+<section class="hero with-capture">
+  <div class="hero-text">
+    <h1 class="tagline">Robustus, ma <span class="nw">mini-appli</span> d’entraînement, que j’utilise à la salle.</h1>
+    <p>Je l’ai construite dans Arcula, et je m’en sers avec une seule main.</p>
+    <p class="state">En service&nbsp;: saisie, progrès, signes. En chantier&nbsp;: calendrier. <a href="../#etat">Définitions</a></p>
+    <p>Le guide d’installation installe Arcula&nbsp;; ce site n’indique pas encore comment obtenir Robustus lui-même. Prérequis&nbsp;: <a href="../#prerequis">voir l’accueil</a>.</p>
+    <div class="actions">
+      <a class="btn" href="https://github.com/WilliamFriconneau/arcula#d%C3%A9marrage-rapide-local">Lire le guide d’installation (GitHub)</a>
+      <a class="btn secondary" href="../">Retour à l’accueil</a>
+    </div>
+    <p class="note">Données fictives. Touchez ou cliquez sur une capture pour l’agrandir (elle s’ouvre dans un nouvel onglet).</p>
+  </div>
+  <ul class="captures" role="list">
+    <li><figure class="capture"><a href="../img/robustus-seance.webp" target="_blank" rel="noopener" aria-label="Agrandir la capture&nbsp;: Robustus, l’onglet Séance (s’ouvre dans un nouvel onglet)"><img src="../img/robustus-seance.webp" width="780" height="1688" fetchpriority="high" decoding="async" alt="Onglet Séance&nbsp;: Développé incliné, 43&nbsp;kg × 10, trois boutons d’effort (5, 6, 7) et gros bouton vert «&nbsp;Développé incl. S2 43&nbsp;kg × 10 @ 7&nbsp;». Données fictives."></a><figcaption>Robustus&nbsp;: l’onglet Séance</figcaption></figure></li>
+  </ul>
+  <nav class="toc" aria-label="Sur cette page">
+    <span>Sur cette page&nbsp;:</span>
+    <ul role="list">
+      <li><a href="#pourquoi">Pourquoi</a></li>
+      <li><a href="#saisie">Saisie des séries</a></li>
+      <li><a href="#progres">Progrès</a></li>
+      <li><a href="#signes">Signes</a></li>
+      <li><a href="#calendrier">Calendrier en cartes</a></li>
+      <li><a href="#prevu-faisable">Prévu ou faisable</a></li>
+    </ul>
+  </nav>
+</section>
+
+<section class="section" id="pourquoi">
+  <h2>Pourquoi je l’ai faite</h2>
+  <p>Je voulais une appli d’entraînement qui s’adapte à ma vie, pas l’inverse. Je voulais aussi que mon IA ait sous la main mon sommeil et mon historique&nbsp;: c’est le but d’Arcula.</p>
+</section>
+
+<section class="section" id="saisie">
+  <h2>La saisie rapide des séries</h2>
+  <p>À la salle, j’ai une main occupée et peu de temps. Les séries sont déjà proposées (43&nbsp;×&nbsp;10 dans l’exemple) et l’écran rappelle la dernière fois.</p>
+  <ul>
+    <li>Pour régler la charge et les répétitions, j’appuie longtemps sur les chiffres, puis je glisse&nbsp;: à l’horizontale pour la charge, à la verticale pour les répétitions.</li>
+    <li>L’effort se choisit d’un seul appui, parmi trois boutons&nbsp;: «&nbsp;5, facile&nbsp;», «&nbsp;6, il t’en resterait 4&nbsp;» et «&nbsp;7, cible, il t’en resterait 3&nbsp;».</li>
+    <li>Le gros bouton vert enregistre la série et dit ce qu’il enregistre. Sur la capture&nbsp;: «&nbsp;Développé incl. S2 43&nbsp;kg × 10 @ 7&nbsp;», soit l’exercice, la série 2, la charge, les répétitions et, après le «&nbsp;@&nbsp;», l’effort choisi (7).</li>
+    <li>Le repos prévu est indiqué sur l’exercice (1&nbsp;min&nbsp;30 dans l’exemple).</li>
+  </ul>
+</section>
+
+<section class="section with-capture" id="progres">
+  <div class="section-text">
+    <h2>Les progrès</h2>
+    <p>L’onglet Progrès montre cinq cases (dans l’exemple, «&nbsp;1 série sur 7&nbsp;jours&nbsp;», «&nbsp;430&nbsp;kg soulevés sur 7&nbsp;jours&nbsp;», «&nbsp;effort moyen 7 sur 10&nbsp;», «&nbsp;4 séances sur 30&nbsp;jours&nbsp;» et le sommeil de la nuit dernière), la courbe de la charge par exercice et un diagramme en barres, une barre par séance. Ici, une série est un groupe de répétitions.</p>
+  </div>
+  <ul class="captures" role="list">
+    <li><figure class="capture"><a href="../img/tableau-de-bord-progres.webp" target="_blank" rel="noopener" aria-label="Agrandir la capture&nbsp;: Robustus, l’onglet Progrès (s’ouvre dans un nouvel onglet)"><img src="../img/tableau-de-bord-progres.webp" width="780" height="1688" loading="lazy" decoding="async" alt="Onglet Progrès&nbsp;: cinq indicateurs, courbe de charge par exercice et diagramme en barres par séance. Données fictives."></a><figcaption>Robustus&nbsp;: l’onglet Progrès</figcaption></figure></li>
+  </ul>
+</section>
+
+<section class="section with-capture" id="signes">
+  <div class="section-text">
+    <h2>L’onglet Signes</h2>
+    <p>L’onglet Signes affiche cinq lignes&nbsp;: Sommeil (7,2&nbsp;h), Énergie (72&nbsp;%), VFC (48&nbsp;ms, la variabilité de la fréquence cardiaque), Pouls au repos (56) et Courbatures (légères). L’écran précise «&nbsp;Aucune interprétation&nbsp;».</p>
+    <p>Un repère, pas un avis médical&nbsp;: ces valeurs ne remplacent pas l’avis d’un professionnel de santé.</p>
+    <p>Seuls trois onglets sont montrés ici&nbsp;: Séance, Progrès et Signes.</p>
+  </div>
+  <ul class="captures" role="list">
+    <li><figure class="capture"><a href="../img/robustus-signes.webp" target="_blank" rel="noopener" aria-label="Agrandir la capture&nbsp;: Robustus, l’onglet Signes (s’ouvre dans un nouvel onglet)"><img src="../img/robustus-signes.webp" width="780" height="1688" loading="lazy" decoding="async" alt="Onglet Signes&nbsp;: sommeil 7,2&nbsp;h, énergie 72&nbsp;%, VFC 48&nbsp;ms, pouls au repos 56, courbatures légères. Aucune interprétation. Données fictives."></a><figcaption>Robustus&nbsp;: l’onglet Signes</figcaption></figure></li>
+  </ul>
+</section>
+
+<section class="section" id="calendrier">
+  <h2>Le calendrier en cartes (en chantier)</h2>
+  <p>L’idée&nbsp;: chaque séance serait une carte posée sur un jour. Ma séance est prévue le mardi mais je suis fatigué&nbsp;: je prendrais la carte pour la poser au jeudi, sans tout recommencer. Les cartes s’échangeraient d’un jour à l’autre, et le contenu de la séance suivrait. Cet écran n’est pas encore utilisable&nbsp;: c’est pour cela qu’il n’y a pas de capture.</p>
+</section>
+
+<section class="section" id="prevu-faisable">
+  <h2>«&nbsp;Prévu&nbsp;» ou «&nbsp;faisable&nbsp;» (idée)</h2>
+  <p>L’idée&nbsp;: chaque matin, Robustus regarderait ma nuit et ma forme du jour (sommeil, pouls au repos, VFC) sans trancher à ma place.</p>
+  <ul>
+    <li><strong>Prévu</strong>&nbsp;: la séance telle qu’elle était au programme.</li>
+    <li><strong>Faisable</strong>&nbsp;: ce qui resterait raisonnable aujourd’hui.</li>
+  </ul>
+  <p>Cette idée n’est pas commencée&nbsp;: il n’y a pas d’écran.</p>
+</section>
+
+</main>
+<footer class="site-footer">
+  <div class="footer-inner">
+    <a href="../">Arcula</a>
+    <nav aria-label="Pied de page">
+      <a href="../robustus/" aria-current="page">Robustus</a>
+      <a href="../mentions-legales/">Mentions légales</a>
+    </nav>
+  </div>
+</footer>
+</body>
+</html>
