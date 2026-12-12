@@ -139,17 +139,11 @@ main { max-width: 68rem; margin: 0 auto; padding: 0 1.25rem 3rem; }
 .faq dt { font-weight: 700; margin: 1.25rem 0 0.25rem; }
 .faq dd { margin: 0; }
 
-/* Emplacements de capture : aucune image inventée */
+/* Captures d'écran réelles de l'app, sur données fictives */
 .captures, .section .captures { display: grid; grid-template-columns: repeat(auto-fill, minmax(8.5rem, 14rem)); gap: 1rem; margin: 1.5rem 0 0.5rem; padding: 0; list-style: none; max-width: none; }
 .captures li, .section .captures li { margin: 0; }
 .capture { margin: 0; }
-.capture .frame {
-  aspect-ratio: 9 / 16; width: 100%;
-  border: 2px dashed var(--muted); border-radius: 22px;
-  background: repeating-linear-gradient(135deg, transparent 0 14px, var(--soft) 14px 15px);
-  display: grid; place-items: center; text-align: center; padding: 1rem;
-  color: var(--muted); font-size: 0.95rem; line-height: 1.4;
-}
+.capture img { display: block; width: 100%; height: auto; border: 1px solid var(--line); border-radius: 22px; background: var(--card); }
 .capture figcaption { margin-top: 0.5rem; font-size: 0.9rem; color: var(--muted); text-align: center; }
 
 /* Pied de page */

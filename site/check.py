@@ -17,6 +17,7 @@ class P(HTMLParser):
         self.ids = set()
         self.scripts = 0
         self.imgs_without_alt = 0
+        self.imgs_without_size = 0
         self.lang = None
         self.title = False
         self.has_title = False
@@ -31,8 +32,11 @@ class P(HTMLParser):
             self.scripts += 1
         if tag == "title":
             self.has_title = True
-        if tag == "img" and "alt" not in a:
-            self.imgs_without_alt += 1
+        if tag == "img":
+            if not a.get("alt", "").strip():
+                self.imgs_without_alt += 1
+            if not (a.get("width") and a.get("height")):
+                self.imgs_without_size += 1
         if "id" in a:
             self.ids.add(a["id"])
         for k in ("href", "src"):
@@ -55,6 +59,8 @@ for page in PAGES:
         errors.append(f"{name}: script interdit (site sans JS)")
     if p.imgs_without_alt:
         errors.append(f"{name}: img sans alt")
+    if p.imgs_without_size:
+        errors.append(f"{name}: img sans width/height")
     for attr, val, tag, a in p.links:
         if val.startswith(("http://", "https://", "//")) and tag != "a":
             errors.append(f"{name}: ressource externe {val}")
@@ -64,7 +70,7 @@ for page in PAGES:
         elif val.startswith("#"):
             if val[1:] not in p.ids:
                 errors.append(f"{name}: ancre {val} introuvable")
-        elif not val.startswith(("http://", "https://", "mailto:")):
+        elif not val.startswith(("http://", "https://", "mailto:")):  # lien ou image locale
             target = (page.parent / val.split("#")[0]).resolve()
             if target.is_dir():
                 target = target / "index.html"
