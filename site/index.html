@@ -3,10 +3,15 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
-<title>Arcula</title>
-<meta name="description" content="Une mémoire pour mon IA, et les petites applis du quotidien qu'elle me construit.">
+<title>Arcula&nbsp;: une mémoire pour mon IA et mes petites applis</title>
+<meta name="description" content="Une mémoire pour mon IA, et les petites applis du quotidien qu’elle me construit. Projet perso, en chantier.">
+<meta property="og:title" content="Arcula&nbsp;: une mémoire pour mon IA et mes petites applis">
+<meta property="og:description" content="Une mémoire pour mon IA, et les petites applis du quotidien qu’elle me construit. Projet perso, en chantier.">
+<meta property="og:type" content="website">
+<meta property="og:locale" content="fr_FR">
 <meta name="theme-color" content="#f9f7f1" media="(prefers-color-scheme: light)">
 <meta name="theme-color" content="#1a1813" media="(prefers-color-scheme: dark)">
+<link rel="icon" href="favicon.svg" type="image/svg+xml">
 <link rel="stylesheet" href="style.css">
 </head>
 <body>
@@ -21,92 +26,106 @@
 <main id="contenu">
 
 <section class="hero">
-  <h1>Arcula</h1>
-  <h2 class="tagline">Une mémoire pour mon IA, et les petites applis du quotidien qu'elle me construit.</h2>
-  <p>Mon IA range et retrouve tout dans Arcula. Je lui demande un écran du quotidien, je l'installe sur mon téléphone, avec ses propres données.</p>
+  <h1 class="tagline">Une mémoire pour mon IA, et les petites applis du quotidien qu’elle me construit.</h1>
+  <p>Mon IA range et retrouve tout dans Arcula. Je lui demande un écran du quotidien, je l’installe sur mon téléphone, avec ses propres données.</p>
+  <p class="state">Projet perso, en chantier&nbsp;: voilà ce qui marche aujourd’hui, et ce qui n’est encore qu’une idée.</p>
   <div class="actions">
-    <a class="btn" href="#" data-a-brancher="essayer">Essayer Arcula</a>
+    <a class="btn" href="#" data-a-brancher="installer">Installer Arcula</a>
     <a class="btn secondary" href="#" data-a-brancher="code">Voir le code</a>
   </div>
-  <ul class="captures" aria-label="Captures d'écran, sur données fictives">
-    <li><figure class="capture"><img src="img/robustus-seance.webp" width="780" height="1688" loading="lazy" decoding="async" alt="Écran de séance de Robustus sur téléphone : barre de progression, Développé incliné avec trois séries 43 par 10, réglage de la charge et des répétitions, choix de l'effort ressenti et bouton vert pour valider la série. Données fictives."><figcaption>Robustus : la séance du jour</figcaption></figure></li>
-    <li><figure class="capture"><img src="img/tableau-de-bord-progres.webp" width="780" height="1688" loading="lazy" decoding="async" alt="Tableau de bord Arcula, onglet Progrès, sur téléphone : cinq indicateurs (série, kilos soulevés, effort moyen, séances, sommeil), courbe de la charge par exercice et histogramme par séance. Données fictives."><figcaption>Un tableau de bord : les progrès</figcaption></figure></li>
-    <li><figure class="capture"><img src="img/robustus-signes.webp" width="780" height="1688" loading="lazy" decoding="async" alt="Onglet Signes de Robustus sur téléphone : sommeil 7,2 heures, énergie 72 %, variabilité cardiaque 48 millisecondes, pouls au repos 56, courbatures légères. Données fictives."><figcaption>Les signes du matin</figcaption></figure></li>
+  <nav class="toc" aria-label="Sur cette page">
+    <span>Sur cette page&nbsp;:</span>
+    <ul role="list">
+      <li><a href="#pourquoi">Pourquoi</a></li>
+      <li><a href="#piliers">Ce que fait Arcula</a></li>
+      <li><a href="#exemples">Mes exemples</a></li>
+      <li><a href="#comment">Comment ça marche</a></li>
+      <li><a href="#libre">Code ouvert et licence</a></li>
+      <li><a href="#faq">Questions</a></li>
+      <li><a href="#commencer">Pour démarrer</a></li>
+    </ul>
+  </nav>
+  <p class="note">Captures de Robustus, sur données fictives.</p>
+  <ul class="captures" role="list">
+    <li><figure class="capture"><a href="img/robustus-seance.webp" aria-label="Voir l’image entière&nbsp;: Robustus, la séance du jour"><img src="img/robustus-seance.webp" width="780" height="1688" loading="lazy" decoding="async" alt="Écran de séance&nbsp;: Développé incliné, charge, répétitions, effort et gros bouton vert. Données fictives."></a><figcaption>Robustus&nbsp;: la séance du jour</figcaption></figure></li>
+    <li><figure class="capture"><a href="img/tableau-de-bord-progres.webp" aria-label="Voir l’image entière&nbsp;: Robustus, l’onglet Progrès"><img src="img/tableau-de-bord-progres.webp" width="780" height="1688" loading="lazy" decoding="async" alt="Onglet Progrès&nbsp;: cinq indicateurs, courbe de charge par exercice et histogramme par séance. Données fictives."></a><figcaption>Robustus&nbsp;: l’onglet Progrès</figcaption></figure></li>
+    <li><figure class="capture"><a href="img/robustus-signes.webp" aria-label="Voir l’image entière&nbsp;: Robustus, l’onglet Signes"><img src="img/robustus-signes.webp" width="780" height="1688" loading="lazy" decoding="async" alt="Onglet Signes&nbsp;: sommeil 7,2 h, énergie 72&nbsp;%, VFC 48 ms, pouls au repos 56, courbatures légères. Données fictives."></a><figcaption>Robustus&nbsp;: l’onglet Signes, le matin</figcaption></figure></li>
   </ul>
 </section>
 
 <section class="section" id="pourquoi">
-  <h2>Pourquoi je l'ai construit</h2>
-  <p>Je suis infirmier et je bidouille l'informatique. J'ai construit Arcula parce que je voulais que mon IA se souvienne de moi : mon sommeil, mes séances, mes notes, ce que je lui ai dit hier.</p>
-  <p>Puis j'ai voulu plus. Je voulais de petits écrans à moi, pour saisir mes données en deux touches et suivre quelques indicateurs. Pas une grosse application de santé qui fait tout à ma place. Juste ce dont j'ai besoin, comme je le veux, et que je peux corriger en parlant.</p>
+  <h2>Pourquoi je l’ai construit</h2>
+  <p>Je suis infirmier et je bidouille l’informatique. J’ai construit Arcula parce que je voulais que mon IA se souvienne de moi&nbsp;: mon sommeil, mes séances, mes notes, ce que je lui ai dit hier.</p>
+  <p>Puis j’ai voulu plus. Je voulais de petits écrans à moi, pour saisir mes données en deux touches et suivre quelques indicateurs. Pas une grosse application de santé qui fait tout à ma place. Juste ce dont j’ai besoin, comme je le veux, et que je peux corriger en parlant.</p>
 </section>
 
 <section class="section" id="piliers">
-  <h2>Les deux piliers</h2>
+  <h2>Ce que fait Arcula</h2>
   <div class="grid two">
     <div class="card pillar">
-      <h3>1. Une mémoire pour mon IA</h3>
-      <p>Mon IA y range et y retrouve tout, par MCP : un journal, des espaces, des notes, des bases de données. Elle n'oublie plus d'une conversation à l'autre. Les données sont chiffrées sur le disque.</p>
+      <h3>Une mémoire pour mon IA</h3>
+      <p>Mon IA y range et y retrouve tout&nbsp;: un journal, des espaces, des notes, des bases de données. Elle n’oublie plus d’une conversation à l’autre. Elle s’y branche par MCP, la prise standard qui permet à une IA de se connecter à un outil. Le journal d’Arcula garde la trace de chaque changement, et la base peut être chiffrée sur le disque, en option.</p>
     </div>
     <div class="card pillar">
-      <h3>2. Des mini-applis qui sont à moi</h3>
-      <p>Je décris ce que je veux à mon IA. Elle crée la base, les règles de calcul et l'écran. Chaque tableau de bord devient sa propre appli installable (une PWA), avec son nom, son icône, sa couleur et sa propre base de données.</p>
-      <p>J'ouvre mon appli directement. Je ne passe jamais par l'interface d'Arcula.</p>
+      <h3>Des mini-applis qui sont à moi</h3>
+      <p>Je décris ce que je veux à mon IA. Elle crée la base, les règles de calcul et l’écran. Chaque tableau de bord devient sa propre appli installable, avec son nom, son icône, sa couleur et sa propre base de données. C’est une PWA&nbsp;: un site web que l’on ajoute à l’écran d’accueil du téléphone, et qui s’y comporte comme une appli.</p>
+      <p>J’ouvre mon appli directement. Je ne passe jamais par l’interface d’Arcula.</p>
     </div>
   </div>
 </section>
 
 <section class="section" id="exemples">
-  <h2>Cinq exemples de mini-applis</h2>
-  <p>Ce sont des exemples de démonstration, avec des données fictives.</p>
-  <ul class="examples">
-    <li><div class="card"><p><strong>La batterie corporelle.</strong> Un score de 0 à 100, tiré du sommeil, des pas et de l'effort. Il ne vaut rien scientifiquement, et pourtant on l'aime. Quand je suis fatigué et qu'il affiche 80&nbsp;%, je demande à mon IA de corriger le calcul. C'est fait en trois secondes. Mention toujours visible : indicatif, pas un avis médical.</p></div></li>
-    <li><div class="card"><p><strong>Robustus, pour s'entraîner.</strong> Un calendrier de séances en cartes, la saisie rapide des séries, une séance «&nbsp;prévue&nbsp;» ou «&nbsp;faisable&nbsp;» selon la forme du matin. C'est l'exemple le plus abouti. <a href="robustus/">Lire la page Robustus</a></p></div></li>
-    <li><div class="card"><p><strong>L'humeur du jour.</strong> Un gros bouton, une couleur, une ligne de note si l'envie m'en prend. Et une courbe pour voir les semaines.</p></div></li>
-    <li><div class="card"><p><strong>L'hydratation.</strong> Un tap par verre, une jauge pour la journée. Rien d'autre.</p></div></li>
-    <li><div class="card"><p><strong>Les dépenses du mois, ou une habitude.</strong> Une saisie de deux touches, un total qui se met à jour. Ou une case à cocher chaque jour et une série qui s'allonge.</p></div></li>
+  <h2>Mes exemples de mini-applis</h2>
+  <p>Une seule est faite&nbsp;: Robustus. Les quatre autres sont des idées, pas encore construites. Les captures utilisent des données fictives.</p>
+  <ul class="examples" role="list">
+    <li><div class="card"><h3>La batterie corporelle <span class="tag">(idée)</span></h3><p>Un score de 0 à 100, tiré du sommeil, des pas et de l’effort. Il ne vaut rien scientifiquement, et pourtant on l’aime. Si je suis fatigué et qu’il affiche 80&nbsp;%, je demanderai à mon IA de corriger le calcul. Mention toujours visible&nbsp;: indicatif, pas un avis médical.</p></div></li>
+    <li><div class="card"><h3>Robustus, pour s’entraîner <span class="tag done">(fait)</span></h3><p>La saisie rapide des séries, les progrès et les signes du matin marchent. Le calendrier en cartes et la séance «&nbsp;prévue&nbsp;» ou «&nbsp;faisable&nbsp;» sont en chantier. C’est mon exemple le plus abouti. <a href="robustus/">Lire la page Robustus</a></p></div></li>
+    <li><div class="card"><h3>L’humeur du jour <span class="tag">(idée)</span></h3><p>Un gros bouton, une couleur, une ligne de note si l’envie me prend. Et une courbe pour voir les semaines.</p></div></li>
+    <li><div class="card"><h3>L’hydratation <span class="tag">(idée)</span></h3><p>Un toucher par verre, une jauge pour la journée. Rien d’autre.</p></div></li>
+    <li><div class="card"><h3>Les dépenses du mois, ou une habitude <span class="tag">(idée)</span></h3><p>Une saisie de deux touches, un total qui se met à jour. Ou une case à cocher chaque jour et une série qui s’allonge.</p></div></li>
   </ul>
 </section>
 
 <section class="section" id="comment">
   <h2>Comment ça marche</h2>
-  <ol class="steps">
-    <li><strong>Vous connectez votre IA à Arcula.</strong> Elle y accède par MCP. Elle peut alors lire et écrire dans votre mémoire.</li>
-    <li><strong>Vous demandez un écran.</strong> Par exemple : «&nbsp;un score de batterie qui tient compte de ma fatigue&nbsp;». Votre IA crée la base, les règles et l'écran.</li>
-    <li><strong>Vous l'installez sur votre téléphone.</strong> Elle apparaît comme une vraie appli. Si le calcul ne vous convient pas, vous le dites à votre IA et elle le corrige.</li>
+  <p>Il faut deux choses&nbsp;: Arcula sur votre propre machine (aujourd’hui, on l’installe en ligne de commande) et une IA qui sait se brancher par MCP.</p>
+  <ol class="steps" role="list">
+    <li>Vous connectez votre IA à Arcula, par MCP. Elle peut alors lire et écrire dans votre mémoire.</li>
+    <li>Vous demandez un écran. Par exemple&nbsp;: «&nbsp;un score de batterie qui tient compte de ma fatigue&nbsp;». Votre IA crée la base, les règles et l’écran.</li>
+    <li>Vous l’installez sur votre téléphone, comme une vraie appli. Si le calcul ne vous convient pas, vous le dites à votre IA et elle le corrige.</li>
   </ol>
 </section>
 
 <section class="section" id="libre">
-  <h2>Libre et auto-hébergeable</h2>
-  <p>Arcula est un logiciel open source, sous licence AGPL. Le code est ouvert : vous pouvez le lire, l'installer sur votre propre machine et l'adapter.</p>
-  <p>Les règles de calcul de vos applis sont déclaratives. Elles sont écrites en JSON Logic, évaluées par un moteur fixe, sans exécuter de code arbitraire.</p>
+  <h2>Code ouvert et licence</h2>
+  <p>Arcula est un logiciel libre, sous licence AGPL&nbsp;: le code est ouvert, on peut le lire, l’installer sur sa propre machine et l’adapter. Cette licence demande une seule chose en plus&nbsp;: si l’on fait tourner une version modifiée comme service sur un réseau, on doit en publier le code.</p>
+  <p>Les règles de calcul de mes applis sont déclaratives&nbsp;: ce sont des règles écrites comme des données, en JSON Logic, que lit un moteur fixe, sans exécuter de code arbitraire.</p>
 </section>
 
 <section class="section" id="faq">
   <h2>Questions fréquentes</h2>
   <dl class="faq">
-    <dt>Qu'est-ce qu'Arcula, en une phrase&nbsp;?</dt>
+    <dt>Qu’est-ce qu’Arcula, en une phrase&nbsp;?</dt>
     <dd>Une mémoire pour mon IA, qui sert aussi à créer de petites applis du quotidien pour saisir ses données et suivre quelques indicateurs.</dd>
-    <dt>Dois-je savoir programmer&nbsp;?</dt>
-    <dd>Non. Vous décrivez ce que vous voulez à votre IA, et vous corrigez en parlant. Si vous aimez bidouiller, vous pouvez aussi mettre les mains dedans.</dd>
+    <dt>Faut-il savoir programmer&nbsp;?</dt>
+    <dd>Pour s’en servir, non&nbsp;: je décris ce que je veux à mon IA et je corrige en parlant. Pour l’installer, il faut aujourd’hui quelques commandes dans un terminal. Si l’on aime bidouiller, on peut aussi mettre les mains dedans.</dd>
     <dt>Avec quelle IA ça marche&nbsp;?</dt>
-    <dd>Avec une IA qui sait se connecter à un serveur MCP. Je n'ai pas de liste à vous promettre : vérifiez que la vôtre gère bien MCP.</dd>
-    <dt>Où sont mes données&nbsp;?</dt>
-    <dd>Dans votre instance d'Arcula, que vous installez vous-même. Elles sont chiffrées. Votre IA les lit et les écrit par MCP.</dd>
+    <dd>Avec une IA qui sait se connecter à un serveur MCP. Je n’ai pas de liste de compatibilité à promettre&nbsp;: il faut vérifier que la sienne gère bien MCP.</dd>
+    <dt>Où sont les données&nbsp;?</dt>
+    <dd>Dans Arcula, installé sur sa propre machine, pas chez un tiers. La base peut être chiffrée sur le disque, en option. L’IA les lit et les écrit par MCP.</dd>
     <dt>Combien ça coûte&nbsp;?</dt>
-    <dd>Le logiciel est libre (AGPL). Pour le reste : <span data-a-fixer="prix">[prix à fixer]</span>.</dd>
-    <dt>Mes applis sont-elles des avis médicaux&nbsp;?</dt>
+    <dd>Le logiciel est libre (AGPL). Pour le reste&nbsp;: <span data-a-fixer="prix">[prix à fixer]</span>.</dd>
+    <dt>Une appli comme celles-ci donne-t-elle un avis médical&nbsp;?</dt>
     <dd>Non. Un score comme la batterie corporelle est un repère personnel, indicatif. Il ne remplace ni un médecin ni un professionnel de santé.</dd>
   </dl>
 </section>
 
 <section class="section" id="commencer">
-  <h2>Pour commencer</h2>
-  <p>Installez Arcula, connectez votre IA, et demandez-lui votre première petite appli.</p>
+  <h2>Pour démarrer</h2>
+  <p>Vous installez Arcula, vous y connectez votre IA, et vous lui demandez votre première petite appli.</p>
   <div class="actions">
     <a class="btn" href="#" data-a-brancher="installer">Installer Arcula</a>
-    <a class="btn secondary" href="#" data-a-brancher="code">Lire le code</a>
+    <a class="btn secondary" href="#" data-a-brancher="code">Voir le code</a>
     <a class="btn secondary" href="robustus/">Voir Robustus</a>
   </div>
 </section>
@@ -114,7 +133,10 @@
 </main>
 <footer class="site-footer">
   <span>Arcula</span>
-  <a href="robustus/">Robustus</a>
+  <nav aria-label="Pied de page">
+    <a href="robustus/">Robustus</a>
+    <a href="mentions-legales/">Mentions légales</a>
+  </nav>
 </footer>
 </body>
 </html>

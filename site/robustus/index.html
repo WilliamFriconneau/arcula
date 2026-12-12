@@ -3,10 +3,15 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
-<title>Robustus · Arcula</title>
-<meta name="description" content="Mon calendrier d'entraînement, en cartes que j'échange d'un jour à l'autre.">
+<title>Robustus, une mini-appli d’entraînement · Arcula</title>
+<meta name="description" content="Robustus, ma mini-appli d’entraînement&nbsp;: saisie rapide des séries, progrès, signes du matin. Le calendrier en cartes est en chantier.">
+<meta property="og:title" content="Robustus, une mini-appli d’entraînement · Arcula">
+<meta property="og:description" content="Robustus, ma mini-appli d’entraînement&nbsp;: saisie rapide des séries, progrès, signes du matin. Le calendrier en cartes est en chantier.">
+<meta property="og:type" content="website">
+<meta property="og:locale" content="fr_FR">
 <meta name="theme-color" content="#f9f7f1" media="(prefers-color-scheme: light)">
 <meta name="theme-color" content="#1a1813" media="(prefers-color-scheme: dark)">
+<link rel="icon" href="../favicon.svg" type="image/svg+xml">
 <link rel="stylesheet" href="../style.css">
 </head>
 <body>
@@ -20,71 +25,93 @@
 </header>
 <main id="contenu">
 
-<section class="hero">
-  <h1>Robustus</h1>
-  <h2 class="tagline">Mon calendrier d'entraînement, en cartes que j'échange d'un jour à l'autre.</h2>
-  <p>Robustus est la première vraie mini-appli que j'ai construite dans Arcula. Je m'en sers à la salle, avec une seule main.</p>
-  <p class="note">Les données de l'exemple sont fictives.</p>
+<section class="hero with-capture">
+  <div class="hero-text">
+    <p class="eyebrow">Robustus</p>
+    <h1 class="tagline">Mon appli d’entraînement, pensée pour la salle.</h1>
+    <p>Robustus est la première vraie mini-appli que j’ai construite dans Arcula. Je m’en sers à la salle, avec une seule main.</p>
+    <p class="state">État aujourd’hui&nbsp;: la saisie des séries, les progrès et les signes du matin marchent. Le calendrier en cartes et la séance «&nbsp;prévue&nbsp;» ou «&nbsp;faisable&nbsp;» sont en chantier.</p>
+    <p class="note">Les données de l’exemple sont fictives.</p>
+    <div class="actions">
+      <a class="btn" href="#" data-a-brancher="installer">Installer Arcula</a>
+      <a class="btn secondary" href="../">Voir Arcula</a>
+    </div>
+  </div>
+  <ul class="captures" role="list">
+    <li><figure class="capture"><a href="../img/robustus-seance.webp" aria-label="Voir l’image entière&nbsp;: Robustus, la séance du jour"><img src="../img/robustus-seance.webp" width="780" height="1688" decoding="async" alt="Écran de séance&nbsp;: Développé incliné, charge, répétitions, effort et gros bouton vert. Données fictives."></a><figcaption>Robustus&nbsp;: la séance du jour</figcaption></figure></li>
+  </ul>
 </section>
 
 <section class="section" id="pourquoi">
-  <h2>Pourquoi je l'ai faite</h2>
-  <p>Je voulais une appli d'entraînement qui s'adapte à ma vie, pas l'inverse. Une séance prévue le mardi, mais je suis fatigué : je la glisse au jeudi. Je ne veux pas tout recommencer. Je veux déplacer une carte.</p>
-  <p>Et je voulais que mon IA reste dans la boucle : elle connaît mon sommeil, mon historique, mes précautions. C'est le but d'Arcula.</p>
-</section>
-
-<section class="section" id="calendrier">
-  <h2>Le calendrier en cartes</h2>
-  <p>Chaque séance est une carte posée sur un jour. Je la prends, je la pose ailleurs. Les cartes s'échangent d'un jour à l'autre. Le contenu de la séance suit.</p>
-</section>
-
-<section class="section" id="prevu-faisable">
-  <h2>«&nbsp;Prévu&nbsp;» ou «&nbsp;faisable&nbsp;», le matin</h2>
-  <p>Chaque matin, Robustus regarde la nuit et la forme du jour : le sommeil, la fréquence cardiaque au repos, la variabilité. Il ne tranche pas à ma place.</p>
-  <ul>
-    <li><strong>Prévu</strong> : la séance telle qu'elle était au programme.</li>
-    <li><strong>Faisable</strong> : ce qui reste raisonnable aujourd'hui. Quand la nuit a été courte, l'appli conseille une version plus courte.</li>
-  </ul>
-  <p>Si une donnée manque, l'appli écrit «&nbsp;non mesuré&nbsp;». Elle n'invente rien. C'est un repère, pas un avis médical.</p>
-  <ul class="captures" aria-label="Capture d'écran, sur données fictives">
-    <li><figure class="capture"><img src="../img/robustus-signes.webp" width="780" height="1688" loading="lazy" decoding="async" alt="Onglet Signes de Robustus sur téléphone : sommeil 7,2 heures, énergie 72 %, variabilité cardiaque 48 millisecondes, pouls au repos 56, courbatures légères. Données fictives."><figcaption>Les signes du matin : sommeil, énergie, variabilité, pouls au repos</figcaption></figure></li>
-  </ul>
+  <h2>Pourquoi je l’ai faite</h2>
+  <p>Je voulais une appli d’entraînement qui s’adapte à ma vie, pas l’inverse. Une séance prévue le mardi, mais je suis fatigué&nbsp;: je voudrais la glisser au jeudi, sans tout recommencer, en déplaçant une carte. C’est le calendrier en cartes, encore en chantier.</p>
+  <p>Et je voulais que mon IA reste dans la boucle&nbsp;: elle connaît mon sommeil, mon historique, mes précautions. C’est le but d’Arcula.</p>
 </section>
 
 <section class="section" id="saisie">
   <h2>La saisie rapide des séries</h2>
-  <p>À la salle, on a la main occupée et peu de temps. Les séries sont déjà pré-remplies avec ce qui était prévu.</p>
+  <p>À la salle, on a la main occupée et peu de temps. La série en cours est déjà pré-remplie avec ce qui était prévu, et l’écran rappelle la dernière fois.</p>
   <ul>
-    <li>De gros boutons moins et plus pour les répétitions et la charge.</li>
-    <li>L'effort ressenti en un tap.</li>
-    <li>Un bouton «&nbsp;Série faite&nbsp;».</li>
-    <li>Le minuteur de repos qui démarre tout seul.</li>
-    <li>Une case douleur, et un bouton pour tout arrêter au moindre signe.</li>
+    <li>Pour régler la charge et les répétitions, j’appuie longtemps sur les chiffres, puis je glisse&nbsp;: à l’horizontale pour la charge, à la verticale pour les répétitions.</li>
+    <li>L’effort ressenti se choisit d’un seul toucher, la sensation écrite dans le bouton.</li>
+    <li>Le gros bouton vert enregistre la série et dit ce qu’il enregistre&nbsp;: par exemple «&nbsp;Développé incl. S2 43&nbsp;kg&nbsp;×&nbsp;10&nbsp;@&nbsp;7&nbsp;», soit l’exercice, la série, la charge, les répétitions et l’effort.</li>
+    <li>Le repos prévu est indiqué sur l’exercice («&nbsp;Repos 1:30&nbsp;»).</li>
   </ul>
-  <p>Une machine est prise ? Un tap la remplace par une variante, en gardant les séries.</p>
-  <ul class="captures" aria-label="Capture d'écran, sur données fictives">
-    <li><figure class="capture"><img src="../img/robustus-seance.webp" width="780" height="1688" loading="lazy" decoding="async" alt="Écran de séance de Robustus sur téléphone : barre de progression, Développé incliné avec trois séries 43 par 10, réglage de la charge et des répétitions, choix de l'effort ressenti et bouton vert pour valider la série. Données fictives."><figcaption>La saisie rapide des séries</figcaption></figure></li>
+  <p>Une machine est prise&nbsp;? Le bouton «&nbsp;Machine prise&nbsp;», sous le nom de l’exercice, remplace l’exercice par une variante pour les séries qui restent.</p>
+</section>
+
+<section class="section" id="progres">
+  <h2>Les progrès</h2>
+  <p>L’onglet Progrès montre cinq indicateurs (série, kilos soulevés, effort moyen, séances, sommeil), la courbe de la charge par exercice et un histogramme par séance.</p>
+  <ul class="captures" role="list">
+    <li><figure class="capture"><a href="../img/tableau-de-bord-progres.webp" aria-label="Voir l’image entière&nbsp;: Robustus, l’onglet Progrès"><img src="../img/tableau-de-bord-progres.webp" width="780" height="1688" loading="lazy" decoding="async" alt="Onglet Progrès&nbsp;: cinq indicateurs, courbe de charge par exercice et histogramme par séance. Données fictives."></a><figcaption>Robustus&nbsp;: l’onglet Progrès</figcaption></figure></li>
   </ul>
+</section>
+
+<section class="section" id="signes">
+  <h2>Les signes du matin</h2>
+  <p>L’onglet Signes affiche ce que la nuit et le journal ont transmis&nbsp;: le sommeil, l’énergie, la VFC (la variabilité de la fréquence cardiaque), le pouls au repos, les courbatures. L’appli n’interprète rien, et une donnée absente n’est pas affichée&nbsp;: elle n’invente rien. C’est un repère, pas un avis médical.</p>
+  <ul class="captures" role="list">
+    <li><figure class="capture"><a href="../img/robustus-signes.webp" aria-label="Voir l’image entière&nbsp;: Robustus, l’onglet Signes"><img src="../img/robustus-signes.webp" width="780" height="1688" loading="lazy" decoding="async" alt="Onglet Signes&nbsp;: sommeil 7,2 h, énergie 72&nbsp;%, VFC 48 ms, pouls au repos 56, courbatures légères. Données fictives."></a><figcaption>Robustus&nbsp;: l’onglet Signes, le matin</figcaption></figure></li>
+  </ul>
+</section>
+
+<section class="section" id="calendrier">
+  <h2>Le calendrier en cartes (en chantier)</h2>
+  <p>L’idée&nbsp;: chaque séance est une carte posée sur un jour. Je la prends, je la pose ailleurs, les cartes s’échangent d’un jour à l’autre, et le contenu de la séance suit. Cet écran n’existe pas encore dans l’appli&nbsp;: c’est pour cela qu’il n’y a pas de capture.</p>
+</section>
+
+<section class="section" id="prevu-faisable">
+  <h2>«&nbsp;Prévu&nbsp;» ou «&nbsp;faisable&nbsp;» (en chantier)</h2>
+  <p>L’idée&nbsp;: chaque matin, Robustus regarderait la nuit et la forme du jour (le sommeil, la fréquence cardiaque au repos, la variabilité) sans trancher à ma place.</p>
+  <ul>
+    <li><strong>Prévu</strong>&nbsp;: la séance telle qu’elle était au programme.</li>
+    <li><strong>Faisable</strong>&nbsp;: ce qui resterait raisonnable aujourd’hui.</li>
+  </ul>
+  <p>Rien n’est décidé&nbsp;: c’est encore une idée, sans écran. Ce serait un repère, pas un avis médical.</p>
 </section>
 
 <section class="section" id="correction">
-  <h2>Une appli qui se corrige en parlant</h2>
-  <p>Comme toutes les mini-applis d'Arcula, Robustus se modifie en le demandant à mon IA : ajouter un exercice, changer un repos, afficher une courbe. Elle écrit dans la base de l'appli, rien n'est effacé, l'historique est gardé.</p>
+  <h2>Modifier Robustus en parlant</h2>
+  <p>Comme toutes les mini-applis d’Arcula, Robustus se modifie en le demandant à mon IA&nbsp;: ajouter un exercice, changer un repos, afficher une courbe. Elle écrit dans la base de l’appli selon les règles d’Arcula&nbsp;: remplacer ou retirer une donnée reste réversible, sans effacement.</p>
 </section>
 
 <section class="section" id="installable">
-  <h2>Une appli à part, installable</h2>
-  <p>Robustus est une PWA : elle s'installe sur l'écran d'accueil du téléphone, avec son nom et son icône, sa propre base de données. Je ne passe jamais par l'interface d'Arcula.</p>
+  <h2>Sur l’écran d’accueil du téléphone</h2>
+  <p>Robustus est une PWA, c’est-à-dire un site web que l’on ajoute à l’écran d’accueil du téléphone&nbsp;: il s’y comporte comme une appli, avec son nom et son icône, sa propre base de données. Je ne passe jamais par l’interface d’Arcula.</p>
   <div class="actions">
-    <a class="btn" href="../">Voir Arcula</a>
-    <a class="btn secondary" href="#" data-a-brancher="tester-robustus">Tester Robustus</a>
+    <a class="btn" href="#" data-a-brancher="installer">Installer Arcula</a>
+    <a class="btn secondary" href="../">Voir Arcula</a>
   </div>
 </section>
 
 </main>
 <footer class="site-footer">
   <a href="../">Arcula</a>
-  <span>Robustus</span>
+  <nav aria-label="Pied de page">
+    <a href="./">Robustus</a>
+    <a href="../mentions-legales/">Mentions légales</a>
+  </nav>
 </footer>
 </body>
 </html>
