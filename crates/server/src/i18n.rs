@@ -91,6 +91,15 @@ impl Language {
             Self::English => label.1,
         }
     }
+
+    /// Remplit une chaîne à placeholders `{cle}` avec les valeurs fournies.
+    pub(crate) fn format(self, label: Label, args: &[(&str, &str)]) -> String {
+        let mut result = self.text(label).to_string();
+        for (key, value) in args {
+            result = result.replace(&format!("{{{key}}}"), value);
+        }
+        result
+    }
 }
 
 pub(crate) struct Label(&'static str, &'static str);
@@ -168,3 +177,86 @@ pub(crate) const NOTE_LIMIT: Label = Label(
     "Les 500 notes les plus récentes sont affichées. Utilisez la recherche pour trouver les autres.",
     "The 500 most recent notes are shown. Use search to find the others.",
 );
+
+// --- Détail de note ---
+pub(crate) const NOTE_NOT_FOUND: Label = Label("Note introuvable", "Note not found");
+pub(crate) const NO_SUCH_NOTE: Label = Label(
+    "Cette note n'existe pas ou a été retirée. Retrouvez-la avec la recherche ou depuis l'arbre des espaces.",
+    "This note does not exist or has been retracted. Find it with search or from the spaces tree.",
+);
+pub(crate) const NOTE_STATUS_ACTIVE: Label = Label("active", "active");
+pub(crate) const NOTE_STATUS_REPLACED: Label = Label(
+    "remplacée par une version plus récente",
+    "replaced by a newer version",
+);
+pub(crate) const NOTE_STATUS_RETRACTED: Label = Label("retirée", "retracted");
+pub(crate) const NOTE_STATUS_CONFIRMED: Label = Label("état confirmé", "confirmed state");
+pub(crate) const NOTE_VERSION_LINE: Label = Label(
+    "Version {version} · {status} · modifiée le {date}",
+    "Version {version} · {status} · modified on {date}",
+);
+pub(crate) const NOTE_HISTORY: Label = Label("Historique", "History");
+pub(crate) const NOTE_NO_HISTORY: Label = Label(
+    "Cette note n'a pas été modifiée depuis sa création.",
+    "This note has not been modified since its creation.",
+);
+pub(crate) const NOTE_HISTORY_LINE: Label = Label(
+    "Version {version} — {date} — {title}",
+    "Version {version} — {date} — {title}",
+);
+pub(crate) const BACK_TO_SPACE: Label = Label("Retour à l'espace", "Back to space");
+
+// --- Recherche ---
+pub(crate) const SEARCH: Label = Label("Recherche", "Search");
+pub(crate) const SEARCH_EMPTY: Label = Label(
+    "Tapez un mot dans la barre de recherche en haut de la page : titres, textes et tags sont fouillés.",
+    "Type a word in the search bar at the top of the page: titles, texts, and tags are searched.",
+);
+pub(crate) const SEARCH_RESULTS: Label = Label("{count} pour « {query} »", "{count} for “{query}”");
+pub(crate) const RESULT: Label = Label("résultat", "result");
+pub(crate) const RESULTS: Label = Label("résultats", "results");
+pub(crate) const SEARCH_NO_MATCH: Label = Label(
+    "Aucune note ne correspond. Essayez un mot plus court ou une autre orthographe.",
+    "No note matches. Try a shorter word or a different spelling.",
+);
+pub(crate) const SEARCH_LIMIT: Label = Label(
+    "Les 200 résultats les plus récents sont affichés : précisez votre recherche.",
+    "The 200 most recent results are shown: refine your search.",
+);
+
+// --- Journal ---
+pub(crate) const JOURNAL_SAVED: Label = Label("Page enregistrée.", "Page saved.");
+pub(crate) const SECURITY: Label = Label("Sécurité", "Security");
+pub(crate) const JOURNAL_CONFLICT: Label = Label(
+    "Non enregistré : la page a changé depuis son ouverture (un assistant ou un autre onglet). Votre texte est conservé ci-dessous ; rechargez la page, reprenez vos ajouts, puis enregistrez.",
+    "Not saved: the page changed since it was opened (an assistant or another tab). Your text is kept below; reload the page, resume your additions, then save.",
+);
+pub(crate) const JOURNAL_SAVE_SUMMARY: Label = Label(
+    "Enregistré : {created} créée(s), {superseded} modifiée(s), {retired} retirée(s), {unchanged} inchangée(s).",
+    "Saved: {created} created, {superseded} modified, {retired} retired, {unchanged} unchanged.",
+);
+pub(crate) const JOURNAL_SAVE_ERROR: Label = Label("Non enregistré ({code}) : {detail}", "Not saved ({code}): {detail}");
+pub(crate) const JOURNAL_READ_ERROR: Label = Label(
+    "Lecture impossible ({code}) : {detail}. Réessayez dans un instant ; rien n'a été modifié.",
+    "Cannot read ({code}): {detail}. Try again in a moment; nothing was changed.",
+);
+pub(crate) const JOURNAL_TITLE: Label = Label("Journal du {date}", "Journal of {date}");
+pub(crate) const JOURNAL_TODAY: Label = Label("Aujourd'hui", "Today");
+pub(crate) const JOURNAL_SAVE: Label = Label("Enregistrer", "Save");
+pub(crate) const JOURNAL_HELP: Label = Label(
+    "Un paragraphe ou une puce = une note. <code>#espace</code> ou <code>#alias</code> envoie le bloc dans cet espace ; un autre <code>#mot</code> est une étiquette et le bloc va dans l'inbox. Le repère <code>^…</code> en fin de bloc est ajouté par Arcula : gardez-le pour que la note suive vos modifications.",
+    "A paragraph or a bullet = a note. <code>#space</code> or <code>#alias</code> routes the block to that space; any other <code>#word</code> is a label and the block goes to the inbox. The <code>^…</code> marker at the end of a block is added by Arcula: keep it so the note follows your changes.",
+);
+pub(crate) const JOURNAL_ROUTING: Label = Label("Routage de la page enregistrée", "Routing of the saved page");
+pub(crate) const JOURNAL_ALIAS: Label = Label("Alias", "Aliases");
+pub(crate) const JOURNAL_ALIAS_LABEL: Label = Label("Alias (sans #)", "Alias (without #)");
+pub(crate) const JOURNAL_SPACE_LABEL: Label = Label("Espace", "Space");
+p(crate) const JOURNAL_DEFINE: Label = Label("Définir", "Set");
+pub(crate) const JOURNAL_NO_ALIAS: Label = Label("Aucun alias.", "No aliases.");
+pub(crate) const JOURNAL_NO_BLOCKS: Label = Label("Rien d'enregistré pour ce jour.", "Nothing saved for this day.");
+pub(crate) const JOURNAL_REMOVE: Label = Label("Retirer", "Remove");
+pub(crate) const JOURNAL_PAGE_ARIA: Label = Label("Page du {date}", "Page of {date}");
+pub(crate) const JOURNAL_LABELS: Label = Label(" · étiquettes : #{labels}", " · labels: #{labels}");
+pub(crate) const JOURNAL_INBOX_HINT: Label = Label(" (# inconnu : ira dans l'inbox)", " (unknown #: goes to the inbox)");
+pub(crate) const JOURNAL_INBOX_JS: Label = Label("Ira dans l'inbox (étiquette) : #", "Will go to the inbox (label): #");
+pub(crate) const JOURNAL_ALIAS_ERROR: Label = Label("Alias non enregistré ({code}) : {detail}", "Alias not saved ({code}): {detail}");

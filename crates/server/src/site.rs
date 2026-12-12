@@ -3189,15 +3189,22 @@ pub async fn note_page(
         Err(_) => return unavailable(),
     };
     let tree = crate::ui::TreeData::build(&state, &account);
+    let language = Language::negotiate(&headers);
     let Some(note) = state.note(&account, &space, &id) else {
-        let content = "<h1>Note introuvable</h1><div class=\"empty\">Cette note n'existe pas ou a été retirée. Retrouvez-la avec la recherche ou depuis l'arbre des espaces.</div><p><a class=\"btn\" href=\"/app\">Retour à la mémoire</a></p>";
-        return (
-            StatusCode::NOT_FOUND,
-            page("Note introuvable", &crate::ui::memory_layout(&tree, None, content)),
-        )
-            .into_response();
+        let title = language.text(i18n::NOTE_NOT_FOUND);
+        let content = format!(
+            "<h1>{}</h1><div class=\"empty\">{}</div><p><a class=\"btn\" href=\"/app\">{}</a></p>",
+            title,
+            language.text(i18n::NO_SUCH_NOTE),
+            language.text(i18n::BACK_TO_MEMORY)
+        );
+        let mut response = memory_page(
+            language, title, &crate::ui::memory_layout_in_language(&tree, None, &content, language),
+        );
+        *response.status_mut() = StatusCode::NOT_FOUND;
+        return response;
     };
-    let mut content = String::from("<p class=\"crumbs\"><a href=\"/app\">Mémoire</a>");
+    let mut content = format!("<p class=\"crumbs\"><a href=\"/app\">{}</a>", language.text(i18n::MEMORY));
     for ancestor in tree.ancestors(&space) {
         content.push_str(&format!(
             " › <a href=\"/app/space/{}\">{}</a>",
@@ -3211,20 +3218,22 @@ pub async fn note_page(
         escape(tree.label(&space))
     ));
     let status = match note.status {
-        arcula_core::NoteStatus::Active => "active",
-        arcula_core::NoteStatus::Replaced => "remplacée par une version plus récente",
-        arcula_core::NoteStatus::Retracted => "retirée",
-        arcula_core::NoteStatus::Confirmed => "état confirmé",
+        arcula_core::NoteStatus::Active => language.text(i18n::NOTE_STATUS_ACTIVE),
+        arcula_core::NoteStatus::Replaced => language.text(i18n::NOTE_STATUS_REPLACED),
+        arcula_core::NoteStatus::Retracted => language.text(i18n::NOTE_STATUS_RETRACTED),
+        arcula_core::NoteStatus::Confirmed => language.text(i18n::NOTE_STATUS_CONFIRMED),
     };
-    content.push_str(&format!(
-        "<h1>{}</h1><p class=\"muted\">Version {} · {} · modifiée le {}</p>",
-        escape(&note.title),
-        note.version,
-        status,
-        when(note.updated_at)
-    ));
+    let version_line = language.format(
+        i18n::NOTE_VERSION_LINE,
+        &[
+            ("version", &note.version.to_string()),
+            ("status", status),
+            ("date", &when(note.updated_at)),
+        ],
+    );
+    content.push_str(&format!("<h1>{}</h1><p class=\"muted\">{}</p>", escape(&note.title), version_line));
     if is_live(note) {
-        content.push_str(&pin_form(&space, &id, !note.pinned, "note", &csrf_token(&headers), Language::French));
+        content.push_str(&pin_form(&space, &id, !note.pinned, "note", &csrf_token(&headers), language));
     }
     if !note.tags.is_empty() {
         content.push_str("<div class=\"chips\">");
@@ -3234,26 +3243,35 @@ pub async fn note_page(
         content.push_str("</div>");
     }
     content.push_str(&format!("<pre class=\"note\">{}</pre>", escape(&note.body)));
-    content.push_str("<h2>Historique</h2>");
+    content.push_str(&format!("<h2>{}</h2>", language.text(i18n::NOTE_HISTORY)));
     if note.history.is_empty() {
-        content.push_str("<p class=\"muted\">Cette note n'a pas été modifiée depuis sa création.</p>");
+        content.push_str(&format!("<p class=\"muted\">{}</p>", language.text(i18n::NOTE_NO_HISTORY)));
     } else {
         content.push_str("<ul class=\"history\">");
         for version in note.history.iter().rev().take(50) {
-            content.push_str(&format!(
-                "<li>Version {} — {} — {}</li>",
-                version.version,
-                when(version.at),
-                escape(&version.title)
-            ));
+            let line = language.format(
+                i18n::NOTE_HISTORY_LINE,
+                &[
+                    ("version", &version.version.to_string()),
+                    ("date", &when(version.at)),
+                    ("title", &escape(&version.title)),
+                ],
+            );
+            content.push_str(&format!("<li>{}</li>", line));
         }
         content.push_str("</ul>");
     }
     content.push_str(&format!(
-        "<p><a class=\"btn quiet\" href=\"/app/space/{}\">Retour à l'espace</a></p>",
-        crate::ui::enc(&space)
+        "<p><a class=\"btn quiet\" href=\"/app/space/{}\">{}</a></p>",
+        crate::ui::enc(&space),
+        language.text(i18n::BACK_TO_SPACE)
     ));
-    page(&note.title, &crate::ui::memory_layout(&tree, Some(&space), &content)).into_response()
+    memory_page(
+        language,
+        &note.title,
+        &crate::ui::memory_layout_in_language(&tree, Some(&space), &content, language),
+    )
+    .into_response()
 }
 
 #[derive(Deserialize)]
@@ -3279,6 +3297,7 @@ pub async fn search_page(
         Err(_) => return unavailable(),
     };
     let tree = crate::ui::TreeData::build(&state, &account);
+    let language = Language::negotiate(&headers);
     let needle = query.q.trim().to_lowercase();
     let mut hits: Vec<&arcula_core::Note> = Vec::new();
     if !needle.is_empty() {
@@ -3293,17 +3312,18 @@ pub async fn search_page(
         }
     }
     hits.sort_by(|a, b| b.updated_at.cmp(&a.updated_at));
-    let mut content = String::from("<h1>Recherche</h1>");
+    let mut content = format!("<h1>{}</h1>", language.text(i18n::SEARCH));
     if needle.is_empty() {
-        content.push_str("<div class=\"empty\">Tapez un mot dans la barre de recherche en haut de la page : titres, textes et tags sont fouillés.</div>");
+        content.push_str(&format!("<div class=\"empty\">{}</div>", language.text(i18n::SEARCH_EMPTY)));
     } else {
-        content.push_str(&format!(
-            "<p class=\"muted\">{} pour « {} »</p>",
-            plural(hits.len(), "résultat", "résultats"),
-            escape(query.q.trim())
-        ));
+        let count = plural(hits.len(), language.text(i18n::RESULT), language.text(i18n::RESULTS));
+        let line = language.format(
+            i18n::SEARCH_RESULTS,
+            &[("count", &count), ("query", &escape(query.q.trim()))],
+        );
+        content.push_str(&format!("<p class=\"muted\">{}</p>", line));
         if hits.is_empty() {
-            content.push_str("<div class=\"empty\">Aucune note ne correspond. Essayez un mot plus court ou une autre orthographe.</div>");
+            content.push_str(&format!("<div class=\"empty\">{}</div>", language.text(i18n::SEARCH_NO_MATCH)));
         } else {
             content.push_str("<ul class=\"notes\">");
             for note in hits.iter().take(200) {
@@ -3319,11 +3339,12 @@ pub async fn search_page(
             }
             content.push_str("</ul>");
             if hits.len() > 200 {
-                content.push_str("<p class=\"muted\">Les 200 résultats les plus récents sont affichés : précisez votre recherche.</p>");
+                content.push_str(&format!("<p class=\"muted\">{}</p>", language.text(i18n::SEARCH_LIMIT)));
             }
         }
     }
-    page("Recherche", &crate::ui::memory_layout(&tree, None, &content)).into_response()
+    memory_page(language, language.text(i18n::SEARCH), &crate::ui::memory_layout_in_language(&tree, None, &content, language))
+        .into_response()
 }
 
 fn french_date(at: i64) -> String {

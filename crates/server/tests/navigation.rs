@@ -89,6 +89,37 @@ async fn memory_pages_follow_the_browser_language() {
     assert!(account.contains("<html lang=\"fr\">") && account.contains("Menu principal"));
 }
 
+#[tokio::test]
+async fn search_and_journal_follow_the_browser_language() {
+    let f = fixture();
+    tool(&f, "space_create", json!({"name": "demo", "label": "Carnet fictif"})).await;
+    tool(&f, "memory_write", json!({"space": "demo", "title": "Première note"})).await;
+    // La page de recherche suit la langue du navigateur.
+    for (requested, lang, label) in [
+        (Some("en"), "en", "Search"),
+        (Some("fr"), "fr", "Recherche"),
+        (None, "fr", "Recherche"),
+    ] {
+        let (status, headers, html) = get_language(&f, "/app/search?q=note", &f.admin, requested).await;
+        assert_eq!(status, StatusCode::OK, "{requested:?}");
+        assert!(html.contains(&format!("<html lang=\"{lang}\">")), "{requested:?}");
+        assert!(html.contains(label), "{requested:?}");
+        assert_eq!(headers["content-language"], lang);
+    }
+    // La page du journal suit la langue du navigateur.
+    for (requested, lang, label) in [
+        (Some("en"), "en", "Journal for"),
+        (Some("fr"), "fr", "Journal du"),
+        (None, "fr", "Journal du"),
+    ] {
+        let (status, headers, html) = get_language(&f, "/journal", &f.admin, requested).await;
+        assert_eq!(status, StatusCode::OK, "{requested:?}");
+        assert!(html.contains(&format!("<html lang=\"{lang}\">")), "{requested:?}");
+        assert!(html.contains(label), "{requested:?}");
+        assert_eq!(headers["content-language"], lang);
+    }
+}
+
 async fn tool(f: &Fixture, name: &str, arguments: Value) {
     let response = f
         .app
