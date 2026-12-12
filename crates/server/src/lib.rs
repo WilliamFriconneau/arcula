@@ -342,6 +342,8 @@ pub fn router_with_app(app: App) -> Router {
         .route("/dash/vendor/{file}", get(vendor::vendor_file))
         .route("/app/dashboard/{space}/{id}", get(dash_web::dashboard_page))
         .route("/app/dashboard/{space}/{id}/saisie", post(dash_web::dashboard_entry))
+        .route("/apps/{name}", get(apps::short_page))
+        .route("/apps/{name}/", get(apps::short_page))
         .route("/app/page/{space}/{id}", get(apps::page))
         .route("/app/page/{space}/{id}/contenu", get(apps::content))
         .route("/app/page/{space}/{id}/api", post(apps::api).layer(axum::extract::DefaultBodyLimit::max(apps::MAX_BODY)))

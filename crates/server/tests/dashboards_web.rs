@@ -237,7 +237,9 @@ async fn the_server_and_the_web_page_know_the_same_block_types() {
         };
         let id = put_manifest(&f, "sport", &format!("{kind}.dashboard.json"), &json!({"version": 2, "title": "T", "cards": [card]})).await;
         let (_, html) = get(&f, &format!("/app/dashboard/sport/{id}")).await;
-        assert!(!html.contains("non pris en charge") && !html.contains("&quot;"), "{kind} : {html}");
+        // The inlined chart libraries are code, not card output: check the page before them.
+        let shown = html.split("<script").next().unwrap_or_default();
+        assert!(!shown.contains("non pris en charge") && !shown.contains("&quot;"), "{kind} : {shown}");
     }
 }
 

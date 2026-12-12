@@ -5,7 +5,7 @@
 //! compte connecté et les mêmes règles d'écriture que les assistants.
 
 use arcula_core::{Base, FileStatus, KeyAuth, RowStatus};
-use axum::extract::{Path, State};
+use axum::extract::{Path, RawQuery, State};
 use axum::http::{header, HeaderMap, StatusCode};
 use axum::response::{Html, IntoResponse, Redirect, Response};
 use axum::Json;
@@ -246,13 +246,61 @@ fn not_found() -> Response {
     (StatusCode::NOT_FOUND, crate::site::page("Page introuvable", "<h1>Page introuvable</h1><p>Cette page n'existe pas ou a été retirée.</p><p><a href=\"/app/dashboards\">Retour aux tableaux de bord</a></p>")).into_response()
 }
 
-pub async fn page(State(app): State<App>, headers: HeaderMap, Path((space, id)): Path<(String, String)>) -> Response {
+/// Short addresses of application pages, from the `ARCULA_APP_ROUTES` setting:
+/// `name=space/file.app.html`, entries separated by `;`. The file is found by
+/// name, so a new version of the page keeps the same address.
+pub fn app_route(routes: &str, slug: &str) -> Option<(String, String)> {
+    routes.split(';').find_map(|entry| {
+        let (name, target) = entry.trim().split_once('=')?;
+        let (space, file) = target.trim().split_once('/')?;
+        let valid = |text: &str| !text.is_empty() && !text.contains(['/', '?', '#', '"', '<', '>']);
+        (name.trim() == slug && valid(space) && valid(file) && file.ends_with(SUFFIX))
+            .then(|| (space.to_string(), file.to_string()))
+    })
+}
+
+/// `/apps/{name}/` : opens the configured application page of the signed-in
+/// account, with the same sign-in as `/app`, and keeps the query string.
+pub async fn short_page(
+    State(app): State<App>,
+    headers: HeaderMap,
+    Path(slug): Path<String>,
+    RawQuery(query): RawQuery,
+) -> Response {
+    let routes = std::env::var("ARCULA_APP_ROUTES").unwrap_or_default();
+    let Some((space, file)) = app_route(&routes, &slug) else { return not_found() };
+    let Some(account) = current_account(&app, &headers) else { return Redirect::to("/").into_response() };
+    let id = {
+        let Some(state) = app.memory(&account).and_then(|store| store.state().ok()) else { return not_found() };
+        let latest = state
+            .files
+            .values()
+            .filter(|f| f.account == account && f.space == space && f.name == file && f.status == FileStatus::Active && !state.is_retired(&account, &f.space))
+            .max_by_key(|f| (f.created_at, f.seq))
+            .map(|f| f.id.clone());
+        match latest {
+            Some(id) => id,
+            None => return not_found(),
+        }
+    };
+    let query = query.filter(|q| !q.is_empty()).map(|q| format!("?{q}")).unwrap_or_default();
+    Redirect::to(&format!("/app/page/{space}/{id}{query}")).into_response()
+}
+
+pub async fn page(
+    State(app): State<App>,
+    headers: HeaderMap,
+    Path((space, id)): Path<(String, String)>,
+    RawQuery(query): RawQuery,
+) -> Response {
     let Some(account) = current_account(&app, &headers) else { return Redirect::to("/").into_response() };
     let Some((found, _)) = find(&app, &account, &id).filter(|(p, _)| p.space == space) else { return not_found() };
     let csrf = csrf_token(&headers);
     let (space, id, title) = (escape(&found.space), escape(&found.id), escape(&found.title));
+    // The page query (e.g. a demo flag) reaches the sandboxed content, which reads its own URL.
+    let query = query.filter(|q| !q.is_empty()).map(|q| format!("?{}", escape(&q))).unwrap_or_default();
     let body = format!(
-        "<p class=\"crumbs page-bar\"><a href=\"/app/dashboards\">‹ Tableaux de bord</a> <span>{title}</span></p><iframe id=\"page-app\" class=\"page-app\" title=\"{title}\" sandbox=\"allow-scripts allow-forms\" src=\"/app/page/{space}/{id}/contenu\" data-api=\"/app/page/{space}/{id}/api\" data-csrf=\"{}\"></iframe>{BRIDGE}",
+        "<p class=\"crumbs page-bar\"><a href=\"/app/dashboards\">‹ Tableaux de bord</a> <span>{title}</span></p><iframe id=\"page-app\" class=\"page-app\" title=\"{title}\" sandbox=\"allow-scripts allow-forms\" src=\"/app/page/{space}/{id}/contenu{query}\" data-api=\"/app/page/{space}/{id}/api\" data-csrf=\"{}\"></iframe>{BRIDGE}",
         escape(&csrf)
     );
     crate::site::page_public(&found.title, &body).into_response()
