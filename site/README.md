@@ -21,4 +21,4 @@ Aperçu local : `python3 -m http.server --directory site 8123`.
   données fictives uniquement. Aucune capture du calendrier en cartes ni de « prévu / faisable » :
   ces écrans n'existent pas encore, les sections sont marquées « en chantier ».
 - Non fait : `og:image` et `og:url` (il faut l'adresse publique du site).
-- Les chemins sont relatifs : le site se sert à la racine d'un domaine ou sous un purlien
+- Les chemins sont relatifs : le site se sert à la racine d'un domaine ou sous un préfixe, sans changement.
