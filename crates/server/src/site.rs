@@ -508,7 +508,9 @@ const SHELL_CSS: &str = r#"
     .brand { font-size: 1.05rem; gap: .4rem; flex: none; }
     .brand .logo { width: 1.5rem; height: 1.5rem; }
     .find { order: 0; flex: 1 1 0; min-width: 0; margin-left: 0; }
-    .find input { min-height: 38px; height: 38px; padding: .3rem .8rem; }
+    /* Champ étroit : une loupe remplace le texte d'invite, qui serait coupé. */
+    .find input { min-height: 38px; height: 38px; padding: .3rem .6rem .3rem 2.1rem; background-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='none' stroke='%238a8578' stroke-width='2.2' stroke-linecap='round'%3E%3Ccircle cx='11' cy='11' r='6.5'/%3E%3Cpath d='m20 20-4.2-4.2'/%3E%3C/svg%3E"); background-repeat: no-repeat; background-position: .75rem center; background-size: 1.05rem; }
+    .find input::placeholder { color: transparent; }
     .find button { display: none; }
     .who { margin-left: 0; flex: none; gap: .3rem; }
     .who > .muted, .who > .badge { display: none; }

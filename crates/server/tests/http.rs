@@ -571,6 +571,8 @@ async fn pages_offer_a_skip_link_and_a_visible_focus_ring() {
     // keyboard, so the header stays short and leaves the first screen to content.
     assert!(text.contains("nav.tabs { flex-wrap: nowrap; overflow-x: auto;"));
     assert!(text.contains(".find button { display: none; }"));
+    // Without its button the narrow search field shows a magnifier instead of a clipped placeholder.
+    assert!(text.contains(".find input::placeholder { color: transparent; }"));
     assert!(text.contains(r#"enterkeyhint="search""#));
     // The current tab is scrolled into view when the menu is wider than the screen.
     assert!(text.contains("nav.scrollLeft += tab.left - box.left"));
