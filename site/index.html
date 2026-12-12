@@ -4,9 +4,9 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>Arcula&nbsp;: une mémoire pour mon IA et mes mini-applis</title>
-<meta name="description" content="Une mémoire pour mon IA, et les mini-applis du quotidien qu’elle me construit. Projet perso&nbsp;: une mini-appli en service, le reste en chantier ou à l’état d’idée.">
+<meta name="description" content="Une mémoire pour mon IA et des mini-applis. Projet perso&nbsp;: Robustus en service, la mémoire décrite dans le dépôt, le reste en chantier ou en idée.">
 <meta property="og:title" content="Arcula&nbsp;: une mémoire pour mon IA et mes mini-applis">
-<meta property="og:description" content="Une mémoire pour mon IA, et les mini-applis du quotidien qu’elle me construit. Projet perso&nbsp;: une mini-appli en service, le reste en chantier ou à l’état d’idée.">
+<meta property="og:description" content="Une mémoire pour mon IA et des mini-applis. Projet perso&nbsp;: Robustus en service, la mémoire décrite dans le dépôt, le reste en chantier ou en idée.">
 <meta property="og:type" content="website">
 <meta property="og:locale" content="fr_FR">
 <meta name="theme-color" content="#f9f7f1" media="(prefers-color-scheme: light)">
@@ -28,19 +28,19 @@
 
 <section class="hero">
   <h1 class="tagline">Une mémoire pour mon IA, et les <span class="nw">mini-applis</span> du quotidien qu’elle me construit.</h1>
-  <p>Je suis infirmier et je bidouille l’informatique&nbsp;: Arcula est mon projet perso, sans avis médical. Il permet à mon IA de ranger et de retrouver mes notes, et de me construire des <span class="nw">mini-applis</span> (un petit écran du quotidien, avec sa propre base de données). Pour l’instant, une seule est faite.</p>
+  <p>Je suis infirmier et je bidouille l’informatique&nbsp;: Arcula est mon projet perso et ne donne aucun avis médical. Il permet à mon IA de ranger et de retrouver mes notes, et de me construire des <span class="nw">mini-applis</span> (un petit écran du quotidien, avec sa propre base de données). Pour l’instant, une seule est faite&nbsp;: Robustus, ma <span class="nw">mini-appli</span>&nbsp;d’entraînement.</p>
   <div class="actions">
     <a class="btn" href="https://github.com/WilliamFriconneau/arcula#d%C3%A9marrage-rapide-local">Lire le guide d’installation (GitHub)</a>
     <a class="btn secondary" href="https://github.com/WilliamFriconneau/arcula">Voir le code (GitHub)</a>
   </div>
-  <p id="prerequis">Prérequis&nbsp;: savoir ouvrir un terminal (la fenêtre où l’on tape des commandes) et copier des commandes. Le guide du dépôt (la page GitHub qui contient le code) commence par compiler Arcula (le transformer en programme utilisable) avec <code>cargo</code>, l’outil du langage Rust. Il faut aussi une IA qui se branche par MCP (Model Context Protocol, une prise standard entre une IA et un outil).</p>
+  <p id="prerequis"><strong>Prérequis&nbsp;:</strong> savoir ouvrir un terminal (la fenêtre où l’on tape des commandes) et copier des commandes. Le guide du dépôt (la page GitHub qui contient le code) commence par compiler Arcula (le transformer en programme utilisable) avec <code>cargo</code>, l’outil du langage Rust. Il faut aussi une IA qui se branche par MCP (Model Context Protocol, une prise standard entre une IA et un outil).</p>
   <div class="state" id="etat">
     <p>État au 12&nbsp;décembre&nbsp;2026. Où en est chaque chose&nbsp;:</p>
     <ul role="list">
       <li><strong>En service chez moi</strong> (utilisable aujourd’hui)&nbsp;: Robustus, ma mini-appli d’entraînement. Le guide installe Arcula, pas Robustus&nbsp;; je ne dis pas encore comment l’obtenir.</li>
       <li><strong>Décrit dans le dépôt</strong>, sans capture ici&nbsp;: la mémoire (les notes que l’IA range et retrouve).</li>
       <li><strong>En chantier</strong> (j’y travaille, pas encore utilisable)&nbsp;: le calendrier de Robustus.</li>
-      <li><strong>Idée</strong> (pas commencée)&nbsp;: les autres exemples et, dans Robustus, «&nbsp;prévu ou faisable&nbsp;».</li>
+      <li><strong>Idée</strong> (pas commencée)&nbsp;: les autres exemples (hors un exemple de suivi de dépenses présent dans le dépôt, sans capture) et, dans Robustus, «&nbsp;prévu ou faisable&nbsp;».</li>
     </ul>
   </div>
   <nav class="toc" aria-label="Sur cette page">
@@ -91,13 +91,13 @@
 
 <section class="section" id="exemples">
   <h2>Mes exemples de <span class="nw">mini-applis</span></h2>
-  <p>Une seule est faite&nbsp;: Robustus. Les quatre autres sont des idées, pas encore construites.</p>
+  <p>Une seule est montrée ici&nbsp;: Robustus. Les autres sont des idées, hors un exemple de suivi de dépenses présent dans le dépôt, sans capture.</p>
   <ul class="examples" role="list">
     <li><div class="card done"><h3>Robustus, pour s’entraîner <span class="tag done">(en service chez moi)</span></h3><p>Ma mini-appli d’entraînement&nbsp;: saisie rapide des séries (groupes de répétitions d’un mouvement), progrès, onglet Signes. Le détail, et ce qui n’est pas encore prêt, est sur la page Robustus.</p><p><a class="more" href="robustus/">Voir Robustus</a></p></div></li>
     <li><div class="card"><h3>La batterie corporelle <span class="tag">(idée)</span></h3><p>Un score de 0 à 100, tiré du sommeil, des pas et de l’effort. Je ne connais pas de validation scientifique de ce genre de score&nbsp;: je le prends comme un repère. Si je suis fatigué et qu’il affiche 80&nbsp;sur&nbsp;100, je demanderai à mon IA de corriger le calcul.</p></div></li>
     <li><div class="card"><h3>L’humeur du jour <span class="tag">(idée)</span></h3><p>Un gros bouton, une couleur, une ligne de note si l’envie me prend. Et une courbe pour voir les semaines.</p></div></li>
     <li><div class="card"><h3>L’hydratation <span class="tag">(idée)</span></h3><p>Un appui par verre, une jauge pour la journée. Rien d’autre.</p></div></li>
-    <li><div class="card"><h3>Un suivi en chiffres&nbsp;: dépenses, habitudes <span class="tag">(idée)</span></h3><p>Une saisie en deux appuis, un total qui se met à jour. Ou une case à cocher chaque jour, et le nombre de jours d’affilée.</p></div></li>
+    <li><div class="card"><h3>Un suivi en chiffres&nbsp;: dépenses, habitudes <span class="tag">(idée, sauf un exemple de dépenses dans le dépôt)</span></h3><p>Une saisie en deux appuis, un total qui se met à jour. Ou une case à cocher chaque jour, et le nombre de jours d’affilée.</p></div></li>
   </ul>
 </section>
 
@@ -108,13 +108,13 @@
     <li>Je décris à mon IA la <span class="nw">mini-appli</span> que je veux, par exemple un écran pour saisir mes séries et suivre ma charge, comme Robustus.</li>
     <li>Elle crée la base, les règles de calcul et l’écran.</li>
   </ol>
-  <p>Les étapes&nbsp;2 et&nbsp;3 sont le récit de ma pratique&nbsp;: le dépôt ne les documente pas, et je n’ai de capture ni de l’une ni de l’autre. L’étape&nbsp;1 est décrite dans le dépôt.</p>
+  <p>Les étapes&nbsp;2 et&nbsp;3 sont le récit de ma pratique&nbsp;: le dépôt décrit le format d’une mini-appli (<a href="https://github.com/WilliamFriconneau/arcula/blob/main/docs/pages.md">pages applicatives, GitHub</a>) mais pas la façon dont je la demande à mon IA, et je n’ai de capture ni de l’une ni de l’autre. L’étape&nbsp;1 est décrite dans le dépôt.</p>
   <p><a class="more" href="https://github.com/WilliamFriconneau/arcula/blob/main/docs/connect-assistant.md">Brancher une IA à Arcula (GitHub)</a></p>
 </section>
 
 <section class="section" id="libre">
   <h2>Code ouvert et licence</h2>
-  <p>Arcula est un logiciel libre, sous licence GNU Affero General Public License (AGPL) version&nbsp;3 (<a href="https://www.gnu.org/licenses/agpl-3.0.html">lire le texte de la licence</a>)&nbsp;: le code est ouvert, chacun peut le lire, l’installer sur sa machine et l’adapter. Quiconque modifie Arcula et le propose à d’autres, par copie ou comme service en ligne, doit leur donner le code de sa version sous la même licence. Cette licence concerne Arcula&nbsp;; je ne précise pas encore celle de Robustus.</p>
+  <p>Arcula est un logiciel libre, sous licence GNU Affero General Public License (AGPL) version&nbsp;3 (<a href="https://www.gnu.org/licenses/agpl-3.0.html">lire le texte de la licence (gnu.org)</a>)&nbsp;: le code est ouvert, chacun peut le lire, l’installer sur sa machine et l’adapter. Quiconque modifie Arcula et le propose à d’autres, par copie ou comme service en ligne, doit leur donner le code de sa version sous la même licence. Cette licence concerne Arcula&nbsp;; je ne précise pas encore celle de Robustus.</p>
 </section>
 
 <section class="section" id="faq">
@@ -123,13 +123,13 @@
     <dt>Que montre ce site de la mémoire pour l’IA&nbsp;?</dt>
     <dd>Rien, pour l’instant&nbsp;: seul un résultat, Robustus, est montré ici (voir <a href="#etat">où en est chaque chose</a>).</dd>
     <dt>Faut-il savoir programmer&nbsp;?</dt>
-    <dd>Aujourd’hui, il faut au moins savoir ouvrir un terminal, copier des commandes et compiler Arcula avec <code>cargo</code> (voir <a href="#prerequis">les prérequis</a>). Je n’ai pas de capture de l’installation. Une fois Arcula en place, je décris ce que je veux à mon IA.</dd>
+    <dd>D’après le guide, pas de code à écrire pour installer Arcula, mais il faut suivre un guide en ligne de commande&nbsp;: voir <a href="#prerequis">les prérequis</a>. Je n’ai pas de capture de l’installation. Une fois Arcula en place, je décris ce que je veux à mon IA (récit de ma pratique).</dd>
     <dt>Avec quelle IA ça marche&nbsp;?</dt>
     <dd>En principe, avec une IA qui sait se brancher par MCP. Je n’ai pas de liste de compatibilité&nbsp;: vérifiez que votre IA gère bien MCP. <a href="https://github.com/WilliamFriconneau/arcula/blob/main/docs/connect-assistant.md">Le dépôt décrit trois façons de la brancher (GitHub)</a>.</dd>
     <dt>Où sont les données&nbsp;?</dt>
-    <dd>D’après <a href="https://github.com/WilliamFriconneau/arcula/blob/main/docs/local.md">la documentation du dépôt</a>, Arcula fonctionne par défaut sur l’ordinateur où on l’installe et n’accepte que les connexions venant de cet ordinateur. Mon raisonnement, pas une garantie&nbsp;: les notes qu’Arcula transmet à l’IA vont là où cette IA est exécutée. Si c’est un service en ligne, elles vont chez son fournisseur. Si elle est installée en local (sur le même ordinateur qu’Arcula, sans passer par Internet), elles restent sur cet ordinateur. Par défaut, la base n’est pas chiffrée (voir <a href="#piliers">«&nbsp;Ce que fait Arcula&nbsp;»</a>).</dd>
+    <dd>D’après <a href="https://github.com/WilliamFriconneau/arcula/blob/main/docs/local.md">la documentation du dépôt (GitHub)</a>, Arcula fonctionne par défaut sur l’ordinateur où on l’installe et n’accepte que les connexions venant de cet ordinateur. Mon raisonnement, pas une garantie&nbsp;: les notes qu’Arcula transmet à l’IA vont là où cette IA est exécutée. Si c’est un service en ligne, elles vont chez son fournisseur. Si elle est installée en local (sur le même ordinateur qu’Arcula, sans passer par Internet), elles restent sur cet ordinateur.</dd>
     <dt>Combien ça coûte&nbsp;?</dt>
-    <dd>Arcula est libre (AGPL, voir <a href="#libre">Code ouvert et licence</a>). Pour le reste&nbsp;: <span data-a-fixer="prix">[prix à fixer]</span>.</dd>
+    <dd>Le code d’Arcula est libre (AGPL, voir <a href="#libre">Code ouvert et licence</a>), ce qui n’est pas la même chose que gratuit. Prix&nbsp;: <span data-a-fixer="prix">[prix à fixer]</span>.</dd>
     <dt>Mes <span class="nw">mini-applis</span> donnent-elles un avis médical&nbsp;?</dt>
     <dd>Non. Les chiffres de Robustus sont un repère personnel, indicatif&nbsp;; la batterie corporelle, si je la construis, le sera aussi. Ni l’un ni l’autre ne remplace l’avis d’un professionnel de santé.</dd>
   </dl>

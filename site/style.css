@@ -30,7 +30,7 @@
   }
 }
 *, *::before, *::after { box-sizing: border-box; }
-html { -webkit-text-size-adjust: 100%; }
+html { -webkit-text-size-adjust: 100%; scroll-padding-block: 1rem; } /* ancres et focus clavier : jamais collés au bord de l'écran */
 @media (max-width: 29.99rem) { :root { --gutter: 1rem; } }
 /* Pied de page collé en bas sur les pages courtes (404) */
 body {
@@ -83,9 +83,9 @@ main:focus { outline: none; } /* cible du lien d'évitement, pas un contrôle */
   .site-header { gap: 0.5rem 1.5rem; }
   .site-nav a { padding: 0.5rem 0.85rem; }
 }
-/* Survol = soulignement ; page courante = fond et gras */
+/* Survol = trait plus épais ; page courante = fond et trait épais (pas de gras : la largeur du menu ne change pas d'une page à l'autre) */
 .site-nav a:hover { color: var(--ink); text-decoration-thickness: 2px; }
-.site-nav a[aria-current="page"] { color: var(--ink); background: var(--soft); font-weight: 600; }
+.site-nav a[aria-current="page"] { color: var(--ink); background: var(--soft); text-decoration-thickness: 2px; }
 
 /* Structure */
 .nw { display: inline-block; max-width: 100%; overflow-wrap: anywhere; } /* « mini-appli » ne se coupe pas au trait d'union, sauf si la ligne est trop étroite */
@@ -116,7 +116,7 @@ main { max-width: 68rem; margin: 0 auto; padding: 0 var(--gutter) 3rem; width: 1
 @media (max-width: 43.99rem) {
   .hero { padding-top: 0.75rem; }
   .hero .tagline { margin-bottom: 0.75rem; }
-  .hero.with-capture .tagline { text-wrap: wrap; } /* titre de Robustus : le calage équilibré isole « que » à 360 px */
+  .hero.with-capture .tagline { text-wrap: pretty; hyphens: manual; } /* titre de Robustus : pas de césure à taille normale, et le calage équilibré isole « que » à 360 px */
   .hero p, .hero .state li { font-size: 1.125rem; line-height: 1.55; margin-bottom: 0.75rem; }
   .hero .state { margin-bottom: 0.75rem; }
   .hero .state li { font-size: 1.0625rem; margin-bottom: 0.5rem; }
@@ -135,7 +135,7 @@ main { max-width: 68rem; margin: 0 auto; padding: 0 var(--gutter) 3rem; width: 1
   display: inline-flex; align-items: center; min-height: 44px; padding: 0 0.75rem;
   border-radius: 999px; background: var(--soft); color: var(--ink); text-decoration: none;
 }
-.toc a:hover { text-decoration: underline; }
+.toc a:hover { text-decoration: underline; text-decoration-thickness: 2px; background: var(--line); }
 
 /* Étiquettes d'état : « idée » = pas commencé ; « en chantier » = commencé, pas utilisable */
 .tag { display: block; font-size: 0.9rem; font-weight: 500; color: var(--muted); }
@@ -180,7 +180,7 @@ a.more, .site-nav a, .toc a { overflow-wrap: anywhere; }
 .card.done { border: 2px solid var(--ink); padding: calc(1.1rem - 1px) calc(1.2rem - 1px); }
 .card h3 { margin-top: 0; }
 .card p:last-child { margin-bottom: 0; }
-.section > .card.wide { margin: 0; }
+.section > .card.wide { margin: 0; max-width: calc(38rem + 2.4rem + 2px); } /* la carte ne dépasse pas la largeur de son texte */
 .examples, .section .examples { list-style: none; padding: 0; max-width: none; margin: 1rem 0; display: grid; gap: 1rem; grid-template-columns: minmax(0, 1fr); }
 .examples li { margin: 0; min-width: 0; }
 .examples li > .card { height: 100%; }
@@ -223,9 +223,9 @@ a.more, .site-nav a, .toc a { overflow-wrap: anywhere; }
 }
 .captures li, .section .captures li { margin: 0; flex: 0 1 19rem; min-width: 0; }
 .capture { margin: 0; }
-.capture a { display: block; width: fit-content; max-width: 100%; margin-inline: auto; border-radius: 22px; scroll-margin: 1.25rem; }
+.capture a { display: block; width: min(100%, calc((100vh - 4rem) * 780 / 1688)); width: min(100%, calc((100svh - 4rem) * 780 / 1688)); max-width: 100%; margin-inline: auto; border-radius: 22px; scroll-margin: 1.25rem; }
 /* Sur un écran peu haut, la capture se réduit pour tenir entière (et son contour de focus avec elle). */
-.capture img { display: block; width: auto; max-width: 100%; height: auto; max-height: calc(100vh - 4rem); max-height: calc(100svh - 4rem); border: 1px solid var(--line); border-radius: 22px; background: var(--card); }
+.capture img { display: block; width: 100%; height: auto; aspect-ratio: 780 / 1688; border: 1px solid var(--line); border-radius: 22px; background: var(--card); }
 .capture a:hover img { box-shadow: 0 0 0 3px var(--focus); }
 .capture figcaption { margin-top: 0.5rem; font-size: 0.9rem; color: var(--muted); text-align: center; }
 @media (prefers-color-scheme: dark) {
@@ -250,7 +250,12 @@ a.more, .site-nav a, .toc a { overflow-wrap: anywhere; }
   .hero.with-capture > .captures { grid-row: 1 / span 3; }
   .with-capture > .captures li { flex: 0 0 100%; min-width: 0; max-width: none; }
   .with-capture > .toc, .with-capture > .note { grid-column: 1; }
-  .with-capture .capture a { margin-inline: auto 0; } /* fenêtre peu haute : la capture réduite reste contre le bord droit du contenu */
+  /* Fenêtre peu haute : la capture réduite et sa légende restent contre le bord droit du contenu.
+     La largeur est posée sur la figure (et non en fit-content) : elle est connue avant le chargement de l'image. */
+  .with-capture .capture { margin-left: auto; }
+  .hero.with-capture .capture a { width: 100%; }
+  /* En tête de page, la capture démarre sous l'en-tête : on le déduit de sa hauteur maximale pour qu'elle tienne entière */
+  .hero.with-capture .capture { width: min(100%, calc((100vh - 7.5rem) * 780 / 1688)); width: min(100%, calc((100svh - 7.5rem) * 780 / 1688)); }
 }
 .section > .grid:last-child, .section > .examples:last-child, .section > .steps:last-child, .section > .actions:last-child { margin-bottom: 0; }
 
@@ -262,6 +267,6 @@ a.more, .site-nav a, .toc a { overflow-wrap: anywhere; }
 }
 .footer-inner nav { display: flex; flex-wrap: wrap; gap: 0 1.25rem; }
 .site-footer a { color: var(--muted); min-height: 44px; display: inline-flex; align-items: center; }
-/* Page courante dans le pied de page : gras, encre pleine, trait épais */
-.site-footer a[aria-current="page"] { color: var(--ink); font-weight: 700; text-decoration-thickness: 2px; }
+/* Page courante dans le pied de page : encre pleine, trait épais (sans gras, pour ne pas changer la largeur) */
+.site-footer a[aria-current="page"] { color: var(--ink); text-decoration-thickness: 3px; }
 @media (prefers-reduced-motion: reduce) { * { transition: none !important; scroll-behavior: auto !important; } }
