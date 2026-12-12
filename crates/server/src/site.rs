@@ -17,6 +17,7 @@ use serde_json::json;
 
 use arcula_core::{EventKind, StorageKind, Store};
 
+use crate::i18n::{self, Language};
 use crate::tpm;
 use crate::App;
 
@@ -258,13 +259,19 @@ fn key_block(account: &str, key: &str, address: &str, kind: &str) -> String {
 }
 
 pub(crate) fn page(title: &str, body: &str) -> Html<String> {
-    shell(title, body, true)
+    shell(title, body, true, Language::French)
 }
 
 /// Pages shown before a session exists: the application navigation would
 /// only bounce back to the sign-in form, so it stays hidden.
 pub(crate) fn page_public(title: &str, body: &str) -> Html<String> {
-    shell(title, body, false)
+    shell(title, body, false, Language::French)
+}
+
+fn memory_page(language: Language, title: &str, body: &str) -> Response {
+    let mut response = shell(title, body, true, language).into_response();
+    language.set_headers(response.headers_mut());
+    response
 }
 
 const SHELL_CSS: &str = r#"
@@ -500,14 +507,14 @@ const SHELL_CSS: &str = r#"
   @media (prefers-reduced-motion: no-preference) { a, button, .chip { transition: background-color .12s, border-color .12s, color .12s, opacity .12s; } }
 "#;
 
-fn shell(title: &str, body: &str, nav: bool) -> Html<String> {
+fn shell(title: &str, body: &str, nav: bool, language: Language) -> Html<String> {
     let public_header = format!(
         "<header class=\"top\"><div class=\"bar\"><span class=\"brand\">{}Arcula</span></div></header>",
         crate::ui::LOGO
     );
     let tabs = if nav { crate::ui::NAV_MARKER } else { public_header.as_str() };
     const TEMPLATE: &str = r#"<!doctype html>
-<html lang="fr">
+<html lang="@@LANG@@">
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
@@ -543,6 +550,7 @@ document.querySelectorAll("[data-secret-toggle]").forEach(function (button) {
 </html>"#;
     Html(
         TEMPLATE
+            .replace("@@LANG@@", language.code())
             .replace("@@TITLE@@", &escape(title))
             .replace("@@CSS@@", SHELL_CSS)
             .replace("@@TABS@@", tabs)
@@ -1224,7 +1232,7 @@ fn excerpt(text: &str) -> String {
 }
 
 /// Small form that pins or unpins a note; `back` is where to return (`note` or `space`).
-fn pin_form(space: &str, id: &str, pin: bool, back: &str, csrf: &str) -> String {
+fn pin_form(space: &str, id: &str, pin: bool, back: &str, csrf: &str, language: Language) -> String {
     format!(
         "<form class=\"pin\" method=\"post\" action=\"/app/note/{}/{}/epingler\"><input type=\"hidden\" name=\"csrf\" value=\"{}\"><input type=\"hidden\" name=\"pinned\" value=\"{}\"><input type=\"hidden\" name=\"back\" value=\"{}\"><button class=\"btn quiet\" type=\"submit\">{}</button></form>",
         crate::ui::enc(space),
@@ -1232,7 +1240,7 @@ fn pin_form(space: &str, id: &str, pin: bool, back: &str, csrf: &str) -> String 
         escape(csrf),
         if pin { "1" } else { "0" },
         back,
-        if pin { "Épingler" } else { "Désépingler" }
+        language.text(if pin { i18n::PIN } else { i18n::UNPIN })
     )
 }
 
@@ -1336,22 +1344,27 @@ pub async fn app_home(State(app): State<App>, headers: HeaderMap) -> Response {
         .collect();
     notes.sort_by(|a, b| b.updated_at.cmp(&a.updated_at));
 
-    let mut content = String::from("<h1>Ma mémoire</h1>");
+    let language = Language::negotiate(&headers);
+    let title = language.text(i18n::MY_MEMORY);
+    let mut content = format!("<h1>{title}</h1>");
     if notes.is_empty() && tree.total() == 0 {
-        content.push_str(
-            "<div class=\"empty\"><strong>Votre mémoire est vide.</strong><p>Elle se remplit quand votre assistant y écrit des notes. Commencez par le brancher.</p><p><a class=\"btn\" href=\"/brancher\">Brancher un assistant</a></p></div>",
-        );
+        content.push_str(&format!(
+            "<div class=\"empty\"><strong>{}</strong><p>{}</p><p><a class=\"btn\" href=\"/brancher\">{}</a></p></div>",
+            language.text(i18n::MEMORY_EMPTY),
+            language.text(i18n::MEMORY_EMPTY_HELP),
+            language.text(i18n::CONNECT_ASSISTANT),
+        ));
     } else {
         content.push_str(&format!(
             "<div class=\"stats\"><div class=\"stat\"><strong>{}</strong>{}</div><div class=\"stat\"><strong>{}</strong>{}</div><div class=\"stat\"><strong>{}</strong>{}</div><div class=\"stat\"><strong>{}</strong>{}</div></div>",
-            notes.len(), if notes.len() == 1 { "note" } else { "notes" },
-            tree.total(), if tree.total() == 1 { "espace" } else { "espaces" },
-            stats.dashboards, if stats.dashboards == 1 { "tableau de bord" } else { "tableaux de bord" },
-            stats.bases, if stats.bases == 1 { "base" } else { "bases" }
+            notes.len(), language.text(if notes.len() == 1 { i18n::NOTE } else { i18n::NOTE_COUNT }),
+            tree.total(), language.text(if tree.total() == 1 { i18n::SPACE } else { i18n::SPACE_COUNT }),
+            stats.dashboards, language.text(if stats.dashboards == 1 { i18n::DASHBOARD } else { i18n::DASHBOARD_COUNT }),
+            stats.bases, language.text(if stats.bases == 1 { i18n::BASE } else { i18n::BASE_COUNT })
         ));
-        content.push_str("<h2>Dernières notes</h2>");
+        content.push_str(&format!("<h2>{}</h2>", language.text(i18n::RECENT_NOTES)));
         if notes.is_empty() {
-            content.push_str("<div class=\"empty\">Aucune note pour l'instant. Choisissez un espace dans l'arbre pour voir son contenu.</div>");
+            content.push_str(&format!("<div class=\"empty\">{}</div>", language.text(i18n::NO_RECENT_NOTES)));
         } else {
             content.push_str("<ul class=\"notes\">");
             for note in notes.iter().take(15) {
@@ -1360,7 +1373,7 @@ pub async fn app_home(State(app): State<App>, headers: HeaderMap) -> Response {
             content.push_str("</ul>");
         }
     }
-    page("Ma mémoire", &crate::ui::memory_layout(&tree, None, &content)).into_response()
+    memory_page(language, title, &crate::ui::memory_layout_in_language(&tree, None, &content, language))
 }
 
 pub async fn account_page(
@@ -3032,6 +3045,7 @@ pub async fn space_page(
         Ok(state) => state,
         Err(_) => return unavailable(),
     };
+    let language = Language::negotiate(&headers);
     let tree = crate::ui::TreeData::build(&state, &account);
     let known = state.spaces.contains_key(&(account.clone(), space.clone()))
         || state
@@ -3039,12 +3053,17 @@ pub async fn space_page(
             .values()
             .any(|note| note.account == account && note.space == space);
     if !known {
-        let content = "<h1>Espace introuvable</h1><div class=\"empty\">Cet espace n'existe pas ou a été retiré. Choisissez un autre espace dans l'arbre.</div><p><a class=\"btn\" href=\"/app\">Retour à la mémoire</a></p>";
-        return (
-            StatusCode::NOT_FOUND,
-            page("Espace introuvable", &crate::ui::memory_layout(&tree, None, content)),
-        )
-            .into_response();
+        let title = language.text(i18n::SPACE_NOT_FOUND);
+        let content = format!(
+            "<h1>{title}</h1><div class=\"empty\">{}</div><p><a class=\"btn\" href=\"/app\">{}</a></p>",
+            language.text(i18n::NO_SUCH_SPACE),
+            language.text(i18n::BACK_TO_MEMORY),
+        );
+        let mut response = memory_page(
+            language, title, &crate::ui::memory_layout_in_language(&tree, None, &content, language),
+        );
+        *response.status_mut() = StatusCode::NOT_FOUND;
+        return response;
     }
     let stats = crate::stats::compute(&state, &account, Some(&space));
     let wanted = query.r#type.trim();
@@ -3065,7 +3084,7 @@ pub async fn space_page(
     notes.retain(|note| !note.pinned);
     let csrf = csrf_token(&headers);
 
-    let mut content = String::from("<p class=\"crumbs\"><a href=\"/app\">Mémoire</a>");
+    let mut content = format!("<p class=\"crumbs\"><a href=\"/app\">{}</a>", language.text(i18n::MEMORY));
     for ancestor in tree.ancestors(&space) {
         content.push_str(&format!(
             " › <a href=\"/app/space/{}\">{}</a>",
@@ -3075,18 +3094,18 @@ pub async fn space_page(
     }
     content.push_str("</p>");
     content.push_str(&format!("<h1>{}</h1>", escape(tree.label(&space))));
-    let mut facts = vec![plural(stats.active, "note active", "notes actives")];
+    let mut facts = vec![plural(stats.active, language.text(i18n::ACTIVE_NOTE), language.text(i18n::ACTIVE_NOTES))];
     if stats.replaced > 0 {
-        facts.push(plural(stats.replaced, "version remplacée", "versions remplacées"));
+        facts.push(plural(stats.replaced, language.text(i18n::REPLACED_VERSION), language.text(i18n::REPLACED_VERSIONS)));
     }
     if stats.retracted > 0 {
-        facts.push(plural(stats.retracted, "note retirée", "notes retirées"));
+        facts.push(plural(stats.retracted, language.text(i18n::RETRACTED_NOTE), language.text(i18n::RETRACTED_NOTES)));
     }
     content.push_str(&format!("<p class=\"muted\">{}</p>", facts.join(" · ")));
 
     let kids = tree.children_of(&space);
     if !kids.is_empty() {
-        content.push_str("<h2>Sous-espaces</h2><div class=\"chips\">");
+        content.push_str(&format!("<h2>{}</h2><div class=\"chips\">", language.text(i18n::CHILD_SPACES)));
         for kid in kids {
             content.push_str(&format!(
                 "<a class=\"chip\" href=\"/app/space/{}\">{} <span class=\"count\">{}</span></a>",
@@ -3100,17 +3119,18 @@ pub async fn space_page(
 
     let base = format!("/app/space/{}", crate::ui::enc(&space));
     let filters = [
-        ("", "Tout".to_string()),
-        ("note", format!("Notes {}", stats.notes)),
-        ("todo", format!("À faire {}", stats.todo)),
-        ("instructions", format!("Instructions {}", stats.instructions)),
-        ("etat", format!("États {}", stats.etat)),
-        ("reve", format!("Rêves {}", stats.reve)),
-        ("sante", format!("Données de santé {}", stats.sante)),
+        ("", language.text(i18n::ALL).to_string()),
+        ("note", format!("{} {}", language.text(i18n::NOTES), stats.notes)),
+        ("todo", format!("{} {}", language.text(i18n::TODO), stats.todo)),
+        ("instructions", format!("{} {}", language.text(i18n::INSTRUCTIONS), stats.instructions)),
+        ("etat", format!("{} {}", language.text(i18n::STATES), stats.etat)),
+        ("reve", format!("{} {}", language.text(i18n::DREAMS), stats.reve)),
+        ("sante", format!("{} {}", language.text(i18n::HEALTH_DATA), stats.sante)),
     ];
     if !pinned.is_empty() {
         content.push_str(&format!(
-            "<details class=\"pinned\" id=\"pinned\" open><summary>Épinglées <span class=\"count\">{}</span></summary><ul class=\"notes pins\">",
+            "<details class=\"pinned\" id=\"pinned\" open><summary>{} <span class=\"count\">{}</span></summary><ul class=\"notes pins\">",
+            language.text(i18n::PINNED_NOTES),
             pinned.len()
         ));
         for note in &pinned {
@@ -3120,12 +3140,12 @@ pub async fn space_page(
                 id = crate::ui::enc(&note.id),
                 title = escape(&note.title),
                 preview = escape(&excerpt(&note.body)),
-                form = pin_form(&space, &note.id, false, "space", &csrf),
+                form = pin_form(&space, &note.id, false, "space", &csrf, language),
             ));
         }
         content.push_str("</ul></details><script>(function(){var d=document.getElementById('pinned');if(!d)return;var k='arcula.pinned.open';try{if(localStorage.getItem(k)==='0')d.open=false;d.addEventListener('toggle',function(){localStorage.setItem(k,d.open?'1':'0')});}catch(e){}})();</script>");
     }
-    content.push_str("<h2>Notes</h2><div class=\"chips\">");
+    content.push_str(&format!("<h2>{}</h2><div class=\"chips\">", language.text(i18n::NOTES)));
     for (kind, label) in filters {
         let href = if kind.is_empty() { base.clone() } else { format!("{base}?type={kind}") };
         let current = if kind == wanted { " aria-current=\"true\"" } else { "" };
@@ -3135,11 +3155,8 @@ pub async fn space_page(
     if notes.is_empty() && !pinned.is_empty() && wanted.is_empty() {
         // Everything is pinned: the block above is the whole list.
     } else if notes.is_empty() {
-        content.push_str(if wanted.is_empty() {
-            "<div class=\"empty\">Aucune note dans cet espace pour l'instant. Elles apparaîtront ici dès que votre assistant en écrira.</div>"
-        } else {
-            "<div class=\"empty\">Aucune note de ce type dans cet espace. Choisissez « Tout » pour tout voir.</div>"
-        });
+        let label = if wanted.is_empty() { i18n::NO_NOTES_IN_SPACE } else { i18n::NO_NOTES_OF_TYPE };
+        content.push_str(&format!("<div class=\"empty\">{}</div>", language.text(label)));
     } else {
         content.push_str("<ul class=\"notes\">");
         for note in notes.iter().take(500) {
@@ -3147,10 +3164,12 @@ pub async fn space_page(
         }
         content.push_str("</ul>");
         if notes.len() > 500 {
-            content.push_str("<p class=\"muted\">Les 500 notes les plus récentes sont affichées. Utilisez la recherche pour trouver les autres.</p>");
+            content.push_str(&format!("<p class=\"muted\">{}</p>", language.text(i18n::NOTE_LIMIT)));
         }
     }
-    page(tree.label(&space), &crate::ui::memory_layout(&tree, Some(&space), &content)).into_response()
+    memory_page(
+        language, tree.label(&space), &crate::ui::memory_layout_in_language(&tree, Some(&space), &content, language),
+    )
 }
 
 pub async fn note_page(
@@ -3205,7 +3224,7 @@ pub async fn note_page(
         when(note.updated_at)
     ));
     if is_live(note) {
-        content.push_str(&pin_form(&space, &id, !note.pinned, "note", &csrf_token(&headers)));
+        content.push_str(&pin_form(&space, &id, !note.pinned, "note", &csrf_token(&headers), Language::French));
     }
     if !note.tags.is_empty() {
         content.push_str("<div class=\"chips\">");

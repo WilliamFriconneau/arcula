@@ -29,15 +29,64 @@ fn fixture() -> Fixture {
 }
 
 async fn get(f: &Fixture, route: &str, cookie: &str) -> (StatusCode, String) {
+    let (status, _, html) = get_language(f, route, cookie, None).await;
+    (status, html)
+}
+
+async fn get_language(
+    f: &Fixture,
+    route: &str,
+    cookie: &str,
+    language: Option<&str>,
+) -> (StatusCode, axum::http::HeaderMap, String) {
+    let mut request = Request::get(route).header("cookie", cookie);
+    if let Some(language) = language {
+        request = request.header("accept-language", language);
+    }
     let response = f
         .app
         .clone()
-        .oneshot(Request::get(route).header("cookie", cookie).body(Body::empty()).unwrap())
+        .oneshot(request.body(Body::empty()).unwrap())
         .await
         .unwrap();
-    let status = response.status();
-    let bytes = response.into_body().collect().await.unwrap().to_bytes();
-    (status, String::from_utf8_lossy(&bytes).to_string())
+    let (parts, body) = response.into_parts();
+    let bytes = body.collect().await.unwrap().to_bytes();
+    (parts.status, parts.headers, String::from_utf8_lossy(&bytes).into_owned())
+}
+
+#[tokio::test]
+async fn memory_pages_follow_the_browser_language() {
+    let f = fixture();
+    tool(&f, "space_create", json!({"name": "demo", "label": "Carnet fictif"})).await;
+    tool(&f, "memory_write", json!({"space": "demo", "title": "Première note", "pinned": true})).await;
+    for (route, english, french) in [
+        ("/app", "My memory", "Ma mémoire"),
+        ("/app/space/demo", "Pinned notes", "Épinglées"),
+        ("/app/space/missing", "Space not found", "Espace introuvable"),
+    ] {
+        for (requested, lang, label, nav) in [
+            (Some("de, en-GB;q=0.8, fr;q=0.5"), "en", english, "Main menu"),
+            (Some("en;q=0.5, fr-CA"), "fr", french, "Menu principal"),
+            (Some("en;q=0, *;q=0.8"), "fr", french, "Menu principal"),
+            (Some("de"), "fr", french, "Menu principal"),
+            (None, "fr", french, "Menu principal"),
+        ] {
+            let (status, headers, html) = get_language(&f, route, &f.admin, requested).await;
+            let expected = if route.ends_with("missing") { StatusCode::NOT_FOUND } else { StatusCode::OK };
+            assert_eq!(status, expected, "{route}");
+            assert!(html.contains(&format!("<html lang=\"{lang}\">")), "{route} {requested:?}");
+            assert!(html.contains(label) && html.contains(nav), "{route} {requested:?}");
+            assert_eq!(headers["content-language"], lang);
+            assert!(headers.get_all("vary").iter().any(|value| {
+                value.to_str().unwrap().split(',').any(|name| name.trim().eq_ignore_ascii_case("accept-language"))
+            }));
+            if !route.ends_with("missing") {
+                assert!(html.contains("Première note") && html.contains("Carnet fictif"));
+            }
+        }
+    }
+    let (_, _, account) = get_language(&f, "/account", &f.admin, Some("en")).await;
+    assert!(account.contains("<html lang=\"fr\">") && account.contains("Menu principal"));
 }
 
 async fn tool(f: &Fixture, name: &str, arguments: Value) {

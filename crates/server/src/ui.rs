@@ -13,6 +13,7 @@ use axum::http::{header, HeaderMap, StatusCode};
 use axum::middleware::Next;
 use axum::response::{IntoResponse, Redirect, Response};
 
+use crate::i18n::{self, Language};
 use crate::site::{current_account, escape, external_base, page, FLASH_COOKIE};
 use crate::App;
 
@@ -110,19 +111,19 @@ fn is_admin_path(path: &str) -> bool {
             .any(|(href, _, _, _)| path == *href || path.starts_with(&format!("{href}/")))
 }
 
-fn nav_html(account: &str, admin: bool, path: &str, query: &str) -> String {
+fn nav_html(account: &str, admin: bool, path: &str, query: &str, language: Language) -> String {
     let links: Vec<(&str, &str, &str)> = {
         let mut list = vec![
-            ("/app", "Mémoire", "home"),
-            ("/journal", "Journal", "pen"),
-            ("/app/dashboards", "Tableaux de bord", "dash"),
-            ("/app/bases", "Tables", "table"),
-            ("/app/files", "Fichiers", "folder"),
-            ("/connexions", "Connexions", "plug"),
-            ("/account", "Compte", "user"),
+            ("/app", language.text(i18n::MEMORY), "home"),
+            ("/journal", language.text(i18n::JOURNAL), "pen"),
+            ("/app/dashboards", language.text(i18n::DASHBOARDS), "dash"),
+            ("/app/bases", language.text(i18n::TABLES), "table"),
+            ("/app/files", language.text(i18n::FILES), "folder"),
+            ("/connexions", language.text(i18n::CONNECTIONS), "plug"),
+            ("/account", language.text(i18n::ACCOUNT), "user"),
         ];
         if admin {
-            list.push(("/admin", "Administration", "shield"));
+            list.push(("/admin", language.text(i18n::ADMIN), "shield"));
         }
         list
     };
@@ -150,20 +151,26 @@ fn nav_html(account: &str, admin: bool, path: &str, query: &str) -> String {
     }
     let role = if admin { "<span class=\"badge\">Admin</span>" } else { "" };
     format!(
-        r##"<a class="skip" href="#contenu">Aller au contenu</a>
+        r##"<a class="skip" href="#contenu">{skip}</a>
 <header class="top">
   <div class="bar">
     <a class="brand" href="/app">{logo}Arcula</a>
     <form class="find" role="search" method="get" action="/app/search">
-      <input type="search" name="q" value="{query}" placeholder="Rechercher" aria-label="Rechercher dans ma mémoire">
-      <button type="submit" class="btn">Chercher</button>
+      <input type="search" name="q" value="{query}" placeholder="{search_placeholder}" aria-label="{search_label}">
+      <button type="submit" class="btn">{search_button}</button>
     </form>
     <div class="who"><span class="muted">{account}</span> {role}
-      <form method="post" action="/logout"><button type="submit" class="btn quiet">Se déconnecter</button></form>
+      <form method="post" action="/logout"><button type="submit" class="btn quiet">{logout}</button></form>
     </div>
   </div>
-  <nav class="tabs" aria-label="Menu principal">{tabs}</nav>
+  <nav class="tabs" aria-label="{menu_label}">{tabs}</nav>
 </header>"##,
+        skip = language.text(i18n::SKIP),
+        search_placeholder = language.text(i18n::SEARCH_PLACEHOLDER),
+        search_label = language.text(i18n::SEARCH_LABEL),
+        search_button = language.text(i18n::SEARCH_BUTTON),
+        logout = language.text(i18n::LOG_OUT),
+        menu_label = language.text(i18n::MAIN_MENU),
         logo = LOGO,
         account = escape(account),
         query = escape(query),
@@ -229,6 +236,7 @@ pub async fn nav_middleware(State(app): State<App>, request: Request, next: Next
     if !text.contains(NAV_MARKER) {
         return Response::from_parts(parts, Body::from(raw));
     }
+    let language = Language::from_response(&parts.headers);
     let (menu, side) = match current_account(&app, &headers) {
         Some(account) => {
             let (admin, linked) = app
@@ -242,7 +250,7 @@ pub async fn nav_middleware(State(app): State<App>, request: Request, next: Next
                     )
                 })
                 .unwrap_or((false, false));
-            (nav_html(&account, admin, &path, &query), side_nav(&path, admin, linked))
+            (nav_html(&account, admin, &path, &query, language), side_nav(&path, admin, linked))
         }
         None => (String::new(), None),
     };
@@ -556,17 +564,27 @@ impl TreeData {
 
 /// Entoure le contenu d'une page de la mémoire avec l'arbre des espaces.
 pub fn memory_layout(tree: &TreeData, current: Option<&str>, content: &str) -> String {
+    memory_layout_in_language(tree, current, content, Language::French)
+}
+
+pub(crate) fn memory_layout_in_language(
+    tree: &TreeData,
+    current: Option<&str>,
+    content: &str,
+    language: Language,
+) -> String {
     let body = if tree.total() == 0 {
-        "<p class=\"muted\">Aucun espace pour l'instant.</p>".to_string()
+        format!("<p class=\"muted\">{}</p>", language.text(i18n::NO_SPACES))
     } else {
         tree.render(current)
     };
     format!(
-        "<div class=\"mem\"><aside class=\"tree-wrap\"><div class=\"tree-box\"><p class=\"tree-title\">{folder}Espaces <span class=\"count\">{total}</span></p><nav class=\"tree\" aria-label=\"Espaces\">{body}</nav></div></aside><section class=\"mem-main\">{content}</section></div>\
+        "<div class=\"mem\"><aside class=\"tree-wrap\"><div class=\"tree-box\"><p class=\"tree-title\">{folder}{spaces} <span class=\"count\">{total}</span></p><nav class=\"tree\" aria-label=\"{spaces}\">{body}</nav></div></aside><section class=\"mem-main\">{content}</section></div>\
 <script>\
 (function(){{\
 var c=document.querySelector('.tree a[aria-current]'),n=document.querySelector('.tree');if(c&&n){{n.scrollTop=Math.max(0,c.offsetTop-n.clientHeight/2);}}}})();\
 </script>",
+        spaces = language.text(i18n::SPACES),
         total = tree.total(),
         folder = icon("folder")
     )
