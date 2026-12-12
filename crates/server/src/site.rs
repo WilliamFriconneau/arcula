@@ -435,6 +435,7 @@ const SHELL_CSS: &str = r#"
   input[type=date], input[type=time] { display: block; width: 100%; padding: .65rem .8rem; min-height: 46px; font: inherit; line-height: 1.4; color: var(--ink); background: var(--bg); border: 1px solid var(--line); border-radius: 12px; -webkit-appearance: none; appearance: none; }
   input::-webkit-date-and-time-value { text-align: left; min-height: 1.4em; }
   .dgrid { display: flex; flex-wrap: wrap; gap: 1rem; margin-top: 1.25rem; align-items: stretch; }
+  .dcard:has(> details:not([open])) { align-self: flex-start; }
   .dcard { flex: 1 1 100%; min-width: 0; margin: 0; background: var(--surface); border: 1px solid var(--line); border-radius: var(--radius); box-shadow: var(--shadow); padding: 1.1rem 1.25rem; scroll-margin-top: 1rem; }
   .dcard h2, .dcard .sub, .dcard .tl-k + span { overflow-wrap: anywhere; }
   .dcard .body { overflow-x: auto; }

@@ -313,6 +313,11 @@ pub fn web_snapshot(app: &App, auth: &KeyAuth, id: &str, now: i64) -> Result<Web
             Ok(mut snapshot) => match snapshot["cards"].as_array_mut().and_then(|cards| cards.pop()) {
                 Some(mut done) => {
                     done["title"] = json!(card_title);
+                    for field in ["choices", "fold", "width"] {
+                        if let Some(value) = card.get(field) {
+                            done[field] = value.clone();
+                        }
+                    }
                     out.push(done)
                 }
                 None => out.push(json!({"error": "bloc vide", "title": card_title})),
@@ -546,6 +551,13 @@ struct Entry {
     defaults: Map<String, Value>,
     #[serde(default)]
     repeat_last: bool,
+    /// Values written with every row of the form, never shown (e.g. the source).
+    #[serde(default)]
+    fixed: Map<String, Value>,
+    /// Values computed when the row is saved: "uuid" (a new identifier) or
+    /// "date" (a copy of the form's date column).
+    #[serde(default)]
+    generated: Map<String, Value>,
 }
 
 #[derive(Deserialize)]
@@ -569,6 +581,9 @@ pub(crate) struct CardV2 {
     period_days: Option<i64>,
     #[serde(default)]
     filter: Map<String, Value>,
+    /// Rows whose column holds one of the listed values are left out of the card.
+    #[serde(default)]
+    exclude: Map<String, Value>,
     sort: Option<String>,
     limit: Option<usize>,
     entry: Option<Entry>,
@@ -581,6 +596,16 @@ pub(crate) struct CardV2 {
     /// Optional manual legend (round swatches) rendered above the chart.
     #[serde(default)]
     legend: Option<Value>,
+    /// Closed lists of values per column: `[{"value": .., "label": ..}]`. A form shows
+    /// a select, the web page shows the label in place of the stored value.
+    #[serde(default)]
+    choices: Map<String, Value>,
+    /// "open" or "closed": the card can be folded on the web page.
+    #[serde(default)]
+    fold: Option<String>,
+    /// Web width of the card: "w3", "w6", "w8" or "w12".
+    #[serde(default)]
+    width: Option<String>,
 }
 
 /// Reshape wide rows (one row per date with several metric columns) into
@@ -733,11 +758,12 @@ impl<'a> Snap<'a> {
     }
 
     /// The active rows of a base, newest first, at most `SCAN_ROWS` of them.
-    fn scan(&self, base: &str, filters: &Map<String, Value>) -> Result<(Vec<BaseRow>, bool)> {
+    fn scan(&self, base: &str, filters: &Map<String, Value>, exclude: &Map<String, Value>) -> Result<(Vec<BaseRow>, bool)> {
         let base = self.base_of_card(base, &self.space)?;
         check_filters(base, filters).map_err(invalid)?;
         let mut rows: Vec<BaseRow> = matching_rows(base, filters, None, None, RowStatus::Active, false)
             .into_iter()
+            .filter(|row| !excluded(row, exclude))
             .cloned()
             .collect();
         let truncated = rows.len() > SCAN_ROWS;
@@ -778,13 +804,34 @@ impl<'a> Snap<'a> {
                 )));
             }
             unique(&entry.columns, "entry columns")?;
-            for name in entry.columns.iter().chain(entry.defaults.keys()) {
+            for name in entry.columns.iter().chain(entry.defaults.keys()).chain(entry.fixed.keys()).chain(entry.generated.keys()) {
                 plan.column(name)?;
+            }
+            for (name, how) in &entry.generated {
+                if !matches!(how.as_str(), Some("uuid" | "date")) {
+                    return Err(invalid(format!("entry.generated.{name} must be \"uuid\" or \"date\"")));
+                }
             }
             shown.extend(entry.columns.iter().cloned());
         }
         for name in card.labels.keys().chain(card.units.keys()) {
             plan.column(name)?;
+        }
+        for (name, list) in &card.choices {
+            plan.column(name)?;
+            check_choices(name, list)?;
+        }
+        if card.fold.as_deref().is_some_and(|fold| !matches!(fold, "open" | "closed")) {
+            return Err(invalid("fold must be \"open\" or \"closed\""));
+        }
+        if card.width.as_deref().is_some_and(|width| !matches!(width, "w3" | "w6" | "w8" | "w12")) {
+            return Err(invalid("width must be \"w3\", \"w6\", \"w8\" or \"w12\""));
+        }
+        for (name, values) in &card.exclude {
+            plan.column(name)?;
+            if !values.as_array().is_some_and(|list| list.len() <= MAX_EXCLUDED) {
+                return Err(invalid(format!("exclude.{name} must be a list of at most {MAX_EXCLUDED} values")));
+            }
         }
         let mut labels = Map::new();
         for (name, value) in &card.labels {
@@ -829,7 +876,7 @@ impl<'a> Snap<'a> {
             result["row_ids"] = json!([]);
             result["truncated"] = json!(false);
         } else {
-            let (mut rows, mut truncated) = self.scan(&card.base, &card.filter)?;
+            let (mut rows, mut truncated) = self.scan(&card.base, &card.filter, &card.exclude)?;
             self.shape(
                 card,
                 &plan,
@@ -1249,7 +1296,7 @@ impl<'a> Snap<'a> {
         }
         let mut last = Value::Null;
         if entry.repeat_last {
-            let (rows, _) = self.scan(&card.base, &card.filter)?;
+            let (rows, _) = self.scan(&card.base, &card.filter, &card.exclude)?;
             let latest = date
                 .and_then(|date| {
                     rows.iter()
@@ -1275,8 +1322,42 @@ impl<'a> Snap<'a> {
             "defaults": defaults,
             "repeat_last": entry.repeat_last,
             "last": last,
+            "fixed": entry.fixed,
+            "generated": entry.generated,
         }))
     }
+}
+
+/// Most values an `exclude` list may hold for one column.
+const MAX_EXCLUDED: usize = 200;
+
+/// Most entries a `choices` list may hold for one column.
+const MAX_CHOICES: usize = 100;
+
+/// A choices list: 1 to MAX_CHOICES objects with a non-empty `value` and a short `label`.
+fn check_choices(name: &str, list: &Value) -> Result<()> {
+    let bad = || invalid(format!("choices.{name} must be a list of 1 to {MAX_CHOICES} {{\"value\", \"label\"}} objects"));
+    let items = list.as_array().filter(|items| (1..=MAX_CHOICES).contains(&items.len())).ok_or_else(bad)?;
+    for item in items {
+        let value_ok = match &item["value"] {
+            Value::String(text) => !text.trim().is_empty() && text.chars().count() <= 200,
+            Value::Number(_) | Value::Bool(_) => true,
+            _ => false,
+        };
+        if !value_ok {
+            return Err(bad());
+        }
+        short_text(&item["label"], "label")?;
+    }
+    Ok(())
+}
+
+/// True when one of the row's values is listed in `exclude` for its column.
+fn excluded(row: &BaseRow, exclude: &Map<String, Value>) -> bool {
+    exclude.iter().any(|(name, values)| {
+        let Some(value) = row.values.get(name) else { return false };
+        values.as_array().is_some_and(|list| list.contains(value))
+    })
 }
 
 fn group_name(row: &BaseRow, group: &str) -> String {
