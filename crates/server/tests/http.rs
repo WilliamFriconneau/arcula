@@ -567,16 +567,20 @@ async fn pages_offer_a_skip_link_and_a_visible_focus_ring() {
     assert!(text.contains("nav.tabs a[aria-current=\"page\"]"));
     // Inline links in lists keep a usable touch target on a phone.
     assert!(text.contains("min-height: 44px"));
-    // On a phone the menu is one scrolling row and the search submits from the
-    // keyboard, so the header stays short and leaves the first screen to content.
-    assert!(text.contains("nav.tabs { flex-wrap: nowrap; overflow-x: auto;"));
+    // On a phone the menu is a fixed bottom bar of four cells, the rest sits in
+    // « Plus », and the search submits from the keyboard.
+    assert!(text.contains("nav.tabs { position: fixed; left: 0; right: 0; bottom: 0;"));
+    assert!(text.contains("grid-template-columns: repeat(4, 1fr);"));
     assert!(text.contains(".find button { display: none; }"));
-    // Without its button the narrow search field shows a magnifier instead of a clipped placeholder.
-    assert!(text.contains(".find input::placeholder { color: transparent; }"));
+    // The search field keeps a readable hint.
+    assert!(text.contains(".find input::placeholder { color: var(--muted); opacity: 1; }"));
     assert!(text.contains(":where(main li > a:first-child, main td > a:first-child) { display: inline-flex; align-items: center; min-height: 44px; padding: 0; }"));
-    assert!(text.contains(".daynav a { display: inline-flex; align-items: center; min-height: 44px; padding: 0; }"));
-    assert!(text.contains(".daynav { flex-wrap: nowrap; justify-content: space-between; gap: .5rem; }"));
+    // The day switcher is a segmented control with full touch targets on a phone.
+    assert!(text.contains(".daynav a { flex: 1 1 0; display: inline-flex;"));
+    assert!(text.contains(".daynav a { min-height: 44px; }"));
     assert!(text.contains(r#"enterkeyhint="search""#));
+    // A short hint that fits a 320 px phone.
+    assert!(text.contains(r#"placeholder="Rechercher""#));
     // The current tab is scrolled into view when the menu is wider than the screen.
     assert!(text.contains("nav.scrollLeft += tab.left - box.left"));
 }
@@ -602,7 +606,7 @@ async fn dark_mode_has_its_own_palette() {
     // The page must not claim a dark scheme while only the native widgets
     // follow it: the palette itself switches.
     assert!(text.contains("@media (prefers-color-scheme: dark) {"));
-    assert!(text.contains("--bg:#151412; --surface:#1e1c19; --ink:#f1ede4;"));
+    assert!(text.contains("--bg:#111315; --surface:#1a1d21; --ink:#eceef1;"));
         // Disabled cards used to fade their text to 2.2:1 with opacity .55.
     assert!(!text.contains("opacity: .55"));
     assert!(text.contains(".bento-card.disabled { background: var(--soft); border-style: dashed;"));

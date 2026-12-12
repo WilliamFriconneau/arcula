@@ -137,7 +137,9 @@ async fn the_page_shows_every_vault_and_child_flat() {
     assert!(html.contains("data-tag=\"maison\""), "{html}");
     assert!(html.contains("data-tag=\"sante\""), "{html}");
     assert!(html.contains("data-tag=\"sante/kalios\""), "{html}");
-    assert!(!html.contains("<details") && !html.contains("<summary"), "rien ne se plie ni ne se déplie : {html}");
+    // The vault chips are one flat row: no folded group (the header menus and entries may fold).
+    let chips = html.split("id=\"journal-chips\">").nth(1).and_then(|rest| rest.split("</div>").next()).unwrap_or("");
+    assert!(!chips.is_empty() && !chips.contains("<details") && !chips.contains("<summary"), "rien ne se plie ni ne se déplie : {html}");
     assert!(!html.contains("data-tag=\"owner-kalios\""), "le coffre de rattachement reste caché");
     assert!(html.contains("id=\"journal-suggest\""), "{html}");
 }
@@ -153,7 +155,8 @@ async fn the_configured_vaults_replace_the_default_roots_and_stay_visible() {
     .unwrap();
     let html = f.page().await;
     assert!(html.contains("data-tag=\"sante\""), "{html}");
-    assert!(html.contains("data-tag=\"maison\"") && !html.contains("<details"), "{html}");
+    let chips = html.split("id=\"journal-chips\">").nth(1).and_then(|rest| rest.split("</div>").next()).unwrap_or("");
+    assert!(chips.contains("data-tag=\"maison\"") && !chips.contains("<details"), "{html}");
     assert!(!html.contains("data-tag=\"inbox2\""), "un coffre non configuré ne s'affiche pas");
 }
 

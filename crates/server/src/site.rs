@@ -268,8 +268,8 @@ pub(crate) fn page_public(title: &str, body: &str) -> Html<String> {
 }
 
 const SHELL_CSS: &str = r#"
-  :root { color-scheme: light dark; --bg:#f9f7f1; --surface:#fffdf8; --ink:#2a261f; --muted:#6b665b; --line:#e7e2d6; --soft:#f2eee3; --accent:#7a4b00; --hl:#f8e08e; --hl-ink:#2a261f; --btn:#2e2a22; --btn-ink:#fffdf8; --ok:#15803d; --bad:#b42318; --warn:#b45309; --radius:16px; --shadow:0 1px 2px rgba(60,45,10,.05), 0 6px 18px -10px rgba(60,45,10,.12); }
-  @media (prefers-color-scheme: dark) { :root { --bg:#151412; --surface:#1e1c19; --ink:#f1ede4; --muted:#aaa595; --line:#34312a; --soft:#191816; --accent:#e9c46a; --hl:#4a3d14; --hl-ink:#f6e7b0; --btn:#f1ede4; --btn-ink:#151412; --ok:#4ade80; --bad:#f87171; --warn:#fbbf24; --shadow:none; } }
+  :root { color-scheme: light dark; --bg:#f5f6f8; --surface:#ffffff; --ink:#1c1e22; --muted:#5b616b; --line:#e2e5ea; --soft:#eef0f3; --accent:#2b59c3; --hl:#e6edfb; --hl-ink:#1f449c; --btn:#1c1e22; --btn-ink:#ffffff; --ok:#15803d; --bad:#b42318; --warn:#b45309; --radius:16px; --shadow:0 1px 2px rgba(16,24,40,.05), 0 6px 18px -10px rgba(16,24,40,.12); }
+  @media (prefers-color-scheme: dark) { :root { --bg:#111315; --surface:#1a1d21; --ink:#eceef1; --muted:#a3a9b3; --line:#2d3137; --soft:#16181b; --accent:#8fb2ff; --hl:#1f2c48; --hl-ink:#d6e2ff; --btn:#eceef1; --btn-ink:#111315; --ok:#4ade80; --bad:#f87171; --warn:#fbbf24; --shadow:none; } }
   * { box-sizing: border-box; }
   body:has(.page-app) header { display: none; }
   main:has(.page-app) { max-width: 76rem; padding: .4rem .5rem .5rem; }
@@ -378,22 +378,41 @@ const SHELL_CSS: &str = r#"
   .top { background: var(--surface); border-bottom: 1px solid var(--line); }
   .top .bar { display: flex; align-items: center; gap: 1rem; flex-wrap: wrap; max-width: 76rem; margin: 0 auto; padding: .7rem 1.25rem .3rem; }
   .brand { display: inline-flex; align-items: center; gap: .55rem; font-weight: 700; font-size: 1.2rem; letter-spacing: -.01em; text-decoration: none; color: var(--ink); }
-  .brand .logo { width: 1.75rem; height: 1.75rem; image-rendering: pixelated; }
+  .brand .logo { width: 1.75rem; height: 1.75rem; }
   .brand .ic { width: 1.5rem; height: 1.5rem; stroke-width: 2.2; color: var(--accent); }
   .find { flex: 1 1 14rem; display: flex; gap: .5rem; margin: 0; max-width: 32rem; margin-left: auto; }
-  .find input { min-height: 42px; border-radius: 999px; padding-left: 1.1rem; }
-  .find button, .who button { margin-top: 0; min-height: 42px; }
-  .who { display: flex; align-items: center; gap: .6rem; }
-  .who form { margin: 0; }
-  /* Le menu reste sur une ligne à toute largeur : s'il ne tient pas, il défile au lieu de doubler la hauteur de l'en-tête. */
+  .find input { min-height: 42px; border-radius: 999px; padding-left: 1.1rem; background-color: var(--soft); border-color: transparent; }
+  .find input::placeholder { color: var(--muted); opacity: 1; }
+  .find button { margin-top: 0; min-height: 42px; }
+  /* Menu du compte : la déconnexion, rare, n'est pas en premier plan. */
+  .acct, .more { position: relative; }
+  .acct > summary, .more > summary { list-style: none; cursor: pointer; }
+  .acct > summary::-webkit-details-marker, .more > summary::-webkit-details-marker { display: none; }
+  .acct > summary { display: grid; place-items: center; width: 42px; height: 42px; border-radius: 50%; background: var(--soft); color: var(--ink); }
+  .acct > summary .ic { width: 1.3rem; height: 1.3rem; }
+  .acct.on > summary, .acct[open] > summary { background: var(--hl); color: var(--hl-ink); }
+  .top .menu { position: absolute; right: 0; top: calc(100% + .4rem); z-index: 20; min-width: 15rem; padding: .4rem; background: var(--surface); border: 1px solid var(--line); border-radius: 14px; box-shadow: 0 10px 30px -8px rgba(16,24,40,.25); }
+  .top .menu a, .menu-out { display: flex; align-items: center; gap: .6rem; width: 100%; min-height: 44px; margin: 0; padding: 0 .8rem; border: 0; border-radius: 10px; background: none; color: var(--ink); font: inherit; font-weight: 500; text-decoration: none; justify-content: flex-start; }
+  .top .menu a:hover, .menu-out:hover { background: var(--soft); opacity: 1; }
+  .top .menu a[aria-current="page"] { background: var(--hl); color: var(--hl-ink); }
+  .menu-out { color: var(--bad); }
+  .menu form { margin: .3rem 0 0; padding-top: .3rem; border-top: 1px solid var(--line); }
+  .menu-who { margin: .2rem .8rem .5rem; font-size: .88rem; overflow-wrap: anywhere; }
+  .menu-who .badge { margin-left: .3rem; }
+  /* Le menu reste sur une ligne à toute largeur. */
   nav.tabs { display: flex; gap: .2rem; flex-wrap: nowrap; overflow-x: auto; scrollbar-width: thin; max-width: 76rem; margin: 0 auto; padding: .2rem 1.25rem .7rem; }
   nav.tabs a { flex: none; white-space: nowrap; display: inline-flex; align-items: center; gap: .4rem; min-height: 40px; padding: 0 .8rem; text-decoration: none; font-weight: 600; color: var(--ink); border-radius: 999px; }
   nav.tabs a:hover { background: var(--soft); }
+  nav.tabs .short, nav.tabs .more { display: none; }
   /* Liens de liste et de tableau : cible d'au moins 24 px (44 px sur téléphone). Sans priorité, les styles de classe gardent la main. */
   :where(main li > a:first-child, main td > a:first-child) { display: inline-block; padding: .2rem 0; }
-  /* Jour précédent, aujourd'hui, jour suivant : une rangée de commandes, pas un lien dans une phrase. */
-  .daynav { display: flex; flex-wrap: wrap; align-items: center; gap: .5rem 1.5rem; }
-  .daynav a { display: inline-block; padding: .2rem 0; white-space: nowrap; }
+  /* Jour précédent, aujourd'hui, jour suivant : un contrôle segmenté, pas des liens soulignés. */
+  .daynav { display: flex; align-items: stretch; margin: .9rem 0 1.25rem; padding: 3px; gap: 3px; background: var(--soft); border-radius: 12px; max-width: 26rem; }
+  .daynav a { flex: 1 1 0; display: inline-flex; align-items: center; justify-content: center; gap: .25rem; min-height: 40px; padding: 0 .6rem; border-radius: 9px; color: var(--ink); font-weight: 600; font-size: .92rem; text-decoration: none; white-space: nowrap; }
+  .daynav a:hover { background: var(--surface); }
+  .daynav a[aria-current="date"] { background: var(--surface); box-shadow: 0 1px 3px rgba(16,24,40,.12); }
+  .daynav .ic { width: 1rem; height: 1rem; stroke-width: 2.2; }
+  .day-title { white-space: nowrap; font-size: clamp(1.3rem, 6.2vw, 2rem); }
   nav.tabs a[aria-current="page"] { background: var(--hl); color: var(--hl-ink); }
   /* Mémoire : arbre + contenu */
   .mem { display: grid; grid-template-columns: 19rem minmax(0, 1fr); gap: 2.5rem; align-items: start; }
@@ -505,33 +524,37 @@ const SHELL_CSS: &str = r#"
     .side a { border: 1px solid var(--line); }
     .tree { max-height: 50vh; }
     .find { order: 3; flex: 1 1 100%; max-width: none; margin-left: 0; }
-    .who { margin-left: auto; }
+    .acct { margin-left: auto; }
   }
-  /* Téléphone : en-tête sur deux bandes basses. Logo, recherche et déconnexion sur la première ;
-     menu en ruban qui défile sur la seconde (le dernier onglet visible est coupé, ce qui montre la suite), pour laisser le contenu dans le premier écran. */
+  /* Téléphone : une bande basse en haut (logo, recherche, compte) et une barre d'onglets en bas
+     de l'écran, quatre cases qui tiennent toutes à 320 px ; le reste passe dans « Plus ». */
   @media (max-width: 40rem) {
-    .top .bar { flex-wrap: nowrap; gap: .5rem; padding: .3rem .75rem .15rem; }
+    .top .bar { flex-wrap: nowrap; gap: .5rem; padding: .45rem .75rem; }
     .brand { font-size: 1.05rem; gap: .4rem; flex: none; }
-    .brand .logo { width: 1.5rem; height: 1.5rem; }
+    .brand .logo { width: 1.6rem; height: 1.6rem; }
     .find { order: 0; flex: 1 1 0; min-width: 0; margin-left: 0; }
-    /* Champ étroit : une loupe remplace le texte d'invite, qui serait coupé. */
-    .find input { min-height: 38px; height: 38px; padding: .3rem .6rem .3rem 2.1rem; background-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='none' stroke='%238a8578' stroke-width='2.2' stroke-linecap='round'%3E%3Ccircle cx='11' cy='11' r='6.5'/%3E%3Cpath d='m20 20-4.2-4.2'/%3E%3C/svg%3E"); background-repeat: no-repeat; background-position: .75rem center; background-size: 1.05rem; }
-    .find input::placeholder { color: transparent; }
+    /* Une loupe devant le texte d'invite ; 16 px évite le zoom automatique de Safari. */
+    .find input { min-height: 40px; height: 40px; padding: .3rem .6rem .3rem 2.1rem; background-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='none' stroke='%236b7280' stroke-width='2.2' stroke-linecap='round'%3E%3Ccircle cx='11' cy='11' r='6.5'/%3E%3Cpath d='m20 20-4.2-4.2'/%3E%3C/svg%3E"); background-repeat: no-repeat; background-position: .75rem center; background-size: 1.05rem; font-size: 16px; }
     .find button { display: none; }
-    .who { margin-left: 0; flex: none; gap: .3rem; }
-    .who > .muted, .who > .badge { display: none; }
-    .who button { min-height: 38px; height: 38px; padding: .3rem .75rem; font-size: .85rem; }
-    nav.tabs { flex-wrap: nowrap; overflow-x: auto; overscroll-behavior-x: contain; scrollbar-width: none; gap: .2rem; padding: .1rem .75rem .3rem; }
-    nav.tabs::-webkit-scrollbar { display: none; }
-    nav.tabs a { flex: none; gap: .35rem; min-height: 44px; padding: 0 .8rem; font-size: .88rem; white-space: nowrap; }
+    .acct { flex: none; margin-left: 0; }
+    .acct > summary { width: 40px; height: 40px; }
+    nav.tabs { position: fixed; left: 0; right: 0; bottom: 0; z-index: 15; display: grid; grid-template-columns: repeat(4, 1fr); gap: 0; max-width: none; margin: 0; overflow: visible; padding: .25rem .25rem calc(.25rem + env(safe-area-inset-bottom)); background: var(--surface); border-top: 1px solid var(--line); }
+    nav.tabs > a, nav.tabs .more > summary { display: flex; flex-direction: column; align-items: center; justify-content: center; gap: .15rem; min-height: 52px; padding: .2rem 0; border-radius: 10px; font-size: .72rem; font-weight: 600; color: var(--muted); text-decoration: none; white-space: nowrap; }
+    nav.tabs > a .ic, nav.tabs .more > summary .ic { width: 1.4rem; height: 1.4rem; }
+    nav.tabs > a:hover { background: none; }
+    nav.tabs > a[aria-current="page"], nav.tabs .more.on > summary, nav.tabs .more[open] > summary { background: none; color: var(--accent); }
+    nav.tabs > a.sec, nav.tabs .full { display: none; }
+    nav.tabs .short { display: inline; }
+    nav.tabs .more { display: block; }
+    nav.tabs .more .menu { top: auto; bottom: calc(100% + .5rem); right: .25rem; }
+    main { padding: 1.25rem 1rem calc(6rem + env(safe-area-inset-bottom)); }
     .side a { flex: 1 1 auto; justify-content: center; text-align: center; padding: .4rem .7rem; min-height: 44px; }
     :where(main li > a:first-child, main td > a:first-child) { display: inline-flex; align-items: center; min-height: 44px; padding: 0; }
-    .daynav { flex-wrap: nowrap; justify-content: space-between; gap: .5rem; }
-    .daynav a { display: inline-flex; align-items: center; min-height: 44px; padding: 0; }
+    .daynav { max-width: none; }
+    .daynav a { min-height: 44px; }
   }
   @media (max-width: 22.5rem) {
-    .brand { font-size: 0; gap: 0; }
-    .who button { padding: .3rem .6rem; font-size: .8rem; }
+    .brand .brand-name { display: none; }
   }
   @media (prefers-reduced-motion: no-preference) { a, button, .chip { transition: background-color .12s, border-color .12s, color .12s, opacity .12s; } }
 "#;
@@ -546,7 +569,7 @@ fn shell(title: &str, body: &str, nav: bool) -> Html<String> {
 <html lang="fr">
 <head>
 <meta charset="utf-8">
-<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
 <title>@@TITLE@@ — Arcula</title>
 <link rel="icon" type="image/svg+xml" href="/logo.svg">
 <link rel="icon" type="image/png" sizes="32x32" href="/favicon-32.png">
@@ -561,6 +584,17 @@ document.querySelectorAll("form").forEach(function (form) {
   var input = document.createElement("input");
   input.type = "hidden"; input.name = "csrf"; input.value = decodeURIComponent(match[1]);
   form.appendChild(input);
+});
+document.addEventListener("click", function (event) {
+  document.querySelectorAll("details.acct[open], details.more[open]").forEach(function (menu) {
+    if (!menu.contains(event.target)) { menu.removeAttribute("open"); }
+  });
+});
+document.addEventListener("keydown", function (event) {
+  if (event.key !== "Escape") { return; }
+  document.querySelectorAll("details.acct[open], details.more[open]").forEach(function (menu) {
+    menu.removeAttribute("open"); menu.querySelector("summary").focus();
+  });
 });
 (function () {
   var nav = document.querySelector("nav.tabs");

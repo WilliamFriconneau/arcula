@@ -941,7 +941,7 @@ pub mod web {
             Err((code, detail)) => {
                 return page(
                     "Journal",
-                    &format!("<h1>Journal du {}</h1><p class=\"card\">Lecture impossible ({}) : {}. Réessayez dans un instant ; rien n'a été modifié.</p>", escape(&crate::words::date(date)).replace(' ', "\u{a0}"), escape(code), escape(&detail)),
+                    &format!("<h1 class=\"day-title\">Journal du {}</h1><p class=\"card\">Lecture impossible ({}) : {}. Réessayez dans un instant ; rien n'a été modifié.</p>", escape(&crate::words::date(date)).replace(' ', "\u{a0}"), escape(code), escape(&detail)),
                 )
                 .into_response();
             }
@@ -1025,8 +1025,8 @@ pub mod web {
         let known_json = serde_json::to_string(&known).unwrap_or_else(|_| "[]".to_string());
         let message_html = if message.is_empty() { String::new() } else { format!("<p class=\"card\"><strong>{}</strong></p>", escape(message)) };
         let body = format!(
-            r##"<h1>Journal du {title_date}</h1>
-<p class="daynav"><a href="/journal?date={prev}" aria-label="Jour précédent, {prev_long}">← {prev_short}</a><a href="/journal?date={today}">Aujourd'hui</a><a href="/journal?date={next}" aria-label="Jour suivant, {next_long}">{next_short} →</a></p>
+            r##"<h1 class="day-title">Journal du {title_date}</h1>
+<nav class="daynav" aria-label="Changer de jour"><a href="/journal?date={prev}" aria-label="Jour précédent, {prev_long}">{prev_icon}{prev_short}</a><a href="/journal?date={today}"{today_mark}>Aujourd'hui</a><a href="/journal?date={next}" aria-label="Jour suivant, {next_long}">{next_short}{next_icon}</a></nav>
 {message_html}
 <form method="post" action="/journal">
   <input type="hidden" name="date" value="{date_e}">
@@ -1094,6 +1094,9 @@ pub mod web {
             prev = escape(&prev),
             next = escape(&next),
             today = escape(&today()),
+            today_mark = if date == today() { " aria-current=\"date\"" } else { "" },
+            prev_icon = crate::ui::icon("prev"),
+            next_icon = crate::ui::icon("next"),
             message_html = message_html,
             known_attr = escape(&known_json).replace('\'', "&#39;"),
             version_e = escape(&version),

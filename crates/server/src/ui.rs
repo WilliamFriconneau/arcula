@@ -55,7 +55,10 @@ pub fn icon(name: &str) -> String {
         "coin" => "<circle cx=\"12\" cy=\"12\" r=\"8\"/><path d=\"M15 9a4 4 0 1 0 0 6M7 11h6M7 14h5\"/>",
         "dash" => "<path d=\"M4 20V10M10 20V4M16 20v-7M22 20H2\"/>",
         "table" => "<path d=\"M4 5h16v14H4zM4 10h16M10 10v9\"/>",
-        "folder" => "<path d=\"M3 7a2 2 0 0 1 2-2h4l2 2h8a2 2 0 0 1 2 2v8a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2z\"/>",
+        "more" => "<circle cx=\"5.5\" cy=\"12\" r=\"1.3\"/><circle cx=\"12\" cy=\"12\" r=\"1.3\"/><circle cx=\"18.5\" cy=\"12\" r=\"1.3\"/>",
+        "prev" => "<path d=\"M14.5 6l-6 6 6 6\"/>",
+        "next" => "<path d=\"M9.5 6l6 6-6 6\"/>",
+        "folder" =>"<path d=\"M3 7a2 2 0 0 1 2-2h4l2 2h8a2 2 0 0 1 2 2v8a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2z\"/>",
         _ => return String::new(),
     };
     format!("<svg class=\"ic\" viewBox=\"0 0 24 24\" aria-hidden=\"true\" focusable=\"false\">{inner}</svg>")
@@ -111,16 +114,20 @@ fn is_admin_path(path: &str) -> bool {
 }
 
 fn nav_html(account: &str, admin: bool, path: &str, query: &str) -> String {
+    // Adresse, nom, nom court (barre du bas sur téléphone), icône, rang : les trois premiers
+    // restent dans la barre du bas, les suivants passent dans « Plus ». Compte et Administration
+    // sont dans le menu du compte, avec la déconnexion.
+    const MAIN: [(&str, &str, &str, &str); 6] = [
+        ("/app", "Mémoire", "Mémoire", "home"),
+        ("/journal", "Journal", "Journal", "pen"),
+        ("/app/dashboards", "Tableaux de bord", "Tableaux", "dash"),
+        ("/app/bases", "Tables", "Tables", "table"),
+        ("/app/files", "Fichiers", "Fichiers", "folder"),
+        ("/connexions", "Connexions", "Connexions", "plug"),
+    ];
     let links: Vec<(&str, &str, &str)> = {
-        let mut list = vec![
-            ("/app", "Mémoire", "home"),
-            ("/journal", "Journal", "pen"),
-            ("/app/dashboards", "Tableaux de bord", "dash"),
-            ("/app/bases", "Tables", "table"),
-            ("/app/files", "Fichiers", "folder"),
-            ("/connexions", "Connexions", "plug"),
-            ("/account", "Compte", "user"),
-        ];
+        let mut list: Vec<(&str, &str, &str)> = MAIN.iter().map(|(href, label, _, ic)| (*href, *label, *ic)).collect();
+        list.push(("/account", "Compte", "user"));
         if admin {
             list.push(("/admin", "Administration", "shield"));
         }
@@ -144,29 +151,55 @@ fn nav_html(account: &str, admin: bool, path: &str, query: &str) -> String {
             .map(|(href, _, _)| *href)
     };
     let mut tabs = String::new();
-    for (href, label, ic) in &links {
+    let mut more = String::new();
+    for (rank, (href, label, short, ic)) in MAIN.iter().enumerate() {
         let mark = if Some(*href) == current { " aria-current=\"page\"" } else { "" };
-        tabs.push_str(&format!("<a href=\"{href}\"{mark}>{}{label}</a>", icon(ic)));
+        let class = if rank < 3 { "" } else { " class=\"sec\"" };
+        let name = if short == label {
+            label.to_string()
+        } else {
+            format!("<span class=\"full\">{label}</span><span class=\"short\">{short}</span>")
+        };
+        tabs.push_str(&format!("<a href=\"{href}\"{class}{mark}>{}<span class=\"lbl\">{name}</span></a>", icon(ic)));
+        if rank >= 3 {
+            more.push_str(&format!("<a href=\"{href}\"{mark}>{}{label}</a>", icon(ic)));
+        }
     }
-    let role = if admin { "<span class=\"badge\">Admin</span>" } else { "" };
+    let more_on = MAIN.iter().skip(3).any(|(href, _, _, _)| Some(*href) == current);
+    let mut account_links = String::new();
+    for (href, label, ic) in links.iter().filter(|(href, _, _)| *href == "/account" || *href == "/admin") {
+        let mark = if Some(*href) == current { " aria-current=\"page\"" } else { "" };
+        account_links.push_str(&format!("<a href=\"{href}\"{mark}>{}{label}</a>", icon(ic)));
+    }
+    let account_on = current == Some("/account") || current == Some("/admin");
+    let role = if admin { " <span class=\"badge\">Admin</span>" } else { "" };
     format!(
         r##"<a class="skip" href="#contenu">Aller au contenu</a>
 <header class="top">
   <div class="bar">
-    <a class="brand" href="/app">{logo}Arcula</a>
+    <a class="brand" href="/app">{logo}<span class="brand-name">Arcula</span></a>
     <form class="find" role="search" method="get" action="/app/search">
       <input type="search" name="q" value="{query}" placeholder="Rechercher" aria-label="Rechercher dans ma mémoire" enterkeyhint="search">
       <button type="submit" class="btn">Chercher</button>
     </form>
-    <div class="who"><span class="muted">{account}</span> {role}
-      <form method="post" action="/logout"><button type="submit" class="btn quiet">Se déconnecter</button></form>
-    </div>
+    <details class="acct{account_class}">
+      <summary aria-label="Compte et déconnexion">{user_icon}</summary>
+      <div class="menu">
+        <p class="menu-who"><span class="muted">Connecté :</span> {account}{role}</p>
+        {account_links}
+        <form method="post" action="/logout"><button type="submit" class="menu-out">Se déconnecter</button></form>
+      </div>
+    </details>
   </div>
-  <nav class="tabs" aria-label="Menu principal">{tabs}</nav>
+  <nav class="tabs" aria-label="Menu principal">{tabs}<details class="more{more_class}"><summary>{more_icon}<span class="lbl">Plus</span></summary><div class="menu">{more}</div></details></nav>
 </header>"##,
         logo = LOGO,
         account = escape(account),
         query = escape(query),
+        user_icon = icon("user"),
+        more_icon = icon("more"),
+        account_class = if account_on { " on" } else { "" },
+        more_class = if more_on { " on" } else { "" },
     )
 }
 
