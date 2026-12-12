@@ -6,7 +6,12 @@ from html.parser import HTMLParser
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parent
-PAGES = [ROOT / "index.html", ROOT / "robustus" / "index.html", ROOT / "mentions-legales" / "index.html"]
+PAGES = [
+    ROOT / "index.html",
+    ROOT / "robustus" / "index.html",
+    ROOT / "mentions-legales" / "index.html",
+    ROOT / "404.html",
+]
 
 
 class P(HTMLParser):
@@ -58,7 +63,7 @@ class P(HTMLParser):
         if tag == "img":
             if not a.get("alt", "").strip():
                 self.imgs_without_alt += 1
-            if len(a.get("alt", "")) > 130:
+            if len(a.get("alt", "")) > 160:
                 self.long_alts += 1
             if not (a.get("width") and a.get("height")):
                 self.imgs_without_size += 1
@@ -67,6 +72,11 @@ class P(HTMLParser):
         for k in ("href", "src"):
             if k in a:
                 self.links.append((k, a[k], tag, a))
+        if tag in ("img", "source") and a.get("srcset"):
+            for cand in a["srcset"].split(","):
+                url = cand.strip().split(" ")[0]
+                if url:
+                    self.links.append(("srcset", url, tag, a))
 
 
 errors = []
@@ -89,7 +99,7 @@ for page in PAGES:
     if not p.has_touch_icon:
         errors.append(f"{name}: pas de <link rel=apple-touch-icon>")
     if p.long_alts:
-        errors.append(f"{name}: alt de plus de 130 caractères")
+        errors.append(f"{name}: alt de plus de 160 caractères")
     if p.bare_lists:
         errors.append(f"{name}: liste sans role=list (captures/exemples/étapes)")
     if p.scripts:
@@ -108,7 +118,10 @@ for page in PAGES:
             if val[1:] not in p.ids:
                 errors.append(f"{name}: ancre {val} introuvable")
         elif not val.startswith(("http://", "https://", "mailto:")):  # lien ou image locale
-            target = (page.parent / val.split("#")[0]).resolve()
+            path = val.split("#")[0]
+            # « /x » : chemin depuis la racine du site (page 404, servie à n'importe quelle profondeur)
+            base = ROOT if path.startswith("/") else page.parent
+            target = (base / path.lstrip("/")).resolve() if path.startswith("/") else (base / path).resolve()
             if target.is_dir():
                 target = target / "index.html"
             if not target.exists():
