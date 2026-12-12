@@ -391,6 +391,9 @@ const SHELL_CSS: &str = r#"
   nav.tabs a:hover { background: var(--soft); }
   /* Liens de liste et de tableau : cible d'au moins 24 px (44 px sur téléphone). Sans priorité, les styles de classe gardent la main. */
   :where(main li > a:first-child, main td > a:first-child) { display: inline-block; padding: .2rem 0; }
+  /* Jour précédent, aujourd'hui, jour suivant : une rangée de commandes, pas un lien dans une phrase. */
+  .daynav { display: flex; flex-wrap: wrap; align-items: center; gap: .5rem; }
+  .daynav a { display: inline-block; padding: .2rem 0; }
   nav.tabs a[aria-current="page"] { background: var(--hl); color: var(--hl-ink); }
   /* Mémoire : arbre + contenu */
   .mem { display: grid; grid-template-columns: 19rem minmax(0, 1fr); gap: 2.5rem; align-items: start; }
@@ -522,6 +525,7 @@ const SHELL_CSS: &str = r#"
     nav.tabs a { flex: none; gap: .35rem; min-height: 44px; padding: 0 .8rem; font-size: .88rem; white-space: nowrap; }
     .side a { flex: 1 1 auto; justify-content: center; text-align: center; padding: .4rem .7rem; min-height: 44px; }
     :where(main li > a:first-child, main td > a:first-child) { display: inline-flex; align-items: center; min-height: 44px; padding: 0; }
+    .daynav a { display: inline-flex; align-items: center; min-height: 44px; padding: 0; }
   }
   @media (max-width: 22.5rem) {
     .brand { font-size: 0; gap: 0; }

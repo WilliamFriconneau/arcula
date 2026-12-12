@@ -1023,7 +1023,7 @@ pub mod web {
         let message_html = if message.is_empty() { String::new() } else { format!("<p class=\"card\"><strong>{}</strong></p>", escape(message)) };
         let body = format!(
             r##"<h1>Journal du {date_e}</h1>
-<p><a href="/journal?date={prev}">← {prev}</a> · <a href="/journal?date={today}">Aujourd'hui</a> · <a href="/journal?date={next}">{next} →</a></p>
+<p class="daynav"><a href="/journal?date={prev}">← {prev}</a> · <a href="/journal?date={today}">Aujourd'hui</a> · <a href="/journal?date={next}">{next} →</a></p>
 {message_html}
 <form method="post" action="/journal">
   <input type="hidden" name="date" value="{date_e}">
