@@ -277,3 +277,100 @@ async fn a_vega_block_ships_its_data_and_libraries_under_the_page_nonce() {
     let executable = html.matches("<script").count() - html.matches("<script type=\"application/json\"").count();
     assert_eq!(executable, html.matches("<script nonce=").count(), "scripts sans nonce");
 }
+
+async fn weather_base(f: &Fixture) -> String {
+    tool(f, "space_create", json!({"name": "meteo"})).await;
+    let base = tool(
+        f,
+        "base_create",
+        json!({"space": "meteo", "name": "Relevés", "columns": [
+            {"name": "id_releve", "kind": "text", "required": true},
+            {"name": "date", "kind": "date", "required": true},
+            {"name": "instant", "kind": "text", "required": true},
+            {"name": "categorie", "kind": "text", "required": true},
+            {"name": "niveau", "kind": "text", "required": true},
+            {"name": "source", "kind": "text", "required": true}
+        ]}),
+    )
+    .await;
+    base["id"].as_str().unwrap().to_owned()
+}
+
+fn weather_manifest(base: &str) -> Value {
+    let kinds = json!([{"value": "pluie", "label": "Pluie"}, {"value": "vent", "label": "Vent fort"}]);
+    let levels = json!([{"value": "faible", "label": "Faible"}, {"value": "fort", "label": "Fort"}]);
+    json!({"version": 2, "title": "Météo", "cards": [
+        {"type": "timeline", "title": "Derniers relevés", "base": base, "columns": ["date", "categorie", "niveau"],
+         "choices": {"categorie": kinds, "niveau": levels}, "exclude": {"categorie": ["masque"]},
+         "sort": "-date", "limit": 10, "fold": "closed"},
+        {"type": "entry", "title": "Noter un relevé", "base": base, "width": "w12", "fold": "closed",
+         "choices": {"categorie": kinds, "niveau": levels},
+         "entry": {"columns": ["date", "categorie", "niveau"], "defaults": {"date": "today"},
+                   "fixed": {"source": "web"}, "generated": {"id_releve": "uuid", "instant": "date"}}}
+    ]})
+}
+
+#[tokio::test]
+async fn closed_lists_hidden_values_exclusions_and_folds() {
+    let f = fixture();
+    let base = weather_base(&f).await;
+    tool(&f, "base_add", json!({"base": base, "rows": [
+        {"values": {"id_releve": "a", "date": "2026-01-02", "instant": "2026-01-02", "categorie": "vent", "niveau": "fort", "source": "test"}},
+        {"values": {"id_releve": "b", "date": "2026-01-03", "instant": "2026-01-03", "categorie": "masque", "niveau": "faible", "source": "test"}}
+    ]})).await;
+    let id = put_manifest(&f, "meteo", "meteo.dashboard.json", &weather_manifest(&base)).await;
+    let (status, html) = get(&f, &format!("/app/dashboard/meteo/{id}")).await;
+    assert_eq!(status, StatusCode::OK);
+    // Listes fermées : un select, et l'étiquette à la place de la valeur stockée.
+    assert!(html.contains("<select id=\"f_categorie\" name=\"f_categorie\" required>"), "{html}");
+    assert!(html.contains("<option value=\"vent\">Vent fort</option>") && html.contains("<option value=\"fort\">Fort</option>"), "{html}");
+    assert!(html.contains("Vent fort</div>") || html.contains("Vent fort ·") || html.contains("> Vent fort"), "étiquette dans la frise : {html}");
+    // Exclusion : la ligne masquée n'arrive pas jusqu'à la page.
+    assert!(!html.contains("masque") && !html.contains("2026-01-03") && !html.contains("3 janv"), "{html}");
+    // Replis : les deux cartes sont fermées, la saisie prend toute la largeur.
+    assert_eq!(html.matches("<details><summary>").count(), 2, "{html}");
+    assert!(html.contains("class=\"dcard w12\" id=\"carte-1\""), "{html}");
+    // Les valeurs cachées ne sont pas des champs du formulaire.
+    assert!(!html.contains("f_source") && !html.contains("f_id_releve") && !html.contains("f_instant"), "{html}");
+    // Saisie : la valeur hors liste est refusée, rien n'est écrit, la carte reste ouverte.
+    let route = format!("/app/dashboard/meteo/{id}/saisie");
+    let (status, refused, _) = post(&f, &route, "csrf=c&card=1&f_date=2026-02-03&f_categorie=neige&f_niveau=fort", true).await;
+    assert_eq!(status, StatusCode::BAD_REQUEST);
+    assert!(refused.contains("Choisissez une valeur de la liste") && refused.contains("<details open><summary>"), "{refused}");
+    assert_eq!(tool(&f, "base_rows", json!({"base": base})).await["items"].as_array().unwrap().len(), 2);
+    // Saisie valide : les valeurs fixes et calculées complètent la ligne.
+    let (status, _, location) = post(&f, &route, "csrf=c&card=1&f_date=2026-02-03&f_categorie=pluie&f_niveau=faible", true).await;
+    assert!(status.is_redirection(), "{status}");
+    assert!(location.unwrap().contains("?ok=1"));
+    let rows = tool(&f, "base_rows", json!({"base": base})).await;
+    let new = rows["items"].as_array().unwrap().iter().find(|r| r["values"]["categorie"] == "pluie").unwrap().clone();
+    assert_eq!(new["values"]["source"], "web");
+    assert_eq!(new["values"]["instant"], "2026-02-03");
+    assert_eq!(new["values"]["id_releve"].as_str().unwrap().len(), 32);
+}
+
+#[tokio::test]
+async fn a_dashboard_with_a_bad_list_fold_or_width_is_refused() {
+    let f = fixture();
+    let base = weather_base(&f).await;
+    for (field, value) in [
+        ("choices", json!({"categorie": []})),
+        ("choices", json!({"categorie": [{"value": "", "label": "Vide"}]})),
+        ("choices", json!({"absente": [{"value": "a", "label": "A"}]})),
+        ("fold", json!("moitié")),
+        ("width", json!("w5")),
+        ("exclude", json!({"categorie": "pas une liste"})),
+    ] {
+        let mut card = json!({"type": "table", "title": "Relevés", "base": base, "columns": ["date", "categorie"]});
+        card[field] = value.clone();
+        let manifest = json!({"version": 2, "title": "Météo", "cards": [card]});
+        let id = put_manifest(&f, "meteo", &format!("bad-{field}.dashboard.json"), &manifest).await;
+        let (_, html) = get(&f, &format!("/app/dashboard/meteo/{id}")).await;
+        assert!(html.contains("Ce bloc ne peut pas être affiché"), "{field}={value}: {html}");
+    }
+    let card = json!({"type": "entry", "title": "Noter", "base": base,
+        "entry": {"columns": ["date"], "generated": {"instant": "maintenant"}}});
+    let id = put_manifest(&f, "meteo", "bad-generated.dashboard.json", &json!({"version": 2, "title": "Météo", "cards": [card]})).await;
+    let (_, html) = get(&f, &format!("/app/dashboard/meteo/{id}")).await;
+    assert!(html.contains("Ce bloc ne peut pas être affiché"), "{html}");
+}

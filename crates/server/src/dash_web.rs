@@ -70,6 +70,24 @@ fn label_of(card: &Value, column: &str) -> String {
     }
 }
 
+/// The form text of a stored value: strings as they are, numbers and booleans as JSON.
+fn choice_key(value: &Value) -> String {
+    match value {
+        Value::String(text) => text.clone(),
+        other => other.to_string(),
+    }
+}
+
+/// The closed list of a column, as (stored value, label), when the card has one.
+fn choices_of(card: &Value, column: &str) -> Option<Vec<(Value, String)>> {
+    let list = card["choices"][column].as_array()?;
+    Some(
+        list.iter()
+            .map(|item| (item["value"].clone(), item["label"].as_str().map(str::to_string).unwrap_or_else(|| choice_key(&item["value"]))))
+            .collect(),
+    )
+}
+
 fn entry_form(card: &Value, index: usize, space: &str, id: &str, csrf: &str, values: &HashMap<String, String>, banner: &str) -> String {
     let columns: Vec<String> = card["entry"]["columns"]
         .as_array()
@@ -108,7 +126,18 @@ fn entry_form(card: &Value, index: usize, space: &str, id: &str, csrf: &str, val
         let field = format!("f_{column}");
         let req = if required { " required" } else { "" };
         let clock = matches!(column.as_str(), "heure" | "time") && (value.is_empty() || (value.len() == 5 && value.as_bytes()[2] == b':'));
-        let input = match kind {
+        let input = match (choices_of(card, column), kind) {
+            (Some(list), _) => {
+                let mut select = format!("<select id=\"{f}\" name=\"{f}\"{req}><option value=\"\">—</option>", f = escape(&field));
+                for (stored, label) in &list {
+                    let key = choice_key(stored);
+                    let selected = if key == value { " selected" } else { "" };
+                    select.push_str(&format!("<option value=\"{}\"{selected}>{}</option>", escape(&key), escape(label)));
+                }
+                select.push_str("</select>");
+                select
+            }
+            (None, kind) => match kind {
             "text" if clock => format!("<input type=\"time\" id=\"{f}\" name=\"{f}\" value=\"{v}\"{req}>", f = escape(&field), v = escape(&value)),
             "date" => format!("<input type=\"date\" id=\"{f}\" name=\"{f}\" value=\"{v}\"{req}>", f = escape(&field), v = escape(&value)),
             "number" => format!("<input type=\"number\" step=\"any\" inputmode=\"decimal\" id=\"{f}\" name=\"{f}\" value=\"{v}\"{req}>", f = escape(&field), v = escape(&value)),
@@ -121,6 +150,7 @@ fn entry_form(card: &Value, index: usize, space: &str, id: &str, csrf: &str, val
                 )
             }
             _ => format!("<input type=\"text\" id=\"{f}\" name=\"{f}\" value=\"{v}\" maxlength=\"500\"{req}>", f = escape(&field), v = escape(&value)),
+            },
         };
         out.push_str(&format!(
             "<div class=\"field\"><label for=\"{}\">{}{}</label>{input}</div>",
@@ -140,8 +170,10 @@ fn cell(card: &Value, column: &str, value: &Value) -> String {
         .and_then(|list| list.iter().find(|c| c["name"] == column))
         .and_then(|c| c["kind"].as_str())
         .unwrap_or("");
-    let shown = match (kind, value.as_str()) {
-        ("date", Some(text)) => words::date(text),
+    let chosen = choices_of(card, column).and_then(|list| list.into_iter().find(|(stored, _)| stored == value).map(|(_, label)| label));
+    let shown = match (chosen, kind, value.as_str()) {
+        (Some(label), _, _) => label,
+        (None, "date", Some(text)) => words::date(text),
         _ => show(value),
     };
     escape(&shown)
@@ -384,6 +416,13 @@ fn heading(title: &str) -> (String, String) {
 }
 
 fn width_of(card: &Value) -> &'static str {
+    match card["width"].as_str() {
+        Some("w3") => return "w3",
+        Some("w6") => return "w6",
+        Some("w8") => return "w8",
+        Some("w12") => return "w12",
+        _ => {}
+    }
     match card["type"].as_str().or_else(|| card["kind"].as_str()).unwrap_or("") {
         "kpi" => "w3",
         "metric" | "timeline" | "entry" => "w6",
@@ -400,6 +439,8 @@ const VEGA_RENDER: &str = r#"<script>(function () {
   function render() {
     document.querySelectorAll('.vchart').forEach(function (div) {
       if (div.dataset.rendered) return;
+      // A folded card has no width yet: it is drawn when it opens.
+      if (div.closest('details:not([open])')) return;
       var specEl = div.parentElement && div.parentElement.querySelector('.vspec');
       if (!specEl) return;
       try {
@@ -409,6 +450,7 @@ const VEGA_RENDER: &str = r#"<script>(function () {
       } catch (e) { console.error('vega', e); }
     });
   }
+  document.addEventListener('toggle', render, true);
   if (document.readyState === 'loading') {
     document.addEventListener('DOMContentLoaded', render);
   } else { render(); }
@@ -452,7 +494,7 @@ fn render_card(
     csrf: &str,
     values: &HashMap<String, String>,
     banner: &str,
-    open: bool,
+    fold: Option<bool>,
 ) -> String {
     let (head, rest) = heading(card["title"].as_str().filter(|t| !t.trim().is_empty()).unwrap_or("Bloc"));
     let mut title = format!("<h2>{}</h2>", escape(&head));
@@ -484,7 +526,7 @@ fn render_card(
     };
     let width = if broken { "w6" } else { width_of(card) };
     let mut out = format!("<section class=\"dcard {width}\" id=\"carte-{index}\" data-type=\"{}\">", escape(if broken { "error" } else { kind }));
-    if kind == "entry" && !broken {
+    if let (Some(open), false) = (fold, broken) {
         let open = if open { " open" } else { "" };
         out.push_str(&format!("<details{open}><summary>{title}</summary><div class=\"body\">{body}</div></details>"));
     } else {
@@ -640,8 +682,15 @@ fn render_page(
                 }
             }
         }
-        let open = forms <= 3 || !banner.is_empty() || !values.is_empty();
-        body.push_str(&render_card(card, index, space, id, &csrf, &values, &banner, open));
+        // A card the user is working in (a message, values sent back) is always open.
+        let busy = !banner.is_empty() || !values.is_empty();
+        let fold = match card["fold"].as_str() {
+            Some("open") => Some(true),
+            Some("closed") => Some(busy),
+            _ if card["type"] == "entry" => Some(forms <= 3 || busy),
+            _ => None,
+        };
+        body.push_str(&render_card(card, index, space, id, &csrf, &values, &banner, fold));
     }
     body.push_str("</div>");
     if cards.iter().any(|c| c["type"] == "vega" || c["kind"] == "vega") {
@@ -677,6 +726,33 @@ pub async fn dashboard_page(
     }
     let notice = query.ok.as_deref().and_then(|n| n.parse::<usize>().ok()).map(|i| (i, true, "Ligne enregistrée.".to_string()));
     render_page(&app, &account, &headers, &space, &id, notice, None, query.reprendre, StatusCode::OK)
+}
+
+/// Values the form does not show: `fixed` ones as written in the card, `generated`
+/// ones computed now ("uuid": a new identifier, "date": the date column of the form).
+fn add_hidden_values(card: &Value, columns: &[String], values: &mut serde_json::Map<String, Value>) {
+    if let Some(fixed) = card["entry"]["fixed"].as_object() {
+        for (name, value) in fixed {
+            values.entry(name.clone()).or_insert_with(|| value.clone());
+        }
+    }
+    let date_column = card["schema"]
+        .as_array()
+        .and_then(|list| list.iter().find(|c| c["kind"] == "date" && columns.iter().any(|name| c["name"] == name.as_str())))
+        .and_then(|c| c["name"].as_str())
+        .map(str::to_string);
+    if let Some(generated) = card["entry"]["generated"].as_object() {
+        for (name, how) in generated {
+            let value = match how.as_str() {
+                Some("uuid") => Some(json!(uuid::Uuid::new_v4().simple().to_string())),
+                Some("date") => date_column.as_ref().and_then(|date| values.get(date).cloned()),
+                _ => None,
+            };
+            if let Some(value) = value {
+                values.entry(name.clone()).or_insert(value);
+            }
+        }
+    }
 }
 
 pub async fn dashboard_entry(
@@ -723,6 +799,15 @@ pub async fn dashboard_entry(
             }
             continue;
         }
+        if let Some(list) = choices_of(card, column) {
+            match list.into_iter().find(|(stored, _)| choice_key(stored) == raw) {
+                Some((stored, _)) => {
+                    values.insert(column.clone(), stored);
+                    continue;
+                }
+                None => return fail(format!("Choisissez une valeur de la liste pour « {label} »."), sent),
+            }
+        }
         let parsed = match kind {
             "number" => raw.replace(',', ".").parse::<f64>().ok().filter(|f| f.is_finite()).map(|f| json!(f)),
             "integer" => raw.parse::<i64>().ok().map(|n| json!(n)),
@@ -744,6 +829,7 @@ pub async fn dashboard_entry(
     if values.is_empty() {
         return fail("Remplissez au moins un champ.".to_string(), sent);
     }
+    add_hidden_values(card, &columns, &mut values);
     let base = card["base"].as_str().unwrap_or("").to_string();
     let result = crate::mcp::run_tool(&app, &auth, "base_add", json!({"base": base, "rows": [{"values": values}]}));
     match result {
