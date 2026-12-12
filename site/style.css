@@ -94,7 +94,7 @@ main { max-width: 68rem; margin: 0 auto; padding: 0 var(--gutter) 3rem; width: 1
 .hero .tagline {
   margin: 0 0 1.25rem; font-size: clamp(1.875rem, 8vw, 2.5rem);
   line-height: 1.12; letter-spacing: -0.02em; font-weight: 750;
-  text-wrap: balance;
+  text-wrap: balance; hyphens: auto; /* mot trop long en texte très agrandi : coupé à la césure française, pas au milieu */
 }
 .hero p, .hero .state li { font-size: 1.1875rem; margin: 0 0 1.25rem; }
 .hero .state { border-left: 3px solid var(--line); padding-left: 0.85rem; margin: 0 0 1.25rem; }
