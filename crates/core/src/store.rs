@@ -1747,9 +1747,37 @@ impl Store {
         ) {
             serde_json::from_value::<NotePayload>(payload.clone())?;
         }
-        // IMMEDIATE: the write lock is taken before the chain tip is read. A deferred transaction
-        // that reads first and writes second fails at once with "database is locked" (stale
-        // snapshot, the busy timeout does not apply) when another connection committed in between.
+        // A descheduled thread can hold the write lock past the busy window;
+        // retry with a fresh transaction. A failed attempt wrote nothing, and
+        // the chain tip is re-read on every attempt.
+        const ATTEMPTS: u32 = 3;
+        for attempt in 0..ATTEMPTS {
+            let result = self.append_once(account, space, kind, actor, &payload);
+            match result {
+                Err(Error::Sqlite(ref err))
+                    if err.sqlite_error_code() == Some(rusqlite::ErrorCode::DatabaseBusy)
+                        && attempt + 1 < ATTEMPTS =>
+                {
+                    std::thread::sleep(Duration::from_millis(50));
+                }
+                _ => return result,
+            }
+        }
+        unreachable!("every attempt returns")
+    }
+
+    /// One append. IMMEDIATE: the write lock is taken before the chain tip is
+    /// read. A deferred transaction that reads first and writes second fails
+    /// at once with "database is locked" (stale snapshot, the busy timeout
+    /// does not apply) when another connection committed in between.
+    fn append_once(
+        &mut self,
+        account: &str,
+        space: &str,
+        kind: EventKind,
+        actor: &str,
+        payload: &Value,
+    ) -> Result<Event> {
         let tx = self.conn.transaction_with_behavior(rusqlite::TransactionBehavior::Immediate)?;
         let prev_hash: String = tx
             .query_row(
@@ -1764,7 +1792,7 @@ impl Store {
             space,
             kind,
             actor,
-            payload,
+            payload.clone(),
             now(),
             &prev_hash,
         );
@@ -1790,8 +1818,28 @@ impl Store {
 
     /// Insert many events in one transaction, keeping the hash chain.
     pub fn append_batch(&mut self, batch: Vec<NewEvent>) -> Result<usize> {
-        // IMMEDIATE: the write lock is taken first, so the chain tip read below cannot go stale
-        // and a second writer waits (busy timeout) instead of failing with "database is locked".
+        // Same retry as append: a descheduled thread can hold the write lock
+        // past the busy window; a failed attempt wrote nothing.
+        const ATTEMPTS: u32 = 3;
+        for attempt in 0..ATTEMPTS {
+            let result = self.append_batch_once(&batch);
+            match result {
+                Err(Error::Sqlite(ref err))
+                    if err.sqlite_error_code() == Some(rusqlite::ErrorCode::DatabaseBusy)
+                        && attempt + 1 < ATTEMPTS =>
+                {
+                    std::thread::sleep(Duration::from_millis(50));
+                }
+                _ => return result,
+            }
+        }
+        unreachable!("every attempt returns")
+    }
+
+    /// One batch. IMMEDIATE: the write lock is taken first, so the chain tip
+    /// read below cannot go stale and a second writer waits (busy timeout)
+    /// instead of failing with "database is locked".
+    fn append_batch_once(&mut self, batch: &[NewEvent]) -> Result<usize> {
         let tx = self.conn.transaction_with_behavior(rusqlite::TransactionBehavior::Immediate)?;
         let mut previous: String = tx
             .query_row(
@@ -1808,7 +1856,7 @@ impl Store {
                 &item.space,
                 item.kind,
                 &item.actor,
-                item.payload,
+                item.payload.clone(),
                 item.at,
                 &previous,
             );
