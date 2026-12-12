@@ -1019,11 +1019,14 @@ pub mod web {
         };
         let prev = shift(date, -1).unwrap_or_default();
         let next = shift(date, 1).unwrap_or_default();
+        // Dates courtes pour que les trois liens tiennent sur une ligne de téléphone ; la date complète reste lue par le lecteur d'écran.
+        let (prev_short, next_short) = (escape(&crate::words::short_date(&prev)), escape(&crate::words::short_date(&next)));
+        let (prev_long, next_long) = (escape(&crate::words::date(&prev)), escape(&crate::words::date(&next)));
         let known_json = serde_json::to_string(&known).unwrap_or_else(|_| "[]".to_string());
         let message_html = if message.is_empty() { String::new() } else { format!("<p class=\"card\"><strong>{}</strong></p>", escape(message)) };
         let body = format!(
             r##"<h1>Journal du {date_e}</h1>
-<p class="daynav"><a href="/journal?date={prev}">← {prev}</a> · <a href="/journal?date={today}">Aujourd'hui</a> · <a href="/journal?date={next}">{next} →</a></p>
+<p class="daynav"><a href="/journal?date={prev}" aria-label="Jour précédent, {prev_long}">← {prev_short}</a><a href="/journal?date={today}">Aujourd'hui</a><a href="/journal?date={next}" aria-label="Jour suivant, {next_long}">{next_short} →</a></p>
 {message_html}
 <form method="post" action="/journal">
   <input type="hidden" name="date" value="{date_e}">
