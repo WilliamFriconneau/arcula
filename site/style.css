@@ -1,6 +1,6 @@
 /* Site public d'Arcula : statique, sans script, sans ressource externe.
    Palette de l'app : fond #f9f7f1, encre #2a261f, bouton #2e2a22, mode sombre.
-   Échelle de texte (rem) : note 0,9 · corps 1,0625 · chapô 1,125 (mobile) puis 1,1875 · h3 1,35 · h2 1,5 à 2 · h1 1,75 à 3. */
+   Échelle de texte (rem) : note 0,9 · corps 1,0625 · chapô 1,125 (mobile) puis 1,1875 · h3 1,35 · h2 1,5 à 2 · h1 1,875 à 2,5 (toujours au moins 1,25 fois le h2). */
 :root {
   --bg: #f9f7f1;
   --ink: #2a261f;
@@ -90,9 +90,9 @@ a:focus-visible, .btn:focus-visible {
 .nw { display: inline-block; } /* « mini-appli » ne se coupe pas au trait d'union, sauf si la ligne est trop étroite */
 main { max-width: 68rem; margin: 0 auto; padding: 0 var(--gutter) 3rem; width: 100%; flex: 1 0 auto; }
 .hero { padding: 1.75rem 0 1.5rem; }
-.hero > p, .hero-text > p, .hero > .state { max-width: 68ch; }
+.hero > p, .hero-text > p, .hero > .state { max-width: 44rem; }
 .hero .tagline {
-  margin: 0 0 1.25rem; font-size: clamp(1.9rem, 6.5vw, 3rem);
+  margin: 0 0 1.25rem; font-size: clamp(1.875rem, 8vw, 2.5rem);
   line-height: 1.12; letter-spacing: -0.02em; font-weight: 750;
   text-wrap: balance;
 }
@@ -106,19 +106,21 @@ main { max-width: 68rem; margin: 0 auto; padding: 0 var(--gutter) 3rem; width: 1
 .hero .note { font-size: 0.9rem; color: var(--muted); margin: 0 0 0.75rem; }
 .hero .actions { margin-bottom: 0.75rem; }
 /* Petit écran : titre de page nettement plus grand que les titres de section (échelle 1,35), chapô au moins aussi grand que le corps */
+@media (max-width: 51.99rem) {
+  .only-small { display: block; }
+  .captures li.extra { display: none; }
+}
 @media (max-width: 43.99rem) {
   .hero { padding-top: 0.75rem; }
-  .hero .tagline { font-size: clamp(1.75rem, 7.2vw, 2.25rem); margin-bottom: 0.75rem; text-wrap: wrap; }
+  .hero .tagline { margin-bottom: 0.75rem; text-wrap: wrap; }
   .hero p, .hero .state li { font-size: 1.125rem; line-height: 1.55; margin-bottom: 0.75rem; }
   .hero .state { margin-bottom: 0.75rem; }
   .hero .state li { font-size: 1.0625rem; margin-bottom: 0.5rem; }
-  .only-small { display: block; }
-  .captures li.extra { display: none; }
   .hero .actions { gap: 0.5rem; margin-bottom: 0.5rem; }
   .hero .note { font-size: 0.9rem; line-height: 1.45; margin-bottom: 0.5rem; }
 }
 @media (min-width: 62rem) {
-  .hero .tagline { font-size: clamp(2.2rem, 3vw, 2.5rem); margin-bottom: 1rem; }
+  .hero .tagline { margin-bottom: 1rem; }
   .hero p { margin-bottom: 1rem; }
 }
 
@@ -144,6 +146,9 @@ main { max-width: 68rem; margin: 0 auto; padding: 0 var(--gutter) 3rem; width: 1
 .section li { margin: 0.4rem 0; }
 /* Lien seul sur sa ligne, cible tactile d'au moins 44 px */
 a.more { display: inline-flex; align-items: center; min-height: 44px; font-weight: 600; }
+.hero a.more { font-size: 1rem; }
+/* Texte très agrandi : aucun libellé ne doit déborder */
+a.more, .site-nav a, .toc a { overflow-wrap: anywhere; }
 
 /* Boutons */
 .actions { display: flex; flex-wrap: wrap; gap: 0.75rem; margin: 0 0 1.5rem; }
@@ -154,10 +159,11 @@ a.more { display: inline-flex; align-items: center; min-height: 44px; font-weigh
   background: var(--btn-bg); color: var(--btn-ink);
   font-weight: 650; text-decoration: none; border: 2px solid var(--btn-bg);
 }
+.btn:focus-visible { border-radius: 12px; }
 .btn.secondary { background: transparent; color: var(--ink); border-color: var(--ink); }
 .btn:hover { text-decoration: underline; text-decoration-thickness: 2px; box-shadow: 0 3px 0 var(--focus); }
 .btn.secondary:hover { background: var(--soft); }
-@media (max-width: 30rem) { .actions .btn { flex: 1 1 100%; } }
+@media (max-width: 30rem) { .actions { display: grid; grid-template-columns: minmax(0, 1fr); grid-auto-rows: 1fr; } }
 
 /* Deux piliers et exemples */
 .grid { display: grid; gap: 1rem; grid-template-columns: minmax(0, 1fr); margin: 1rem 0; align-items: start; }
@@ -168,7 +174,8 @@ a.more { display: inline-flex; align-items: center; min-height: 44px; font-weigh
 .card.done { border: 2px solid var(--ink); padding: calc(1.1rem - 1px) calc(1.2rem - 1px); }
 .card h3 { margin-top: 0; }
 .card p:last-child { margin-bottom: 0; }
-.card.pillar p { max-width: none; }
+.card.pillar p, .card.wide p { max-width: none; }
+.section > .card.wide { margin: 0; }
 .examples, .section .examples { list-style: none; padding: 0; max-width: none; margin: 1rem 0; display: grid; gap: 1rem; grid-template-columns: minmax(0, 1fr); align-items: start; }
 .examples li { margin: 0; min-width: 0; }
 .examples p { max-width: none; }
@@ -203,8 +210,8 @@ a.more { display: inline-flex; align-items: center; min-height: 44px; font-weigh
 .faq dd { margin: 0; }
 
 /* Captures d'écran réelles de l'app, sur données fictives.
-   Pas de défilement horizontal : en dessous de 44 rem, les captures passent à la ligne (une colonne sur téléphone ;
-   l'accueil n'en montre qu'une), donc le focus clavier est toujours visible. À partir de 44 rem : côte à côte. */
+   Pas de défilement horizontal : en dessous de 52 rem, les captures passent à la ligne (une colonne sur téléphone ;
+   l'accueil n'en montre qu'une), donc le focus clavier est toujours visible. À partir de 52 rem : côte à côte. */
 .captures, .section .captures {
   display: flex; flex-wrap: wrap; justify-content: center; gap: 1.5rem 1rem;
   margin: 1rem 0 0.5rem; padding: 0.25rem; list-style: none; max-width: none;
@@ -220,7 +227,7 @@ a.more { display: inline-flex; align-items: center; min-height: 44px; font-weigh
   .capture img { border-color: #6a6350; box-shadow: 0 0 0 1px #4a4538, 0 8px 28px rgba(0, 0, 0, 0.55); }
   .capture a:hover img { box-shadow: 0 0 0 3px var(--focus); }
 }
-@media (min-width: 44rem) {
+@media (min-width: 52rem) {
   .captures, .section .captures { flex-wrap: nowrap; }
   .captures li, .section .captures li { flex: 1 1 0; min-width: 0; max-width: 20rem; }
 }
