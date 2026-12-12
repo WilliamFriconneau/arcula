@@ -131,6 +131,8 @@ try {
   await app.getByRole("button", { name: "Série 1 ✓" }).waitFor();
   await app.getByText(/Repos 1:/).waitFor();
   await shoot("seance-2-repos");
+  await app.getByRole("button", { name: "Passer" }).click();
+  await app.locator("#rest").waitFor({ state: "hidden" });
   let done = (await rowsOf("carnet")).find((v) => v.date === today && v.statut === "fait" && v.exercice === "Presse d'exemple");
   assert.deepEqual([done.reps, done.charge, done.rpe, done.douleur, done.douleur_zone, done.charge_prevue], [11, 45, 8, 1, "zone d'essai", 40]);
   assert.ok(done.heure_debut);
@@ -154,9 +156,7 @@ try {
   await app.getByRole("button", { name: "Curl d'exemple" }).click();
   await app.getByRole("heading", { name: "Curl d'exemple" }).waitFor();
   await app.getByRole("button", { name: "Série faite" }).click();
-  // La série est enregistrée avant « Fini » : un appui pendant l'envoi est ignoré.
-  await app.getByText(/Repos \d/).waitFor();
-  await app.getByRole("button", { name: "Passer" }).click();
+  // « Fini » tout de suite : l'appui attend la fin de l'envoi de la série au lieu d'être perdu.
   await app.getByRole("button", { name: "Fini" }).click();
   await app.getByRole("heading", { name: "Séance terminée" }).waitFor();
   await shoot("seance-5-fin");

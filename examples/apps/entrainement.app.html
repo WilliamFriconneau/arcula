@@ -497,11 +497,15 @@ function timer(s){end=Date.now()+s*1000;$('#rest').hidden=false;clearInterval(ti
 function count(){const s=Math.max(0,Math.ceil((end-Date.now())/1000));$('#left').textContent=s?`Repos ${Math.floor(s/60)}:${pad(s%60)}`:'Repos terminé';if(!s)clearInterval(tick)}
 function stop(){clearInterval(tick);$('#rest').hidden=true}
 
+// « Fini » pendant un envoi n'est pas perdu : il passe juste après.
+let after=null;
 async function run(work){
   if(busy) return;
   busy=true;error='';
   try{await work()}catch(e){error=e.message}
   busy=false;await show().catch(e=>{error=e.message;render()});
+  const next=after;after=null;
+  if(next&&!error) await run(next);
 }
 
 document.addEventListener('click',e=>{
@@ -520,7 +524,7 @@ document.addEventListener('click',e=>{
     document.querySelector(`[data-v="${k}"]`).textContent=num(draft[k]);return;
   }
   if(a==='rpe'){draft.rpe=draft.rpe===+t.dataset.n?null:+t.dataset.n;for(const b of document.querySelectorAll('[data-act=rpe]'))b.classList.toggle('on',+b.dataset.n===draft.rpe);return}
-  if(busy) return;
+  if(busy){if(a==='finish')after=finish;return}
   error='';
   if(a==='prev'||a==='next'){idx+=a==='next'?1:-1;cur=null;return show()}
   if(a==='set'){pick(rows.find(r=>r.id===t.dataset.id));return render()}
