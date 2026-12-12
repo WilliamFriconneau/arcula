@@ -694,15 +694,29 @@ impl Store {
         ] {
             ensure_column(&conn, "accounts", column, ddl)?;
         }
-        conn.execute(
-            "UPDATE api_keys SET key_id = lower(hex(randomblob(8))) WHERE key_id IS NULL",
-            [],
-        )?;
-        conn.execute(
-            "UPDATE api_keys SET name = coalesce(name, label, 'clé') WHERE name IS NULL",
-            [],
-        )?;
-        conn.execute("UPDATE api_keys SET scope = 'admin' WHERE scope IS NULL OR scope = ''", [])?;
+        // Migration backfills: only take a write lock when there is actually
+        // something to backfill, so a fresh database opens without locking.
+        let needs_key_id: i64 = conn
+            .query_row("SELECT count(*) FROM api_keys WHERE key_id IS NULL", [], |r| r.get(0))?;
+        if needs_key_id > 0 {
+            conn.execute(
+                "UPDATE api_keys SET key_id = lower(hex(randomblob(8))) WHERE key_id IS NULL",
+                [],
+            )?;
+        }
+        let needs_name: i64 = conn
+            .query_row("SELECT count(*) FROM api_keys WHERE name IS NULL", [], |r| r.get(0))?;
+        if needs_name > 0 {
+            conn.execute(
+                "UPDATE api_keys SET name = coalesce(name, label, 'clé') WHERE name IS NULL",
+                [],
+            )?;
+        }
+        let needs_scope: i64 = conn
+            .query_row("SELECT count(*) FROM api_keys WHERE scope IS NULL OR scope = ''", [], |r| r.get(0))?;
+        if needs_scope > 0 {
+            conn.execute("UPDATE api_keys SET scope = 'admin' WHERE scope IS NULL OR scope = ''", [])?;
+        }
         Ok(Store { conn, key: None })
     }
 
