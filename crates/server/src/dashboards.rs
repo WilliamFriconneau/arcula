@@ -214,7 +214,7 @@ fn load_bytes(app: &App, auth: &KeyAuth, entry: &Listed<'_>) -> Result<Vec<u8>> 
 
 /// Types of block the server computes: version 1 (`kind`) and version 2 (`type`).
 pub const KINDS_V1: [&str; 3] = ["table", "timeline", "metric"];
-pub const KINDS_V2: [&str; 6] = ["kpi", "line", "bar", "table", "timeline", "entry"];
+pub const KINDS_V2: [&str; 7] = ["kpi", "line", "bar", "table", "timeline", "entry", "vega"];
 
 /// The dashboards of the account as (id, space, title), for the web pages.
 pub fn listing(app: &App, account: &str) -> Vec<(String, String)> {
@@ -510,6 +510,7 @@ enum Kind {
     Table,
     Timeline,
     Entry,
+    Vega,
 }
 
 impl Kind {
@@ -521,6 +522,7 @@ impl Kind {
             Self::Table => "table",
             Self::Timeline => "timeline",
             Self::Entry => "entry",
+            Self::Vega => "vega",
         }
     }
 }
@@ -570,6 +572,30 @@ pub(crate) struct CardV2 {
     sort: Option<String>,
     limit: Option<usize>,
     entry: Option<Entry>,
+    /// Vega-Lite spec (data.values is filled by the server with the rows).
+    #[serde(default)]
+    spec: Option<Value>,
+    /// Optional reshape of the wide rows into long format for the spec.
+    #[serde(default)]
+    long: Option<LongSpec>,
+    /// Optional manual legend (round swatches) rendered above the chart.
+    #[serde(default)]
+    legend: Option<Value>,
+}
+
+/// Reshape wide rows (one row per date with several metric columns) into
+/// long rows (one row per date per metric), for Vega-Lite specs that use a
+/// single value field with a series (color) encoding.
+#[derive(Deserialize)]
+struct LongSpec {
+    /// Column kept as the row identifier (e.g. the date).
+    id: String,
+    /// Name of the new series column in the long rows.
+    series: String,
+    /// Name of the new value column in the long rows.
+    value: String,
+    /// Wide column -> series label, in display order.
+    fields: Map<String, Value>,
 }
 
 
@@ -601,6 +627,23 @@ fn number(value: f64) -> Value {
     } else {
         json!(rounded)
     }
+}
+
+/// Reshape wide rows into long rows (one row per date per metric).
+fn reshape_long(rows: &[BaseRow], long: &LongSpec) -> Vec<Value> {
+    let mut out = Vec::new();
+    for row in rows {
+        let id = row.values.get(&long.id).cloned().unwrap_or(Value::Null);
+        for (field, label) in &long.fields {
+            let value = row.values.get(field).cloned().unwrap_or(Value::Null);
+            let mut obj = Map::new();
+            obj.insert(long.id.clone(), id.clone());
+            obj.insert(long.series.clone(), Value::String(label.as_str().unwrap_or(field).to_string()));
+            obj.insert(long.value.clone(), value);
+            out.push(Value::Object(obj));
+        }
+    }
+    out
 }
 
 fn compare(left: Option<&Value>, right: Option<&Value>) -> Ordering {
@@ -797,7 +840,35 @@ impl<'a> Snap<'a> {
                 &mut result,
                 limit,
             )?;
-            if card.kind != Kind::Kpi {
+            if card.kind == Kind::Vega {
+                let spec = card.spec.clone().expect("checked in effective_columns");
+                let data: Vec<Value> = match &card.long {
+                    Some(long) => reshape_long(&rows, long),
+                    None => rows
+                        .iter()
+                        .map(|row| {
+                            let kept: Map<String, Value> = row
+                                .values
+                                .iter()
+                                .filter(|(name, _)| columns.contains(name))
+                                .map(|(name, value)| (name.clone(), value.clone()))
+                                .collect();
+                            Value::Object(kept)
+                        })
+                        .collect(),
+                };
+                // The server always supplies the data: a spec never loads a URL.
+                let mut filled = spec;
+                if let Some(object) = filled.as_object_mut() {
+                    object.insert("data".to_string(), json!({ "values": data.clone() }));
+                }
+                result["spec"] = filled;
+                if let Some(legend) = &card.legend {
+                    result["legend"] = legend.clone();
+                }
+                result["rows"] = Value::Array(data);
+                result["row_ids"] = json!([]);
+            } else if card.kind != Kind::Kpi {
                 result["row_ids"] =
                     json!(rows.iter().map(|row| row.id.clone()).collect::<Vec<_>>());
                 let kept: HashSet<&String> = columns.iter().collect();
@@ -917,6 +988,20 @@ impl<'a> Snap<'a> {
                 }
             }
             Kind::Table | Kind::Timeline => {
+                if card.period_days.is_some() {
+                    self.need_date(plan)?;
+                }
+            }
+            Kind::Vega => {
+                if card.spec.is_none() {
+                    return Err(invalid("A vega card needs a spec"));
+                }
+                if let Some(long) = &card.long {
+                    plan.column(&long.id)?;
+                    for field in long.fields.keys() {
+                        plan.column(field)?;
+                    }
+                }
                 if card.period_days.is_some() {
                     self.need_date(plan)?;
                 }

@@ -223,7 +223,7 @@ async fn every_block_type_is_drawn_and_an_unknown_one_says_so() {
 #[tokio::test]
 async fn the_server_and_the_web_page_know_the_same_block_types() {
     // Inventaire : tout type que le serveur calcule a un rendu web (voir `render_card`).
-    assert_eq!(arcula_server::dashboards::KINDS_V2, ["kpi", "line", "bar", "table", "timeline", "entry"]);
+    assert_eq!(arcula_server::dashboards::KINDS_V2, ["kpi", "line", "bar", "table", "timeline", "entry", "vega"]);
     assert_eq!(arcula_server::dashboards::KINDS_V1, ["table", "timeline", "metric"]);
     let f = fixture();
     let base = training_base(&f).await;
@@ -232,10 +232,46 @@ async fn the_server_and_the_web_page_know_the_same_block_types() {
             "kpi" => json!({"type": "kpi", "title": "t", "base": base, "columns": ["charge"]}),
             "line" | "bar" => json!({"type": kind, "title": "t", "base": base, "x": "date", "y": ["charge"]}),
             "entry" => json!({"type": "entry", "title": "t", "base": base, "entry": {"columns": ["exercice"]}}),
+            "vega" => json!({"type": "vega", "title": "t", "base": base, "columns": ["date", "charge"], "spec": {"mark": "line"}}),
             _ => json!({"type": kind, "title": "t", "base": base, "columns": ["date"]}),
         };
         let id = put_manifest(&f, "sport", &format!("{kind}.dashboard.json"), &json!({"version": 2, "title": "T", "cards": [card]})).await;
         let (_, html) = get(&f, &format!("/app/dashboard/sport/{id}")).await;
         assert!(!html.contains("non pris en charge") && !html.contains("&quot;"), "{kind} : {html}");
     }
+}
+
+#[tokio::test]
+async fn a_vega_block_ships_its_data_and_libraries_under_the_page_nonce() {
+    let f = fixture();
+    let base = training_base(&f).await;
+    tool(&f, "base_add", json!({"base": base, "rows": [
+        {"values": {"date": "2026-01-01", "exercice": "Tirage", "charge": 40.0, "reps": 8, "remarque": "</script><b>x</b>"}},
+        {"values": {"date": "2026-01-08", "exercice": "Tirage", "charge": 42.5, "reps": 6}}
+    ]})).await;
+    let manifest = json!({"version": 2, "title": "Vega", "cards": [
+        {"type": "vega", "title": "Long · sous-titre", "base": base, "sort": "-date",
+         "columns": ["date", "charge", "reps"],
+         "long": {"id": "date", "series": "serie", "value": "valeur", "fields": {"charge": "Charge", "reps": "Reps"}},
+         "legend": [{"label": "Charge", "color": "#4f7fe8"}],
+         "spec": {"data": {"url": "https://example.invalid/x.json"}, "mark": "bar",
+                  "encoding": {"x": {"field": "date"}, "y": {"field": "valeur"}, "color": {"field": "serie"}}}},
+        {"type": "vega", "title": "Large", "base": base, "columns": ["date", "remarque"], "spec": {"mark": "point"}},
+        {"type": "vega", "title": "Sans spec", "base": base, "columns": ["date"]}
+    ]});
+    let id = put_manifest(&f, "sport", "vega.dashboard.json", &manifest).await;
+    let (status, html) = get(&f, &format!("/app/dashboard/sport/{id}")).await;
+    assert_eq!(status, StatusCode::OK);
+    assert_eq!(html.matches("<div class=\"vchart\"></div>").count(), 2, "{html}");
+    assert!(html.contains("<ul class=\"vlegend\">") && html.contains("background:#4f7fe8"), "légende");
+    assert!(html.contains("\"serie\":\"Charge\"") && html.contains("\"valeur\":42.5") && html.contains("\"serie\":\"Reps\""), "format long : {html}");
+    assert!(!html.contains("example.invalid"), "les données viennent toujours du serveur");
+    assert!(!html.contains("</script><b>") && html.contains("<\\/script>"), "le JSON ne sort pas de son bloc");
+    assert!(!html.contains("\"reps\":8,\"remarque\""), "seules les colonnes du bloc partent");
+    assert!(!html.contains("<script src"), "bibliothèques inline, aucune requête externe");
+    assert!(html.contains("vegaEmbed") && html.contains("ast: true"), "rendu sans eval");
+    assert!(html.contains("Ce bloc ne peut pas être affiché"), "un bloc vega sans spec est signalé : {html}");
+    // Chaque script exécutable porte le nonce de la page.
+    let executable = html.matches("<script").count() - html.matches("<script type=\"application/json\"").count();
+    assert_eq!(executable, html.matches("<script nonce=").count(), "scripts sans nonce");
 }
