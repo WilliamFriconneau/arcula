@@ -1,6 +1,8 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 use thiserror::Error;
 
+use crate::store::{RestoreConflict, SupersedeConflict, UpdateConflict};
+
 #[derive(Debug, Error)]
 pub enum Error {
     #[error("database: {0}")]
@@ -15,6 +17,12 @@ pub enum Error {
     Invalid(String),
     #[error("journal integrity broken at seq {0}")]
     Integrity(i64),
+    #[error("supersede conflict: {0:?}")]
+    Supersede(SupersedeConflict),
+    #[error("restore conflict: {0:?}")]
+    Restore(RestoreConflict),
+    #[error("update conflict: {0:?}")]
+    Update(UpdateConflict),
 }
 
 pub type Result<T> = std::result::Result<T, Error>;

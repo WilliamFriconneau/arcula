@@ -4,7 +4,7 @@
 
 use std::collections::BTreeMap;
 
-use arcula_core::{now, EventKind, KeyAuth, NewEvent, NotePayload, NoteStatus, State};
+use arcula_core::{now, EventKind, KeyAuth, NewEvent, NotePayload, NoteStatus, State, UpdateConflict};
 use serde_json::{json, Value};
 
 use crate::App;
@@ -382,7 +382,7 @@ pub fn decide(app: &App, auth: &KeyAuth, id: &str, accept: bool) -> Result<Value
         "retract" => kind_event = EventKind::NoteRetracted,
         _ => {}
     }
-    let body = serde_json::to_value(NotePayload {
+    let payload = NotePayload {
         note_id: Some(note_id.clone()),
         title: note.title.clone(),
         body: note.body.clone(),
@@ -391,11 +391,38 @@ pub fn decide(app: &App, auth: &KeyAuth, id: &str, accept: bool) -> Result<Value
         source: note.source.clone(),
         pinned: note.pinned,
         replaces: note.replaces.clone(),
-    })
-    .map_err(|error| error.to_string())?;
-    store
-        .append(&auth.account, &space, kind_event, "janitor", body)
-        .map_err(|error| error.to_string())?;
+    };
+    if kind_event == EventKind::NoteRetracted {
+        let body = serde_json::to_value(payload).map_err(|error| error.to_string())?;
+        store
+            .append(&auth.account, &space, EventKind::NoteRetracted, "janitor", body)
+            .map_err(|error| error.to_string())?;
+    } else {
+        // An edit re-checks under the write lock: a concurrent retract must
+        // not turn the edit into a reanimation of a retracted note (a fork in
+        // the chain).
+        store
+            .update_note_checked(
+                &auth.account,
+                &space,
+                &note_id,
+                "janitor",
+                now(),
+                EventKind::NoteUpdated,
+                &payload,
+                false,
+            )
+            .map_err(|e| match e {
+                arcula_core::Error::Update(UpdateConflict::NotFound) => "note introuvable".to_string(),
+                arcula_core::Error::Update(UpdateConflict::NotLive) => {
+                    "note retirée ou remplacée".to_string()
+                }
+                arcula_core::Error::Update(UpdateConflict::Replaced) => {
+                    "la note a déjà une version vivante".to_string()
+                }
+                other => other.to_string(),
+            })?;
+    }
     let _ = meta.set_proposal_status(&auth.account, id, "accepte");
     Ok(json!({ "status": "accepte" }))
 }

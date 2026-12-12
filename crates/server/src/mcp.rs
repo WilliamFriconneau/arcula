@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 use arcula_core::{
-    commands, guides, AnomalyKind, EventKind, KeyAuth, NotePayload, NoteStatus,
+    commands, guides, AnomalyKind, EventKind, KeyAuth, NotePayload, NoteStatus, SupersedeConflict,
+    UpdateConflict,
 };
 use axum::{
     extract::State,
@@ -599,11 +600,6 @@ fn memory_write(app: &App, auth: &KeyAuth, args: &Value) -> Result<Value, Failur
         .clone()
         .unwrap_or_else(|| uuid::Uuid::new_v4().to_string());
     let existing = state.note(&auth.account, &space, &note_id).is_some();
-    let kind = if existing {
-        EventKind::NoteUpdated
-    } else {
-        EventKind::NoteCreated
-    };
     let body = args
         .get("body")
         .and_then(Value::as_str)
@@ -629,10 +625,54 @@ fn memory_write(app: &App, auth: &KeyAuth, args: &Value) -> Result<Value, Failur
             .and_then(Value::as_str)
             .map(str::to_string),
     };
-    let payload = serde_json::to_value(payload).map_err(Failure::internal)?;
-    let event = store
-        .append(&auth.account, &space, kind, "mcp", payload)
-        .map_err(Failure::internal)?;
+    let event = if existing {
+        // An edit re-checks under the write lock: a concurrent retract must
+        // not turn the edit into a reanimation of a retracted note (a fork in
+        // the chain).
+        store
+            .update_note_checked(
+                &auth.account,
+                &space,
+                &note_id,
+                "mcp",
+                arcula_core::now(),
+                EventKind::NoteUpdated,
+                &payload,
+                false,
+            )
+            .map_err(|e| match e {
+                arcula_core::Error::Update(UpdateConflict::NotFound) => {
+                    Failure::new("note_not_found", "note absente")
+                }
+                arcula_core::Error::Update(UpdateConflict::NotLive) => {
+                    Failure::new("note_not_active", "note retirée ou remplacée")
+                }
+                arcula_core::Error::Update(UpdateConflict::Replaced) => {
+                    Failure::new("note_replaced", "la note a déjà une version vivante")
+                }
+                other => Failure::internal(other),
+            })?
+    } else if payload.replaces.is_some() {
+        // Creating a new version of an existing note is a supersede: the old
+        // version must still be active and have no live successor.
+        let previous = payload.replaces.clone().unwrap();
+        store
+            .supersede_note(&auth.account, &space, &previous, "mcp", arcula_core::now(), &payload)
+            .map_err(|e| match e {
+                arcula_core::Error::Supersede(SupersedeConflict::NotActive) => {
+                    Failure::new("note_not_active", "la version à remplacer n'est plus active")
+                }
+                arcula_core::Error::Supersede(SupersedeConflict::Replaced) => {
+                    Failure::new("note_replaced", "la version à remplacer a déjà un successeur vivant")
+                }
+                other => Failure::internal(other),
+            })?
+    } else {
+        let payload = serde_json::to_value(payload).map_err(Failure::internal)?;
+        store
+            .append(&auth.account, &space, EventKind::NoteCreated, "mcp", payload)
+            .map_err(Failure::internal)?
+    };
     let state = store.state().map_err(Failure::internal)?;
     let note = state
         .note(&auth.account, &space, &note_id)

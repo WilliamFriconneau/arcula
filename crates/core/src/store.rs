@@ -10,9 +10,10 @@ use sha2::{Digest, Sha256};
 
 use crate::error::{Error, Result};
 use crate::event::{hex, Event, EventKind, NotePayload};
-use crate::state::State;
+use crate::state::{NoteStatus, State};
 
 const BUSY_TIMEOUT: Duration = Duration::from_secs(5);
+
 
 const SCHEMA: &str = r#"
 PRAGMA journal_mode = WAL;
@@ -1894,7 +1895,16 @@ impl Store {
     }
 
     fn events_after(&self, strict: bool, after: i64) -> Result<Vec<Event>> {
-        let mut statement = self.conn.prepare(
+        events_after_on(&self.conn, strict, after)
+    }
+}
+
+/// Reads the journal from `after` (exclusive) in order, on the given
+/// connection. With `strict` false, a dashboard event whose raw payload no
+/// longer parses is replaced by a marker instead of failing the whole read, so
+/// one broken dashboard cannot hide the rest.
+fn events_after_on(conn: &Connection, strict: bool, after: i64) -> Result<Vec<Event>> {
+    let mut statement = conn.prepare(
             "SELECT seq, id, account, space, kind, at, actor, payload, prev_hash, hash
              FROM events WHERE seq > ?1 ORDER BY seq ASC",
         )?;
@@ -1939,7 +1949,328 @@ impl Store {
                 hash,
             });
         }
-        Ok(events)
+    Ok(events)
+}
+
+/// Why an atomic supersede was refused: the note to replace is no longer in
+/// the state the caller saw.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum SupersedeConflict {
+    /// The old version is gone, retracted, or already replaced.
+    NotActive,
+    /// The old version already has a live successor.
+    Replaced,
+}
+
+/// Why an atomic restore was refused: the note is no longer in the state the
+/// caller saw.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum RestoreConflict {
+    /// The note is gone or no longer retracted.
+    NotRetracted,
+    /// The note, or its predecessor, already has a live version.
+    Replaced,
+}
+
+/// Why an atomic note update was refused: the note is no longer in the state
+/// the caller saw.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum UpdateConflict {
+    /// The note is gone.
+    NotFound,
+    /// The note is retracted (or, when a live status is required, already
+    /// replaced): an edit would bring it back as a live version and fork the
+    /// chain, or would touch a version that is no longer current.
+    NotLive,
+    /// The note already has a live successor.
+    Replaced,
+}
+
+/// Builds and inserts a note event on `conn` (inside the caller's open
+/// transaction), chaining it to the current tip of the journal.
+fn insert_note_event(
+    conn: &Connection,
+    account: &str,
+    space: &str,
+    kind: EventKind,
+    actor: &str,
+    at: i64,
+    payload: &NotePayload,
+) -> Result<Event> {
+    let prev_hash: String = conn
+        .query_row("SELECT hash FROM events ORDER BY seq DESC LIMIT 1", [], |row| row.get(0))
+        .optional()?
+        .unwrap_or_default();
+    let mut event = Event::new(
+        account,
+        space,
+        kind,
+        actor,
+        serde_json::to_value(payload)?,
+        at,
+        &prev_hash,
+    );
+    conn.execute(
+        "INSERT INTO events (id, account, space, kind, at, actor, payload, prev_hash, hash)
+         VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9)",
+        params![
+            event.id,
+            event.account,
+            event.space,
+            event.kind.as_str(),
+            event.at,
+            event.actor,
+            event.payload.to_string(),
+            event.prev_hash,
+            event.hash,
+        ],
+    )?;
+    event.seq = conn.last_insert_rowid();
+    Ok(event)
+}
+
+impl Store {
+    /// Atomically replaces a note: under the write lock it re-derives the
+    /// state, checks that the old version is still active and has no live
+    /// successor, then appends the new version. A check against a snapshot
+    /// taken before the lock is not enough: between the check and the write
+    /// another writer can replace the note, and both versions would then claim
+    /// the same predecessor (a fork).
+    pub fn supersede_note(
+        &mut self,
+        account: &str,
+        space: &str,
+        old_id: &str,
+        actor: &str,
+        at: i64,
+        payload: &NotePayload,
+    ) -> Result<Event> {
+        const ATTEMPTS: u32 = 3;
+        for attempt in 0..ATTEMPTS {
+            let result = self.supersede_note_once(account, space, old_id, actor, at, payload);
+            match result {
+                Err(Error::Sqlite(ref err))
+                    if err.sqlite_error_code() == Some(rusqlite::ErrorCode::DatabaseBusy)
+                        && attempt + 1 < ATTEMPTS =>
+                {
+                    std::thread::sleep(Duration::from_millis(50));
+                }
+                _ => return result,
+            }
+        }
+        unreachable!("every attempt returns")
+    }
+
+    fn supersede_note_once(
+        &mut self,
+        account: &str,
+        space: &str,
+        old_id: &str,
+        actor: &str,
+        at: i64,
+        payload: &NotePayload,
+    ) -> Result<Event> {
+        let tx = self.conn.transaction_with_behavior(rusqlite::TransactionBehavior::Immediate)?;
+        // Re-derive the state under the write lock: no other writer can commit
+        // between this read and the insert below, so the check is atomic with
+        // the write.
+        let raw = events_after_on(&tx, false, 0)?;
+        let state = State::replay(&raw)?;
+        let Some(old) = state.note(account, space, old_id) else {
+            return Err(Error::Supersede(SupersedeConflict::NotActive));
+        };
+        if old.status != NoteStatus::Active && old.status != NoteStatus::Confirmed {
+            return Err(Error::Supersede(SupersedeConflict::NotActive));
+        }
+        if state
+            .notes
+            .values()
+            .any(|n| {
+                n.account == account
+                    && n.replaces.as_deref() == Some(old_id)
+                    && n.status != NoteStatus::Retracted
+            })
+        {
+            return Err(Error::Supersede(SupersedeConflict::Replaced));
+        }
+        let event = insert_note_event(&tx, account, space, EventKind::NoteCreated, actor, at, payload)?;
+        tx.commit()?;
+        Ok(event)
+    }
+
+    /// Atomically restores a retracted note: under the write lock it
+    /// re-derives the state, checks that the note is still retracted, that it
+    /// has no live successor, and that its predecessor has no other live
+    /// version, then appends the activation. See `supersede_note` for why the
+    /// check must be atomic with the write.
+    pub fn restore_note(
+        &mut self,
+        account: &str,
+        space: &str,
+        note_id: &str,
+        actor: &str,
+        at: i64,
+        payload: &NotePayload,
+    ) -> Result<Event> {
+        const ATTEMPTS: u32 = 3;
+        for attempt in 0..ATTEMPTS {
+            let result = self.restore_note_once(account, space, note_id, actor, at, payload);
+            match result {
+                Err(Error::Sqlite(ref err))
+                    if err.sqlite_error_code() == Some(rusqlite::ErrorCode::DatabaseBusy)
+                        && attempt + 1 < ATTEMPTS =>
+                {
+                    std::thread::sleep(Duration::from_millis(50));
+                }
+                _ => return result,
+            }
+        }
+        unreachable!("every attempt returns")
+    }
+
+    fn restore_note_once(
+        &mut self,
+        account: &str,
+        space: &str,
+        note_id: &str,
+        actor: &str,
+        at: i64,
+        payload: &NotePayload,
+    ) -> Result<Event> {
+        let tx = self.conn.transaction_with_behavior(rusqlite::TransactionBehavior::Immediate)?;
+        let state = State::replay(&events_after_on(&tx, false, 0)?)?;
+        let Some(note) = state.note(account, space, note_id) else {
+            return Err(Error::Restore(RestoreConflict::NotRetracted));
+        };
+        if note.status != NoteStatus::Retracted {
+            return Err(Error::Restore(RestoreConflict::NotRetracted));
+        }
+        if state
+            .notes
+            .values()
+            .any(|n| {
+                n.account == account
+                    && n.replaces.as_deref() == Some(note_id)
+                    && n.status != NoteStatus::Retracted
+            })
+        {
+            return Err(Error::Restore(RestoreConflict::Replaced));
+        }
+        if let Some(previous) = note.replaces.as_deref() {
+            if state
+                .notes
+                .values()
+                .any(|n| {
+                    n.account == account
+                        && n.id != note_id
+                        && n.replaces.as_deref() == Some(previous)
+                        && n.status != NoteStatus::Retracted
+                })
+            {
+                return Err(Error::Restore(RestoreConflict::Replaced));
+            }
+        }
+        let event = insert_note_event(&tx, account, space, EventKind::NoteUpdated, actor, at, payload)?;
+        tx.commit()?;
+        Ok(event)
+    }
+
+    /// Atomically edits a note (pin, tags, confirm, janitor): under the write
+    /// lock it re-derives the state and re-checks the note before appending.
+    ///
+    /// A check against a snapshot taken before the lock is not enough: between
+    /// the check and the write another writer can retract the note, and the
+    /// edit would then bring the retracted version back to life (a
+    /// `NoteUpdated` on a retracted note reactivates it on replay). If the
+    /// chain later gains a new version, the reanimated one and the new one are
+    /// both live successors of the same predecessor: a fork.
+    ///
+    /// `require_live` is true for pin and confirm (the note must be active or
+    /// confirmed) and false for tags and janitor edits (a replaced note whose
+    /// successor was retracted may still be edited; it stays replaced).
+    pub fn update_note_checked(
+        &mut self,
+        account: &str,
+        space: &str,
+        note_id: &str,
+        actor: &str,
+        at: i64,
+        kind: EventKind,
+        payload: &NotePayload,
+        require_live: bool,
+    ) -> Result<Event> {
+        const ATTEMPTS: u32 = 3;
+        for attempt in 0..ATTEMPTS {
+            let result = self.update_note_checked_once(account, space, note_id, actor, at, kind, payload, require_live);
+            match result {
+                Err(Error::Sqlite(ref err))
+                    if err.sqlite_error_code() == Some(rusqlite::ErrorCode::DatabaseBusy)
+                        && attempt + 1 < ATTEMPTS =>
+                {
+                    std::thread::sleep(Duration::from_millis(50));
+                }
+                _ => return result,
+            }
+        }
+        unreachable!("every attempt returns")
+    }
+
+    fn update_note_checked_once(
+        &mut self,
+        account: &str,
+        space: &str,
+        note_id: &str,
+        actor: &str,
+        at: i64,
+        kind: EventKind,
+        payload: &NotePayload,
+        require_live: bool,
+    ) -> Result<Event> {
+        let tx = self.conn.transaction_with_behavior(rusqlite::TransactionBehavior::Immediate)?;
+        let state = State::replay(&events_after_on(&tx, false, 0)?)?;
+        let Some(note) = state.note(account, space, note_id) else {
+            return Err(Error::Update(UpdateConflict::NotFound));
+        };
+        if require_live {
+            if note.status != NoteStatus::Active && note.status != NoteStatus::Confirmed {
+                return Err(Error::Update(UpdateConflict::NotLive));
+            }
+        } else if note.status == NoteStatus::Retracted {
+            return Err(Error::Update(UpdateConflict::NotLive));
+        }
+        if state
+            .notes
+            .values()
+            .any(|n| {
+                n.account == account
+                    && n.replaces.as_deref() == Some(note_id)
+                    && n.status != NoteStatus::Retracted
+            })
+        {
+            return Err(Error::Update(UpdateConflict::Replaced));
+        }
+        // If the edit retargets the note to a different predecessor, that
+        // predecessor must not already have another live version (or the
+        // chain forks).
+        if payload.replaces.as_deref() != note.replaces.as_deref() {
+            if let Some(new_previous) = payload.replaces.as_deref() {
+                if state
+                    .notes
+                    .values()
+                    .any(|n| {
+                        n.account == account
+                            && n.id != note_id
+                            && n.replaces.as_deref() == Some(new_previous)
+                            && n.status != NoteStatus::Retracted
+                    })
+                {
+                    return Err(Error::Update(UpdateConflict::Replaced));
+                }
+            }
+        }
+        let event = insert_note_event(&tx, account, space, kind, actor, at, payload)?;
+        tx.commit()?;
+        Ok(event)
     }
 
     /// The state of the journal, shared: it is kept in memory per database file and only

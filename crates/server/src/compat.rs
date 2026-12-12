@@ -6,7 +6,7 @@
 use std::collections::BTreeSet;
 
 use arcula_core::{
-    EventKind, KeyAuth, NewEvent, Note, NotePayload, NoteStatus, State,
+    EventKind, KeyAuth, NewEvent, Note, NotePayload, NoteStatus, RestoreConflict, State, SupersedeConflict, UpdateConflict,
 };
 use serde_json::{json, Value};
 
@@ -1419,9 +1419,19 @@ fn run(app: &App, auth: &KeyAuth, name: &str, args: &Value) -> Result<Value, Fai
             };
             let (space, old_id, new_note_id) =
                 (old.space.clone(), old.id.clone(), payload.note_id.clone().unwrap_or_default());
+            // The pre-checks above ran on a snapshot; the write re-checks under
+            // the write lock, so a concurrent supersede cannot fork the chain.
             store
-                .append_batch(vec![event_for(&account, &space, EventKind::NoteCreated, now, &payload)?])
-                .map_err(internal)?;
+                .supersede_note(&account, &space, &old_id, "mcp", now, &payload)
+                .map_err(|e| match e {
+                    arcula_core::Error::Supersede(SupersedeConflict::NotActive) => {
+                        ("note_not_active", old_id.clone())
+                    }
+                    arcula_core::Error::Supersede(SupersedeConflict::Replaced) => {
+                        ("note_replaced", old_id.clone())
+                    }
+                    other => internal(other),
+                })?;
             let fresh = store.state().map_err(internal)?;
             // The pin follows the new version.
             if let Some(previous) = fresh.note(&account, &space, &old_id) {
@@ -1451,13 +1461,22 @@ fn run(app: &App, auth: &KeyAuth, name: &str, args: &Value) -> Result<Value, Fai
             let mut payload = payload_of(note);
             let mut tags_normalized: Vec<Value> = Vec::new();
             let mut tag_warnings: Vec<Value> = Vec::new();
-            let kind = match name {
+            // The pre-checks below run on a snapshot; the write re-checks under
+            // the write lock, so a concurrent retract cannot turn the edit into
+            // a reanimation of a retracted note (a fork in the chain).
+            let map_update = |e: arcula_core::Error| match e {
+                arcula_core::Error::Update(UpdateConflict::NotFound) => ("note_not_found", id.clone()),
+                arcula_core::Error::Update(UpdateConflict::NotLive) => ("note_not_active", id.clone()),
+                arcula_core::Error::Update(UpdateConflict::Replaced) => ("note_replaced", id.clone()),
+                other => internal(other),
+            };
+            match name {
                 "retire" => {
                     if note.status == NoteStatus::Retracted {
                         return Ok(json!({ "fact": fact(note), "outcome": "unchanged" }));
                     }
                     payload = NotePayload { note_id: Some(id.clone()), ..Default::default() };
-                    EventKind::NoteRetracted
+                    store.append_batch(vec![event_for(&account, &space, EventKind::NoteRetracted, now, &payload)?]).map_err(internal)?;
                 }
                 "restore" => {
                     if note.status != NoteStatus::Retracted {
@@ -1476,19 +1495,35 @@ fn run(app: &App, auth: &KeyAuth, name: &str, args: &Value) -> Result<Value, Fai
                             return fail("note_replaced", id);
                         }
                     }
-                    EventKind::NoteUpdated
+                    store
+                        .restore_note(&account, &space, &id, "mcp", now, &payload)
+                        .map_err(|e| match e {
+                            arcula_core::Error::Restore(RestoreConflict::NotRetracted) => {
+                                ("note_not_retired", id.clone())
+                            }
+                            arcula_core::Error::Restore(RestoreConflict::Replaced) => {
+                                ("note_replaced", id.clone())
+                            }
+                            other => internal(other),
+                        })?;
                 }
                 "pin" => {
                     if note.status != NoteStatus::Active && note.status != NoteStatus::Confirmed {
                         return fail("note_not_active", id);
                     }
                     payload.pinned = args.get("pinned").and_then(Value::as_bool).unwrap_or(true);
-                    EventKind::NoteUpdated
+                    store
+                        .update_note_checked(&account, &space, &id, "mcp", now, EventKind::NoteUpdated, &payload, true)
+                        .map_err(map_update)?;
                 }
                 "tags_set" => {
                     // Rewriting a replaced note would bring it back as the current version.
                     if has_live_successor(&state, &account, &id) {
                         return fail("note_replaced", id);
+                    }
+                    // A retracted note is out of circulation: editing it would reanimate it.
+                    if note.status == NoteStatus::Retracted {
+                        return fail("note_not_active", id);
                     }
                     let given = tags_arg(args, "tags").ok_or(("invalid_argument", "tags manquant".to_string()))?;
                     let registry = crate::dedup::Registry::load(app, &account);
@@ -1496,17 +1531,23 @@ fn run(app: &App, auth: &KeyAuth, name: &str, args: &Value) -> Result<Value, Fai
                     tag_warnings = crate::dedup::TagBook::build(&state, &account, &registry).check(&normalized);
                     tags_normalized = changes;
                     payload.tags = normalized;
-                    EventKind::NoteUpdated
+                    store
+                        .update_note_checked(&account, &space, &id, "mcp", now, EventKind::NoteUpdated, &payload, false)
+                        .map_err(map_update)?;
                 }
                 _ => {
                     if !note.tags.iter().any(|t| t == "etat") {
                         return fail("not_a_state_note", id);
                     }
+                    if note.status != NoteStatus::Active && note.status != NoteStatus::Confirmed {
+                        return fail("note_not_active", id);
+                    }
                     payload = NotePayload { note_id: Some(id.clone()), ..Default::default() };
-                    EventKind::NoteConfirmed
+                    store
+                        .update_note_checked(&account, &space, &id, "mcp", now, EventKind::NoteConfirmed, &payload, true)
+                        .map_err(map_update)?;
                 }
-            };
-            store.append_batch(vec![event_for(&account, &space, kind, now, &payload)?]).map_err(internal)?;
+            }
             let fresh = store.state().map_err(internal)?;
             let note = fresh.note(&account, &space, &id).ok_or(("internal_error", "note absente".to_string()))?;
             let mut result = json!({ "fact": fact(note), "outcome": "ok" });

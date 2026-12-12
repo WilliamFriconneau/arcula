@@ -258,7 +258,7 @@ fn worker(account: &Account, client: &Client, role: usize, seed: u64, steps: usi
                     }
                     7 | 8 => {
                         if let Some(id) = account.pick(&mut rng) {
-                            client.call_allowing("tags_set", json!({"id":id,"tags":["mixed"]}), &["note_replaced"]);
+                            client.call_allowing("tags_set", json!({"id":id,"tags":["mixed"]}), &["note_replaced", "note_not_active"]);
                         }
                     }
                     _ => {
