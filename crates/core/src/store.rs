@@ -2105,6 +2105,18 @@ mod tests {
         let dir = tempfile::tempdir().unwrap();
         let path = dir.path().join("arcula.db");
         let writer = Store::open(&path).unwrap();
+        // A pre-migration row: the open path must backfill it, which takes a write lock.
+        writer
+            .conn
+            .execute("INSERT INTO accounts (id, created_at) VALUES ('alice', 1)", [])
+            .unwrap();
+        writer
+            .conn
+            .execute(
+                "INSERT INTO api_keys (key_hash, account, label, created_at) VALUES ('h', 'alice', 'l', 1)",
+                [],
+            )
+            .unwrap();
         writer.conn.execute_batch("BEGIN IMMEDIATE").unwrap();
 
         let mut attempts = 0;
@@ -2131,6 +2143,18 @@ mod tests {
         let dir = tempfile::tempdir().unwrap();
         let path = dir.path().join("arcula.db");
         let writer = Store::open(&path).unwrap();
+        // A pre-migration row: the open path must backfill it, which takes a write lock.
+        writer
+            .conn
+            .execute("INSERT INTO accounts (id, created_at) VALUES ('alice', 1)", [])
+            .unwrap();
+        writer
+            .conn
+            .execute(
+                "INSERT INTO api_keys (key_hash, account, label, created_at) VALUES ('h', 'alice', 'l', 1)",
+                [],
+            )
+            .unwrap();
         writer.conn.execute_batch("BEGIN IMMEDIATE").unwrap();
         let holder = std::thread::spawn(move || {
             // Hold the write lock past one full busy window.
