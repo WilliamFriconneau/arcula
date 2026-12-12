@@ -6,7 +6,7 @@ from html.parser import HTMLParser
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parent
-PAGES = [ROOT / "index.html", ROOT / "robustus" / "index.html"]
+PAGES = [ROOT / "index.html", ROOT / "robustus" / "index.html", ROOT / "mentions-legales" / "index.html"]
 
 
 class P(HTMLParser):
@@ -21,6 +21,19 @@ class P(HTMLParser):
         self.lang = None
         self.title = False
         self.has_title = False
+        self.title_text = ""
+        self.long_alts = 0
+        self.og = set()
+        self.has_icon = False
+        self.bare_lists = 0
+
+    def handle_data(self, data):
+        if self.title:
+            self.title_text += data
+
+    def handle_endtag(self, tag):
+        if tag == "title":
+            self.title = False
 
     def handle_starttag(self, tag, attrs):
         a = dict(attrs)
@@ -32,9 +45,18 @@ class P(HTMLParser):
             self.scripts += 1
         if tag == "title":
             self.has_title = True
+            self.title = True
+        if tag == "meta" and a.get("property", "").startswith("og:"):
+            self.og.add(a["property"])
+        if tag == "link" and "icon" in a.get("rel", ""):
+            self.has_icon = True
+        if tag in ("ul", "ol") and a.get("class") in ("captures", "examples", "steps") and a.get("role") != "list":
+            self.bare_lists += 1
         if tag == "img":
             if not a.get("alt", "").strip():
                 self.imgs_without_alt += 1
+            if len(a.get("alt", "")) > 130:
+                self.long_alts += 1
             if not (a.get("width") and a.get("height")):
                 self.imgs_without_size += 1
         if "id" in a:
@@ -55,6 +77,16 @@ for page in PAGES:
         errors.append(f"{name}: lang != fr")
     if not p.has_title:
         errors.append(f"{name}: pas de <title>")
+    if len(p.title_text.strip()) < 15:
+        errors.append(f"{name}: <title> trop court ou non descriptif")
+    if not {"og:title", "og:description", "og:type"} <= p.og:
+        errors.append(f"{name}: balises og:title/og:description/og:type manquantes")
+    if not p.has_icon:
+        errors.append(f"{name}: pas de <link rel=icon>")
+    if p.long_alts:
+        errors.append(f"{name}: alt de plus de 130 caractères")
+    if p.bare_lists:
+        errors.append(f"{name}: liste sans role=list (captures/exemples/étapes)")
     if p.scripts:
         errors.append(f"{name}: script interdit (site sans JS)")
     if p.imgs_without_alt:
