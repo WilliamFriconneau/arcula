@@ -38,6 +38,7 @@ pub mod vaults;
 pub mod replay;
 pub mod watchdog;
 pub mod ui;
+pub mod vendor;
 
 use std::collections::HashMap;
 use std::path::PathBuf;
@@ -338,6 +339,7 @@ pub fn router_with_app(app: App) -> Router {
         .route("/brancher/acces.png", get(tutorial::grants_image))
         .route("/admin", get(ui::admin_page))
         .route("/regles", get(site::rules_page))
+        .route("/dash/vendor/{file}", get(vendor::vendor_file))
         .route("/app/dashboard/{space}/{id}", get(dash_web::dashboard_page))
         .route("/app/dashboard/{space}/{id}/saisie", post(dash_web::dashboard_entry))
         .route("/app/page/{space}/{id}", get(apps::page))
