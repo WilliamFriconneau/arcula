@@ -2,7 +2,7 @@
 use std::collections::HashMap;
 use std::path::Path;
 use std::sync::{Arc, Mutex, OnceLock};
-use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
+use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
 use rusqlite::{params, Connection, OptionalExtension};
 use serde_json::Value;
@@ -560,22 +560,23 @@ impl Store {
     }
 
     fn retry_open(mut open: impl FnMut(Duration) -> Result<Self>) -> Result<Self> {
-        // WAL cleanup and recovery can report SQLITE_BUSY before the busy timeout.
-        // Reopen with a fresh connection, within the same retry window.
-        let started = Instant::now();
-        loop {
-            let timeout = BUSY_TIMEOUT.saturating_sub(started.elapsed());
-            let result = open(timeout);
+        // WAL cleanup, recovery or a slow checkpoint can hold the lock past one busy
+        // window: the handler waits it out, then reports SQLITE_BUSY. Reopen with a
+        // fresh connection; each attempt gets its own full window.
+        const ATTEMPTS: u32 = 3;
+        for attempt in 0..ATTEMPTS {
+            let result = open(BUSY_TIMEOUT);
             match result {
                 Err(Error::Sqlite(ref err))
                     if err.sqlite_error_code() == Some(rusqlite::ErrorCode::DatabaseBusy)
-                        && started.elapsed() < BUSY_TIMEOUT =>
+                        && attempt + 1 < ATTEMPTS =>
                 {
-                    std::thread::sleep(Duration::from_millis(10));
+                    std::thread::sleep(Duration::from_millis(50));
                 }
                 _ => return result,
             }
         }
+        unreachable!("every attempt returns")
     }
 
     /// A second, read-only connection on the same database file (WAL: it never waits for the
@@ -2109,6 +2110,24 @@ mod tests {
         })
         .unwrap();
         assert_eq!(attempts, 2);
+    }
+
+    #[test]
+    fn opening_succeeds_when_the_lock_is_held_past_one_busy_window() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("arcula.db");
+        let writer = Store::open(&path).unwrap();
+        writer.conn.execute_batch("BEGIN IMMEDIATE").unwrap();
+        let holder = std::thread::spawn(move || {
+            // Hold the write lock past one full busy window.
+            std::thread::sleep(BUSY_TIMEOUT + Duration::from_millis(500));
+            writer.conn.execute_batch("ROLLBACK").unwrap();
+        });
+        // The first window expires while the lock is held; the fresh-connection
+        // retry must open before the second window ends.
+        let store = Store::open(&path).unwrap();
+        drop(store);
+        holder.join().unwrap();
     }
 
     #[test]
