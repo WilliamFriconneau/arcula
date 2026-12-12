@@ -12,6 +12,7 @@ use serde_json::{json, Value};
 use crate::dashboards::WebDashboard;
 use crate::site::{csrf_ok, csrf_token, current_account, escape, page};
 use crate::ui::{enc, icon};
+use crate::vendor;
 use crate::words;
 use crate::App;
 
@@ -392,6 +393,56 @@ fn width_of(card: &Value) -> &'static str {
     }
 }
 
+/// Small script that renders each `.vchart` div from its `.vspec` JSON block.
+/// `ast: true` makes Vega use its expression interpreter: no `eval`, so the
+/// strict nonce-only CSP holds.
+const VEGA_RENDER: &str = r#"<script>(function () {
+  function render() {
+    document.querySelectorAll('.vchart').forEach(function (div) {
+      if (div.dataset.rendered) return;
+      var specEl = div.parentElement && div.parentElement.querySelector('.vspec');
+      if (!specEl) return;
+      try {
+        var spec = JSON.parse(specEl.textContent);
+        vegaEmbed(div, spec, { actions: false, ast: true, renderer: 'svg' });
+        div.dataset.rendered = '1';
+      } catch (e) { console.error('vega', e); }
+    });
+  }
+  if (document.readyState === 'loading') {
+    document.addEventListener('DOMContentLoaded', render);
+  } else { render(); }
+})();</script>"#;
+
+/// Renders a vega card: an optional manual legend (round swatches), the chart
+/// container, and the filled Vega-Lite spec as a JSON block.
+fn vega_html(card: &Value) -> String {
+    let spec = &card["spec"];
+    if spec.is_null() {
+        return "<p class=\"muted\">Aucune spec pour ce graphique.</p>".to_string();
+    }
+    let mut out = String::new();
+    if let Some(legend) = card["legend"].as_array() {
+        out.push_str("<ul class=\"vlegend\">");
+        for item in legend {
+            let label = item["label"].as_str().unwrap_or("");
+            let color = item["color"].as_str().unwrap_or("#888");
+            out.push_str(&format!(
+                "<li><span class=\"vsw\" style=\"background:{color}\"></span>{}</li>",
+                escape(label)
+            ));
+        }
+        out.push_str("</ul>");
+    }
+    let mut spec_json = spec.to_string();
+    // Escape `</` so the JSON cannot break out of the script block.
+    spec_json = spec_json.replace("</", "<\\/");
+    out.push_str(&format!(
+        "<div class=\"vchart\"></div><script type=\"application/json\" class=\"vspec\">{spec_json}</script>"
+    ));
+    out
+}
+
 #[allow(clippy::too_many_arguments)]
 fn render_card(
     card: &Value,
@@ -424,6 +475,7 @@ fn render_card(
             "bar" => chart_html(card, true),
             "table" | "metric" => table_html(card),
             "timeline" => timeline_html(card),
+            "vega" => vega_html(card),
             _ => {
                 broken = true;
                 "<p class=\"muted\">Bloc non pris en charge.</p>".to_string()
@@ -592,6 +644,16 @@ fn render_page(
         body.push_str(&render_card(card, index, space, id, &csrf, &values, &banner, open));
     }
     body.push_str("</div>");
+    if cards.iter().any(|c| c["type"] == "vega" || c["kind"] == "vega") {
+        // Libraries inlined (vendored in the binary, no CDN, no <script src>):
+        // each bare <script> receives the page nonce from the CSP middleware.
+        for lib in [vendor::VEGA, vendor::VEGA_LITE, vendor::VEGA_EMBED] {
+            body.push_str("<script>");
+            body.push_str(lib);
+            body.push_str("</script>");
+        }
+        body.push_str(VEGA_RENDER);
+    }
     let mut response = page(&title, &body).into_response();
     *response.status_mut() = status;
     response

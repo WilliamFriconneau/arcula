@@ -471,6 +471,15 @@ const SHELL_CSS: &str = r#"
   .chart polyline.ln { fill: none; }
   .legend { list-style: none; display: flex; flex-wrap: wrap; gap: .3rem 1rem; padding: 0; margin: .5rem 0; }
   .legend .sw { display: inline-block; width: .8rem; height: .8rem; border-radius: 3px; margin-right: .4rem; vertical-align: -1px; stroke: none; }
+  .dcard[data-type="vega"] { background: #191824; border-color: #2a2840; color: #e8e8f0; }
+  .dcard[data-type="vega"] h2 { color: #f2f2fa; }
+  .dcard[data-type="vega"] .sub { color: #9a98b0; }
+  .dcard[data-type="vega"] .body { margin-top: .6rem; }
+  .vlegend { list-style: none; display: flex; flex-wrap: wrap; gap: .3rem 1rem; padding: 0; margin: 0 0 .5rem; }
+  .vlegend li { display: inline-flex; align-items: center; gap: .4rem; font-size: .85rem; color: #c8c8d8; }
+  .vlegend .vsw { display: inline-block; width: .7rem; height: .7rem; border-radius: 50%; flex: none; }
+  .vchart { width: 100%; }
+  .vchart svg { max-width: 100%; height: auto; }
   .timeline { list-style: none; padding: 0; margin: 0; }
   .timeline li:last-child { border-bottom: 0; }
   .timeline li { padding: .55rem 0; border-bottom: 1px solid var(--line); }
