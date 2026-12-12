@@ -386,9 +386,11 @@ const SHELL_CSS: &str = r#"
   .who { display: flex; align-items: center; gap: .6rem; }
   .who form { margin: 0; }
   /* Le menu reste sur une ligne à toute largeur : s'il ne tient pas, il défile au lieu de doubler la hauteur de l'en-tête. */
-  nav.tabs { display: flex; gap: .25rem; flex-wrap: nowrap; overflow-x: auto; scrollbar-width: thin; max-width: 76rem; margin: 0 auto; padding: .2rem 1.25rem .7rem; }
-  nav.tabs a { flex: none; white-space: nowrap; display: inline-flex; align-items: center; gap: .5rem; min-height: 40px; padding: 0 1rem; text-decoration: none; font-weight: 600; color: var(--ink); border-radius: 999px; }
+  nav.tabs { display: flex; gap: .2rem; flex-wrap: nowrap; overflow-x: auto; scrollbar-width: thin; max-width: 76rem; margin: 0 auto; padding: .2rem 1.25rem .7rem; }
+  nav.tabs a { flex: none; white-space: nowrap; display: inline-flex; align-items: center; gap: .4rem; min-height: 40px; padding: 0 .8rem; text-decoration: none; font-weight: 600; color: var(--ink); border-radius: 999px; }
   nav.tabs a:hover { background: var(--soft); }
+  /* Liens de liste et de tableau : cible d'au moins 24 px (44 px sur téléphone). Sans priorité, les styles de classe gardent la main. */
+  :where(main li > a:first-child, main td > a:first-child) { display: inline-block; padding: .2rem 0; }
   nav.tabs a[aria-current="page"] { background: var(--hl); color: var(--hl-ink); }
   /* Mémoire : arbre + contenu */
   .mem { display: grid; grid-template-columns: 19rem minmax(0, 1fr); gap: 2.5rem; align-items: start; }
@@ -519,6 +521,7 @@ const SHELL_CSS: &str = r#"
     nav.tabs::-webkit-scrollbar { display: none; }
     nav.tabs a { flex: none; gap: .35rem; min-height: 44px; padding: 0 .8rem; font-size: .88rem; white-space: nowrap; }
     .side a { flex: 1 1 auto; justify-content: center; text-align: center; padding: .4rem .7rem; min-height: 44px; }
+    :where(main li > a:first-child, main td > a:first-child) { display: inline-flex; align-items: center; min-height: 44px; padding: 0; }
   }
   @media (max-width: 22.5rem) {
     .brand { font-size: 0; gap: 0; }
