@@ -8,7 +8,7 @@ Site statique : HTML et CSS, aucun script, aucune ressource externe, aucun build
 - `404.html` : page « introuvable » (liens et feuille de style en chemins depuis la racine : `/style.css`, `/robustus/`…, car l'hébergeur la sert à n'importe quelle profondeur ; elle suppose donc le site servi à la racine d'un domaine)
 - `img/` : captures optimisées (WebP)
 - `favicon.svg` et `apple-touch-icon.png` : icône provisoire (lettre A dans la palette de l'app)
-- `style.css` : style partagé (mobile d'abord, mode sombre automatique, captures en défilement aimanté sur mobile)
+- `style.css` : style partagé (mobile d'abord, mode sombre automatique, captures en colonne sur mobile (aucun défilement horizontal), côte à côte dès 62 rem)
 - `check.py` : vérification (liens et images internes, un seul `h1`, titre descriptif, balises `og:`, icône, alt courts, dimensions des images et fichiers `srcset` présents, `role="list"`, aucune ressource externe) :
   `python3 site/check.py`
 
