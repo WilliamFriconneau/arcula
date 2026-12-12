@@ -567,6 +567,13 @@ async fn pages_offer_a_skip_link_and_a_visible_focus_ring() {
     assert!(text.contains("nav.tabs a[aria-current=\"page\"]"));
     // Inline links in lists keep a usable touch target on a phone.
     assert!(text.contains("min-height: 44px"));
+    // On a phone the menu is one scrolling row and the search submits from the
+    // keyboard, so the header stays short and leaves the first screen to content.
+    assert!(text.contains("nav.tabs { flex-wrap: nowrap; overflow-x: auto;"));
+    assert!(text.contains(".find button { display: none; }"));
+    assert!(text.contains(r#"enterkeyhint="search""#));
+    // The current tab is scrolled into view when the menu is wider than the screen.
+    assert!(text.contains("nav.scrollLeft += tab.left - box.left"));
 }
 
 #[tokio::test]

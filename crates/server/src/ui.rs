@@ -155,7 +155,7 @@ fn nav_html(account: &str, admin: bool, path: &str, query: &str) -> String {
   <div class="bar">
     <a class="brand" href="/app">{logo}Arcula</a>
     <form class="find" role="search" method="get" action="/app/search">
-      <input type="search" name="q" value="{query}" placeholder="Rechercher" aria-label="Rechercher dans ma mémoire">
+      <input type="search" name="q" value="{query}" placeholder="Rechercher" aria-label="Rechercher dans ma mémoire" enterkeyhint="search">
       <button type="submit" class="btn">Chercher</button>
     </form>
     <div class="who"><span class="muted">{account}</span> {role}

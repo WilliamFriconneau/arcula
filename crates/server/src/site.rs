@@ -385,8 +385,9 @@ const SHELL_CSS: &str = r#"
   .find button, .who button { margin-top: 0; min-height: 42px; }
   .who { display: flex; align-items: center; gap: .6rem; }
   .who form { margin: 0; }
-  nav.tabs { display: flex; gap: .25rem; flex-wrap: wrap; max-width: 76rem; margin: 0 auto; padding: .2rem 1.25rem .7rem; }
-  nav.tabs a { display: inline-flex; align-items: center; gap: .5rem; min-height: 40px; padding: 0 1rem; text-decoration: none; font-weight: 600; color: var(--ink); border-radius: 999px; }
+  /* Le menu reste sur une ligne à toute largeur : s'il ne tient pas, il défile au lieu de doubler la hauteur de l'en-tête. */
+  nav.tabs { display: flex; gap: .25rem; flex-wrap: nowrap; overflow-x: auto; scrollbar-width: thin; max-width: 76rem; margin: 0 auto; padding: .2rem 1.25rem .7rem; }
+  nav.tabs a { flex: none; white-space: nowrap; display: inline-flex; align-items: center; gap: .5rem; min-height: 40px; padding: 0 1rem; text-decoration: none; font-weight: 600; color: var(--ink); border-radius: 999px; }
   nav.tabs a:hover { background: var(--soft); }
   nav.tabs a[aria-current="page"] { background: var(--hl); color: var(--hl-ink); }
   /* Mémoire : arbre + contenu */
@@ -500,11 +501,26 @@ const SHELL_CSS: &str = r#"
     .find { order: 3; flex: 1 1 100%; max-width: none; margin-left: 0; }
     .who { margin-left: auto; }
   }
-  /* Téléphone : le menu passe sur plusieurs lignes, icône au-dessus du nom, rien ne sort de l'écran. */
+  /* Téléphone : en-tête sur deux bandes basses. Logo, recherche et déconnexion sur la première ;
+     menu en ruban qui défile sur la seconde (le dernier onglet visible est coupé, ce qui montre la suite), pour laisser le contenu dans le premier écran. */
   @media (max-width: 40rem) {
-    nav.tabs { display: grid; grid-template-columns: repeat(auto-fit, minmax(5.4rem, 1fr)); gap: .3rem; padding: .2rem .75rem .6rem; }
-    nav.tabs a { flex-direction: column; justify-content: center; gap: .15rem; min-height: 52px; padding: .35rem .25rem; font-size: .8rem; line-height: 1.15; text-align: center; border-radius: 14px; }
+    .top .bar { flex-wrap: nowrap; gap: .5rem; padding: .3rem .75rem .15rem; }
+    .brand { font-size: 1.05rem; gap: .4rem; flex: none; }
+    .brand .logo { width: 1.5rem; height: 1.5rem; }
+    .find { order: 0; flex: 1 1 0; min-width: 0; margin-left: 0; }
+    .find input { min-height: 38px; height: 38px; padding: .3rem .8rem; }
+    .find button { display: none; }
+    .who { margin-left: 0; flex: none; gap: .3rem; }
+    .who > .muted, .who > .badge { display: none; }
+    .who button { min-height: 38px; height: 38px; padding: .3rem .75rem; font-size: .85rem; }
+    nav.tabs { flex-wrap: nowrap; overflow-x: auto; overscroll-behavior-x: contain; scrollbar-width: none; gap: .2rem; padding: .1rem .75rem .3rem; }
+    nav.tabs::-webkit-scrollbar { display: none; }
+    nav.tabs a { flex: none; gap: .35rem; min-height: 44px; padding: 0 .8rem; font-size: .88rem; white-space: nowrap; }
     .side a { flex: 1 1 auto; justify-content: center; text-align: center; padding: .4rem .7rem; min-height: 44px; }
+  }
+  @media (max-width: 22.5rem) {
+    .brand { font-size: 0; gap: 0; }
+    .who button { padding: .3rem .6rem; font-size: .8rem; }
   }
   @media (prefers-reduced-motion: no-preference) { a, button, .chip { transition: background-color .12s, border-color .12s, color .12s, opacity .12s; } }
 "#;
@@ -535,6 +551,13 @@ document.querySelectorAll("form").forEach(function (form) {
   input.type = "hidden"; input.name = "csrf"; input.value = decodeURIComponent(match[1]);
   form.appendChild(input);
 });
+(function () {
+  var nav = document.querySelector("nav.tabs");
+  var current = nav && nav.querySelector("[aria-current=page]");
+  if (!current || nav.scrollWidth <= nav.clientWidth) { return; }
+  var box = nav.getBoundingClientRect(), tab = current.getBoundingClientRect();
+  nav.scrollLeft += tab.left - box.left - (box.width - tab.width) / 2;
+})();
 document.querySelectorAll("[data-secret-toggle]").forEach(function (button) {
   var field = document.getElementById(button.getAttribute("data-secret-toggle"));
   if (!field) { return; }
