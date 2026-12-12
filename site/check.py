@@ -25,6 +25,7 @@ class P(HTMLParser):
         self.long_alts = 0
         self.og = set()
         self.has_icon = False
+        self.has_touch_icon = False
         self.bare_lists = 0
 
     def handle_data(self, data):
@@ -48,8 +49,10 @@ class P(HTMLParser):
             self.title = True
         if tag == "meta" and a.get("property", "").startswith("og:"):
             self.og.add(a["property"])
-        if tag == "link" and "icon" in a.get("rel", ""):
+        if tag == "link" and a.get("rel") == "icon":
             self.has_icon = True
+        if tag == "link" and a.get("rel") == "apple-touch-icon":
+            self.has_touch_icon = True
         if tag in ("ul", "ol") and a.get("class") in ("captures", "examples", "steps") and a.get("role") != "list":
             self.bare_lists += 1
         if tag == "img":
@@ -83,6 +86,8 @@ for page in PAGES:
         errors.append(f"{name}: balises og:title/og:description/og:type manquantes")
     if not p.has_icon:
         errors.append(f"{name}: pas de <link rel=icon>")
+    if not p.has_touch_icon:
+        errors.append(f"{name}: pas de <link rel=apple-touch-icon>")
     if p.long_alts:
         errors.append(f"{name}: alt de plus de 130 caractères")
     if p.bare_lists:
