@@ -304,6 +304,8 @@ async fn the_web_page_escapes_the_text_and_shows_the_routing() {
     // The day row uses short dates so it fits on one phone line; the full date stays in the label.
     assert!(html.contains(r#"aria-label="Jour précédent, 8 déc. 2026">← 8 déc.</a>"#), "{html}");
     assert!(html.contains(r#"aria-label="Jour suivant, 10 déc. 2026">10 déc. →</a>"#), "{html}");
+    // The title shows a readable date that never breaks across lines.
+    assert!(html.contains("<h1>Journal du 9\u{a0}déc.\u{a0}2026</h1>"), "{html}");
 }
 
 #[tokio::test]
