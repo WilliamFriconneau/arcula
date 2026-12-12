@@ -1,0 +1,120 @@
+<!doctype html>
+<html lang="fr">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Arcula</title>
+<meta name="description" content="Une mémoire pour mon IA, et les petites applis du quotidien qu'elle me construit.">
+<meta name="theme-color" content="#f9f7f1" media="(prefers-color-scheme: light)">
+<meta name="theme-color" content="#1a1813" media="(prefers-color-scheme: dark)">
+<link rel="stylesheet" href="style.css">
+</head>
+<body>
+<a class="skip" href="#contenu">Aller au contenu</a>
+<header class="site-header">
+  <a class="brand" href="./">Arcula</a>
+  <nav class="site-nav" aria-label="Pages du site">
+    <a href="./" aria-current="page">Accueil</a>
+    <a href="robustus/">Robustus</a>
+  </nav>
+</header>
+<main id="contenu">
+
+<section class="hero">
+  <h1>Arcula</h1>
+  <h2 class="tagline">Une mémoire pour mon IA, et les petites applis du quotidien qu'elle me construit.</h2>
+  <p>Votre IA range et retrouve tout dans Arcula. Vous lui demandez un écran du quotidien, vous l'installez sur votre téléphone, avec ses propres données.</p>
+  <div class="actions">
+    <a class="btn" href="#" data-a-brancher="essayer">Essayer Arcula</a>
+    <a class="btn secondary" href="#" data-a-brancher="code">Voir le code</a>
+  </div>
+  <ul class="captures" aria-label="Emplacements de captures d'écran">
+    <li><figure class="capture"><div class="frame">Emplacement de capture</div><figcaption>La batterie corporelle</figcaption></figure></li>
+    <li><figure class="capture"><div class="frame">Emplacement de capture</div><figcaption>Robustus</figcaption></figure></li>
+    <li><figure class="capture"><div class="frame">Emplacement de capture</div><figcaption>L'humeur du jour</figcaption></figure></li>
+  </ul>
+</section>
+
+<section class="section" id="pourquoi">
+  <h2>Pourquoi je l'ai construit</h2>
+  <p>Je suis infirmier et je bidouille l'informatique. J'ai construit Arcula parce que je voulais que mon IA se souvienne de moi : mon sommeil, mes séances, mes notes, ce que je lui ai dit hier.</p>
+  <p>Puis j'ai voulu plus. Je voulais de petits écrans à moi, pour saisir mes données en deux touches et suivre quelques indicateurs. Pas une grosse application de santé qui fait tout à ma place. Juste ce dont j'ai besoin, comme je le veux, et que je peux corriger en parlant.</p>
+</section>
+
+<section class="section" id="piliers">
+  <h2>Les deux piliers</h2>
+  <div class="grid two">
+    <div class="card pillar">
+      <h3>1. Une mémoire pour votre IA</h3>
+      <p>Votre IA y range et y retrouve tout, par MCP : un journal, des espaces, des notes, des bases de données. Elle n'oublie plus d'une conversation à l'autre. Les données sont chiffrées sur le disque.</p>
+    </div>
+    <div class="card pillar">
+      <h3>2. Des mini-applis qui sont à vous</h3>
+      <p>Vous décrivez ce que vous voulez à votre IA. Elle crée la base, les règles de calcul et l'écran. Chaque tableau de bord devient sa propre appli installable (une PWA), avec son nom, son icône, sa couleur et sa propre base de données.</p>
+      <p>Vous ouvrez votre appli directement. Vous ne passez jamais par l'interface d'Arcula.</p>
+    </div>
+  </div>
+</section>
+
+<section class="section" id="exemples">
+  <h2>Cinq exemples de mini-applis</h2>
+  <p>Ce sont des exemples de démonstration, avec des données fictives.</p>
+  <ul class="examples">
+    <li><div class="card"><p><strong>La batterie corporelle.</strong> Un score de 0 à 100, tiré du sommeil, des pas et de l'effort. Il ne vaut rien scientifiquement, et pourtant on l'aime. Quand vous dites que vous êtes fatigué et qu'il affiche 80&nbsp;%, vous demandez à votre IA de corriger le calcul. C'est fait en trois secondes. Mention toujours visible : indicatif, pas un avis médical.</p></div></li>
+    <li><div class="card"><p><strong>Robustus, pour s'entraîner.</strong> Un calendrier de séances en cartes, la saisie rapide des séries, une séance «&nbsp;prévue&nbsp;» ou «&nbsp;faisable&nbsp;» selon la forme du matin. C'est l'exemple le plus abouti. <a href="robustus/">Lire la page Robustus</a></p></div></li>
+    <li><div class="card"><p><strong>L'humeur du jour.</strong> Un gros bouton, une couleur, une ligne de note si l'envie vous en prend. Et une courbe pour voir les semaines.</p></div></li>
+    <li><div class="card"><p><strong>L'hydratation.</strong> Un tap par verre, une jauge pour la journée. Rien d'autre.</p></div></li>
+    <li><div class="card"><p><strong>Les dépenses du mois, ou une habitude.</strong> Une saisie de deux touches, un total qui se met à jour. Ou une case à cocher chaque jour et une série qui s'allonge.</p></div></li>
+  </ul>
+</section>
+
+<section class="section" id="comment">
+  <h2>Comment ça marche</h2>
+  <ol class="steps">
+    <li><strong>Vous connectez votre IA à Arcula.</strong> Elle y accède par MCP. Elle peut alors lire et écrire dans votre mémoire.</li>
+    <li><strong>Vous demandez un écran.</strong> Par exemple : «&nbsp;un score de batterie qui tient compte de ma fatigue&nbsp;». Votre IA crée la base, les règles et l'écran.</li>
+    <li><strong>Vous l'installez sur votre téléphone.</strong> Elle apparaît comme une vraie appli. Si le calcul ne vous convient pas, vous le dites à votre IA et elle le corrige.</li>
+  </ol>
+</section>
+
+<section class="section" id="libre">
+  <h2>Libre et auto-hébergeable</h2>
+  <p>Arcula est un logiciel open source, sous licence AGPL. Le code est ouvert : vous pouvez le lire, l'installer sur votre propre machine et l'adapter.</p>
+  <p>Les règles de calcul de vos applis sont déclaratives. Elles sont écrites en JSON Logic, évaluées par un moteur fixe, sans exécuter de code arbitraire.</p>
+</section>
+
+<section class="section" id="faq">
+  <h2>Questions fréquentes</h2>
+  <dl class="faq">
+    <dt>Qu'est-ce qu'Arcula, en une phrase&nbsp;?</dt>
+    <dd>Une mémoire pour votre IA, qui sert aussi à créer de petites applis du quotidien pour saisir ses données et suivre quelques indicateurs.</dd>
+    <dt>Dois-je savoir programmer&nbsp;?</dt>
+    <dd>Non. Vous décrivez ce que vous voulez à votre IA, et vous corrigez en parlant. Si vous aimez bidouiller, vous pouvez aussi mettre les mains dedans.</dd>
+    <dt>Avec quelle IA ça marche&nbsp;?</dt>
+    <dd>Avec une IA qui sait se connecter à un serveur MCP. Je n'ai pas de liste à vous promettre : vérifiez que la vôtre gère bien MCP.</dd>
+    <dt>Où sont mes données&nbsp;?</dt>
+    <dd>Dans votre instance d'Arcula, que vous installez vous-même. Elles sont chiffrées. Votre IA les lit et les écrit par MCP.</dd>
+    <dt>Combien ça coûte&nbsp;?</dt>
+    <dd>Le logiciel est libre (AGPL). Pour le reste : <span data-a-fixer="prix">[prix à fixer]</span>.</dd>
+    <dt>Mes applis sont-elles des avis médicaux&nbsp;?</dt>
+    <dd>Non. Un score comme la batterie corporelle est un repère personnel, indicatif. Il ne remplace ni un médecin ni un professionnel de santé.</dd>
+  </dl>
+</section>
+
+<section class="section" id="commencer">
+  <h2>Pour commencer</h2>
+  <p>Installez Arcula, connectez votre IA, et demandez-lui votre première petite appli.</p>
+  <div class="actions">
+    <a class="btn" href="#" data-a-brancher="installer">Installer Arcula</a>
+    <a class="btn secondary" href="#" data-a-brancher="code">Lire le code</a>
+    <a class="btn secondary" href="robustus/">Voir Robustus</a>
+  </div>
+</section>
+
+</main>
+<footer class="site-footer">
+  <span>Arcula</span>
+  <a href="robustus/">Robustus</a>
+</footer>
+</body>
+</html>
