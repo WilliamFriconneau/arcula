@@ -80,22 +80,39 @@ async fn the_short_address_opens_the_latest_page_and_keeps_the_query() {
     assert!(status.is_redirection());
     assert_eq!(location.as_deref(), Some("/"));
 
+    // Full screen: the latest version alone, without the Arcula frame around it.
     for route in ["/apps/seance/", "/apps/seance"] {
-        let (status, _, location) = send(&app, route, Some(&cookie), None, None).await;
-        assert!(status.is_redirection(), "{route} {status}");
-        assert_eq!(location.unwrap(), format!("/app/page/sport/{second}"), "the latest version");
+        let (status, html, location) = send(&app, route, Some(&cookie), None, None).await;
+        assert_eq!(status, StatusCode::OK, "{route}");
+        assert!(location.is_none());
+        assert!(html.contains(&format!("src=\"/app/page/sport/{second}/contenu\"")), "the latest version: {html}");
+        assert!(html.contains(&format!("data-api=\"/app/page/sport/{second}/api\"")) && html.contains("data-csrf=\"c\""), "{html}");
+        assert!(html.contains("viewport-fit=cover") && html.contains("<title>V2</title>"), "{html}");
+        assert!(!html.contains("Tableaux de bord") && !html.contains("theme-color"), "no frame, no colour without one: {html}");
     }
-    let (_, _, location) = send(&app, "/apps/seance/?demo=1", Some(&cookie), None, None).await;
-    let location = location.unwrap();
-    assert_eq!(location, format!("/app/page/sport/{second}?demo=1"));
     // The query reaches the sandboxed content, which reads its own address.
-    let (status, html, _) = send(&app, &location, Some(&cookie), None, None).await;
+    let (status, html, _) = send(&app, "/apps/seance/?demo=1", Some(&cookie), None, None).await;
     assert_eq!(status, StatusCode::OK);
     assert!(html.contains(&format!("src=\"/app/page/sport/{second}/contenu?demo=1\"")), "{html}");
+    // The framed page stays as it was.
+    let location = format!("/app/page/sport/{second}?demo=1");
+    let (status, html, _) = send(&app, &location, Some(&cookie), None, None).await;
+    assert_eq!(status, StatusCode::OK);
+    assert!(html.contains("Tableaux de bord") && html.contains(&format!("src=\"/app/page/sport/{second}/contenu?demo=1\"")), "{html}");
     let (status, content, _) = send(&app, &format!("/app/page/sport/{second}/contenu?demo=1"), Some(&cookie), None, None).await;
     assert_eq!(status, StatusCode::OK);
     assert!(content.contains("v2"));
     // A hostile query stays inside the attribute value.
     let (_, html, _) = send(&app, &format!("/app/page/sport/{second}?a=%22%3E%3Cb%3E&b=1"), Some(&cookie), None, None).await;
     assert!(html.contains("contenu?a=%22%3E%3Cb%3E&amp;b=1\"") && !html.contains("<b>"), "{html}");
+    let (_, html, _) = send(&app, "/apps/seance/?a=%22%3E%3Cb%3E&b=1", Some(&cookie), None, None).await;
+    assert!(html.contains("contenu?a=%22%3E%3Cb%3E&amp;b=1\"") && !html.contains("<b>"), "{html}");
+
+    // The page's own colour fills the screen edges; anything but a colour code is ignored.
+    let third = put_page(&app, &key, "<html><head><meta name=\"theme-color\" content=\"#000000\"><title>V3</title></head><body>v3</body></html>").await;
+    let (_, html, _) = send(&app, "/apps/seance/", Some(&cookie), None, None).await;
+    assert!(html.contains(&third) && html.contains("background:#000000;") && html.contains("<meta name=\"theme-color\" content=\"#000000\">"), "{html}");
+    put_page(&app, &key, "<html><head><meta name=\"theme-color\" content=\"red;}body{x:y\"><title>V4</title></head><body>v4</body></html>").await;
+    let (_, html, _) = send(&app, "/apps/seance/", Some(&cookie), None, None).await;
+    assert!(html.contains("<title>V4</title>") && !html.contains("x:y") && !html.contains("theme-color"), "{html}");
 }
