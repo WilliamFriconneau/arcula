@@ -127,6 +127,16 @@ pub(crate) const MY_MEMORY: Label = Label("Ma mémoire", "My memory");
 pub(crate) const MEMORY_TITLE_PREFIX: Label = Label("Ma ", "My ");
 pub(crate) const MEMORY_TITLE_WORD: Label = Label("mémoire", "memory");
 pub(crate) const ONLINE: Label = Label("En ligne", "Online");
+pub(crate) const NEW_NOTE: Label = Label("Nouvelle note", "New note");
+pub(crate) const NEW_NOTE_HELP: Label = Label(
+    "Elle s'ajoute à l'espace choisi, comme une note écrite par l'assistant.",
+    "It is added to the chosen space, like a note written by the assistant.",
+);
+pub(crate) const NEW_NOTE_SPACE: Label = Label("Espace", "Space");
+pub(crate) const NEW_NOTE_TITLE: Label = Label("Titre", "Title");
+pub(crate) const NEW_NOTE_BODY: Label = Label("Contenu", "Content");
+pub(crate) const NEW_NOTE_SAVE: Label = Label("Enregistrer", "Save");
+pub(crate) const NEW_NOTE_NEEDS_TITLE: Label = Label("Choisissez un titre.", "Enter a title.");
 pub(crate) const MEMORY_EMPTY: Label = Label("Votre mémoire est vide.", "Your memory is empty.");
 pub(crate) const MEMORY_EMPTY_HELP: Label = Label(
     "Elle se remplit quand votre assistant y écrit des notes. Commencez par le brancher.",

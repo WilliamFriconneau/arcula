@@ -653,7 +653,7 @@ async fn counts_use_french_plurals() {
     assert!(space.contains("1 note active"), "{space}");
     assert!(!space.contains("1 notes actives"), "{space}");
     let home = text("/app").await;
-    assert!(home.contains("<strong>1</strong>note<"), "{home}");
+    assert!(home.contains("<strong>1</strong><span class=\"stat-lbl\">note</span>"), "{home}");
     assert!(!home.contains("note(s)"), "{home}");
 }
 
@@ -2902,4 +2902,96 @@ async fn pinned_notes_sit_in_their_own_block_and_survive_an_update() {
     assert!(!page("/app/space/inbox".into()).await.contains("id=\"pinned\""));
     assert!(post("good", "1").await.is_redirection());
     assert!(page(format!("/app/note/inbox/{id}")).await.contains("Désépingler"));
+}
+
+#[tokio::test]
+async fn new_note_form_creates_a_note() {
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("arcula.db");
+    let store = arcula_core::Store::open(&path).unwrap();
+    store.create_account("alice", None).unwrap();
+    store.set_setting("storage", "sqlite").unwrap();
+    let key = store.create_key("alice", None).unwrap();
+    let session = store.create_session("alice", 3600).unwrap();
+    let app = arcula_server::router_at(store, false, path.clone());
+    let (_, written) = call(
+        app.clone(),
+        &key,
+        json!({
+            "jsonrpc": "2.0", "id": 1, "method": "tools/call",
+            "params": { "name": "memory_write", "arguments": {
+                "space": "inbox", "title": "Café", "body": "une note"
+            }}
+        }),
+    )
+    .await;
+    assert_eq!(written["result"]["isError"], false);
+    let cookie = format!("arcula_session={session}; arcula_csrf=good");
+    let page = |app: axum::Router, route: &str| {
+        let cookie = cookie.clone();
+        let route = route.to_string();
+        async move {
+            let response = app
+                .oneshot(
+                    Request::get(route)
+                        .header("cookie", cookie)
+                        .body(Body::empty())
+                        .unwrap(),
+                )
+                .await
+                .unwrap();
+            let status = response.status();
+            let bytes = response.into_body().collect().await.unwrap().to_bytes();
+            (status, String::from_utf8(bytes.to_vec()).unwrap())
+        }
+    };
+    let (status, home) = page(app.clone(), "/app").await;
+    assert_eq!(status, StatusCode::OK);
+    assert!(home.contains("hero-actions") && home.contains("Nouvelle note"), "{home}");
+    assert!(home.contains("tree-drawer"), "{home}");
+    assert!(home.contains("@font-face") && home.contains("/font/geist.woff2"), "{home}");
+    assert!(home.contains("stat-lbl"), "{home}");
+    let (status, form) = page(app.clone(), "/app/new").await;
+    assert_eq!(status, StatusCode::OK);
+    assert!(form.contains("Nouvelle note") && form.contains("<option value=\"inbox\">"), "{form}");
+    let post = |body: &str| {
+        let app = app.clone();
+        let cookie = cookie.clone();
+        let body = body.to_string();
+        async move {
+            app.oneshot(
+                Request::post("/app/new")
+                    .header("cookie", cookie)
+                    .header("content-type", "application/x-www-form-urlencoded")
+                    .body(Body::from(body))
+                    .unwrap(),
+            )
+            .await
+            .unwrap()
+        }
+    };
+    assert_eq!(post("csrf=mauvais&space=inbox&title=Titre&body=").await.status(), StatusCode::FORBIDDEN);
+    assert_eq!(post("csrf=good&space=inbox&title=&body=").await.status(), StatusCode::BAD_REQUEST);
+    assert_eq!(post("csrf=good&space=inconnu&title=Titre&body=").await.status(), StatusCode::BAD_REQUEST);
+    let created = post("csrf=good&space=inbox&title=Deuxième note&body=écrite depuis le site").await;
+    assert!(created.status().is_redirection(), "{}", created.status());
+    let location = created.headers().get("location").unwrap().to_str().unwrap().to_string();
+    assert!(location.starts_with("/app/note/inbox/"), "{location}");
+    let (status, note) = page(app.clone(), &location).await;
+    assert_eq!(status, StatusCode::OK);
+    assert!(note.contains("Deuxième note") && note.contains("écrite depuis le site"), "{note}");
+}
+
+#[tokio::test]
+async fn geist_font_is_served_locally() {
+    let store = arcula_core::Store::in_memory().unwrap();
+    let app = arcula_server::router_with(store, true);
+    let response = app
+        .oneshot(Request::get("/font/geist.woff2").body(Body::empty()).unwrap())
+        .await
+        .unwrap();
+    assert_eq!(response.status(), StatusCode::OK);
+    assert_eq!(response.headers().get("content-type").unwrap(), "font/woff2");
+    let bytes = response.into_body().collect().await.unwrap().to_bytes();
+    assert!(bytes.starts_with(b"wOF2"));
 }

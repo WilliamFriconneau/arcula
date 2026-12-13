@@ -49,6 +49,7 @@ pub fn icon(name: &str) -> String {
         "sliders" => "<path d=\"M5 8h14M5 16h14\"/><circle cx=\"9\" cy=\"8\" r=\"2\"/><circle cx=\"15\" cy=\"16\" r=\"2\"/>",
         "key" => "<circle cx=\"8\" cy=\"14\" r=\"4\"/><path d=\"M11 11l8-8\"/><path d=\"M16 6l3 3\"/>",
         "pen" => "<path d=\"M4 20l4-1 11-11-3-3L5 16z\"/><path d=\"M14 6l3 3\"/>",
+        "plus" => "<path d=\"M12 5v14M5 12h14\"/>",
         "code" => "<path d=\"M8 8l-4 4 4 4M16 8l4 4-4 4\"/>",
         "lifebuoy" => "<circle cx=\"12\" cy=\"12\" r=\"8\"/><circle cx=\"12\" cy=\"12\" r=\"3\"/><path d=\"M6.3 6.3l3.4 3.4M14.3 14.3l3.4 3.4M17.7 6.3l-3.4 3.4M9.7 14.3l-3.4 3.4\"/>",
         "heart" => "<path d=\"M12 20s-8-5-8-11a4.5 4.5 0 0 1 8-3 4.5 4.5 0 0 1 8 3c0 6-8 11-8 11z\"/>",
@@ -611,7 +612,7 @@ impl TreeData {
         let count = self.count(name);
         let badge = if count > 0 { format!("<span class=\"count\">{count}</span>") } else { String::new() };
         let here = if current == Some(name) { " aria-current=\"page\"" } else { "" };
-        out.push_str(&format!("<li><a href=\"/app/space/{}\"{here}>{label}</a>{badge}", enc(name)));
+        out.push_str(&format!("<li><a href=\"/app/space/{}\"{here}><span class=\"t\">{label}</span></a>{badge}", enc(name)));
         let kids = self.children_of(name);
         if !kids.is_empty() {
             out.push_str("<ul>");
@@ -651,10 +652,12 @@ pub(crate) fn memory_layout_in_language(
         tree.render(current)
     };
     format!(
-        "<div class=\"mem\"><aside class=\"tree-wrap\"><div class=\"tree-box\"><p class=\"tree-title\">{folder}{spaces} <span class=\"count\">{total}</span></p><nav class=\"tree\" aria-label=\"{spaces}\">{body}</nav></div></aside><section class=\"mem-main\">{content}</section></div>\
+        "<div class=\"mem\"><aside class=\"tree-wrap\"><details class=\"tree-box tree-drawer\" open><summary class=\"tree-title\">{folder}{spaces} <span class=\"count\">{total}</span></summary><nav class=\"tree\" aria-label=\"{spaces}\">{body}</nav></details></aside><section class=\"mem-main\">{content}</section></div>\
 <script>\
 (function(){{\
-var c=document.querySelector('.tree a[aria-current]'),n=document.querySelector('.tree');if(c&&n){{n.scrollTop=Math.max(0,c.offsetTop-n.clientHeight/2);}}}})();\
+var c=document.querySelector('.tree a[aria-current]'),n=document.querySelector('.tree');if(c&&n){{n.scrollTop=Math.max(0,c.offsetTop-n.clientHeight/2);}}\
+var d=document.querySelector('.tree-drawer');if(d&&matchMedia('(max-width: 60rem)').matches){{d.removeAttribute('open');}}\
+}})();\
 </script>",
         spaces = language.text(i18n::SPACES),
         total = tree.total(),
