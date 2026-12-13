@@ -94,7 +94,7 @@ fn pending() -> &'static Mutex<HashMap<String, Pending>> {
     P.get_or_init(|| Mutex::new(HashMap::new()))
 }
 
-fn encode(value: &str) -> String {
+pub(crate) fn encode(value: &str) -> String {
     let mut out = String::new();
     for b in value.bytes() {
         if b.is_ascii_alphanumeric() || b"-._~".contains(&b) {
@@ -110,7 +110,45 @@ fn random() -> String {
     format!("{}{}", uuid::Uuid::new_v4().simple(), uuid::Uuid::new_v4().simple())
 }
 
-fn safe_next(next: &str) -> String {
+/// Page de retour lue dans la requête (`next=`), limitée à un chemin local ; sinon `/app`.
+pub(crate) fn next_from_query(raw: Option<&str>) -> String {
+    let Some(raw) = raw else { return "/app".to_string() };
+    for pair in raw.split('&') {
+        if let Some(value) = pair.strip_prefix("next=") {
+            return match decode(value) {
+                Some(next) => safe_next(&next),
+                None => "/app".to_string(),
+            };
+        }
+    }
+    "/app".to_string()
+}
+
+fn decode(value: &str) -> Option<String> {
+    let bytes = value.as_bytes();
+    let mut out = Vec::with_capacity(bytes.len());
+    let mut i = 0;
+    while i < bytes.len() {
+        match bytes[i] {
+            b'%' => {
+                let hex = std::str::from_utf8(bytes.get(i + 1..i + 3)?).ok()?;
+                out.push(u8::from_str_radix(hex, 16).ok()?);
+                i += 3;
+            }
+            b'+' => {
+                out.push(b' ');
+                i += 1;
+            }
+            b => {
+                out.push(b);
+                i += 1;
+            }
+        }
+    }
+    String::from_utf8(out).ok()
+}
+
+pub(crate) fn safe_next(next: &str) -> String {
     let mut chars = next.chars();
     let first_ok = chars.next() == Some('/');
     let second_ok = !matches!(chars.next(), Some('/') | Some('\\'));
@@ -578,6 +616,11 @@ mod tests {
     fn next_target_must_stay_on_this_site() {
         assert_eq!(safe_next("/app"), "/app");
         assert_eq!(safe_next("/app?x=1"), "/app?x=1");
+        assert_eq!(next_from_query(Some("next=%2Fapps%2Fseance%2F%3Fa%3D1")), "/apps/seance/?a=1");
+        assert_eq!(next_from_query(Some("x=1&next=/apps/seance/")), "/apps/seance/");
+        for bad in [None, Some(""), Some("next="), Some("next=%2F%2Fexemple.test"), Some("next=https%3A%2F%2Fexemple.test"), Some("next=%2F%5Cexemple.test"), Some("next=%ZZ"), Some("next=%FF")] {
+            assert_eq!(next_from_query(bad), "/app", "{bad:?}");
+        }
         for bad in ["//evil.example", "/\\evil.example", "/\t/evil.example", "/ /evil", "/a b", "https://evil.example", "", "evil", "/a\nb"] {
             assert_eq!(safe_next(bad), "/app", "{bad:?}");
         }
