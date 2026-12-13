@@ -639,9 +639,15 @@ pub async fn not_found(State(app): State<App>, headers: HeaderMap) -> Response {
     (StatusCode::NOT_FOUND, html).into_response()
 }
 
-pub async fn index(State(app): State<App>, peer: Peer, headers: HeaderMap) -> Response {
+pub async fn index(
+    State(app): State<App>,
+    peer: Peer,
+    headers: HeaderMap,
+    axum::extract::RawQuery(query): axum::extract::RawQuery,
+) -> Response {
+    let next = crate::loculus::next_from_query(query.as_deref());
     if current_account(&app, &headers).is_some() {
-        return Redirect::to("/app").into_response();
+        return Redirect::to(&next).into_response();
     }
     let count = {
         let store = app.store.read();
@@ -655,7 +661,7 @@ pub async fn index(State(app): State<App>, peer: Peer, headers: HeaderMap) -> Re
 <p>Cette instance est joignable depuis l'extérieur.</p>
 <p class="warn"><strong>Terminez l'installation depuis votre réseau local.</strong> Le premier compte ne peut être créé que depuis la machine elle-même, votre réseau local ou votre tailnet.</p>"#
                     .to_string()
-                    + &crate::loculus::button_html("/app")),
+                    + &crate::loculus::button_html(&next)),
             )
             .into_response();
         }
@@ -685,7 +691,7 @@ pub async fn index(State(app): State<App>, peer: Peer, headers: HeaderMap) -> Re
         )
         .into_response();
     }
-    let loculus = crate::loculus::button_html("/app");
+    let loculus = crate::loculus::button_html(&next);
     page_public(
         "Connexion",
         &format!(

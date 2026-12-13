@@ -269,7 +269,15 @@ pub async fn short_page(
 ) -> Response {
     let routes = std::env::var("ARCULA_APP_ROUTES").unwrap_or_default();
     let Some((space, file)) = app_route(&routes, &slug) else { return not_found() };
-    let Some(account) = current_account(&app, &headers) else { return Redirect::to("/").into_response() };
+    let Some(account) = current_account(&app, &headers) else {
+        // Back to this page after the sign-in, query string included.
+        let mut target = format!("/apps/{slug}/");
+        if let Some(query) = query.as_deref().filter(|q| !q.is_empty()) {
+            target.push('?');
+            target.push_str(query);
+        }
+        return Redirect::to(&format!("/?next={}", crate::loculus::encode(&target))).into_response();
+    };
     let id = {
         let Some(state) = app.memory(&account).and_then(|store| store.state().ok()) else { return not_found() };
         let latest = state

@@ -75,10 +75,19 @@ async fn the_short_address_opens_the_latest_page_and_keeps_the_query() {
     put_page(&app, &key, "<html><head><title>V1</title></head><body>v1</body></html>").await;
     let second = put_page(&app, &key, "<html><head><title>V2</title></head><body>v2</body></html>").await;
 
-    // Same sign-in as /app: no session, back to the sign-in page.
+    // Same sign-in as /app: no session, to the sign-in page, which brings the person back here.
     let (status, _, location) = send(&app, "/apps/seance/", None, None, None).await;
     assert!(status.is_redirection());
-    assert_eq!(location.as_deref(), Some("/"));
+    assert_eq!(location.as_deref(), Some("/?next=%2Fapps%2Fseance%2F"));
+    let (_, _, location) = send(&app, "/apps/seance?demo=1&x=a%20b", None, None, None).await;
+    assert_eq!(location.as_deref(), Some("/?next=%2Fapps%2Fseance%2F%3Fdemo%3D1%26x%3Da%2520b"));
+    // Already signed in: the sign-in page sends straight to a local return address, never elsewhere.
+    let (_, _, location) = send(&app, "/?next=%2Fapps%2Fseance%2F%3Fdemo%3D1", Some(&cookie), None, None).await;
+    assert_eq!(location.as_deref(), Some("/apps/seance/?demo=1"));
+    for bad in ["/?next=%2F%2Fexemple.test", "/?next=https%3A%2F%2Fexemple.test", "/?next=%2F%5Cexemple.test", "/"] {
+        let (_, _, location) = send(&app, bad, Some(&cookie), None, None).await;
+        assert_eq!(location.as_deref(), Some("/app"), "{bad}");
+    }
 
     // Full screen: the latest version alone, without the Arcula frame around it.
     for route in ["/apps/seance/", "/apps/seance"] {
