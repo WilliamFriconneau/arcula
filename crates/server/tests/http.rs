@@ -3034,7 +3034,9 @@ async fn note_markdown_search_and_trail() {
 
     // Reading: Markdown rendered, raw HTML and script links neutralised.
     let note = page(format!("/app/note/inbox/{new}")).await;
-    assert!(note.contains("<div class=\"note md\"><h1>Liste d exemple</h1>"), "{note}");
+    // The first line repeats the title: it is not shown again under it.
+    assert!(note.contains("<h1>Liste d exemple</h1>") && note.contains("<div class=\"note md\"><ul>"), "{note}");
+    assert!(!note.contains("<div class=\"note md\"><h1>"), "{note}");
     assert!(note.contains("<strong>second</strong>") && note.contains("<li>premier point</li>"), "{note}");
     assert!(note.contains("<a href=\"https://exemple.org\">un lien</a>"), "{note}");
     assert!(!note.contains("javascript:"), "{note}");
@@ -3048,7 +3050,7 @@ async fn note_markdown_search_and_trail() {
     assert_eq!(search.matches("<li><a href=\"/app/note/").count(), 1, "{search}");
     assert!(search.contains(&format!("/app/note/inbox/{new}")), "{search}");
     assert!(!search.contains(&format!("/app/note/inbox/{old}")), "{search}");
-    assert!(search.contains("<span class=\"excerpt\">Liste d exemple premier point second point"), "{search}");
+    assert!(search.contains("<span class=\"excerpt\">premier point second point"), "{search}");
     assert!(!search.contains("# Liste") && !search.contains("- premier") && !search.contains("**"), "{search}");
 
     // Space: pinned preview without syntax, unpin as a named icon button.

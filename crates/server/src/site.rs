@@ -498,6 +498,14 @@ const SHELL_CSS: &str = r#"
   .tree-drawer summary { list-style: none; cursor: default; }
   .tree-drawer summary::-webkit-details-marker { display: none; }
   @media (min-width: 60.01rem) { .tree-drawer summary { pointer-events: none; } }
+  /* Bureau : en-tête « Espaces » opaque, liste qui s'arrête toujours sur une ligne entière.
+     Hauteur de la liste = nombre entier de lignes de 32 px (+ la marge du bas), de sorte que
+     même la fin de la liste ne laisse aucune ligne coupée sous l'en-tête. */
+  @media (min-width: 60.01rem) {
+    .tree-title { position: sticky; top: 0; z-index: 1; background: var(--surface); }
+    .tree { max-height: calc(round(down, 70vh - .5rem, 32px) + .5rem); scroll-snap-type: y mandatory; }
+    .tree li > a { scroll-snap-align: start; }
+  }
   .crumbs { font-size: .9rem; color: var(--muted); margin: 0 0 .5rem; }
   .crumbs a { color: var(--muted); }
   .hero-title { font-size: clamp(2.3rem, 1.7rem + 2.4vw, 3.5rem); line-height: 1.08; letter-spacing: -.03em; font-weight: 700; margin: 0 0 .2rem; }
@@ -1638,9 +1646,9 @@ pub(crate) fn display_title(title: &str, body: &str) -> String {
         .unwrap_or("")
         .trim_start_matches('#')
         .trim();
-    let cut = !title.is_empty()
-        && ((first.len() > title.len() && first.starts_with(title))
-            || title.chars().count() == AUTO_TITLE_CHARS);
+    // A first line that only adds punctuation after the title (« Bilan : ») is the title itself.
+    let longer = first.starts_with(title) && first[title.len()..].chars().any(char::is_alphanumeric);
+    let cut = !title.is_empty() && (longer || title.chars().count() == AUTO_TITLE_CHARS);
     if !cut || title.ends_with('…') {
         return title.to_string();
     }
@@ -1686,6 +1694,72 @@ fn space_levels(tree: &crate::ui::TreeData, spaces: impl IntoIterator<Item = Str
 
 fn note_title(note: &arcula_core::Note) -> String {
     display_title(&note.title, &note.body)
+}
+
+/// Body to show under a title: without its first line when that line is the title (with or
+/// without `#`). When an automatic title is the start of a longer first line, only the rest of
+/// that line stays, after an ellipsis, so nothing is lost. The stored text never changes.
+pub(crate) fn body_without_title<'a>(title: &str, body: &'a str) -> std::borrow::Cow<'a, str> {
+    use std::borrow::Cow;
+    let title = title.trim();
+    if title.is_empty() {
+        return Cow::Borrowed(body);
+    }
+    // Byte range of the first non-empty line.
+    let mut start = 0;
+    let mut line = "";
+    for raw in body.split_inclusive('\n') {
+        if !raw.trim().is_empty() {
+            line = raw;
+            break;
+        }
+        start += raw.len();
+    }
+    if line.is_empty() {
+        return Cow::Borrowed(body);
+    }
+    let end = start + line.len();
+    let text = line.trim();
+    let heading = match text.trim_start_matches('#') {
+        rest if rest.len() < text.len()
+            && text.len() - rest.len() <= 6
+            && (rest.is_empty() || rest.starts_with(char::is_whitespace)) =>
+        {
+            rest.trim()
+        }
+        _ => text,
+    };
+    let rest_of_body = || body[end..].trim_start_matches(['\n', '\r']);
+    let shown = display_title(title, body);
+    let same = |a: &str, b: &str| {
+        a.trim_end_matches(['.', ':']).trim_end() == b.trim_end_matches(['.', ':']).trim_end()
+    };
+    if shown == title && same(heading, title) {
+        return Cow::Owned(rest_of_body().to_string());
+    }
+    // An automatic title (the first 80 characters, maybe less a trailing space) is shown
+    // cut: keep what the first line says after it. A shorter title that only starts like
+    // the line is a title of its own, and the text stays whole.
+    if title.chars().count() + 1 < AUTO_TITLE_CHARS || !heading.starts_with(title) {
+        return Cow::Borrowed(body);
+    }
+    let Some(stem) = shown.strip_suffix('…').map(str::trim_end).filter(|stem| !stem.is_empty()) else {
+        return Cow::Borrowed(body);
+    };
+    let Some(tail) = heading.strip_prefix(stem) else {
+        return Cow::Borrowed(body);
+    };
+    let tail = tail.trim_start();
+    if tail.chars().all(|c| c.is_ascii_punctuation() || c.is_whitespace() || c == '…') {
+        return Cow::Owned(rest_of_body().to_string());
+    }
+    let newline = if line.ends_with('\n') { "\n" } else { "" };
+    Cow::Owned(format!("…{tail}{newline}{}", &body[end..]))
+}
+
+/// One-line preview of a note under its title, without the title repeated.
+fn note_excerpt(note: &arcula_core::Note) -> String {
+    excerpt(&body_without_title(&note.title, &note.body))
 }
 
 /// Link to a note in a list: the title stays on one line, with an ellipsis when too long.
@@ -3814,8 +3888,10 @@ pub async fn space_page(
 
     let mut content = trail(language, &space_levels(&tree, tree.ancestors(&space)));
     content.push_str(&format!("<h1>{}</h1>", escape(tree.label(&space))));
+    // Header and tabs count the same notes: the live ones (no replaced version, no retracted note).
+    let counts = crate::stats::live_counts(&state, &account, &space);
     let mut facts = vec![plural(
-        stats.active,
+        counts.all,
         language.text(i18n::ACTIVE_NOTE),
         language.text(i18n::ACTIVE_NOTES),
     )];
@@ -3854,35 +3930,16 @@ pub async fn space_page(
 
     let base = format!("/app/space/{}", crate::ui::enc(&space));
     let filters = [
-        ("", language.text(i18n::ALL).to_string()),
-        (
-            "note",
-            format!("{} {}", language.text(i18n::NOTES), stats.notes),
-        ),
-        (
-            "todo",
-            format!("{} {}", language.text(i18n::TODO), stats.todo),
-        ),
+        ("", format!("{} {}", language.text(i18n::ALL), counts.all)),
+        ("note", format!("{} {}", language.text(i18n::NOTES), counts.notes)),
+        ("todo", format!("{} {}", language.text(i18n::TODO), counts.todo)),
         (
             "instructions",
-            format!(
-                "{} {}",
-                language.text(i18n::INSTRUCTIONS),
-                stats.instructions
-            ),
+            format!("{} {}", language.text(i18n::INSTRUCTIONS), counts.instructions),
         ),
-        (
-            "etat",
-            format!("{} {}", language.text(i18n::STATES), stats.etat),
-        ),
-        (
-            "reve",
-            format!("{} {}", language.text(i18n::DREAMS), stats.reve),
-        ),
-        (
-            "sante",
-            format!("{} {}", language.text(i18n::HEALTH_DATA), stats.sante),
-        ),
+        ("etat", format!("{} {}", language.text(i18n::STATES), counts.etat)),
+        ("reve", format!("{} {}", language.text(i18n::DREAMS), counts.reve)),
+        ("sante", format!("{} {}", language.text(i18n::HEALTH_DATA), counts.sante)),
     ];
     if !pinned.is_empty() {
         content.push_str(&format!(
@@ -3894,7 +3951,7 @@ pub async fn space_page(
             content.push_str(&format!(
                 "<li><div>{link}<span class=\"excerpt\">{preview}</span></div>{form}</li>",
                 link = note_link(note),
-                preview = escape(&excerpt(&note.body)),
+                preview = escape(&note_excerpt(note)),
                 form = pin_form(&space, &note.id, false, "space", &csrf, language),
             ));
         }
@@ -4016,7 +4073,7 @@ pub async fn note_page(
         }
         content.push_str("</div>");
     }
-    content.push_str(&format!("<div class=\"note md\">{}</div>", crate::md::to_html(&note.body)));
+    content.push_str(&format!("<div class=\"note md\">{}</div>", crate::md::to_html(&body_without_title(&note.title, &note.body))));
     content.push_str(&format!("<h2>{}</h2>", language.text(i18n::NOTE_HISTORY)));
     if note.history.is_empty() {
         content.push_str(&format!(
@@ -4119,7 +4176,7 @@ pub async fn search_page(
                     note_link(note),
                     escape(tree.label(&note.space)),
                     when(note.updated_at),
-                    escape(&excerpt(&note.body))
+                    escape(&note_excerpt(note))
                 ));
             }
             content.push_str("</ul>");
@@ -6046,5 +6103,44 @@ mod display_title_tests {
         assert_eq!(display_title("Liste de courses", "Liste de courses\npain"), "Liste de courses");
         assert_eq!(display_title("Titre choisi", "Un autre texte"), "Titre choisi");
         assert_eq!(display_title("Déjà coupé…", "Déjà coupé avant"), "Déjà coupé…");
+        assert_eq!(display_title("Bilan", "## Bilan :\nsuite"), "Bilan");
+    }
+}
+
+#[cfg(test)]
+mod body_without_title_tests {
+    use super::body_without_title;
+
+    #[test]
+    fn a_first_line_equal_to_the_title_is_not_shown() {
+        assert_eq!(body_without_title("Liste de courses", "Liste de courses\npain, lait"), "pain, lait");
+        assert_eq!(body_without_title("Liste de courses", "\n# Liste de courses\n\n- pain"), "- pain");
+        assert_eq!(body_without_title("Bilan", "## Bilan :\r\n\r\nTexte inventé."), "Texte inventé.");
+        assert_eq!(body_without_title("Point du jour.", "Point du jour\nSuite."), "Suite.");
+        assert_eq!(body_without_title("Seule ligne", "Seule ligne"), "");
+    }
+
+    #[test]
+    fn a_cut_title_leaves_the_end_of_its_line() {
+        let first = "Compte rendu de la réunion du lundi matin sur le planning et les congés (semaine 12, 14h)";
+        let auto: String = first.chars().take(80).collect();
+        let body = format!("{first}\n\nSuite inventée.");
+        let shown = super::display_title(&auto, &body);
+        let rest = body_without_title(&auto, &body);
+        let tail = &first[shown.trim_end_matches('…').len()..];
+        assert_eq!(rest, format!("…{}\n\nSuite inventée.", tail.trim_start()));
+    }
+
+    #[test]
+    fn any_other_text_is_left_alone() {
+        for (title, body) in [
+            ("Idée", "Un texte qui ne commence pas par son titre."),
+            ("Idée", "Idées en vrac\nsuite"),
+            ("", "Texte sans titre"),
+            ("Titre", ""),
+            ("Titre", "#Titre collé\nsuite"),
+        ] {
+            assert_eq!(body_without_title(title, body), body, "{title:?} {body:?}");
+        }
     }
 }

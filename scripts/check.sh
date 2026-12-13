@@ -20,4 +20,5 @@ node scripts/e2e/brancher.mjs "${CARGO_TARGET_DIR:-target}/debug/arcula"
 node scripts/e2e/oauth.mjs "${CARGO_TARGET_DIR:-target}/debug/arcula"
 node scripts/e2e/ellipsis.mjs "${CARGO_TARGET_DIR:-target}/debug/arcula"
 node scripts/e2e/lecture.mjs "${CARGO_TARGET_DIR:-target}/debug/arcula"
+node scripts/e2e/espaces.mjs "${CARGO_TARGET_DIR:-target}/debug/arcula"
 node scripts/e2e/goals.mjs examples/apps/entrainement.app.html
