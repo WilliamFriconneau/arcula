@@ -116,6 +116,41 @@ pub fn short_date(text: &str) -> String {
     parts(text).map_or_else(|| text.to_string(), |(_, m, d)| format!("{d} {}", MONTHS[m]))
 }
 
+pub(crate) fn localized_date(text: &str, language: crate::i18n::Language, short: bool) -> String {
+    use crate::i18n::Language;
+    match (language, short) {
+        (Language::French, true) => short_date(text),
+        (Language::French, false) => date(text),
+        (Language::English, _) => {
+            const MONTHS: [&str; 12] = [
+                "January",
+                "February",
+                "March",
+                "April",
+                "May",
+                "June",
+                "July",
+                "August",
+                "September",
+                "October",
+                "November",
+                "December",
+            ];
+            parts(text).map_or_else(
+                || text.to_string(),
+                |(year, month, day)| {
+                    let name = MONTHS[month];
+                    if short {
+                        format!("{day} {}", &name[..3])
+                    } else {
+                        format!("{day} {name} {year}")
+                    }
+                },
+            )
+        }
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

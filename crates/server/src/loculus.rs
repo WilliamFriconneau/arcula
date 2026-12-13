@@ -17,7 +17,8 @@ use base64::Engine;
 use serde_json::Value;
 use sha2::{Digest, Sha256};
 
-use crate::site::{attach_session, page_public, SESSION_TTL};
+use crate::i18n::{self, Language};
+use crate::site::{attach_session, localized_page, SESSION_TTL};
 use crate::App;
 
 struct Cfg {
@@ -73,12 +74,20 @@ pub fn enabled() -> bool {
 
 /// Bouton de connexion, vide si Loculus n'est pas configure.
 pub fn button_html(next: &str) -> String {
+    button_html_in_language(next, crate::i18n::Language::French)
+}
+
+pub(crate) fn button_html_in_language(next: &str, language: crate::i18n::Language) -> String {
+    use crate::i18n::{LOCULUS_ACCOUNT, LOCULUS_SIGN_IN};
+
     if !enabled() {
         return String::new();
     }
     format!(
-        r#"<div class="card"><h2>Compte Loculus</h2><a class="btn btn-block" href="/auth/loculus/start?next={}">Se connecter avec Loculus</a></div>"#,
-        encode(next)
+        r#"<div class="card"><h2>{}</h2><a class="btn btn-block" href="/auth/loculus/start?next={}">{}</a></div>"#,
+        language.text(LOCULUS_ACCOUNT),
+        encode(next),
+        language.text(LOCULUS_SIGN_IN),
     )
 }
 
@@ -203,12 +212,19 @@ enum Done {
     Offer { ticket: String },
 }
 
-fn problem(message: &str) -> Response {
+fn problem(language: Language, message: &str) -> Response {
     (
         axum::http::StatusCode::BAD_REQUEST,
-        page_public(
-            "Connexion Loculus",
-            &format!(r#"<h1>Connexion impossible</h1><p class="warn"><strong>{}</strong></p><p><a href="/">Revenir à la connexion</a></p>"#, crate::site::escape(message)),
+        localized_page(
+            language,
+            language.text(i18n::LOCULUS_SIGN_IN_TITLE),
+            &format!(
+                r#"<h1>{}</h1><p class="warn"><strong>{}</strong></p><p><a href="/">{}</a></p>"#,
+                language.text(i18n::LOCULUS_SIGN_IN_FAILED),
+                crate::site::escape(message),
+                language.text(i18n::AUTH_BACK),
+            ),
+            false,
         ),
     )
         .into_response()
@@ -242,8 +258,15 @@ mod app_name_tests {
     }
 }
 
-pub async fn start(State(app): State<App>, Query(q): Query<HashMap<String, String>>) -> Response {
-    let Some(c) = cfg() else { return problem("La connexion par Loculus n'est pas activée.") };
+pub async fn start(
+    State(app): State<App>,
+    headers: HeaderMap,
+    Query(q): Query<HashMap<String, String>>,
+) -> Response {
+    let language = Language::negotiate(&headers);
+    let Some(c) = cfg() else {
+        return problem(language, language.text(i18n::LOCULUS_DISABLED));
+    };
     let state = random();
     let nonce = random();
     let verifier = random();
@@ -253,7 +276,7 @@ pub async fn start(State(app): State<App>, Query(q): Query<HashMap<String, Strin
         let t = arcula_core::now();
         p.retain(|_, v| v.expires > t);
         if p.len() > 500 {
-            return problem("Trop de connexions en cours. Réessayez dans un instant.");
+            return problem(language, language.text(i18n::LOCULUS_BUSY));
         }
         p.insert(
             state.clone(),
@@ -430,18 +453,27 @@ fn resolve_account(app: &App, c: &Cfg, who: &Identity) -> Result<Resolved, Strin
 /// Page de passage apres une connexion : le cookie de session est SameSite=Strict, donc non envoye tant que
 /// la navigation vient d'un autre site (le retour de Loculus). Le rafraichissement lance depuis cette page
 /// est interne au site et emporte la session : la demande d'origine reprend.
-fn passage(app: &App, token: &str, next: &str, heading: &str, text: &str) -> Response {
+fn passage(
+    app: &App,
+    token: &str,
+    next: &str,
+    language: Language,
+    heading: &str,
+    text: &str,
+) -> Response {
     let shown = crate::site::escape(next);
-    let response = page_public(
-        "Connexion",
+    let response = localized_page(
+        language,
+        language.text(i18n::SIGN_IN),
         &format!(
             r#"<meta http-equiv="refresh" content="0;url={shown}">
 <h1>{heading}</h1>
 <p>{text}</p>
-<p>Si rien ne se passe, <a href="{shown}">continuez ici</a>.</p>"#
+<p>{}</p>"#,
+            language.format(i18n::LOCULUS_CONTINUE_LINK, &[("url", &shown)]),
         ),
-    )
-    .into_response();
+        false,
+    );
     attach_session(app, response, token)
 }
 
@@ -452,18 +484,25 @@ fn clear_cookie(response: &mut Response, name: &str) {
 }
 
 pub async fn callback(State(app): State<App>, headers: HeaderMap, Query(q): Query<HashMap<String, String>>) -> Response {
-    let Some(c) = cfg() else { return problem("La connexion par Loculus n'est pas activée.") };
+    let language = Language::negotiate(&headers);
+    let Some(c) = cfg() else {
+        return problem(language, language.text(i18n::LOCULUS_DISABLED));
+    };
     if q.contains_key("error") {
         eprintln!("loculus: retour avec erreur : {}", q.get("error").map(String::as_str).unwrap_or(""));
-        return problem("La connexion a été refusée ou annulée.");
+        return problem(language, language.text(i18n::LOCULUS_CANCELLED));
     }
-    let (Some(state), Some(code)) = (q.get("state"), q.get("code")) else { return problem("Réponse incomplète.") };
+    let (Some(state), Some(code)) = (q.get("state"), q.get("code")) else {
+        return problem(language, language.text(i18n::LOCULUS_INCOMPLETE));
+    };
     if state.is_empty() || cookie_state(&headers) != *state {
-        return problem("Session de connexion introuvable. Recommencez.");
+        return problem(language, language.text(i18n::LOCULUS_SESSION_MISSING));
     }
-    let Some(p) = pending().lock().unwrap().remove(state) else { return problem("Session de connexion expirée. Recommencez.") };
+    let Some(p) = pending().lock().unwrap().remove(state) else {
+        return problem(language, language.text(i18n::LOCULUS_SESSION_EXPIRED));
+    };
     if p.expires < arcula_core::now() {
-        return problem("Session de connexion expirée. Recommencez.");
+        return problem(language, language.text(i18n::LOCULUS_SESSION_EXPIRED));
     }
     let code = code.clone();
     let app2 = app.clone();
@@ -495,34 +534,50 @@ pub async fn callback(State(app): State<App>, headers: HeaderMap, Query(q): Quer
         Ok(Ok(v)) => v,
         Ok(Err(e)) => {
             eprintln!("loculus: connexion refusee : {e}");
-            return problem(&format!("Connexion impossible : {e}."));
+            let message = match language {
+                Language::French => format!("Connexion impossible : {e}."),
+                Language::English => language.text(i18n::LOCULUS_SIGN_IN_FAILED).to_owned(),
+            };
+            return problem(language, &message);
         }
         Err(_) => {
             eprintln!("loculus: connexion en erreur interne");
-            return problem("Connexion impossible.");
+            return problem(language, language.text(i18n::LOCULUS_SIGN_IN_FAILED));
         }
     };
     let mut response = match done {
         Done::Session { token, next } => {
             eprintln!("loculus: connexion acceptee");
-            passage(&app, &token, &next, "Connexion réussie", "Vous êtes connecté avec Loculus, votre connexion unique. Poursuite en cours…")
+            passage(
+                &app,
+                &token,
+                &next,
+                language,
+                language.text(i18n::LOCULUS_SUCCESS),
+                language.text(i18n::LOCULUS_SIGNED_IN),
+            )
         }
         Done::Offer { ticket } => {
             eprintln!("loculus: compte sans memoire, creation proposee");
-            let mut r = page_public(
-                "Connexion",
+            let mut r = localized_page(
+                language,
+                language.text(i18n::SIGN_IN),
                 &format!(
-                    r#"<h1>Créer ma mémoire Arcula</h1>
-<p>Vous êtes connecté avec Loculus, mais vous n'avez pas encore de mémoire Arcula.</p>
-<p>Arcula est votre mémoire personnelle : vos applications et votre IA peuvent y lire ou y ajouter des informations, avec votre accord.</p>
+                    r#"<h1>{create}</h1>
+<p>{no_memory}</p>
+<p>{description}</p>
 <form method="post" action="/auth/loculus/create">
 <input type="hidden" name="ticket" value="{ticket}">
-<p><button type="submit" name="decision" value="create">Créer ma mémoire Arcula</button>
-<button type="submit" name="decision" value="cancel" class="secondary">Pas maintenant</button></p>
-</form>"#
+<p><button type="submit" name="decision" value="create">{create}</button>
+<button type="submit" name="decision" value="cancel" class="secondary">{cancel}</button></p>
+</form>"#,
+                    create = language.text(i18n::LOCULUS_CREATE),
+                    no_memory = language.text(i18n::LOCULUS_NO_MEMORY),
+                    description = language.text(i18n::LOCULUS_MEMORY_DESCRIPTION),
+                    cancel = language.text(i18n::LOCULUS_NOT_NOW),
                 ),
-            )
-            .into_response();
+                false,
+            );
             if let Ok(v) = HeaderValue::from_str(&format!("arcula_lcreate={ticket}; HttpOnly; SameSite=Strict; Path=/auth/loculus; Max-Age=600{}", if app.public { "; Secure" } else { "" })) {
                 r.headers_mut().append(header::SET_COOKIE, v);
             }
@@ -536,22 +591,32 @@ pub async fn callback(State(app): State<App>, headers: HeaderMap, Query(q): Quer
 /// Creation d'une memoire neuve, uniquement sur demande expresse de la personne (bouton) et seulement
 /// pour une identite Loculus verifiee par ce serveur (billet a usage unique, lie a un cookie).
 pub async fn create(State(app): State<App>, headers: HeaderMap, axum::extract::Form(form): axum::extract::Form<HashMap<String, String>>) -> Response {
-    let Some(c) = cfg() else { return problem("La connexion par Loculus n'est pas activée.") };
+    let language = Language::negotiate(&headers);
+    let Some(c) = cfg() else {
+        return problem(language, language.text(i18n::LOCULUS_DISABLED));
+    };
     let ticket = form.get("ticket").cloned().unwrap_or_default();
     if ticket.is_empty() || cookie_value(&headers, "arcula_lcreate") != ticket {
-        return problem("Session de connexion introuvable. Recommencez.");
+        return problem(language, language.text(i18n::LOCULUS_SESSION_MISSING));
     }
-    let Some(t) = tickets().lock().unwrap().remove(&ticket) else { return problem("Session de connexion expirée. Recommencez.") };
+    let Some(t) = tickets().lock().unwrap().remove(&ticket) else {
+        return problem(language, language.text(i18n::LOCULUS_SESSION_EXPIRED));
+    };
     if t.expires < arcula_core::now() {
-        return problem("Session de connexion expirée. Recommencez.");
+        return problem(language, language.text(i18n::LOCULUS_SESSION_EXPIRED));
     }
     if form.get("decision").map(String::as_str) != Some("create") {
         eprintln!("loculus: creation de memoire declinee");
-        let mut r = page_public(
-            "Connexion",
-            r#"<h1>Rien n'a été créé</h1><p>Vous pouvez revenir quand vous le souhaitez : votre compte Loculus reste intact.</p>"#,
-        )
-        .into_response();
+        let mut r = localized_page(
+            language,
+            language.text(i18n::SIGN_IN),
+            &format!(
+                "<h1>{}</h1><p>{}</p>",
+                language.text(i18n::LOCULUS_NOT_CREATED),
+                language.text(i18n::LOCULUS_RETURN_LATER),
+            ),
+            false,
+        );
         clear_cookie(&mut r, "arcula_lcreate");
         return r;
     }
@@ -581,9 +646,16 @@ pub async fn create(State(app): State<App>, headers: HeaderMap, axum::extract::F
     .await;
     let token = match result {
         Ok(Ok(token)) => token,
-        _ => return problem("Création impossible."),
+        _ => return problem(language, language.text(i18n::LOCULUS_CREATE_FAILED)),
     };
-    let mut response = passage(&app, &token, &next, "Votre mémoire est prête", "Votre mémoire Arcula est créée. Poursuite en cours…");
+    let mut response = passage(
+        &app,
+        &token,
+        &next,
+        language,
+        language.text(i18n::LOCULUS_MEMORY_READY),
+        language.text(i18n::LOCULUS_MEMORY_CREATED),
+    );
     clear_cookie(&mut response, "arcula_lcreate");
     response
 }

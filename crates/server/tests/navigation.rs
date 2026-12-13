@@ -29,15 +29,244 @@ fn fixture() -> Fixture {
 }
 
 async fn get(f: &Fixture, route: &str, cookie: &str) -> (StatusCode, String) {
+    let (status, _, html) = get_language(f, route, cookie, None).await;
+    (status, html)
+}
+
+async fn get_language(
+    f: &Fixture,
+    route: &str,
+    cookie: &str,
+    language: Option<&str>,
+) -> (StatusCode, axum::http::HeaderMap, String) {
+    let mut request = Request::get(route).header("cookie", cookie);
+    if let Some(language) = language {
+        request = request.header("accept-language", language);
+    }
     let response = f
         .app
         .clone()
-        .oneshot(Request::get(route).header("cookie", cookie).body(Body::empty()).unwrap())
+        .oneshot(request.body(Body::empty()).unwrap())
         .await
         .unwrap();
-    let status = response.status();
-    let bytes = response.into_body().collect().await.unwrap().to_bytes();
-    (status, String::from_utf8_lossy(&bytes).to_string())
+    let (parts, body) = response.into_parts();
+    let bytes = body.collect().await.unwrap().to_bytes();
+    (parts.status, parts.headers, String::from_utf8_lossy(&bytes).into_owned())
+}
+
+#[tokio::test]
+async fn memory_pages_follow_the_browser_language() {
+    let f = fixture();
+    tool(&f, "space_create", json!({"name": "demo", "label": "Carnet fictif"})).await;
+    tool(&f, "memory_write", json!({"space": "demo", "title": "Première note", "pinned": true})).await;
+    for (route, english, french) in [
+        ("/app", "My memory", "Ma mémoire"),
+        ("/app/space/demo", "Pinned notes", "Épinglées"),
+        ("/app/space/missing", "Space not found", "Espace introuvable"),
+    ] {
+        for (requested, lang, label, nav) in [
+            (Some("de, en-GB;q=0.8, fr;q=0.5"), "en", english, "Main menu"),
+            (Some("en;q=0.5, fr-CA"), "fr", french, "Menu principal"),
+            (Some("en;q=0, *;q=0.8"), "fr", french, "Menu principal"),
+            (Some("de"), "fr", french, "Menu principal"),
+            (None, "fr", french, "Menu principal"),
+        ] {
+            let (status, headers, html) = get_language(&f, route, &f.admin, requested).await;
+            let expected = if route.ends_with("missing") { StatusCode::NOT_FOUND } else { StatusCode::OK };
+            assert_eq!(status, expected, "{route}");
+            assert!(html.contains(&format!("<html lang=\"{lang}\">")), "{route} {requested:?}");
+            assert!(html.contains(label) && html.contains(nav), "{route} {requested:?}");
+            assert_eq!(headers["content-language"], lang);
+            assert!(headers.get_all("vary").iter().any(|value| {
+                value.to_str().unwrap().split(',').any(|name| name.trim().eq_ignore_ascii_case("accept-language"))
+            }));
+            if !route.ends_with("missing") {
+                assert!(html.contains("Première note") && html.contains("Carnet fictif"));
+            }
+        }
+    }
+}
+
+#[tokio::test]
+async fn account_settings_and_setup_follow_the_browser_language() {
+    let f = fixture();
+    for (route, cookie, english, french) in [
+        ("/account", f.admin.as_str(), "Identity and password", "Identité et mot de passe"),
+        ("/settings", f.admin.as_str(), "Server settings", "Paramètres du serveur"),
+        ("/setup", f.admin.as_str(), "Choose where to store your memory.", "Choisissez où vit votre mémoire."),
+        ("/", "", "Connect Arcula to your AI", "Brancher Arcula à votre IA"),
+    ] {
+        for (requested, lang, label) in [
+            (Some("en-GB"), "en", english),
+            (Some("fr-CA"), "fr", french),
+            (None, "fr", french),
+        ] {
+            let (status, headers, html) = get_language(&f, route, cookie, requested).await;
+            assert_eq!(status, StatusCode::OK, "{route}");
+            assert_eq!(headers["content-language"], lang, "{route}");
+            assert!(html.contains(&format!("<html lang=\"{lang}\">")), "{route}");
+            assert!(html.contains(label), "{route}: {label}");
+            assert!(headers.get_all("vary").iter().any(|value| {
+                value.to_str().unwrap().split(',').any(|name| name.trim().eq_ignore_ascii_case("accept-language"))
+            }));
+            if route == "/" {
+                assert!(!html.contains("<nav"), "the public page has no account navigation");
+            }
+        }
+    }
+}
+
+#[tokio::test]
+async fn login_providers_and_recovery_follow_the_browser_language() {
+    let f = fixture();
+    for (route, cookie, status, english, french) in [
+        (
+            "/login/key",
+            "",
+            StatusCode::OK,
+            "Sign in with an API key",
+            "Se connecter avec une clé API",
+        ),
+        (
+            "/login/recovery",
+            "",
+            StatusCode::OK,
+            "Recovery code",
+            "Code de récupération",
+        ),
+        (
+            "/set-password",
+            f.admin.as_str(),
+            StatusCode::OK,
+            "Choose your password",
+            "Choisissez votre mot de passe",
+        ),
+        (
+            "/providers",
+            f.admin.as_str(),
+            StatusCode::OK,
+            "Add a provider",
+            "Ajouter un fournisseur",
+        ),
+        (
+            "/providers",
+            f.member.as_str(),
+            StatusCode::FORBIDDEN,
+            "This page is for administrators",
+            "Cette page est réservée aux administrateurs",
+        ),
+        (
+            "/missing-page",
+            "",
+            StatusCode::NOT_FOUND,
+            "Page not found",
+            "Page introuvable",
+        ),
+    ] {
+        for (requested, lang, label) in [("en-GB", "en", english), ("fr-FR", "fr", french)] {
+            let (actual, headers, html) = get_language(&f, route, cookie, Some(requested)).await;
+            assert_eq!(actual, status, "{route}");
+            assert_eq!(headers["content-language"], lang, "{route}");
+            assert!(html.contains(&format!("<html lang=\"{lang}\">")), "{route}");
+            assert!(html.contains(label), "{route}: {label}");
+            assert!(headers.get_all("vary").iter().any(|value| {
+                value
+                    .to_str()
+                    .unwrap()
+                    .split(',')
+                    .any(|name| name.trim().eq_ignore_ascii_case("accept-language"))
+            }));
+        }
+    }
+}
+
+#[tokio::test]
+async fn translated_form_errors_keep_their_http_status() {
+    let f = fixture();
+    for (route, cookie, payload, english, french) in [
+        (
+            "/setup",
+            f.admin.as_str(),
+            "csrf=c&storage=sqlcipher",
+            "Confirm that the memory will be locked",
+            "Il faut confirmer que la mémoire sera verrouillée",
+        ),
+        (
+            "/setup",
+            f.admin.as_str(),
+            "csrf=c&storage=sqlcipher&accept=yes&passphrase=short&confirm=diff",
+            "The passphrase is too short",
+            "Phrase de passe trop courte",
+        ),
+        (
+            "/login/key",
+            "",
+            "key=unknown",
+            "Unknown or revoked key",
+            "Clé inconnue ou révoquée",
+        ),
+        (
+            "/login/recovery",
+            "arcula_csrf=c",
+            "csrf=c&account=unknown&code=wrong",
+            "Incorrect account ID or recovery code",
+            "Identifiant ou code de récupération incorrect",
+        ),
+        (
+            "/providers/add",
+            f.admin.as_str(),
+            "csrf=c",
+            "Enter a name, API key and model",
+            "Donnez un nom, une clé et un modèle",
+        ),
+    ] {
+        for (requested, lang, label) in [("en-GB", "en", english), ("fr-FR", "fr", french)] {
+            let request = Request::post(route)
+                .header("cookie", cookie)
+                .header("accept-language", requested)
+                .header("content-type", "application/x-www-form-urlencoded")
+                .body(Body::from(payload))
+                .unwrap();
+            let response = f.app.clone().oneshot(request).await.unwrap();
+            assert_eq!(response.status(), StatusCode::BAD_REQUEST, "{route}");
+            assert_eq!(response.headers()["content-language"], lang, "{route}");
+            let bytes = response.into_body().collect().await.unwrap().to_bytes();
+            let html = std::str::from_utf8(&bytes).unwrap();
+            assert!(html.contains(&format!("<html lang=\"{lang}\">")), "{route}");
+            assert!(html.contains(label), "{route}: {label}");
+        }
+    }
+}
+
+#[tokio::test]
+async fn search_and_journal_follow_the_browser_language() {
+    let f = fixture();
+    tool(&f, "space_create", json!({"name": "demo", "label": "Carnet fictif"})).await;
+    tool(&f, "memory_write", json!({"space": "demo", "title": "Première note"})).await;
+    // La page de recherche suit la langue du navigateur.
+    for (requested, lang, label) in [
+        (Some("en"), "en", "Search"),
+        (Some("fr"), "fr", "Recherche"),
+        (None, "fr", "Recherche"),
+    ] {
+        let (status, headers, html) = get_language(&f, "/app/search?q=note", &f.admin, requested).await;
+        assert_eq!(status, StatusCode::OK, "{requested:?}");
+        assert!(html.contains(&format!("<html lang=\"{lang}\">")), "{requested:?}");
+        assert!(html.contains(label), "{requested:?}");
+        assert_eq!(headers["content-language"], lang);
+    }
+    // La page du journal suit la langue du navigateur.
+    for (requested, lang, label) in [
+        (Some("en"), "en", "Journal for"),
+        (Some("fr"), "fr", "Journal du"),
+        (None, "fr", "Journal du"),
+    ] {
+        let (status, headers, html) = get_language(&f, "/journal", &f.admin, requested).await;
+        assert_eq!(status, StatusCode::OK, "{requested:?}");
+        assert!(html.contains(&format!("<html lang=\"{lang}\">")), "{requested:?}");
+        assert!(html.contains(label), "{requested:?}");
+        assert_eq!(headers["content-language"], lang);
+    }
 }
 
 async fn tool(f: &Fixture, name: &str, arguments: Value) {
