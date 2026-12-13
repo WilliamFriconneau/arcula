@@ -124,6 +124,9 @@ pub(crate) const SPACES: Label = Label("Espaces", "Spaces");
 pub(crate) const NO_SPACES: Label = Label("Aucun espace pour l'instant.", "No spaces yet.");
 
 pub(crate) const MY_MEMORY: Label = Label("Ma mémoire", "My memory");
+pub(crate) const MEMORY_TITLE_PREFIX: Label = Label("Ma ", "My ");
+pub(crate) const MEMORY_TITLE_WORD: Label = Label("mémoire", "memory");
+pub(crate) const ONLINE: Label = Label("En ligne", "Online");
 pub(crate) const MEMORY_EMPTY: Label = Label("Votre mémoire est vide.", "Your memory is empty.");
 pub(crate) const MEMORY_EMPTY_HELP: Label = Label(
     "Elle se remplit quand votre assistant y écrit des notes. Commencez par le brancher.",
