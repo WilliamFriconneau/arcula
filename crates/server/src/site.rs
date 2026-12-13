@@ -489,9 +489,11 @@ const SHELL_CSS: &str = r#"
   .count { font-size: .72rem; color: var(--muted); background: var(--soft); border-radius: 999px; padding: 0 .5rem; margin-left: .35rem; flex: none; }
   /* Arbre : ligne = étiquette (une ligne, pointillés si trop longue) + compteur à droite. */
   .tree li { display: flex; align-items: center; flex-wrap: wrap; }
-  .tree li > a { flex: 1 1 auto; min-width: 0; }
+  /* Base nulle : la largeur du libellé ne pousse jamais le compteur à la ligne, quelle que soit la taille d'écran. */
+  .tree li > a { flex: 1 1 0%; min-width: 0; }
+  .tree li > .count { margin-left: .35rem; }
   .tree li > a .t { display: block; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-  .tree li > ul { flex-basis: 100%; }
+  .tree li > ul { flex-basis: 100%; min-width: 0; }
   /* Tiroir des espaces : titre cliquable sur mobile, simple titre sur bureau. */
   .tree-drawer summary { list-style: none; cursor: default; }
   .tree-drawer summary::-webkit-details-marker { display: none; }
@@ -513,6 +515,40 @@ const SHELL_CSS: &str = r#"
   .c-blue { background: var(--blue-soft); color: var(--blue); }
   .c-green { background: var(--green-soft); color: var(--green); }
   .c-purple { background: var(--purple-soft); color: var(--purple); }
+  /* Listes de notes : titre sur une ligne, points de suspension s'il est trop long ; aperçu sur deux lignes au plus. */
+  ul.notes li > a, ul.notes li > div > a { display: flex; align-items: center; min-width: 0; max-width: 100%; }
+  ul.notes .nt { display: block; flex: 1 1 auto; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+  ul.notes .excerpt { overflow: hidden; display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; overflow-wrap: anywhere; }
+  ul.notes li:has(> a:hover) { background: var(--soft); }
+  ul.pins li > div { flex: 1 1 auto; }
+  /* Pages de la mémoire : même en-tête que l'accueil (grand titre serré, ligne d'état en pilule). */
+  .mem-main > h1 { font-size: clamp(1.9rem, 1.45rem + 1.7vw, 2.75rem); line-height: 1.1; letter-spacing: -.03em; font-weight: 700; margin: 0 0 .5rem; overflow-wrap: anywhere; }
+  .meta { display: inline-flex; flex-wrap: wrap; align-items: center; gap: .3rem; margin: .2rem 0 .4rem; padding: .25rem .85rem; border-radius: 999px; background: var(--soft); font-size: .88rem; line-height: 1.45; }
+  .crumbs { overflow-wrap: anywhere; }
+  .mem-main h2 { margin-top: 2rem; }
+  .mem-main .chip .count { margin-left: .4rem; }
+  a.chip[aria-current="true"] { background: linear-gradient(180deg, #ff968a, #f2756a); color: var(--btn-ink); border-color: rgba(120,30,20,.25); box-shadow: inset 0 1px 0 rgba(255,255,255,.45); }
+  span.chip { min-height: 28px; font-size: .85rem; background: var(--coral-soft); color: var(--coral); border-color: transparent; font-weight: 550; }
+  details.pinned { box-shadow: var(--shadow); border-radius: var(--radius); }
+  /* Lecture d'une note : texte dans une carte, historique en liste. */
+  pre.note { box-shadow: var(--shadow); margin: 1rem 0; }
+  .mem-main > form.pin button { margin-top: .4rem; min-height: 40px; padding: .35rem 1.1rem; font-size: .92rem; }
+  ul.history { list-style: none; padding: 0; margin: .5rem 0 1rem; background: var(--surface); border: 1px solid var(--line); border-radius: var(--radius); box-shadow: var(--shadow); overflow: hidden; }
+  ul.history li { margin: 0; padding: .6rem 1.1rem; border-bottom: 1px solid var(--line); color: var(--muted); font-size: .92rem; overflow-wrap: anywhere; }
+  ul.history li:last-child { border-bottom: 0; }
+  /* Nouvelle note : carte de formulaire, liste déroulante à flèche dessinée, bouton pilule. */
+  .note-form .card { padding: 1.5rem 1.6rem; }
+  .note-form .card > label:first-child { margin-top: 0; }
+  .note-form select { -webkit-appearance: none; appearance: none; padding-right: 2.6rem; background-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='none' stroke='%238e8e93' stroke-width='2.2' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpath d='m6 9 6 6 6-6'/%3E%3C/svg%3E"); background-repeat: no-repeat; background-position: right .85rem center; background-size: 1.1rem; text-overflow: ellipsis; }
+  .note-form textarea { min-height: 12rem; resize: vertical; line-height: 1.55; }
+  .note-form button[type=submit] { min-width: 12rem; margin-top: 1.4rem; }
+  /* Connexion : carte centrée sous un grand titre. */
+  .auth { max-width: 28rem; margin: 1.5rem auto 0; }
+  .auth > h1 { font-size: clamp(2rem, 1.6rem + 1.6vw, 2.6rem); line-height: 1.1; letter-spacing: -.03em; font-weight: 700; }
+  .auth-logo { display: block; width: 4rem; height: 4rem; margin: 0 auto 1.25rem; image-rendering: pixelated; filter: drop-shadow(0 10px 22px rgba(242,117,106,.35)); }
+  .auth .card { border-radius: 20px; padding: 1.6rem 1.6rem 1.75rem; }
+  .auth .card > h2:first-child { margin-top: 0; }
+  .auth > p.muted { text-align: center; }
   .history li { margin: .3rem 0; }
   /* Réglages : colonne de navigation à gauche */
   .settings { display: grid; grid-template-columns: 15.5rem minmax(0, 1fr); gap: 2.5rem; align-items: start; }
@@ -598,7 +634,7 @@ const SHELL_CSS: &str = r#"
   @media (max-width: 60rem) {
     main { padding-top: 1.5rem; }
     h1 { font-size: 1.65rem; }
-    .mem, .settings { grid-template-columns: 1fr; gap: 1rem; }
+    .mem, .settings { grid-template-columns: minmax(0, 1fr); gap: 1rem; }
     .tree-wrap, .side { position: static; }
     .side { flex-direction: row; flex-wrap: wrap; padding-bottom: .4rem; }
     .side .group { display: none; }
@@ -623,6 +659,15 @@ const SHELL_CSS: &str = r#"
     :where(main li > a:first-child, main td > a:first-child) { display: inline-flex; align-items: center; min-height: 44px; padding: 0; }
     .daynav { flex-wrap: nowrap; justify-content: space-between; gap: .5rem; }
     .daynav a { min-height: 44px; }
+    ul.notes li > a, ul.notes li > div > a { min-height: 44px; }
+    ul.notes li { padding: .55rem 1rem .75rem; }
+    ul.pins li { flex-wrap: wrap; gap: .25rem .75rem; }
+    ul.pins li > div { flex: 1 1 100%; }
+    ul.pins form.pin button { padding: .25rem 1rem; font-size: .9rem; }
+    .note-form .card { padding: 1.15rem 1.1rem 1.25rem; }
+    .note-form button[type=submit] { width: 100%; }
+    .note-form textarea { min-height: 9rem; }
+    .auth { margin-top: .5rem; }
   }
   @media (prefers-reduced-motion: no-preference) { a, button, .chip { transition: background-color .12s, border-color .12s, color .12s, opacity .12s; } }
 "#;
@@ -778,8 +823,8 @@ pub async fn index(
         return localized_page(language, title, &body, false);
     }
     let body = format!(
-        r#"{}
-<p class="muted" style="font-size:.92rem"><a href="/brancher" style="color:inherit">{}</a></p>"#,
+        r#"<div class="auth"><img class="auth-logo" src="/logo.svg" alt="" width="64" height="64">{}
+<p class="muted" style="font-size:.92rem"><a href="/brancher" style="color:inherit">{}</a></p></div>"#,
         loculus(),
         language.text(i18n::CONNECT_TUTORIAL),
     );
@@ -1153,7 +1198,8 @@ pub async fn login_key_page(State(app): State<App>, headers: HeaderMap) -> Respo
         return Redirect::to("/app").into_response();
     }
     let body = format!(
-        r#"<h1>{key_login_heading}</h1>
+        r#"<div class="auth">
+<h1>{key_login_heading}</h1>
 <p>{key_login_help}</p>
 <form method="post" action="/login/key">
   <div class="card">
@@ -1161,7 +1207,8 @@ pub async fn login_key_page(State(app): State<App>, headers: HeaderMap) -> Respo
     <button type="submit">{auth_submit}</button>
   </div>
 </form>
-<p class="muted"><a href="/">{auth_back}</a></p>"#,
+<p class="muted"><a href="/">{auth_back}</a></p>
+</div>"#,
         key_login_heading = language.text(i18n::KEY_LOGIN_HEADING),
         key_login_help = language.text(i18n::KEY_LOGIN_HELP),
         auth_submit = language.text(i18n::AUTH_SUBMIT),
@@ -1518,6 +1565,53 @@ pub async fn note_pin(
     Redirect::to(&target).into_response()
 }
 
+/// Length at which automatic titles (first line of the text) are cut.
+const AUTO_TITLE_CHARS: usize = 80;
+
+/// Title to show: an automatic title cut in the middle of the first line ends on a whole
+/// word followed by an ellipsis, instead of half a word.
+pub(crate) fn display_title(title: &str, body: &str) -> String {
+    let title = title.trim();
+    let first = body
+        .lines()
+        .map(str::trim)
+        .find(|line| !line.is_empty())
+        .unwrap_or("")
+        .trim_start_matches('#')
+        .trim();
+    let cut = !title.is_empty()
+        && ((first.len() > title.len() && first.starts_with(title))
+            || title.chars().count() == AUTO_TITLE_CHARS);
+    if !cut || title.ends_with('…') {
+        return title.to_string();
+    }
+    let on_word_end = first.starts_with(title)
+        && first[title.len()..].starts_with(char::is_whitespace);
+    let kept = match title.rfind(char::is_whitespace) {
+        _ if on_word_end => title,
+        Some(at) if at >= title.len() / 2 => &title[..at],
+        _ => title,
+    };
+    let kept = kept.trim_end_matches(|c: char| c.is_whitespace() || ",;:—–-(«".contains(c));
+    format!("{kept}…")
+}
+
+fn note_title(note: &arcula_core::Note) -> String {
+    display_title(&note.title, &note.body)
+}
+
+/// Link to a note in a list: the title stays on one line, with an ellipsis when too long.
+fn note_link(note: &arcula_core::Note) -> String {
+    let title = note_title(note);
+    format!(
+        "<a href=\"/app/note/{}/{}\" title=\"{}\"><span class=\"nt\">{}</span></a>",
+        crate::ui::enc(&note.space),
+        crate::ui::enc(&note.id),
+        escape(&title),
+        escape(&title)
+    )
+}
+
 fn note_item(tree: &crate::ui::TreeData, note: &arcula_core::Note, with_space: bool) -> String {
     let mut line = when(note.updated_at);
     if with_space {
@@ -1527,10 +1621,8 @@ fn note_item(tree: &crate::ui::TreeData, note: &arcula_core::Note, with_space: b
         line = format!("{} · {}", line, note.tags.join(" · "));
     }
     format!(
-        "<li><a href=\"/app/note/{}/{}\">{}</a><span class=\"excerpt\">{}</span></li>",
-        crate::ui::enc(&note.space),
-        crate::ui::enc(&note.id),
-        escape(&note.title),
+        "<li>{}<span class=\"excerpt\">{}</span></li>",
+        note_link(note),
         escape(&line)
     )
 }
@@ -1659,7 +1751,7 @@ fn new_note_form(
          <h1>{title}</h1>\
          <p class=\"muted\">{help}</p>\
          {banner}\
-         <form method=\"post\" action=\"/app/new\">\
+         <form class=\"note-form\" method=\"post\" action=\"/app/new\">\
            <input type=\"hidden\" name=\"csrf\" value=\"{csrf}\">\
            <div class=\"card\">\
              <label for=\"space\">{space_label}</label>\
@@ -3664,7 +3756,7 @@ pub async fn space_page(
             language.text(i18n::RETRACTED_NOTES),
         ));
     }
-    content.push_str(&format!("<p class=\"muted\">{}</p>", facts.join(" · ")));
+    content.push_str(&format!("<p class=\"muted meta\">{}</p>", facts.join(" · ")));
 
     let kids = tree.children_of(&space);
     if !kids.is_empty() {
@@ -3723,10 +3815,8 @@ pub async fn space_page(
         ));
         for note in &pinned {
             content.push_str(&format!(
-                "<li><div><a href=\"/app/note/{space_enc}/{id}\">{title}</a><span class=\"excerpt\">{preview}</span></div>{form}</li>",
-                space_enc = crate::ui::enc(&space),
-                id = crate::ui::enc(&note.id),
-                title = escape(&note.title),
+                "<li><div>{link}<span class=\"excerpt\">{preview}</span></div>{form}</li>",
+                link = note_link(note),
                 preview = escape(&excerpt(&note.body)),
                 form = pin_form(&space, &note.id, false, "space", &csrf, language),
             ));
@@ -3839,9 +3929,10 @@ pub async fn note_page(
             ("date", &when(note.updated_at)),
         ],
     );
+    let title = note_title(note);
     content.push_str(&format!(
-        "<h1>{}</h1><p class=\"muted\">{}</p>",
-        escape(&note.title),
+        "<h1>{}</h1><p class=\"muted meta\">{}</p>",
+        escape(&title),
         version_line
     ));
     if is_live(note) {
@@ -3890,7 +3981,7 @@ pub async fn note_page(
     ));
     memory_page(
         language,
-        &note.title,
+        &title,
         &crate::ui::memory_layout_in_language(&tree, Some(&space), &content, language),
     )
     .into_response()
@@ -3950,7 +4041,7 @@ pub async fn search_page(
             i18n::SEARCH_RESULTS,
             &[("count", &count), ("query", &escape(query.q.trim()))],
         );
-        content.push_str(&format!("<p class=\"muted\">{}</p>", line));
+        content.push_str(&format!("<p class=\"muted meta\">{}</p>", line));
         if hits.is_empty() {
             content.push_str(&format!(
                 "<div class=\"empty\">{}</div>",
@@ -3960,10 +4051,8 @@ pub async fn search_page(
             content.push_str("<ul class=\"notes\">");
             for note in hits.iter().take(200) {
                 content.push_str(&format!(
-                    "<li><a href=\"/app/note/{}/{}\">{}</a><span class=\"excerpt\">{} · {}</span><span class=\"excerpt\">{}</span></li>",
-                    crate::ui::enc(&note.space),
-                    crate::ui::enc(&note.id),
-                    escape(&note.title),
+                    "<li>{}<span class=\"excerpt\">{} · {}</span><span class=\"excerpt\">{}</span></li>",
+                    note_link(note),
                     escape(tree.label(&note.space)),
                     when(note.updated_at),
                     escape(&excerpt(&note.body))
@@ -5870,5 +5959,28 @@ mod grant_label_tests {
         assert_eq!(grant_scopes_label(""), "—");
         let text = grant_scopes_label("read write deposit health:cible");
         assert!(!text.contains("deposit") && !text.contains("health:"), "{text}");
+    }
+}
+
+#[cfg(test)]
+mod display_title_tests {
+    use super::display_title;
+
+    #[test]
+    fn a_title_cut_mid_word_ends_on_a_word_with_an_ellipsis() {
+        let first = "Compte rendu de la réunion du lundi matin sur le planning et les congés (semaine 12, 14h)";
+        let auto: String = first.chars().take(80).collect();
+        let shown = display_title(&auto, &format!("{first}\nsuite"));
+        assert!(shown.ends_with('…'), "{shown}");
+        assert!(first.starts_with(shown.trim_end_matches('…')), "{shown}");
+        assert!(shown.chars().count() <= 81);
+        assert!(!shown.trim_end_matches('…').ends_with(['(', ',', ' ']), "{shown}");
+    }
+
+    #[test]
+    fn a_whole_title_is_left_alone() {
+        assert_eq!(display_title("Liste de courses", "Liste de courses\npain"), "Liste de courses");
+        assert_eq!(display_title("Titre choisi", "Un autre texte"), "Titre choisi");
+        assert_eq!(display_title("Déjà coupé…", "Déjà coupé avant"), "Déjà coupé…");
     }
 }
