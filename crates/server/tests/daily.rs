@@ -302,10 +302,11 @@ async fn the_web_page_escapes_the_text_and_shows_the_routing() {
     assert!(html.contains("&lt;script&gt;alert(1)"));
     assert!(html.contains("ira dans l'inbox"));
     // The day row uses short dates so it fits on one phone line; the full date stays in the label.
-    assert!(html.contains(r#"aria-label="Jour précédent, 8 déc. 2026">← 8 déc.</a>"#), "{html}");
-    assert!(html.contains(r#"aria-label="Jour suivant, 10 déc. 2026">10 déc. →</a>"#), "{html}");
+    assert!(html.contains(r#"<nav class="daynav" aria-label="Changer de jour">"#), "{html}");
+    assert!(html.contains(r#"aria-label="Jour précédent, 8 déc. 2026"><span aria-hidden="true">‹</span>8 déc.</a>"#), "{html}");
+    assert!(html.contains(r#"aria-label="Jour suivant, 10 déc. 2026">10 déc.<span aria-hidden="true">›</span></a>"#), "{html}");
     // The title shows a readable date that never breaks across lines.
-    assert!(html.contains("<h1>Journal du 9\u{a0}déc.\u{a0}2026</h1>"), "{html}");
+    assert!(html.contains("<h1 class=\"day-title\">Journal du 9\u{a0}déc.\u{a0}2026</h1>"), "{html}");
 }
 
 #[tokio::test]
@@ -375,3 +376,41 @@ async fn review_cases() {
         .unwrap();
     assert_eq!(response.status(), axum::http::StatusCode::FORBIDDEN);
 }
+
+#[tokio::test]
+async fn the_web_page_shows_each_entry_as_a_short_summary_with_time_and_writer() {
+    let f = fixture().await;
+    let long = "Socle livré (poste-b, 3 févr.) : bibliothèque vendoriée, route locale, empreintes sha256 et poids. Commit 10d1d01 sur une branche, aucune publication.";
+    f.admin("daily_append", json!({ "date": DAY, "text": format!("{long}\n#docs") })).await.unwrap();
+    f.admin("daily_append", json!({ "date": DAY, "text": "- court #docs" })).await.unwrap();
+    let meta = arcula_core::Store::open(f.dir.join("arcula.db")).unwrap();
+    let cookie = format!("arcula_session={}; arcula_csrf=c", meta.create_session("alice", 3600).unwrap());
+    let get = |cookie: String| {
+        let app = f.app.clone();
+        async move {
+            let response = app.oneshot(Request::get(format!("/journal?date={DAY}")).header("cookie", cookie).body(Body::empty()).unwrap()).await.unwrap();
+            String::from_utf8(response.into_body().collect().await.unwrap().to_bytes().to_vec()).unwrap()
+        }
+    };
+    let html = get(cookie.clone()).await;
+    let entries = &html[html.find("<section class=\"entries\"").unwrap()..html.find("</section>").unwrap()];
+    // The summary is the first clause; the technical text is folded under « Détail ».
+    assert!(entries.contains("<p class=\"entry-sum\">Socle livré</p>"), "{entries}");
+    assert!(entries.contains("<details class=\"entry-more\"><summary>Détail</summary>"), "{entries}");
+    assert!(entries.contains("Commit 10d1d01"), "{entries}");
+    // The writer is the key name, the time is the Paris clock of the append.
+    assert!(entries.contains("<span class=\"entry-who\">poste</span>"), "{entries}");
+    assert!(entries.contains("<time>"), "{entries}");
+    // A short entry has nothing to unfold.
+    assert!(entries.contains("<p class=\"entry-sum\">court</p></article>"), "{entries}");
+    // The editor is folded when the day has entries.
+    assert!(html.contains("<details class=\"fold edit-page\"><summary>Modifier la page</summary>"), "{html}");
+
+    // A block written on the web page is signed « Vous ».
+    let page = f.admin("daily_read", json!({ "date": DAY })).await.unwrap();
+    let text = format!("{}\n\nAjout du jour", page["text"].as_str().unwrap().trim_end());
+    f.save_text(DAY, &text).await;
+    let html = get(cookie).await;
+    assert!(html.contains("<span class=\"entry-who\">Vous</span>"), "{html}");
+}
+

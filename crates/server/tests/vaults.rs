@@ -137,7 +137,8 @@ async fn the_page_shows_every_vault_and_child_flat() {
     assert!(html.contains("data-tag=\"maison\""), "{html}");
     assert!(html.contains("data-tag=\"sante\""), "{html}");
     assert!(html.contains("data-tag=\"sante/kalios\""), "{html}");
-    assert!(!html[html.find("<main").unwrap_or(0)..].contains("<details") && !html[html.find("<main").unwrap_or(0)..].contains("<summary"), "rien ne se plie ni ne se déplie : {html}");
+    let chips = chips_of(&html);
+    assert!(chips.contains("data-tag=\"sante/kalios\"") && !chips.contains("<details") && !chips.contains("<summary"), "rien ne se plie ni ne se déplie dans les puces : {html}");
     assert!(!html.contains("data-tag=\"owner-kalios\""), "le coffre de rattachement reste caché");
     assert!(html.contains("id=\"journal-suggest\""), "{html}");
 }
@@ -153,7 +154,7 @@ async fn the_configured_vaults_replace_the_default_roots_and_stay_visible() {
     .unwrap();
     let html = f.page().await;
     assert!(html.contains("data-tag=\"sante\""), "{html}");
-    assert!(html.contains("data-tag=\"maison\"") && !html[html.find("<main").unwrap_or(0)..].contains("<details"), "{html}");
+    assert!(html.contains("data-tag=\"maison\"") && !chips_of(&html).contains("<details"), "{html}");
     assert!(!html.contains("data-tag=\"inbox2\""), "un coffre non configuré ne s'affiche pas");
 }
 
@@ -199,4 +200,11 @@ async fn the_logo_is_public_and_the_pages_link_the_icons() {
     let html = f.page().await;
     assert!(html.contains("rel=\"apple-touch-icon\""), "{html}");
     assert!(html.contains("src=\"/logo.svg\""), "{html}");
+}
+
+/// The vault chips of the Journal editor, all shown flat (the editor itself may be folded).
+fn chips_of(html: &str) -> &str {
+    let start = html.find("<div id=\"journal-chips\">").expect("chips");
+    let end = start + html[start..].find("</div>").expect("end of chips");
+    &html[start..end]
 }

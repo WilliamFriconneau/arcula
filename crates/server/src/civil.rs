@@ -54,15 +54,24 @@ fn last_sunday(year: i64, month: i64) -> i64 {
 /// The day number of today in Europe/Paris: UTC+1, and UTC+2 from the last Sunday of
 /// March to the last Sunday of October (both changes at 01:00 UTC).
 pub fn paris_today(now: i64) -> i64 {
+    (now + paris_offset(now)).div_euclid(86_400)
+}
+
+fn paris_offset(now: i64) -> i64 {
     let (year, _, _) = civil_from_days(now.div_euclid(86_400));
     let summer_start = last_sunday(year, 3) * 86_400 + 3_600;
     let summer_end = last_sunday(year, 10) * 86_400 + 3_600;
-    let offset = if (summer_start..summer_end).contains(&now) {
+    if (summer_start..summer_end).contains(&now) {
         7_200
     } else {
         3_600
-    };
-    (now + offset).div_euclid(86_400)
+    }
+}
+
+/// The Paris wall-clock time of an instant, as `HH:MM`.
+pub fn paris_clock(at: i64) -> String {
+    let seconds = (at + paris_offset(at)).rem_euclid(86_400);
+    format!("{:02}:{:02}", seconds / 3_600, seconds % 3_600 / 60)
 }
 
 #[cfg(test)]
@@ -110,5 +119,13 @@ mod tests {
             format_date(paris_today(change + 21 * 3_600 + 1_800)),
             "2026-03-30"
         );
+    }
+
+    #[test]
+    fn the_paris_clock_follows_summer_and_winter_time() {
+        let winter = days_from_civil(2026, 12, 1) * 86_400 + 23 * 3_600 + 1_800;
+        assert_eq!(paris_clock(winter), "00:30");
+        let summer = days_from_civil(2026, 7, 1) * 86_400 + 8 * 3_600 + 5 * 60;
+        assert_eq!(paris_clock(summer), "10:05");
     }
 }
