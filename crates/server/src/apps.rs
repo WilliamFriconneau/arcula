@@ -259,8 +259,8 @@ pub fn app_route(routes: &str, slug: &str) -> Option<(String, String)> {
     })
 }
 
-/// `/apps/{name}/` : opens the configured application page of the signed-in
-/// account, with the same sign-in as `/app`, and keeps the query string.
+/// `/apps/{name}/` : the configured application page of the signed-in account,
+/// full screen without the Arcula frame, with the same sign-in as `/app`; keeps the query string.
 pub async fn short_page(
     State(app): State<App>,
     headers: HeaderMap,
@@ -283,8 +283,38 @@ pub async fn short_page(
             None => return not_found(),
         }
     };
-    let query = query.filter(|q| !q.is_empty()).map(|q| format!("?{q}")).unwrap_or_default();
-    Redirect::to(&format!("/app/page/{space}/{id}{query}")).into_response()
+    let Some((found, html)) = find(&app, &account, &id) else { return not_found() };
+    // Plein écran : la page seule, sans le cadre d'Arcula, pour un usage comme une application.
+    let background = theme_color(&html).map(|c| format!("background:{c};")).unwrap_or_default();
+    let body = frame(&found, &csrf_token(&headers), query);
+    let title = escape(&found.title);
+    let theme = theme_color(&html).map(|c| format!("<meta name=\"theme-color\" content=\"{c}\">")).unwrap_or_default();
+    let html = format!(
+        "<!doctype html><html lang=\"fr\"><head><meta charset=\"utf-8\"><meta name=\"viewport\" content=\"width=device-width,initial-scale=1,viewport-fit=cover\">{theme}<title>{title}</title><style>html,body{{margin:0;height:100%;overflow:hidden;{background}}}#page-app{{position:fixed;top:env(safe-area-inset-top);right:env(safe-area-inset-right);bottom:env(safe-area-inset-bottom);left:env(safe-area-inset-left);width:calc(100% - env(safe-area-inset-left) - env(safe-area-inset-right));height:calc(100% - env(safe-area-inset-top) - env(safe-area-inset-bottom));border:0;display:block}}</style></head><body>{body}</body></html>"
+    );
+    ([(header::CACHE_CONTROL, "no-store")], Html(html)).into_response()
+}
+
+/// Couleur de fond annoncée par la page (`<meta name="theme-color">`), seulement si c'est un code couleur.
+fn theme_color(html: &str) -> Option<String> {
+    let head = html.find("</head>").map_or(html, |end| &html[..end]);
+    let at = head.find("name=\"theme-color\"")?;
+    let tag = &head[head[..at].rfind('<')?..];
+    let tag = &tag[..tag.find('>')?];
+    let value = tag.split_once("content=\"")?.1.split('"').next()?;
+    let hex = value.strip_prefix('#')?;
+    (matches!(hex.len(), 3 | 4 | 6 | 8) && hex.chars().all(|c| c.is_ascii_hexdigit())).then(|| value.to_string())
+}
+
+/// Le cadre isolé d'une page et son relais vers l'API, communs à la page encadrée et au plein écran.
+fn frame(found: &Page, csrf: &str, query: Option<String>) -> String {
+    let (space, id, title) = (escape(&found.space), escape(&found.id), escape(&found.title));
+    // The page query (e.g. a demo flag) reaches the sandboxed content, which reads its own URL.
+    let query = query.filter(|q| !q.is_empty()).map(|q| format!("?{}", escape(&q))).unwrap_or_default();
+    format!(
+        "<iframe id=\"page-app\" class=\"page-app\" title=\"{title}\" sandbox=\"allow-scripts allow-forms\" src=\"/app/page/{space}/{id}/contenu{query}\" data-api=\"/app/page/{space}/{id}/api\" data-csrf=\"{}\"></iframe>{BRIDGE}",
+        escape(csrf)
+    )
 }
 
 pub async fn page(
@@ -295,13 +325,10 @@ pub async fn page(
 ) -> Response {
     let Some(account) = current_account(&app, &headers) else { return Redirect::to("/").into_response() };
     let Some((found, _)) = find(&app, &account, &id).filter(|(p, _)| p.space == space) else { return not_found() };
-    let csrf = csrf_token(&headers);
-    let (space, id, title) = (escape(&found.space), escape(&found.id), escape(&found.title));
-    // The page query (e.g. a demo flag) reaches the sandboxed content, which reads its own URL.
-    let query = query.filter(|q| !q.is_empty()).map(|q| format!("?{}", escape(&q))).unwrap_or_default();
+    let title = escape(&found.title);
     let body = format!(
-        "<p class=\"crumbs page-bar\"><a href=\"/app/dashboards\">‹ Tableaux de bord</a> <span>{title}</span></p><iframe id=\"page-app\" class=\"page-app\" title=\"{title}\" sandbox=\"allow-scripts allow-forms\" src=\"/app/page/{space}/{id}/contenu{query}\" data-api=\"/app/page/{space}/{id}/api\" data-csrf=\"{}\"></iframe>{BRIDGE}",
-        escape(&csrf)
+        "<p class=\"crumbs page-bar\"><a href=\"/app/dashboards\">‹ Tableaux de bord</a> <span>{title}</span></p>{}",
+        frame(&found, &csrf_token(&headers), query)
     );
     crate::site::page_public(&found.title, &body).into_response()
 }
