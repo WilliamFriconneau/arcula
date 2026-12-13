@@ -39,6 +39,7 @@ base64 = "0.22"
 sha2 = { workspace = true }
 rusqlite = { workspace = true }
 hyper-util = { version = "0.1", features = ["client-legacy", "http1", "tokio"] }
+pulldown-cmark = { version = "0.13", default-features = false, features = ["html"] }
 
 [dev-dependencies]
 tokio = { workspace = true, features = ["io-util", "time"] }

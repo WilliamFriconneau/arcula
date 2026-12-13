@@ -19,6 +19,7 @@ pub mod health;
 pub mod import;
 mod i18n;
 pub mod markdown;
+pub mod md;
 pub mod keyring;
 pub mod janitor;
 pub mod loculus;

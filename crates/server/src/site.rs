@@ -395,7 +395,7 @@ const SHELL_CSS: &str = r#"
     .keys-table td .dates { white-space: normal; }
   }
   img, input, select, textarea, button { max-width: 100%; }
-  pre.note { white-space: pre-wrap; overflow-wrap: anywhere; word-break: break-word; background: var(--surface); border: 1px solid var(--line); padding: 1.25rem 1.5rem; font-family: inherit; font-size: 1.02rem; line-height: 1.7; border-radius: var(--radius); }
+  div.note.md { overflow-wrap: anywhere; word-break: break-word; background: var(--surface); border: 1px solid var(--line); padding: 1.25rem 1.5rem; font-size: 1.02rem; line-height: 1.7; border-radius: var(--radius); }
   .empty { background: var(--surface); border: 1px dashed var(--line); border-radius: var(--radius); padding: 1.5rem; color: var(--muted); }
   .empty strong { color: var(--ink); }
   .alert { border: 1px solid var(--line); border-left-width: 4px; border-radius: 12px; padding: .7rem 1rem; background: var(--surface); margin: 1rem 0; }
@@ -524,14 +524,46 @@ const SHELL_CSS: &str = r#"
   /* Pages de la mémoire : même en-tête que l'accueil (grand titre serré, ligne d'état en pilule). */
   .mem-main > h1 { font-size: clamp(1.9rem, 1.45rem + 1.7vw, 2.75rem); line-height: 1.1; letter-spacing: -.03em; font-weight: 700; margin: 0 0 .5rem; overflow-wrap: anywhere; }
   .meta { display: inline-flex; flex-wrap: wrap; align-items: center; gap: .3rem; margin: .2rem 0 .4rem; padding: .25rem .85rem; border-radius: 999px; background: var(--soft); font-size: .88rem; line-height: 1.45; }
-  .crumbs { overflow-wrap: anywhere; }
+  /* Fil d'Ariane sur une ligne : le dernier niveau cède en premier, avec des points de suspension. */
+  .crumbs.trail { display: flex; align-items: baseline; gap: .35rem; white-space: nowrap; overflow: hidden; min-width: 0; }
+  .crumbs.trail > a { flex: 0 1 auto; min-width: 1.5rem; overflow: hidden; text-overflow: ellipsis; }
+  .crumbs.trail > a:first-child { flex: none; }
+  .crumbs.trail > a:last-child { flex-shrink: 1000; min-width: min(8rem, 40%); }
+  .crumbs.trail > .sep { flex: none; }
   .mem-main h2 { margin-top: 2rem; }
   .mem-main .chip .count { margin-left: .4rem; }
   a.chip[aria-current="true"] { background: linear-gradient(180deg, #ff968a, #f2756a); color: var(--btn-ink); border-color: rgba(120,30,20,.25); box-shadow: inset 0 1px 0 rgba(255,255,255,.45); }
   span.chip { min-height: 28px; font-size: .85rem; background: var(--coral-soft); color: var(--coral); border-color: transparent; font-weight: 550; }
   details.pinned { box-shadow: var(--shadow); border-radius: var(--radius); }
   /* Lecture d'une note : texte dans une carte, historique en liste. */
-  pre.note { box-shadow: var(--shadow); margin: 1rem 0; }
+  div.note.md { box-shadow: var(--shadow); margin: 1rem 0; }
+  /* Texte d'une note en Markdown : titres, listes, citations, code, tableaux qui défilent dans la carte. */
+  .md > :first-child { margin-top: 0; }
+  .md > :last-child { margin-bottom: 0; }
+  .md p { margin: .5rem 0; }
+  .mem-main .md :is(h1, h2, h3, h4, h5, h6) { margin: 1.2em 0 .35em; line-height: 1.3; letter-spacing: -.01em; font-weight: 650; }
+  .mem-main .md > :first-child { margin-top: 0; }
+  .mem-main .md h1 { font-size: 1.45rem; }
+  .mem-main .md h2 { font-size: 1.25rem; }
+  .mem-main .md h3 { font-size: 1.1rem; }
+  .mem-main .md :is(h4, h5, h6) { font-size: 1rem; }
+  .md :is(ul, ol) { margin: .4rem 0; padding-left: 1.4rem; }
+  .md li { margin: .15rem 0; }
+  .md li > input[type=checkbox] { margin: 0 .45rem 0 0; vertical-align: middle; }
+  .md ul:has(> li > input[type=checkbox]) { list-style: none; padding-left: .2rem; }
+  .md a { color: var(--accent); }
+  .md blockquote { margin: .6rem 0; padding: .1rem 0 .1rem 1rem; border-left: 3px solid var(--line-strong); color: var(--muted); }
+  .md :not(pre) > code { background: var(--soft); padding: .1em .35em; border-radius: 6px; }
+  .md pre { max-width: 100%; overflow-x: auto; white-space: pre; word-break: normal; overflow-wrap: normal; }
+  .md table { display: block; max-width: 100%; overflow-x: auto; border-collapse: collapse; margin: .6rem 0; }
+  .md hr { border: 0; border-top: 1px solid var(--line); margin: 1rem 0; }
+  /* Épinglées : une ligne compacte, action en icône à droite. */
+  ul.pins li { align-items: center; padding-top: .6rem; padding-bottom: .6rem; }
+  ul.pins .excerpt { -webkit-line-clamp: 1; }
+  .btn.icon-btn { width: 2.5rem; height: 2.5rem; min-height: 0; padding: 0; margin: 0; flex: none; color: var(--muted); border-color: transparent; }
+  .btn.icon-btn:hover { color: var(--accent); }
+  .btn.icon-btn .ic { width: 1.15rem; height: 1.15rem; }
+  ul.pins form.pin button.icon-btn { min-height: 0; }
   .mem-main > form.pin button { margin-top: .4rem; min-height: 40px; padding: .35rem 1.1rem; font-size: .92rem; }
   ul.history { list-style: none; padding: 0; margin: .5rem 0 1rem; background: var(--surface); border: 1px solid var(--line); border-radius: var(--radius); box-shadow: var(--shadow); overflow: hidden; }
   ul.history li { margin: 0; padding: .6rem 1.1rem; border-bottom: 1px solid var(--line); color: var(--muted); font-size: .92rem; overflow-wrap: anywhere; }
@@ -661,9 +693,21 @@ const SHELL_CSS: &str = r#"
     .daynav a { min-height: 44px; }
     ul.notes li > a, ul.notes li > div > a { min-height: 44px; }
     ul.notes li { padding: .55rem 1rem .75rem; }
-    ul.pins li { flex-wrap: wrap; gap: .25rem .75rem; }
-    ul.pins li > div { flex: 1 1 100%; }
-    ul.pins form.pin button { padding: .25rem 1rem; font-size: .9rem; }
+    /* Épinglées sur téléphone : le titre seul, une ligne par note, l'icône pour désépingler. */
+    ul.pins li { flex-wrap: nowrap; gap: .5rem; padding: .1rem .15rem .1rem 1rem; }
+    ul.pins li > div { flex: 1 1 auto; min-width: 0; }
+    ul.pins .excerpt { display: none; }
+    ul.pins form.pin button.icon-btn { width: 2.75rem; height: 2.75rem; }
+    .mem-main .meta { font-size: .8rem; padding: .2rem .7rem; }
+    details.pinned { padding: .1rem .2rem .2rem; margin: .75rem 0; }
+    details.pinned > summary { padding: 0 .8rem; }
+    details.pinned ul.notes { margin: 0 0 .1rem; box-shadow: none; }
+    /* Onglets et sous-espaces : une rangée qui défile, pour garder la liste dans le premier écran. */
+    .mem-main .chips.row { flex-wrap: nowrap; overflow-x: auto; scrollbar-width: none; margin: .4rem -.5rem; padding: 0 .5rem; }
+    .mem-main .chips.row::-webkit-scrollbar { display: none; }
+    .mem-main .chips.row .chip { flex: none; white-space: nowrap; }
+    .mem-main h2 { margin: .75rem 0 .2rem; font-size: 1.2rem; }
+    div.note.md { padding: 1rem 1.1rem; }
     .note-form .card { padding: 1.15rem 1.1rem 1.25rem; }
     .note-form button[type=submit] { width: 100%; }
     .note-form textarea { min-height: 9rem; }
@@ -1482,8 +1526,9 @@ fn is_live(note: &arcula_core::Note) -> bool {
     matches!(note.status, arcula_core::NoteStatus::Active | arcula_core::NoteStatus::Confirmed)
 }
 
+/// One-line preview of a note body, without its Markdown syntax.
 fn excerpt(text: &str) -> String {
-    let flat: String = text.split_whitespace().collect::<Vec<_>>().join(" ");
+    let flat = crate::md::to_plain(text);
     let mut short: String = flat.chars().take(140).collect();
     if flat.chars().count() > 140 {
         short.push('…');
@@ -1501,14 +1546,28 @@ fn pin_form(
     language: Language,
 ) -> String {
     format!(
-        "<form class=\"pin\" method=\"post\" action=\"/app/note/{}/{}/epingler\"><input type=\"hidden\" name=\"csrf\" value=\"{}\"><input type=\"hidden\" name=\"pinned\" value=\"{}\"><input type=\"hidden\" name=\"back\" value=\"{}\"><button class=\"btn quiet\" type=\"submit\">{}</button></form>",
+        "<form class=\"pin\" method=\"post\" action=\"/app/note/{}/{}/epingler\"><input type=\"hidden\" name=\"csrf\" value=\"{}\"><input type=\"hidden\" name=\"pinned\" value=\"{}\"><input type=\"hidden\" name=\"back\" value=\"{}\">{}</form>",
         crate::ui::enc(space),
         crate::ui::enc(id),
         escape(csrf),
         if pin { "1" } else { "0" },
         back,
-        language.text(if pin { i18n::PIN } else { i18n::UNPIN })
+        pin_button(pin, back, language)
     )
+}
+
+/// In the pinned block of a space the action is a small icon, named for screen readers
+/// and in its tooltip; on the note page it keeps its text.
+fn pin_button(pin: bool, back: &str, language: Language) -> String {
+    let label = language.text(if pin { i18n::PIN } else { i18n::UNPIN });
+    if back == "space" && !pin {
+        format!(
+            "<button class=\"btn quiet icon-btn\" type=\"submit\" aria-label=\"{label}\" title=\"{label}\">{}</button>",
+            crate::ui::icon("unpin")
+        )
+    } else {
+        format!("<button class=\"btn quiet\" type=\"submit\">{label}</button>")
+    }
 }
 
 #[derive(Deserialize)]
@@ -1594,6 +1653,35 @@ pub(crate) fn display_title(title: &str, body: &str) -> String {
     };
     let kept = kept.trim_end_matches(|c: char| c.is_whitespace() || ",;:—–-(«".contains(c));
     format!("{kept}…")
+}
+
+/// Breadcrumb trail on one line: every level is a link, the last one gives way first
+/// and ends with an ellipsis when the line is too short.
+fn trail(language: Language, levels: &[(String, String)]) -> String {
+    let mut out = format!(
+        "<p class=\"crumbs trail\"><a href=\"/app\">{}</a>",
+        language.text(i18n::MEMORY)
+    );
+    for (href, label) in levels {
+        out.push_str(&format!(
+            "<span class=\"sep\" aria-hidden=\"true\">›</span><a href=\"{href}\" title=\"{label}\">{label}</a>",
+            label = escape(label)
+        ));
+    }
+    out.push_str("</p>");
+    out
+}
+
+fn space_levels(tree: &crate::ui::TreeData, spaces: impl IntoIterator<Item = String>) -> Vec<(String, String)> {
+    spaces
+        .into_iter()
+        .map(|space| {
+            (
+                format!("/app/space/{}", crate::ui::enc(&space)),
+                tree.label(&space).to_string(),
+            )
+        })
+        .collect()
 }
 
 fn note_title(note: &arcula_core::Note) -> String {
@@ -3724,18 +3812,7 @@ pub async fn space_page(
     notes.retain(|note| !note.pinned);
     let csrf = csrf_token(&headers);
 
-    let mut content = format!(
-        "<p class=\"crumbs\"><a href=\"/app\">{}</a>",
-        language.text(i18n::MEMORY)
-    );
-    for ancestor in tree.ancestors(&space) {
-        content.push_str(&format!(
-            " › <a href=\"/app/space/{}\">{}</a>",
-            crate::ui::enc(&ancestor),
-            escape(tree.label(&ancestor))
-        ));
-    }
-    content.push_str("</p>");
+    let mut content = trail(language, &space_levels(&tree, tree.ancestors(&space)));
     content.push_str(&format!("<h1>{}</h1>", escape(tree.label(&space))));
     let mut facts = vec![plural(
         stats.active,
@@ -3761,7 +3838,7 @@ pub async fn space_page(
     let kids = tree.children_of(&space);
     if !kids.is_empty() {
         content.push_str(&format!(
-            "<h2>{}</h2><div class=\"chips\">",
+            "<h2>{}</h2><div class=\"chips row\">",
             language.text(i18n::CHILD_SPACES)
         ));
         for kid in kids {
@@ -3824,7 +3901,7 @@ pub async fn space_page(
         content.push_str("</ul></details><script>(function(){var d=document.getElementById('pinned');if(!d)return;var k='arcula.pinned.open';try{if(localStorage.getItem(k)==='0')d.open=false;d.addEventListener('toggle',function(){localStorage.setItem(k,d.open?'1':'0')});}catch(e){}})();</script>");
     }
     content.push_str(&format!(
-        "<h2>{}</h2><div class=\"chips\">",
+        "<h2>{}</h2><div class=\"chips row filters\">",
         language.text(i18n::NOTES)
     ));
     for (kind, label) in filters {
@@ -3899,22 +3976,9 @@ pub async fn note_page(
         *response.status_mut() = StatusCode::NOT_FOUND;
         return response;
     };
-    let mut content = format!(
-        "<p class=\"crumbs\"><a href=\"/app\">{}</a>",
-        language.text(i18n::MEMORY)
-    );
-    for ancestor in tree.ancestors(&space) {
-        content.push_str(&format!(
-            " › <a href=\"/app/space/{}\">{}</a>",
-            crate::ui::enc(&ancestor),
-            escape(tree.label(&ancestor))
-        ));
-    }
-    content.push_str(&format!(
-        " › <a href=\"/app/space/{}\">{}</a></p>",
-        crate::ui::enc(&space),
-        escape(tree.label(&space))
-    ));
+    let mut levels = tree.ancestors(&space);
+    levels.push(space.clone());
+    let mut content = trail(language, &space_levels(&tree, levels));
     let status = match note.status {
         arcula_core::NoteStatus::Active => language.text(i18n::NOTE_STATUS_ACTIVE),
         arcula_core::NoteStatus::Replaced => language.text(i18n::NOTE_STATUS_REPLACED),
@@ -3952,7 +4016,7 @@ pub async fn note_page(
         }
         content.push_str("</div>");
     }
-    content.push_str(&format!("<pre class=\"note\">{}</pre>", escape(&note.body)));
+    content.push_str(&format!("<div class=\"note md\">{}</div>", crate::md::to_html(&note.body)));
     content.push_str(&format!("<h2>{}</h2>", language.text(i18n::NOTE_HISTORY)));
     if note.history.is_empty() {
         content.push_str(&format!(
@@ -4015,7 +4079,7 @@ pub async fn search_page(
     let mut hits: Vec<&arcula_core::Note> = Vec::new();
     if !needle.is_empty() {
         for note in state.notes.values() {
-            if note.account != account || note.status == arcula_core::NoteStatus::Retracted {
+            if note.account != account || !is_live(note) {
                 continue;
             }
             let haystack = format!("{} {} {}", note.title, note.body, note.tags.join(" ")).to_lowercase();

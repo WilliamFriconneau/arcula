@@ -355,9 +355,15 @@ async fn the_space_tree_nests_opens_the_current_branch_and_encodes_names() {
     assert!(home.contains("<li><a href=\"/app/space/pro\"><span class=\"t\">Travail</span></a>") && home.contains("<ul><li><a href=\"/app/space/pro-clients\">"), "{home}");
     let (status, page) = get(&f, "/app/space/pro-clients-a", &f.admin).await;
     assert_eq!(status, StatusCode::OK);
-    assert!(page.contains("<a href=\"/app/space/pro\">Travail</a>"), "parents visibles");
+    assert!(page.contains("<a href=\"/app/space/pro\" title=\"Travail\">Travail</a>"), "parents visibles");
     assert!(page.contains("aria-current=\"page\"><span class=\"t\">Client A</span>"));
-    assert!(page.contains("Mémoire</a> › <a href=\"/app/space/pro\">Travail</a> › <a href=\"/app/space/pro-clients\">Clients été</a>"), "{page}");
+    let sep = "<span class=\"sep\" aria-hidden=\"true\">›</span>";
+    assert!(
+        page.contains(&format!(
+            "<p class=\"crumbs trail\"><a href=\"/app\">Mémoire</a>{sep}<a href=\"/app/space/pro\" title=\"Travail\">Travail</a>{sep}<a href=\"/app/space/pro-clients\" title=\"Clients été\">Clients été</a></p>"
+        )),
+        "{page}"
+    );
     assert!(page.contains("Compte rendu"));
     // Un espace sans note dit quoi faire.
     let (_, empty) = get(&f, "/app/space/maison", &f.admin).await;

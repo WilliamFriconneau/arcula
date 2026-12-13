@@ -1,0 +1,225 @@
+// SPDX-License-Identifier: AGPL-3.0-only
+// Bout en bout de la lecture : texte d'une note en Markdown (sans HTML ni lien de script
+// interprétés), recherche sans doublon et extraits sans syntaxe, espace compact sur téléphone
+// (onglets et début de la liste au-dessus de la barre du bas), fil d'Ariane sur une ligne.
+// Ordinateur et téléphone, données inventées.
+//
+//   node lecture.mjs ../../target/debug/arcula      (SHOTS=dossier garde des captures)
+import { spawn, execFileSync } from "node:child_process";
+import { rmSync, mkdtempSync, mkdirSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join, resolve } from "node:path";
+import { createRequire } from "node:module";
+import assert from "node:assert/strict";
+
+const require = createRequire(import.meta.url);
+const { chromium } = require(process.env.PLAYWRIGHT_PATH || "playwright");
+const binary = resolve(process.argv[2] || "../../target/debug/arcula");
+const port = Number(process.env.E2E_PORT || 18798);
+const url = `http://127.0.0.1:${port}`;
+const shots = process.env.SHOTS;
+const dir = mkdtempSync(join(tmpdir(), "arcula-lecture-"));
+const env = { ...process.env, ARCULA_DB: join(dir, "arcula.db"), ARCULA_DATA_DIR: dir };
+const cli = (...args) => execFileSync(binary, args, { env, encoding: "utf8" });
+cli("init");
+const server = spawn(binary, ["serve", "--bind", `127.0.0.1:${port}`], { env, stdio: ["ignore", "ignore", "inherit"] });
+await new Promise((r) => setTimeout(r, 1500));
+
+let key;
+async function tool(name, args) {
+  const response = await fetch(url + "/mcp", {
+    method: "POST",
+    headers: { authorization: `Bearer ${key}`, "content-type": "application/json" },
+    body: JSON.stringify({ jsonrpc: "2.0", id: 1, method: "tools/call", params: { name, arguments: args } }),
+  });
+  const { result } = await response.json();
+  if (result.isError) throw new Error(`${name}: ${result.content[0].text}`);
+  return JSON.parse(result.content[0].text);
+}
+
+const RICH = [
+  "# Todo",
+  "",
+  "Texte d'introduction avec du **gras**, de l'*italique* et un [lien d'exemple](https://exemple.org/page).",
+  "",
+  "## Étapes",
+  "",
+  "- premier point",
+  "- second point avec `du code`",
+  "  - sous-point",
+  "",
+  "1. un",
+  "2. deux",
+  "",
+  "> une citation",
+  "",
+  "[piège](javascript:window.__xss=1) et ![image](https://exemple.org/photo.png)",
+  "",
+  "<img src=x onerror=\"window.__xss=1\"> <script>window.__xss=1</script>",
+  "",
+  "<div onclick=\"window.__xss=1\">bloc</div>",
+].join("\n");
+const LONG_PARENT = "Projets d'exemple au long cours";
+const LONG_CHILD = "Outillage d'exemple (coffre, intégration continue, poste de développement, sauvegardes)";
+
+// Mesures au DOM, communes aux trois écrans.
+const measure = () => {
+  const cs = (el) => getComputedStyle(el);
+  const box = (el) => el && el.getBoundingClientRect();
+  const out = {
+    pageScrollWidth: document.documentElement.scrollWidth,
+    pageClientWidth: document.documentElement.clientWidth,
+    viewportHeight: window.innerHeight,
+  };
+  const trail = document.querySelector(".crumbs.trail");
+  if (trail) {
+    const links = [...trail.querySelectorAll("a")];
+    const last = links[links.length - 1];
+    const tops = new Set(links.map((a) => Math.round(box(a).top)));
+    out.trail = {
+      lines: Math.round(box(trail).height / parseFloat(cs(trail).lineHeight)),
+      distinctTops: tops.size,
+      whiteSpace: cs(trail).whiteSpace,
+      lastTextOverflow: cs(last).textOverflow,
+      lastCut: last.scrollWidth > last.clientWidth,
+      lastText: last.textContent,
+      overflowsBox: trail.scrollWidth > trail.clientWidth + 1,
+    };
+  }
+  const md = document.querySelector(".note.md");
+  if (md) {
+    out.markdown = {
+      headings: md.querySelectorAll("h1, h2").length,
+      lists: md.querySelectorAll("ul, ol").length,
+      strong: md.querySelectorAll("strong").length,
+      links: [...md.querySelectorAll("a")].map((a) => a.getAttribute("href")),
+      scripts: md.querySelectorAll("script, img, iframe, svg, div").length,
+      handlers: [...md.querySelectorAll("*")].filter((el) => [...el.attributes].some((a) => /^on/i.test(a.name))).length,
+      rawSyntax: /(^|\n)\s*(#{1,6}\s|[-*+]\s)/.test(md.innerText) || md.innerText.includes("**"),
+      xss: window.__xss === 1,
+    };
+  }
+  const excerpts = [...document.querySelectorAll("ul.notes .excerpt")].map((el) => el.textContent);
+  out.excerpts = {
+    count: excerpts.length,
+    withSyntax: excerpts.filter((t) => /(^|\s)#{1,6}\s|(^|\s)[-*+]\s\S|\*\*|\]\(/.test(t)),
+  };
+  const hrefs = [...document.querySelectorAll("ul.notes li > a, ul.notes li > div > a")].map((a) => a.getAttribute("href"));
+  out.results = { count: hrefs.length, distinct: new Set(hrefs).size };
+  const bar = document.querySelector("nav.tabs");
+  const barTop = bar && cs(bar).position === "fixed" ? box(bar).top : window.innerHeight;
+  const filters = document.querySelector(".chips.filters");
+  if (filters) {
+    const feed = [...document.querySelectorAll("ul.notes:not(.pins) > li")][0];
+    const pins = [...document.querySelectorAll("ul.pins > li")].map((li) => Math.round(box(li).height));
+    out.space = {
+      bottomBarTop: Math.round(barTop),
+      filtersBottom: Math.round(box(filters).bottom),
+      firstNoteTop: feed ? Math.round(box(feed).top) : null,
+      firstNoteBottom: feed ? Math.round(box(feed).bottom) : null,
+      pinnedRowHeights: pins,
+    };
+  }
+  return out;
+};
+
+const noOverflow = (m, where) =>
+  assert.ok(m.pageScrollWidth <= m.pageClientWidth, `${where} : pas de défilement horizontal (${m.pageScrollWidth} > ${m.pageClientWidth})`);
+
+try {
+  if (shots) mkdirSync(shots, { recursive: true });
+  const browser = await chromium.launch({ headless: true });
+  const desktop = await browser.newContext({ viewport: { width: 1440, height: 900 }, locale: "fr-FR" });
+  const page = await desktop.newPage();
+  await page.goto(url + "/");
+  await page.fill('form[action="/onboarding"] input[name="account"]', "essai");
+  const accept = page.locator('form[action="/onboarding"] input[name="accept"]');
+  if (await accept.count()) await accept.check();
+  await page.click('form[action="/onboarding"] button[type="submit"]');
+  await page.waitForLoadState("networkidle");
+  if (new URL(page.url()).pathname === "/setup" || (await page.goto(`${url}/app`), new URL(page.url()).pathname === "/setup")) {
+    await page.check('form.setup-storage input[value="sqlite"]');
+    await page.click('form.setup-storage button[type="submit"]');
+    await page.waitForLoadState("networkidle");
+  }
+  key = cli("key", "create", "essai", "--label", "e2e").match(/\b[A-Za-z0-9_-]{32,}\b/)[0];
+
+  await tool("space_create", { name: "projets", label: LONG_PARENT });
+  await tool("space_create", { name: "outillage", label: LONG_CHILD, parent: "projets" });
+  await tool("space_create", { name: "outillage-annexe", label: "Annexe d'exemple pour le poste de développement", parent: "outillage" });
+  // Une todo remplacée par une nouvelle note : seule la nouvelle est active.
+  const old = await tool("memory_write", { space: "outillage-annexe", title: "Todo", body: RICH, tags: ["todo"], pinned: true });
+  const todo = await tool("memory_write", { space: "outillage-annexe", title: "Todo", body: RICH, tags: ["todo"], pinned: true, replaces: old.note.id });
+  for (let i = 1; i <= 3; i++) {
+    await tool("memory_write", { space: "outillage-annexe", title: `Plan d'exemple ${i}`, body: `## Plan ${i}\n\n- étape une\n- étape deux\n\n**Statut** : en cours`, tags: ["plan"], pinned: true });
+  }
+  for (let i = 1; i <= 10; i++) await tool("memory_write", { space: "outillage-annexe", title: `Note d'exemple ${i}`, body: `# Note ${i}\n\n- point ${i}` });
+  const notePath = `/app/note/outillage-annexe/${todo.note.id}`;
+  const shoot = async (p, name) => { if (shots) await p.screenshot({ path: join(shots, `${name}.png`) }); };
+
+  const report = {};
+  for (const [label, context] of [["ordinateur", desktop], ["téléphone", await browser.newContext({ viewport: { width: 390, height: 844 }, locale: "fr-FR", deviceScaleFactor: 2, isMobile: true, hasTouch: true, storageState: await desktop.storageState() })]]) {
+    const p = label === "ordinateur" ? page : await context.newPage();
+    const phone = label === "téléphone";
+
+    // 1 et 4. Lecture d'une note : Markdown rendu, rien d'interprété, fil d'Ariane sur une ligne.
+    await p.goto(url + notePath);
+    let m = await p.evaluate(measure);
+    noOverflow(m, `${label} note`);
+    assert.ok(m.markdown.headings >= 2 && m.markdown.lists >= 2 && m.markdown.strong >= 1, `${label} : Markdown rendu ${JSON.stringify(m.markdown)}`);
+    assert.deepEqual(m.markdown.links.filter((h) => !/^https:\/\//.test(h)), [], `${label} : liens sûrs seulement`);
+    assert.equal(m.markdown.scripts, 0, `${label} : aucun élément HTML brut`);
+    assert.equal(m.markdown.handlers, 0, `${label} : aucun attribut on…`);
+    assert.equal(m.markdown.xss, false, `${label} : aucun script exécuté`);
+    assert.equal(m.markdown.rawSyntax, false, `${label} : aucune syntaxe visible`);
+    assert.equal(m.trail.lines, 1, `${label} : fil d'Ariane sur une ligne ${JSON.stringify(m.trail)}`);
+    assert.equal(m.trail.distinctTops, 1, `${label} : niveaux alignés`);
+    assert.equal(m.trail.whiteSpace, "nowrap");
+    assert.equal(m.trail.lastTextOverflow, "ellipsis");
+    if (phone) assert.ok(m.trail.lastCut, `${label} : dernier niveau raccourci (${m.trail.lastText})`);
+    report[`${label} note`] = { trail: m.trail, markdown: m.markdown };
+    await shoot(p, `note-${phone ? "telephone" : "ordinateur"}`);
+
+    // 2. Recherche : une seule « Todo », extraits sans syntaxe.
+    await p.goto(`${url}/app/search?q=todo`);
+    m = await p.evaluate(measure);
+    noOverflow(m, `${label} recherche`);
+    assert.equal(m.results.count, m.results.distinct, `${label} : aucun doublon`);
+    const todos = await p.locator("ul.notes .nt", { hasText: /^Todo$/ }).count();
+    assert.equal(todos, 1, `${label} : la todo remplacée ne sort pas`);
+    assert.deepEqual(m.excerpts.withSyntax, [], `${label} : extraits sans syntaxe`);
+    await p.goto(`${url}/app/search?q=exemple`);
+    m = await p.evaluate(measure);
+    assert.equal(m.results.count, m.results.distinct, `${label} : aucun doublon (exemple)`);
+    assert.deepEqual(m.excerpts.withSyntax, [], `${label} : extraits sans syntaxe (exemple)`);
+    report[`${label} recherche`] = m.results;
+    await shoot(p, `recherche-${phone ? "telephone" : "ordinateur"}`);
+
+    // 3. Espace : épinglées compactes, onglets et début de liste dans le premier écran.
+    await p.goto(`${url}/app/space/outillage-annexe`);
+    m = await p.evaluate(measure);
+    noOverflow(m, `${label} espace`);
+    assert.deepEqual(m.excerpts.withSyntax, [], `${label} : aperçus des épinglées sans syntaxe`);
+    assert.equal(m.space.pinnedRowHeights.length, 4);
+    // Une ligne par épinglée : titre seul sur téléphone, titre et une ligne d'aperçu sur ordinateur.
+    assert.ok(Math.max(...m.space.pinnedRowHeights) <= (phone ? 56 : 72), `${label} : épinglées compactes ${m.space.pinnedRowHeights}`);
+    if (phone) {
+      assert.ok(m.space.filtersBottom <= m.space.bottomBarTop, `${label} : onglets au-dessus de la barre du bas ${JSON.stringify(m.space)}`);
+      assert.ok(m.space.firstNoteTop !== null && m.space.firstNoteTop < m.space.bottomBarTop - 24, `${label} : début de la liste visible ${JSON.stringify(m.space)}`);
+    }
+    report[`${label} espace`] = m.space;
+    await shoot(p, `espace-${phone ? "telephone" : "ordinateur"}`);
+  }
+
+  // L'icône « Désépingler » garde son nom accessible et fonctionne.
+  await page.goto(`${url}/app/space/outillage-annexe`);
+  await page.locator("details#pinned li", { hasText: "Plan d'exemple 1" }).getByRole("button", { name: "Désépingler" }).click();
+  await page.waitForURL(/\/app\/space\/outillage-annexe/);
+  assert.equal(await page.locator("details#pinned li").count(), 3);
+  await browser.close();
+  console.log(JSON.stringify(report));
+  console.log("ok : Markdown sûr, recherche sans doublon, extraits sans syntaxe, espace compact sur téléphone, fil d'Ariane sur une ligne");
+} finally {
+  server.kill();
+  rmSync(dir, { recursive: true, force: true });
+}

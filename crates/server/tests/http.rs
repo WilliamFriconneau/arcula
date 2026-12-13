@@ -743,7 +743,7 @@ async fn long_urls_wrap_and_tables_take_keyboard_focus() {
     let body = response.into_body().collect().await.unwrap().to_bytes();
     let text = String::from_utf8(body.to_vec()).unwrap();
     // A long unbroken URL used to push a 350 px note wider than its column.
-    assert!(text.contains("pre.note { white-space: pre-wrap; overflow-wrap: anywhere;"));
+    assert!(text.contains("div.note.md { overflow-wrap: anywhere;"));
     // The scroll container itself must be reachable with Tab before its links.
     assert!(text.contains(r#"class="table-wrap" tabindex="0" role="region""#));
     // Filter chips were plain links without any visual affordance.
@@ -2995,4 +2995,65 @@ async fn geist_font_is_served_locally() {
     assert_eq!(response.headers().get("content-type").unwrap(), "font/woff2");
     let bytes = response.into_body().collect().await.unwrap().to_bytes();
     assert!(bytes.starts_with(b"wOF2"));
+}
+
+#[tokio::test]
+async fn note_markdown_search_and_trail() {
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("arcula.db");
+    let store = arcula_core::Store::open(&path).unwrap();
+    store.create_account("alice", None).unwrap();
+    store.set_setting("storage", "sqlite").unwrap();
+    let key = store.create_key("alice", None).unwrap();
+    let session = store.create_session("alice", 3600).unwrap();
+    let app = arcula_server::router_at(store, false, path.clone());
+    let write = |args: Value| {
+        let app = app.clone();
+        let key = key.clone();
+        async move {
+            let (_, out) = call(app, &key, json!({ "jsonrpc": "2.0", "id": 1, "method": "tools/call", "params": { "name": "memory_write", "arguments": args } })).await;
+            let text = out["result"]["content"][0]["text"].as_str().unwrap().to_string();
+            serde_json::from_str::<Value>(&text).unwrap()["note"]["id"].as_str().unwrap().to_string()
+        }
+    };
+    let body = "# Liste d exemple\n\n- premier point\n- **second** point\n\n[un lien](https://exemple.org) et [piège](javascript:alert(1))\n\n<script>alert(1)</script>";
+    let old = write(json!({ "space": "inbox", "title": "Liste d exemple", "body": body, "pinned": true })).await;
+    // A new note that replaces the first one: the first becomes a replaced version.
+    let new = write(json!({ "space": "inbox", "title": "Liste d exemple", "body": body, "replaces": old, "pinned": true })).await;
+    assert_ne!(old, new);
+
+    let cookie = format!("arcula_session={session}; arcula_csrf=good");
+    let page = |route: String| {
+        let app = app.clone();
+        let cookie = cookie.clone();
+        async move {
+            let response = app.oneshot(Request::get(route).header("cookie", cookie).body(Body::empty()).unwrap()).await.unwrap();
+            String::from_utf8(response.into_body().collect().await.unwrap().to_bytes().to_vec()).unwrap()
+        }
+    };
+
+    // Reading: Markdown rendered, raw HTML and script links neutralised.
+    let note = page(format!("/app/note/inbox/{new}")).await;
+    assert!(note.contains("<div class=\"note md\"><h1>Liste d exemple</h1>"), "{note}");
+    assert!(note.contains("<strong>second</strong>") && note.contains("<li>premier point</li>"), "{note}");
+    assert!(note.contains("<a href=\"https://exemple.org\">un lien</a>"), "{note}");
+    assert!(!note.contains("javascript:"), "{note}");
+    assert!(note.contains("&lt;script&gt;alert(1)&lt;/script&gt;"), "{note}");
+    // Breadcrumb: one line, each level a link.
+    assert!(note.contains("<p class=\"crumbs trail\">"), "{note}");
+    assert!(note.contains("<span class=\"sep\" aria-hidden=\"true\">›</span><a href=\"/app/space/inbox\""), "{note}");
+
+    // Search: the replaced version is not a result; the preview has no Markdown syntax.
+    let search = page("/app/search?q=exemple".into()).await;
+    assert_eq!(search.matches("<li><a href=\"/app/note/").count(), 1, "{search}");
+    assert!(search.contains(&format!("/app/note/inbox/{new}")), "{search}");
+    assert!(!search.contains(&format!("/app/note/inbox/{old}")), "{search}");
+    assert!(search.contains("<span class=\"excerpt\">Liste d exemple premier point second point"), "{search}");
+    assert!(!search.contains("# Liste") && !search.contains("- premier") && !search.contains("**"), "{search}");
+
+    // Space: pinned preview without syntax, unpin as a named icon button.
+    let space = page("/app/space/inbox".into()).await;
+    assert!(!space.contains("# Liste") && !space.contains("- premier"), "{space}");
+    assert!(space.contains("class=\"btn quiet icon-btn\" type=\"submit\" aria-label=\"Désépingler\""), "{space}");
+    assert!(space.contains("<div class=\"chips row filters\">"), "{space}");
 }
