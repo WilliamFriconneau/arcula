@@ -48,6 +48,23 @@ async fn the_sign_in_page_carries_a_local_return_address_to_loculus() {
     assert_eq!(status, 200);
     assert!(html.contains(r#"href="/auth/loculus/start?next=%2Fapps%2Fseance%2F""#), "{html}");
 
+    let english = app
+        .clone()
+        .oneshot(
+            Request::get(&location)
+                .header("accept-language", "en-GB")
+                .body(Body::empty())
+                .unwrap(),
+        )
+        .await
+        .unwrap();
+    assert_eq!(english.status(), 200);
+    assert_eq!(english.headers()["content-language"], "en");
+    let bytes = english.into_body().collect().await.unwrap().to_bytes();
+    let html = std::str::from_utf8(&bytes).unwrap();
+    assert!(html.contains("Sign in with Loculus"));
+    assert!(html.contains(r#"href="/auth/loculus/start?next=%2Fapps%2Fseance%2F""#));
+
     // Without it, or with anything but a local path, the button keeps the default.
     for route in ["/", "/?next=%2F%2Fexemple.test", "/?next=https%3A%2F%2Fexemple.test", "/?next=%2F%5Cx", "/?next=javascript%3Aalert(1)"] {
         let (_, html, _) = get(&app, route).await;

@@ -13,6 +13,7 @@ use axum::http::{header, HeaderMap, StatusCode};
 use axum::middleware::Next;
 use axum::response::{IntoResponse, Redirect, Response};
 
+use crate::i18n::{self, Language};
 use crate::site::{current_account, escape, external_base, page, FLASH_COOKIE};
 use crate::App;
 
@@ -110,18 +111,28 @@ fn is_admin_path(path: &str) -> bool {
             .any(|(href, _, _, _)| path == *href || path.starts_with(&format!("{href}/")))
 }
 
-fn nav_html(account: &str, admin: bool, linked: bool, path: &str, query: &str) -> String {
+fn nav_html(
+    account: &str,
+    admin: bool,
+    linked: bool,
+    path: &str,
+    query: &str,
+    language: Language,
+) -> String {
     // Onglets du quotidien. Compte, Connexions et Administration vivent dans la bulle du compte.
     let tabs_list: [(&str, &str, &str); 5] = [
-        ("/app", "Mémoire", "home"),
-        ("/journal", "Journal", "pen"),
-        ("/app/dashboards", "Tableaux", "dash"),
-        ("/app/bases", "Tables", "table"),
-        ("/app/files", "Fichiers", "folder"),
+        ("/app", language.text(i18n::MEMORY), "home"),
+        ("/journal", language.text(i18n::JOURNAL), "pen"),
+        ("/app/dashboards", language.text(i18n::DASHBOARDS), "dash"),
+        ("/app/bases", language.text(i18n::TABLES), "table"),
+        ("/app/files", language.text(i18n::FILES), "folder"),
     ];
-    let mut menu_list: Vec<(&str, &str, &str)> = vec![("/account", "Compte", "user"), ("/connexions", "Connexions", "plug")];
+    let mut menu_list: Vec<(&str, &str, &str)> = vec![
+        ("/account", language.text(i18n::ACCOUNT), "user"),
+        ("/connexions", language.text(i18n::CONNECTIONS), "plug"),
+    ];
     if admin {
-        menu_list.push(("/admin", "Administration", "shield"));
+        menu_list.push(("/admin", language.text(i18n::ADMIN), "shield"));
     }
     let current = if is_admin_path(path) {
         Some("/admin")
@@ -156,28 +167,46 @@ fn nav_html(account: &str, admin: bool, linked: bool, path: &str, query: &str) -
         .find(|c| c.is_alphanumeric())
         .map(|c| c.to_uppercase().collect::<String>())
         .unwrap_or_else(|| "?".to_string());
-    let identity = if linked { "Loculus ID" } else { "Compte local" };
-    let role = if admin { " · Administrateur" } else { "" };
-    let acct_current = if current.is_some_and(|c| menu_list.iter().any(|(h, _, _)| *h == c)) { " data-current" } else { "" };
+    let identity = if linked {
+        "Loculus ID"
+    } else {
+        language.text(i18n::NAV_LOCAL_ACCOUNT)
+    };
+    let role = if admin {
+        language.text(i18n::NAV_ADMIN_ROLE)
+    } else {
+        ""
+    };
+    let acct_current = if current.is_some_and(|c| menu_list.iter().any(|(h, _, _)| *h == c)) {
+        " data-current"
+    } else {
+        ""
+    };
     format!(
-        r##"<a class="skip" href="#contenu">Aller au contenu</a>
+        r##"<a class="skip" href="#contenu">{skip}</a>
 <header class="top">
   <div class="bar">
     <a class="brand" href="/app">{logo}<span>Arcula</span></a>
-    <nav class="tabs" aria-label="Menu principal">{tabs}</nav>
+    <nav class="tabs" aria-label="{menu_label}">{tabs}</nav>
     <form class="find" role="search" method="get" action="/app/search">
-      <input type="search" name="q" value="{query}" placeholder="Rechercher" aria-label="Rechercher dans ma mémoire" enterkeyhint="search">
+      <input type="search" name="q" value="{query}" placeholder="{search_placeholder}" aria-label="{search_label}" enterkeyhint="search">
     </form>
     <details class="acct"{acct_current}>
-      <summary aria-label="Mon compte ({account})"><span class="avatar">{initial}</span></summary>
+      <summary aria-label="{my_account} ({account})"><span class="avatar">{initial}</span></summary>
       <div class="acct-menu">
         <div class="acct-id"><span class="avatar lg">{initial}</span><div><strong>{account}</strong><span>{identity}{role}</span></div></div>
         {items}
-        <form method="post" action="/logout"><button type="submit" class="acct-out">Se déconnecter</button></form>
+        <form method="post" action="/logout"><button type="submit" class="acct-out">{logout}</button></form>
       </div>
     </details>
   </div>
 </header>"##,
+        skip = language.text(i18n::SKIP),
+        search_placeholder = language.text(i18n::SEARCH_PLACEHOLDER),
+        search_label = language.text(i18n::SEARCH_LABEL),
+        my_account = language.text(i18n::NAV_MY_ACCOUNT),
+        logout = language.text(i18n::LOG_OUT),
+        menu_label = language.text(i18n::MAIN_MENU),
         logo = LOGO,
         account = escape(account),
         query = escape(query),
@@ -185,24 +214,52 @@ fn nav_html(account: &str, admin: bool, linked: bool, path: &str, query: &str) -
 }
 
 /// Colonne de navigation à gauche des pages de réglages (ouverture, fermeture), ou rien.
-fn side_nav(path: &str, admin: bool, linked: bool) -> Option<(String, String)> {
+fn side_nav(path: &str, admin: bool, linked: bool, language: Language) -> Option<(String, String)> {
     let mut html = String::from("<div class=\"settings\"><nav class=\"side\" aria-label=\"Sections\">");
     if is_admin_path(path) && admin {
-        html.push_str("<p class=\"group\">Administration</p>");
-        let mark = if path == "/admin" { " aria-current=\"page\"" } else { "" };
-        html.push_str(&format!("<a href=\"/admin\"{mark}>{}<span>Vue d'ensemble</span></a>", icon("shield")));
+        html.push_str(&format!(
+            "<p class=\"group\">{}</p>",
+            language.text(i18n::ADMIN)
+        ));
+        let mark = if path == "/admin" {
+            " aria-current=\"page\""
+        } else {
+            ""
+        };
+        html.push_str(&format!(
+            "<a href=\"/admin\"{mark}>{}<span>{}</span></a>",
+            icon("shield"),
+            language.text(i18n::NAV_OVERVIEW)
+        ));
         for (href, label, ic, _) in ADMIN_PAGES {
+            let label = match href {
+                "/users" => language.text(i18n::SETTINGS_USERS),
+                "/storage" => language.text(i18n::SETTINGS_STORAGE),
+                "/providers" => language.text(i18n::SETTINGS_PROVIDERS),
+                "/janitor" => language.text(i18n::SETTINGS_JANITOR),
+                "/regles" => language.text(i18n::NAV_ADMIN_RULES),
+                "/settings" => language.text(i18n::SETTINGS_TITLE),
+                _ => label,
+            };
             let mark = if path == href || path.starts_with(&format!("{href}/")) { " aria-current=\"page\"" } else { "" };
             html.push_str(&format!("<a href=\"{href}\"{mark}>{}<span>{label}</span></a>", icon(ic)));
         }
     } else if path == "/account" {
-        html.push_str("<p class=\"group\">Mon compte</p>");
-        let mut items: Vec<(&str, &str, &str)> = vec![("#identite", "Identifiants", "user")];
+        html.push_str(&format!(
+            "<p class=\"group\">{}</p>",
+            language.text(i18n::NAV_MY_ACCOUNT)
+        ));
+        let mut items: Vec<(&str, &str, &str)> =
+            vec![("#identite", language.text(i18n::NAV_CREDENTIALS), "user")];
         if !linked {
-            items.push(("#passkey", "Clé d'accès", "key"));
+            items.push(("#passkey", language.text(i18n::NAV_PASSKEY), "key"));
         }
         if !linked {
-            items.push(("#recuperation", "Codes de récupération", "lifebuoy"));
+            items.push((
+                "#recuperation",
+                language.text(i18n::ACCOUNT_RECOVERY),
+                "lifebuoy",
+            ));
         }
         for (href, label, ic) in items {
             html.push_str(&format!("<a href=\"{href}\">{}<span>{label}</span></a>", icon(ic)));
@@ -243,6 +300,7 @@ pub async fn nav_middleware(State(app): State<App>, request: Request, next: Next
     if !text.contains(NAV_MARKER) {
         return Response::from_parts(parts, Body::from(raw));
     }
+    let language = Language::from_response(&parts.headers);
     let (menu, side) = match current_account(&app, &headers) {
         Some(account) => {
             let (admin, linked) = app
@@ -256,7 +314,10 @@ pub async fn nav_middleware(State(app): State<App>, request: Request, next: Next
                     )
                 })
                 .unwrap_or((false, false));
-            (nav_html(&account, admin, linked, &path, &query), side_nav(&path, admin, linked))
+            (
+                nav_html(&account, admin, linked, &path, &query, language),
+                side_nav(&path, admin, linked, language),
+            )
         }
         None => (String::new(), None),
     };
@@ -270,14 +331,19 @@ pub async fn nav_middleware(State(app): State<App>, request: Request, next: Next
 
 /// Page d'accès refusé qui dit quoi faire (pas d'impasse).
 pub fn forbidden(title: &str) -> Response {
+    localized_forbidden(Language::French, title)
+}
+
+pub(crate) fn localized_forbidden(language: Language, title: &str) -> Response {
+    let body = format!(
+        "<h1>{}</h1><p>{}</p><p><a class=\"btn\" href=\"/app\">{}</a></p>",
+        language.text(i18n::ADMIN_REQUIRED),
+        language.text(i18n::ADMIN_REQUIRED_HELP),
+        language.text(i18n::BACK_MEMORY),
+    );
     (
         StatusCode::FORBIDDEN,
-        page(
-            title,
-            "<h1>Cette page est réservée aux administrateurs</h1>\
-<p>Votre compte n'a pas accès à cette partie du site. Si vous en avez besoin, demandez à la personne qui administre cette instance de vous donner les droits d'administration.</p>\
-<p><a class=\"btn\" href=\"/app\">Retour à ma mémoire</a></p>",
-        ),
+        crate::site::memory_page(language, title, &body),
     )
         .into_response()
 }
@@ -570,17 +636,27 @@ impl TreeData {
 
 /// Entoure le contenu d'une page de la mémoire avec l'arbre des espaces.
 pub fn memory_layout(tree: &TreeData, current: Option<&str>, content: &str) -> String {
+    memory_layout_in_language(tree, current, content, Language::French)
+}
+
+pub(crate) fn memory_layout_in_language(
+    tree: &TreeData,
+    current: Option<&str>,
+    content: &str,
+    language: Language,
+) -> String {
     let body = if tree.total() == 0 {
-        "<p class=\"muted\">Aucun espace pour l'instant.</p>".to_string()
+        format!("<p class=\"muted\">{}</p>", language.text(i18n::NO_SPACES))
     } else {
         tree.render(current)
     };
     format!(
-        "<div class=\"mem\"><aside class=\"tree-wrap\"><div class=\"tree-box\"><p class=\"tree-title\">{folder}Espaces <span class=\"count\">{total}</span></p><nav class=\"tree\" aria-label=\"Espaces\">{body}</nav></div></aside><section class=\"mem-main\">{content}</section></div>\
+        "<div class=\"mem\"><aside class=\"tree-wrap\"><div class=\"tree-box\"><p class=\"tree-title\">{folder}{spaces} <span class=\"count\">{total}</span></p><nav class=\"tree\" aria-label=\"{spaces}\">{body}</nav></div></aside><section class=\"mem-main\">{content}</section></div>\
 <script>\
 (function(){{\
 var c=document.querySelector('.tree a[aria-current]'),n=document.querySelector('.tree');if(c&&n){{n.scrollTop=Math.max(0,c.offsetTop-n.clientHeight/2);}}}})();\
 </script>",
+        spaces = language.text(i18n::SPACES),
         total = tree.total(),
         folder = icon("folder")
     )

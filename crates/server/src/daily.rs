@@ -980,7 +980,7 @@ pub mod web {
     /// Styles of the Journal page only: day switcher, entry cards and folded sections.
     /// Kept here so the shared shell stylesheet stays untouched.
     const JOURNAL_CSS: &str = r#"
-.day-title { white-space: nowrap; font-size: clamp(1.3rem, 6.2vw, 2rem); }
+.day-title { font-size: clamp(1.3rem, 6.2vw, 2rem); }
 .daynav { display: flex; flex-wrap: nowrap; align-items: stretch; margin: .9rem 0 1.25rem; padding: 3px; gap: 3px; background: var(--soft); border-radius: 12px; max-width: 26rem; }
 .daynav a { flex: 1 1 0; display: inline-flex; align-items: center; justify-content: center; gap: .3rem; min-height: 44px; padding: 0 .6rem; border-radius: 9px; background: transparent; color: var(--ink); font-weight: 600; font-size: .92rem; text-decoration: none; white-space: nowrap; }
 .daynav a:hover { background: var(--surface); color: var(--ink); }
@@ -1016,7 +1016,8 @@ details.fold[open] > summary::after { content: "\2212"; }
     use serde_json::Value;
 
     use super::{aliases_of, block_origins, named_writer, read, save, summary, today, Edit, INBOX, JOURNAL, WEB_WRITER};
-    use crate::site::{csrf_ok, current_account, escape, page};
+    use crate::i18n::{self, Language};
+    use crate::site::{csrf_ok, current_account, escape, localized_expired, memory_page};
     use crate::App;
 
     #[derive(Deserialize)]
@@ -1050,8 +1051,6 @@ details.fold[open] > summary::after { content: "\2212"; }
         pub space: String,
     }
 
-    const EXPIRED: &str = "<h1>Session expirée</h1><p>Votre session est ancienne. <a href=\"/\">Reconnectez-vous</a>, puis réessayez.</p>";
-
     fn shift(date: &str, days: i64) -> Option<String> {
         crate::civil::parse_date(date).map(|d| crate::civil::format_date(d + days))
     }
@@ -1073,16 +1072,32 @@ details.fold[open] > summary::after { content: "\2212"; }
         (spaces, aliases)
     }
 
-    fn render_page(app: &App, account: &str, date: &str, text: &str, message: &str) -> Response {
+    fn render_page(
+        app: &App,
+        account: &str,
+        date: &str,
+        text: &str,
+        message: &str,
+        language: Language,
+    ) -> Response {
+        let title_date =
+            escape(&crate::words::localized_date(date, language, false)).replace(' ', "\u{a0}");
+        let title = language.format(i18n::JOURNAL_TITLE, &[("date", &title_date)]);
         let auth = arcula_core::KeyAuth::local(account);
         let preview = match read(app, &auth, date) {
             Ok(value) => value,
             Err((code, detail)) => {
-                return page(
-                    "Journal",
-                    &format!("<h1>Journal du {}</h1><p class=\"card\">Lecture impossible ({}) : {}. Réessayez dans un instant ; rien n'a été modifié.</p>", escape(&crate::words::date(date)).replace(' ', "\u{a0}"), escape(code), escape(&detail)),
-                )
-                .into_response();
+                let code_e = escape(code);
+                let detail_e = escape(&detail);
+                let message = language.format(
+                    i18n::JOURNAL_READ_ERROR,
+                    &[("code", code_e.as_str()), ("detail", detail_e.as_str())],
+                );
+                return memory_page(
+                    language,
+                    language.text(i18n::JOURNAL),
+                    &format!(r#"<h1>{title}</h1><p class="card">{message}</p>"#),
+                );
             }
         };
         let version = preview["version"].to_string();
@@ -1120,9 +1135,10 @@ details.fold[open] > summary::after { content: "\2212"; }
             .iter()
             .map(|(a, s)| {
                 format!(
-                    "<li>#{a} → {s} <form method=\"post\" action=\"/journal/alias\" style=\"display:inline\"><input type=\"hidden\" name=\"alias\" value=\"{a}\"><input type=\"hidden\" name=\"space\" value=\"\"><button type=\"submit\" class=\"btn quiet\">Retirer</button></form></li>",
+                    "<li>#{a} → {s} <form method=\"post\" action=\"/journal/alias\" style=\"display:inline\"><input type=\"hidden\" name=\"alias\" value=\"{a}\"><input type=\"hidden\" name=\"space\" value=\"\"><button type=\"submit\" class=\"btn quiet\">{remove}</button></form></li>",
                     a = escape(a),
-                    s = escape(s)
+                    s = escape(s),
+                    remove = language.text(i18n::JOURNAL_REMOVE)
                 )
             })
             .collect();
@@ -1138,20 +1154,27 @@ details.fold[open] > summary::after { content: "\2212"; }
                     let note = if labels.is_empty() {
                         String::new()
                     } else {
-                        format!(" · étiquettes : #{}", labels.join(" #"))
+                        language.format(i18n::JOURNAL_LABELS, &[("labels", &labels.join(" #"))])
                     };
-                    let hint = if spaces == [INBOX] && !labels.is_empty() { " (# inconnu : ira dans l'inbox)" } else { "" };
+                    let hint = if spaces == [INBOX] && !labels.is_empty() {
+                        language.text(i18n::JOURNAL_INBOX_HINT).to_string()
+                    } else {
+                        String::new()
+                    };
                     rows.push_str(&format!(
                         "<li><span class=\"muted\">→ {}</span>{}{} — {}</li>",
                         escape(&to),
                         escape(&note),
-                        escape(hint),
+                        escape(&hint),
                         escape(block["text"].as_str().unwrap_or(""))
                     ));
                 }
             }
             if rows.is_empty() {
-                "<li class=\"muted\">Rien d'enregistré pour ce jour.</li>".to_string()
+                format!(
+                    "<li class=\"muted\">{}</li>",
+                    language.text(i18n::JOURNAL_NO_BLOCKS)
+                )
             } else {
                 rows
             }
@@ -1167,7 +1190,7 @@ details.fold[open] > summary::after { content: "\2212"; }
                 let (short, more) = summary(text);
                 let origin = origins.get(id);
                 let writer = match origin.and_then(|(_, w)| w.as_deref()) {
-                    Some(WEB_WRITER) => Some("Vous".to_string()),
+                    Some(WEB_WRITER) => Some(language.text(i18n::JOURNAL_YOU).to_string()),
                     Some(name) => Some(name.to_string()),
                     None => named_writer(text),
                 };
@@ -1180,14 +1203,29 @@ details.fold[open] > summary::after { content: "\2212"; }
                 }
                 let spaces: Vec<String> = block["spaces"]
                     .as_array()
-                    .map(|a| a.iter().filter_map(Value::as_str).map(|s| if s == INBOX { "à trier".to_string() } else { s.to_string() }).collect())
+                    .map(|a| {
+                        a.iter()
+                            .filter_map(Value::as_str)
+                            .map(|s| {
+                                if s == INBOX {
+                                    language.text(i18n::JOURNAL_TO_SORT).to_string()
+                                } else {
+                                    s.to_string()
+                                }
+                            })
+                            .collect()
+                    })
                     .unwrap_or_default();
                 if !spaces.is_empty() {
                     meta.push(format!("<span class=\"entry-space\">{}</span>", escape(&spaces.join(", "))));
                 }
-                let shown = if short.is_empty() { "(entrée vide)".to_string() } else { short };
+                let shown = if short.is_empty() {
+                    language.text(i18n::JOURNAL_EMPTY_ENTRY).to_string()
+                } else {
+                    short
+                };
                 let detail = if more {
-                    format!("<details class=\"entry-more\"><summary>Détail</summary><div class=\"entry-text\">{}</div></details>", escape(text))
+                    format!("<details class=\"entry-more\"><summary>{}</summary><div class=\"entry-text\">{}</div></details>", language.text(i18n::JOURNAL_DETAIL), escape(text))
                 } else {
                     String::new()
                 };
@@ -1199,42 +1237,59 @@ details.fold[open] > summary::after { content: "\2212"; }
                 ));
             }
             if html.is_empty() {
-                "<p class=\"entries-empty\">Rien pour ce jour.</p>".to_string()
+                format!(
+                    "<p class=\"entries-empty\">{}</p>",
+                    language.text(i18n::JOURNAL_EMPTY)
+                )
             } else {
                 html
             }
         };
         let has_blocks = preview["blocks"].as_array().is_some_and(|a| !a.is_empty());
-        let edit_open = if !has_blocks || !message.is_empty() { " open" } else { "" };
-        let edit_label = if has_blocks { "Modifier la page" } else { "Écrire dans le journal" };
+        let edit_open = if !has_blocks || !message.is_empty() {
+            " open"
+        } else {
+            ""
+        };
+        let edit_label = language.text(if has_blocks {
+            i18n::JOURNAL_EDIT
+        } else {
+            i18n::JOURNAL_WRITE
+        });
         let prev = shift(date, -1).unwrap_or_default();
         let next = shift(date, 1).unwrap_or_default();
         // Dates courtes pour que les trois liens tiennent sur une ligne de téléphone ; la date complète reste lue par le lecteur d'écran.
-        let (prev_short, next_short) = (escape(&crate::words::short_date(&prev)), escape(&crate::words::short_date(&next)));
-        let (prev_long, next_long) = (escape(&crate::words::date(&prev)), escape(&crate::words::date(&next)));
+        let (prev_short, next_short) = (
+            escape(&crate::words::localized_date(&prev, language, true)),
+            escape(&crate::words::localized_date(&next, language, true)),
+        );
+        let (prev_long, next_long) = (
+            escape(&crate::words::localized_date(&prev, language, false)),
+            escape(&crate::words::localized_date(&next, language, false)),
+        );
         let known_json = serde_json::to_string(&known).unwrap_or_else(|_| "[]".to_string());
         let message_html = if message.is_empty() { String::new() } else { format!("<p class=\"card\"><strong>{}</strong></p>", escape(message)) };
         let body = format!(
             r##"<style>{journal_css}</style>
-<h1 class="day-title">Journal du {title_date}</h1>
-<nav class="daynav" aria-label="Changer de jour"><a href="/journal?date={prev}" aria-label="Jour précédent, {prev_long}"><span aria-hidden="true">‹</span>{prev_short}</a><a href="/journal?date={today}"{today_mark}>Aujourd'hui</a><a href="/journal?date={next}" aria-label="Jour suivant, {next_long}">{next_short}<span aria-hidden="true">›</span></a></nav>
+<h1 class="day-title">{title}</h1>
+<nav class="daynav" aria-label="{change_day}"><a href="/journal?date={prev}" aria-label="{prev_aria}"><span aria-hidden="true">‹</span>{prev_short}</a><a href="/journal?date={today}"{today_mark}>{today_label}</a><a href="/journal?date={next}" aria-label="{next_aria}">{next_short}<span aria-hidden="true">›</span></a></nav>
 {message_html}
-<section class="entries" aria-label="Entrées du jour">{entries}</section>
+<section class="entries" aria-label="{entries_label}">{entries}</section>
 <details class="fold edit-page"{edit_open}><summary>{edit_label}</summary>
 <form method="post" action="/journal">
   <input type="hidden" name="date" value="{date_e}">
   <input type="hidden" name="base" value="{version_e}">
-  <textarea name="text" id="journal-text" rows="12" style="width:100%" aria-label="Page du {date_e}" data-known='{known_attr}'>{text_e}</textarea>
-  <p class="muted">Un paragraphe ou une puce = une note. <code>#espace</code> ou <code>#alias</code> envoie le bloc dans cet espace ; un autre <code>#mot</code> est une étiquette et le bloc va dans l'inbox. Le repère <code>^…</code> en fin de bloc est ajouté par Arcula : gardez-le pour que la note suive vos modifications.</p>
+  <textarea name="text" id="journal-text" rows="12" style="width:100%" aria-label="{page_aria}" data-known='{known_attr}'>{text_e}</textarea>
+  <p class="muted">{help}</p>
   <div id="journal-chips">{chips}</div>
   <ul id="journal-suggest" role="listbox" aria-label="Suggestions" style="list-style:none;margin:0;padding:0"></ul>
   <p id="journal-unknown" class="muted" aria-live="polite"></p>
-  <button type="submit" class="btn">Enregistrer</button>
+  <button type="submit" class="btn">{save_label}</button>
 </form>
-<h2 class="fold-h">Où va chaque bloc</h2><ul class="routing">{routing}</ul>
+<h2 class="fold-h">{routing_label}</h2><ul class="routing">{routing}</ul>
 </details>
-<details class="fold"><summary>Alias</summary><ul>{alias_rows}</ul>
-<form method="post" action="/journal/alias"><label for="alias">Alias (sans #)</label> <input id="alias" name="alias" maxlength="32"> <label for="alias-space">Espace</label> <input id="alias-space" name="space" list="journal-spaces"> <datalist id="journal-spaces">{options}</datalist> <button type="submit" class="btn">Définir</button></form></details>
+<details class="fold"><summary>{alias_label}</summary><ul>{alias_rows}</ul>
+<form method="post" action="/journal/alias"><label for="alias">{alias_input_label}</label> <input id="alias" name="alias" maxlength="32"> <label for="alias-space">{space_label}</label> <input id="alias-space" name="space" list="journal-spaces"> <datalist id="journal-spaces">{options}</datalist> <button type="submit" class="btn">{define_label}</button></form></details>
 <script>
 (function () {{
   var area = document.getElementById("journal-text");
@@ -1245,7 +1300,7 @@ details.fold[open] > summary::after { content: "\2212"; }
       .map(function (m) {{ return m.replace(/^[\s(]*#/, "").toLowerCase(); }})
       .filter(function (w) {{ return !/^[\d\/]+$/.test(w) && known.indexOf(w) < 0 && known.indexOf(w.split("/")[0]) < 0; }});
     var uniq = found.filter(function (w, i) {{ return found.indexOf(w) === i; }});
-    out.textContent = uniq.length ? "Ira dans l'inbox (étiquette) : #" + uniq.join(" #") : "";
+    out.textContent = uniq.length ? {inbox_js} + uniq.join(" #") : "";
   }}
   var box = document.getElementById("journal-suggest");
   function suggest() {{
@@ -1283,13 +1338,25 @@ details.fold[open] > summary::after { content: "\2212"; }
 }})();
 </script>"##,
             date_e = escape(date),
-            // Date lisible et insécable : le titre ne se coupe jamais au milieu de la date.
-            title_date = escape(&crate::words::date(date)).replace(' ', "\u{a0}"),
             prev = escape(&prev),
             next = escape(&next),
             today = escape(&today()),
             today_mark = if date == today() { " aria-current=\"date\"" } else { "" },
             journal_css = JOURNAL_CSS,
+            today_label = language.text(i18n::JOURNAL_TODAY),
+            page_aria = language.format(i18n::JOURNAL_PAGE_ARIA, &[("date", &escape(date))]),
+            help = language.text(i18n::JOURNAL_HELP),
+            save_label = language.text(i18n::JOURNAL_SAVE),
+            routing_label = language.text(i18n::JOURNAL_ROUTING),
+            alias_label = language.text(i18n::JOURNAL_ALIAS),
+            alias_input_label = language.text(i18n::JOURNAL_ALIAS_LABEL),
+            space_label = language.text(i18n::JOURNAL_SPACE_LABEL),
+            define_label = language.text(i18n::JOURNAL_DEFINE),
+            inbox_js = serde_json::Value::String(language.text(i18n::JOURNAL_INBOX_JS).to_owned()),
+            change_day = language.text(i18n::JOURNAL_CHANGE_DAY),
+            prev_aria = language.format(i18n::JOURNAL_PREVIOUS, &[("date", &prev_long)]),
+            next_aria = language.format(i18n::JOURNAL_NEXT, &[("date", &next_long)]),
+            entries_label = language.text(i18n::JOURNAL_ENTRIES),
             message_html = message_html,
             entries = entries,
             edit_open = edit_open,
@@ -1299,10 +1366,20 @@ details.fold[open] > summary::after { content: "\2212"; }
             text_e = escape(text),
             chips = chips,
             routing = routing,
-            alias_rows = if alias_rows.is_empty() { "<li class=\"muted\">Aucun alias.</li>".to_string() } else { alias_rows },
-            options = spaces.iter().map(|s| format!("<option value=\"{}\">", escape(s))).collect::<String>(),
+            alias_rows = if alias_rows.is_empty() {
+                format!(
+                    "<li class=\"muted\">{}</li>",
+                    language.text(i18n::JOURNAL_NO_ALIAS)
+                )
+            } else {
+                alias_rows
+            },
+            options = spaces
+                .iter()
+                .map(|s| format!("<option value=\"{}\">", escape(s)))
+                .collect::<String>(),
         );
-        page("Journal", &body).into_response()
+        memory_page(language, language.text(i18n::JOURNAL), &body)
     }
 
     pub async fn journal_page(State(app): State<App>, headers: HeaderMap, Query(query): Query<DayQuery>) -> Response {
@@ -1310,20 +1387,26 @@ details.fold[open] > summary::after { content: "\2212"; }
             return Redirect::to("/").into_response();
         };
         let date = query.date.filter(|d| crate::civil::parse_date(d).is_some()).unwrap_or_else(today);
+        let language = Language::negotiate(&headers);
         let auth = arcula_core::KeyAuth::local(&account);
         let text = read(&app, &auth, &date).ok().and_then(|v| v["text"].as_str().map(str::to_string)).unwrap_or_default();
         let message = query.saved.unwrap_or_default();
         let message = match message.as_str() {
             "" => String::new(),
-            "ok" => "Page enregistrée.".to_string(),
+            "ok" => language.text(i18n::JOURNAL_SAVED).to_string(),
             other => other.chars().take(120).collect(),
         };
-        render_page(&app, &account, &date, &text, &message)
+        render_page(&app, &account, &date, &text, &message, language)
     }
 
-    pub async fn journal_save(State(app): State<App>, headers: HeaderMap, Form(form): Form<SaveForm>) -> Response {
+    pub async fn journal_save(
+        State(app): State<App>,
+        headers: HeaderMap,
+        Form(form): Form<SaveForm>,
+    ) -> Response {
+        let language = Language::negotiate(&headers);
         if !csrf_ok(&headers, &form.csrf) {
-            return (StatusCode::FORBIDDEN, page("Sécurité", EXPIRED)).into_response();
+            return localized_expired(language, true);
         }
         let Some(account) = current_account(&app, &headers) else {
             return Redirect::to("/").into_response();
@@ -1339,16 +1422,22 @@ details.fold[open] > summary::after { content: "\2212"; }
                     &account,
                     &date,
                     &form.text,
-                    "Non enregistré : la page a changé depuis son ouverture (un assistant ou un autre onglet). Votre texte est conservé ci-dessous ; rechargez la page, reprenez vos ajouts, puis enregistrez.",
+                    language.text(i18n::JOURNAL_CONFLICT),
+                    language,
                 );
             }
         }
         let outcome = save(&app, &auth, &form.date, Edit::Replace(form.text.clone()));
         match outcome {
             Ok(result) => {
-                let summary = format!(
-                    "Enregistré : {} créée(s), {} modifiée(s), {} retirée(s), {} inchangée(s).",
-                    result["created"], result["superseded"], result["retired"], result["unchanged"]
+                let summary = language.format(
+                    i18n::JOURNAL_SAVE_SUMMARY,
+                    &[
+                        ("created", &result["created"].to_string()),
+                        ("superseded", &result["superseded"].to_string()),
+                        ("retired", &result["retired"].to_string()),
+                        ("unchanged", &result["unchanged"].to_string()),
+                    ],
                 );
                 let encoded: String = summary.bytes().map(|b| format!("%{b:02X}")).collect();
                 Redirect::to(&format!("/journal?date={}&saved={}", form.date, encoded)).into_response()
@@ -1356,14 +1445,29 @@ details.fold[open] > summary::after { content: "\2212"; }
             // The text is shown again, not lost.
             Err((code, detail)) => {
                 let date = if crate::civil::parse_date(&form.date).is_some() { form.date.clone() } else { today() };
-                render_page(&app, &account, &date, &form.text, &format!("Non enregistré ({code}) : {detail}"))
+                render_page(
+                    &app,
+                    &account,
+                    &date,
+                    &form.text,
+                    &language.format(
+                        i18n::JOURNAL_SAVE_ERROR,
+                        &[("code", code), ("detail", detail.as_str())],
+                    ),
+                    language,
+                )
             }
         }
     }
 
-    pub async fn journal_alias(State(app): State<App>, headers: HeaderMap, Form(form): Form<AliasForm>) -> Response {
+    pub async fn journal_alias(
+        State(app): State<App>,
+        headers: HeaderMap,
+        Form(form): Form<AliasForm>,
+    ) -> Response {
+        let language = Language::negotiate(&headers);
         if !csrf_ok(&headers, &form.csrf) {
-            return (StatusCode::FORBIDDEN, page("Sécurité", EXPIRED)).into_response();
+            return localized_expired(language, true);
         }
         let Some(account) = current_account(&app, &headers) else {
             return Redirect::to("/").into_response();
@@ -1378,7 +1482,17 @@ details.fold[open] > summary::after { content: "\2212"; }
             Ok(_) => Redirect::to("/journal").into_response(),
             Err((code, detail)) => {
                 let text = read(&app, &auth, &today()).ok().and_then(|v| v["text"].as_str().map(str::to_string)).unwrap_or_default();
-                render_page(&app, &account, &today(), &text, &format!("Alias non enregistré ({code}) : {detail}"))
+                render_page(
+                    &app,
+                    &account,
+                    &today(),
+                    &text,
+                    &language.format(
+                        i18n::JOURNAL_ALIAS_ERROR,
+                        &[("code", code), ("detail", detail.as_str())],
+                    ),
+                    language,
+                )
             }
         }
     }

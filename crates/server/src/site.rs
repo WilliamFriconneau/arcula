@@ -17,6 +17,7 @@ use serde_json::json;
 
 use arcula_core::{EventKind, StorageKind, Store};
 
+use crate::i18n::{self, Language};
 use crate::tpm;
 use crate::App;
 
@@ -205,14 +206,15 @@ pub(crate) fn external_base(app: &App, headers: &HeaderMap) -> String {
 
 /// Key block: the file is downloaded as soon as the page opens, and the
 /// visitor can download it again or copy it while the page stays open.
-fn key_block(account: &str, key: &str, address: &str, kind: &str) -> String {
+fn key_block(account: &str, key: &str, address: &str, kind: &str, language: Language) -> String {
     let now = chrono::Local::now().format("%d/%m/%Y %H:%M").to_string();
     let file_name = format!(
         "arcula-cle-{}-{}.txt",
         account,
         chrono::Local::now().format("%Y-%m-%d")
     );
-    let file_body = format!(
+    let file_body = match language {
+        Language::French => format!(
         "Arcula — {kind}\n\
          Compte : {account}\n\
          Instance : {address}\n\
@@ -220,18 +222,22 @@ fn key_block(account: &str, key: &str, address: &str, kind: &str) -> String {
          Cette clé donne accès à votre mémoire. Elle ne s'affiche qu'une fois.\n\
          Gardez-la dans un gestionnaire de mots de passe.\n\
          Pour la remplacer, ouvrez la page « Mon compte » et choisissez « Renouveler ma clé ».\n"
-    );
+        ),
+        Language::English => format!(
+            "Arcula: {kind}\nAccount: {account}\nInstance: {address}\nCreated: {now}\n\nThis key grants access to your memory. Arcula displays it once. Keep it in a password manager.\n"
+        ),
+    };
     let key_js = serde_json::to_string(key).unwrap_or_else(|_| "\"\"".into());
     let file_js = serde_json::to_string(&file_body).unwrap_or_else(|_| "\"\"".into());
     let name_js = serde_json::to_string(&file_name).unwrap_or_else(|_| "\"cle.txt\"".into());
     format!(
         r#"<div class="card">
-  <h2>Votre clé d'accès</h2>
-  <p>Le fichier a été téléchargé automatiquement. Elle ne sera plus jamais affichée : gardez ce fichier dans votre gestionnaire de mots de passe.</p>
+  <h2>{onboarding_key_heading}</h2>
+  <p>{onboarding_key_download}</p>
   <pre>{key}</pre>
-  <p><button type="button" id="download-again">Télécharger à nouveau</button>
-     <button type="button" id="copy-key">Copier</button></p>
-  <p><a href="/account">Mon compte</a></p>
+  <p><button type="button" id="download-again">{download_again}</button>
+     <button type="button" id="copy-key">{onboarding_copy}</button></p>
+  <p><a href="/account">{my_account}</a></p>
 </div>
 <script>
 (function () {{
@@ -253,18 +259,33 @@ fn key_block(account: &str, key: &str, address: &str, kind: &str) -> String {
     if (navigator.clipboard) {{ navigator.clipboard.writeText(key); }}
   }});
 }})();
-</script>"#
+</script>"#,
+        onboarding_key_heading = language.text(i18n::ONBOARDING_KEY_HEADING),
+        onboarding_key_download = language.text(i18n::ONBOARDING_KEY_DOWNLOAD),
+        onboarding_copy = language.text(i18n::ONBOARDING_COPY),
+        download_again = language.text(i18n::RECOVERY_DOWNLOAD_AGAIN),
+        my_account = language.text(i18n::NAV_MY_ACCOUNT),
     )
 }
 
 pub(crate) fn page(title: &str, body: &str) -> Html<String> {
-    shell(title, body, true)
+    shell(title, body, true, Language::French)
 }
 
 /// Pages shown before a session exists: the application navigation would
 /// only bounce back to the sign-in form, so it stays hidden.
 pub(crate) fn page_public(title: &str, body: &str) -> Html<String> {
-    shell(title, body, false)
+    shell(title, body, false, Language::French)
+}
+
+pub(crate) fn memory_page(language: Language, title: &str, body: &str) -> Response {
+    localized_page(language, title, body, true)
+}
+
+pub(crate) fn localized_page(language: Language, title: &str, body: &str, nav: bool) -> Response {
+    let mut response = shell(title, body, nav, language).into_response();
+    language.set_headers(response.headers_mut());
+    response
 }
 
 const SHELL_CSS: &str = r#"
@@ -341,6 +362,8 @@ const SHELL_CSS: &str = r#"
   .bento-card.disabled strong, .bento-card.disabled p, .bento-card.disabled li, .bento-card.disabled .soon { color: var(--muted); }
   .bento-card.chosen { outline: 2px solid var(--ink); }
   .bento-wide { grid-column: 1 / -1; }
+  .setup-storage .bento { grid-template-columns: repeat(auto-fit, minmax(min(100%, 16rem), 1fr)); }
+  .setup-storage label.bento-wide:has(> input[type=radio]) { display: block; }
   .badge { font-size: .72rem; font-weight: 600; background: var(--hl); color: var(--hl-ink); border-radius: 999px; padding: .1rem .6rem; }
   .soon { font-size: .8rem; color: var(--muted); font-style: italic; }
   .pros li::marker { content: "✓ "; color: var(--ok); }
@@ -566,14 +589,14 @@ const SHELL_CSS: &str = r#"
   @media (prefers-reduced-motion: no-preference) { a, button, .chip { transition: background-color .12s, border-color .12s, color .12s, opacity .12s; } }
 "#;
 
-fn shell(title: &str, body: &str, nav: bool) -> Html<String> {
+fn shell(title: &str, body: &str, nav: bool, language: Language) -> Html<String> {
     let public_header = format!(
         "<header class=\"top\"><div class=\"bar\"><span class=\"brand\">{}Arcula</span></div></header>",
         crate::ui::LOGO
     );
     let tabs = if nav { crate::ui::NAV_MARKER } else { public_header.as_str() };
     const TEMPLATE: &str = r#"<!doctype html>
-<html lang="fr">
+<html lang="@@LANG@@">
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
@@ -614,7 +637,8 @@ document.querySelectorAll("[data-secret-toggle]").forEach(function (button) {
     var shown = !button.hasAttribute("data-shown");
     if (shown) { button.setAttribute("data-shown", ""); } else { button.removeAttribute("data-shown"); }
     if (masks) { field.classList.toggle("shown", shown); } else { field.type = shown ? "text" : "password"; }
-    button.textContent = shown ? "Masquer" : "Afficher";
+    var english = document.documentElement.lang === "en";
+    button.textContent = shown ? (english ? "Hide" : "Masquer") : (english ? "Show" : "Afficher");
     button.setAttribute("aria-pressed", shown ? "true" : "false");
   });
 });
@@ -622,6 +646,7 @@ document.querySelectorAll("[data-secret-toggle]").forEach(function (button) {
 </html>"#;
     Html(
         TEMPLATE
+            .replace("@@LANG@@", language.code())
             .replace("@@TITLE@@", &escape(title))
             .replace("@@CSS@@", SHELL_CSS)
             .replace("@@TABS@@", tabs)
@@ -630,13 +655,23 @@ document.querySelectorAll("[data-secret-toggle]").forEach(function (button) {
 }
 
 pub async fn not_found(State(app): State<App>, headers: HeaderMap) -> Response {
-    let body = "<h1>Page introuvable</h1><p>Cette adresse n'existe pas.</p><p><a href=\"/\">Revenir à l'accueil</a></p>";
-    let html = if current_account(&app, &headers).is_some() {
-        page("Page introuvable", body)
-    } else {
-        page_public("Page introuvable", body)
-    };
-    (StatusCode::NOT_FOUND, html).into_response()
+    let language = Language::negotiate(&headers);
+    let title = language.text(i18n::PAGE_NOT_FOUND);
+    let body = format!(
+        "<h1>{title}</h1><p>{}</p><p><a href=\"/\">{}</a></p>",
+        language.text(i18n::PAGE_NOT_FOUND_HELP),
+        language.text(i18n::BACK_HOME),
+    );
+    (
+        StatusCode::NOT_FOUND,
+        localized_page(
+            language,
+            title,
+            &body,
+            current_account(&app, &headers).is_some(),
+        ),
+    )
+        .into_response()
 }
 
 pub async fn index(
@@ -649,58 +684,68 @@ pub async fn index(
     if current_account(&app, &headers).is_some() {
         return Redirect::to(&next).into_response();
     }
+    let language = Language::negotiate(&headers);
     let count = {
         let store = app.store.read();
         store.account_count().unwrap_or(0)
     };
+    let loculus = || crate::loculus::button_html_in_language(&next, language);
     if count == 0 {
+        let title = language.text(i18n::INSTALLATION);
         if !onboarding_allowed(&app, &peer, &headers) {
-            return page_public(
-                "Installation",
-                &(r#"<h1>Arcula</h1>
-<p>Cette instance est joignable depuis l'extérieur.</p>
-<p class="warn"><strong>Terminez l'installation depuis votre réseau local.</strong> Le premier compte ne peut être créé que depuis la machine elle-même, votre réseau local ou votre tailnet.</p>"#
-                    .to_string()
-                    + &crate::loculus::button_html(&next)),
-            )
-            .into_response();
+            let body = format!(
+                r#"<h1>Arcula</h1>
+<p>{}</p>
+<p class="warn"><strong>{}</strong> {}</p>{}"#,
+                language.text(i18n::PUBLIC_INSTALL_REACHABLE),
+                language.text(i18n::PUBLIC_INSTALL_WARNING),
+                language.text(i18n::PUBLIC_INSTALL_HELP),
+                loculus(),
+            );
+            return localized_page(language, title, &body, false);
         }
-        return page_public(
-            "Installation",
+        let body = format!(
             r#"<h1>Arcula</h1>
-<p class="muted">Mémoire personnelle, sur cet ordinateur.</p>
+<p class="muted">{subtitle}</p>
 
 <div class="card">
-  <h2>Avant de commencer</h2>
-  <p>Arcula installe un <strong>serveur</strong> : cet ordinateur doit rester allumé pour que votre mémoire et votre assistant soient disponibles.</p>
-  <p>La base reste sur cette machine. Rien n'est envoyé ailleurs.</p>
-  <p class="warn"><strong>Stockage :</strong> SQLite, en clair sur le disque. Le stockage chiffré (SQLCipher) arrivera dans une prochaine version ; il demandera de déverrouiller la mémoire après chaque redémarrage.</p>
+  <h2>{before}</h2>
+  <p>{service}</p>
+  <p>{local}</p>
+  <p class="warn">{disk}</p>
 </div>
 
 <form method="post" action="/onboarding">
   <div class="card">
-    <h2>Votre mémoire</h2>
-    <label for="account">Nom du compte (sans espaces)</label>
-    <input type="text" id="account" name="account" required pattern="[a-z0-9][a-z0-9._-]{1,40}" placeholder="alice">
-    <label for="email">Adresse e-mail (facultatif)</label>
+    <h2>{memory}</h2>
+    <label for="account">{account}</label>
+    <input type="text" id="account" name="account" required pattern="[a-z0-9][a-z0-9._-]{{1,40}}" placeholder="alice">
+    <label for="email">{email}</label>
     <input type="email" id="email" name="email" placeholder="alice@example.com">
-    <p><label><input type="checkbox" name="accept" value="yes" required> Je comprends que c'est un serveur et que cet ordinateur doit rester allumé.</label></p>
-    <button type="submit">Créer ma mémoire</button>
+    <p><label><input type="checkbox" name="accept" value="yes" required> {accept}</label></p>
+    <button type="submit">{submit}</button>
   </div>
 </form>"#,
-        )
-        .into_response();
+            subtitle = language.text(i18n::ONBOARDING_SUBTITLE),
+            before = language.text(i18n::ONBOARDING_BEFORE),
+            service = language.text(i18n::ONBOARDING_SERVICE),
+            local = language.text(i18n::ONBOARDING_LOCAL),
+            disk = language.text(i18n::ONBOARDING_DISK),
+            memory = language.text(i18n::ONBOARDING_MEMORY),
+            account = language.text(i18n::ONBOARDING_ACCOUNT),
+            email = language.text(i18n::ONBOARDING_EMAIL),
+            accept = language.text(i18n::ONBOARDING_ACCEPT),
+            submit = language.text(i18n::ONBOARDING_SUBMIT),
+        );
+        return localized_page(language, title, &body, false);
     }
-    let loculus = crate::loculus::button_html(&next);
-    page_public(
-        "Connexion",
-        &format!(
-            r#"{loculus}
-<p class="muted" style="font-size:.92rem"><a href="/brancher" style="color:inherit">Brancher Arcula à votre IA : le tutoriel complet</a></p>"#,
-            loculus = loculus
-        ),
-    )
-    .into_response()
+    let body = format!(
+        r#"{}
+<p class="muted" style="font-size:.92rem"><a href="/brancher" style="color:inherit">{}</a></p>"#,
+        loculus(),
+        language.text(i18n::CONNECT_TUTORIAL),
+    );
+    localized_page(language, language.text(i18n::SIGN_IN), &body, false)
 }
 
 pub async fn onboarding(
@@ -709,34 +754,37 @@ pub async fn onboarding(
     headers: HeaderMap,
     Form(form): Form<OnboardingForm>,
 ) -> Response {
+    let language = Language::negotiate(&headers);
     if !onboarding_allowed(&app, &peer, &headers) {
+        let body = format!(
+            r#"<h1>{}</h1><p class="warn"><strong>{}</strong> {}</p>"#,
+            language.text(i18n::ONBOARDING_PROTECTED),
+            language.text(i18n::PUBLIC_INSTALL_WARNING),
+            language.text(i18n::PUBLIC_INSTALL_HELP),
+        );
         return (
             StatusCode::FORBIDDEN,
-            page(
-                "Installation",
-                r#"<h1>Installation protégée</h1>
-<p class="warn"><strong>Terminez l'installation depuis votre réseau local.</strong> Le premier compte ne peut être créé que depuis la machine elle-même, votre réseau local ou votre tailnet.</p>"#,
-            ),
+            localized_page(language, language.text(i18n::INSTALLATION), &body, false),
         )
             .into_response();
     }
     let account = form.account.trim().to_lowercase();
     if !valid_account(&account) {
-        return bad_request("Nom de compte invalide : lettres minuscules, chiffres, point, tiret, 2 à 41 caractères.");
+        return localized_bad_request(language, i18n::ONBOARDING_INVALID_ACCOUNT, false);
     }
     if form.accept.as_deref() != Some("yes") {
-        return bad_request("Il faut confirmer que cet ordinateur doit rester allumé.");
+        return localized_bad_request(language, i18n::ONBOARDING_ACK_REQUIRED, false);
     }
 
     let (key, token) = {
         let store = match app.store.lock() {
             Ok(store) => store,
-            Err(_) => return unavailable(),
+            Err(_) => return localized_unavailable(language),
         };
         match store.account_count() {
             Ok(0) => {}
-            Ok(_) => return bad_request("Cette instance a déjà un propriétaire."),
-            Err(_) => return unavailable(),
+            Ok(_) => return localized_bad_request(language, i18n::ONBOARDING_HAS_OWNER, false),
+            Err(_) => return localized_unavailable(language),
         }
         let email = form.email.trim();
         let email = (!email.is_empty()).then_some(email);
@@ -745,38 +793,48 @@ pub async fn onboarding(
             .map_err(|_| ())
             .is_err()
         {
-            return bad_request("Ce nom de compte est déjà pris.");
+            return localized_bad_request(language, i18n::ONBOARDING_ACCOUNT_TAKEN, false);
         }
         let key = match store.create_key(&account, Some("premier assistant")) {
             Ok(key) => key,
-            Err(_) => return unavailable(),
+            Err(_) => return localized_unavailable(language),
         };
         let token = match store.create_session(&account, SESSION_TTL) {
             Ok(token) => token,
-            Err(_) => return unavailable(),
+            Err(_) => return localized_unavailable(language),
         };
         let _ = store.close_onboarding_window("first account created");
         (key, token)
     };
 
     let address = external_base(&app, &headers);
-    let key_html = key_block(&account, &key, &address, "clé API");
+    let key_html = key_block(
+        &account,
+        &key,
+        &address,
+        language.text(i18n::API_KEY),
+        language,
+    );
     let body = format!(
-        r#"<h1>C'est prêt.</h1>
-<p>Votre compte <strong>{account}</strong> est le propriétaire de cette instance.</p>
+        r#"<h1>{ready}</h1>
+<p>{owner}</p>
 
 {key_html}
 
 <div class="card">
-  <h2>Brancher un assistant</h2>
-  <p>Pour relier Claude, ChatGPT ou un autre assistant à votre mémoire, suivez le tutoriel <a href="/brancher">Brancher Arcula à votre IA</a>.</p>
+  <h2>{connect}</h2>
+  <p>{tutorial}</p>
 </div>
 
-<p><a href="/app">Ouvrir ma mémoire</a></p>"#,
-        account = escape(&account)
+<p><a href="/app">{open_memory}</a></p>"#,
+        ready = language.text(i18n::ONBOARDING_READY),
+        owner = language.format(i18n::ONBOARDING_OWNER, &[("account", &escape(&account))]),
+        connect = language.text(i18n::CONNECT_ASSISTANT),
+        tutorial = language.text(i18n::ACCOUNT_TUTORIAL),
+        open_memory = language.text(i18n::ONBOARDING_OPEN_MEMORY)
     );
 
-    let response = page("Bienvenue", &body).into_response();
+    let response = memory_page(language, language.text(i18n::ONBOARDING_WELCOME), &body);
     attach_session(&app, response, &token)
 }
 
@@ -920,24 +978,29 @@ pub(crate) fn clear_failures(app: &App, account: &str) {
     }
 }
 
-pub async fn login(State(app): State<App>, Form(form): Form<PasswordLoginForm>) -> Response {
+pub async fn login(
+    State(app): State<App>,
+    headers: HeaderMap,
+    Form(form): Form<PasswordLoginForm>,
+) -> Response {
+    let language = Language::negotiate(&headers);
     let account = form.account.trim().to_lowercase();
     if too_many_attempts(&app, &account) {
-        return bad_request("Trop de tentatives. Réessayez dans une minute.");
+        return localized_bad_request(language, i18n::AUTH_RATE_LIMITED, false);
     }
     let token = {
         let store = match app.store.lock() {
             Ok(store) => store,
-            Err(_) => return unavailable(),
+            Err(_) => return localized_unavailable(language),
         };
         let hash = store.password_hash(&account).ok().flatten();
         let Some(hash) = hash else {
             record_failure(&app, &account);
-            return bad_request("Identifiant ou mot de passe incorrect.");
+            return localized_bad_request(language, i18n::AUTH_INVALID_PASSWORD, false);
         };
         if !verify_password(&form.password, &hash) {
             record_failure(&app, &account);
-            return bad_request("Identifiant ou mot de passe incorrect.");
+            return localized_bad_request(language, i18n::AUTH_INVALID_PASSWORD, false);
         }
         let (secret, confirmed) = store.totp_state(&account).unwrap_or((None, false));
         if confirmed {
@@ -947,12 +1010,12 @@ pub async fn login(State(app): State<App>, Form(form): Form<PasswordLoginForm>) 
                 .unwrap_or(false);
             if !ok {
                 record_failure(&app, &account);
-                return bad_request("Code d'authentification requis ou invalide.");
+                return localized_bad_request(language, i18n::AUTH_INVALID_TOTP, false);
             }
         }
         match store.create_session(&account, SESSION_TTL) {
             Ok(token) => token,
-            Err(_) => return unavailable(),
+            Err(_) => return localized_unavailable(language),
         }
     };
     clear_failures(&app, &account);
@@ -970,26 +1033,37 @@ pub struct RecoveryLoginForm {
 }
 
 pub async fn login_recovery_page(State(app): State<App>, headers: HeaderMap) -> Response {
+    let language = Language::negotiate(&headers);
     if current_account(&app, &headers).is_some() {
         return Redirect::to("/app").into_response();
     }
     let body = format!(
-        r#"<h1>Code de récupération</h1>
-<p>Chaque code remplace votre mot de passe une seule fois. Après connexion, choisissez un nouveau mot de passe.</p>
+        r#"<h1>{login_recovery_code}</h1>
+<p>{login_recovery_help}</p>
 <form method="post" action="/login/recovery">
   <input type="hidden" name="csrf" value="{csrf}">
   <div class="card">
-    <label for="recovery-account">Identifiant</label>
+    <label for="recovery-account">{login_account_id}</label>
     <input type="text" id="recovery-account" name="account" required autocomplete="username" autocapitalize="none" spellcheck="false">
-    <label for="recovery-code">Code de récupération</label>
+    <label for="recovery-code">{login_recovery_code}</label>
     <input type="text" id="recovery-code" name="code" required autocomplete="one-time-code" spellcheck="false">
-    <button type="submit">Se connecter</button>
+    <button type="submit">{auth_submit}</button>
   </div>
 </form>
-<p class="muted"><a href="/">Revenir à la connexion</a></p>"#,
+<p class="muted"><a href="/">{auth_back}</a></p>"#,
+        login_recovery_code = language.text(i18n::LOGIN_RECOVERY_CODE),
+        login_recovery_help = language.text(i18n::LOGIN_RECOVERY_HELP),
+        login_account_id = language.text(i18n::LOGIN_ACCOUNT_ID),
+        auth_submit = language.text(i18n::AUTH_SUBMIT),
+        auth_back = language.text(i18n::AUTH_BACK),
         csrf = escape(&csrf_token(&headers))
     );
-    page_public("Code de récupération", &body).into_response()
+    localized_page(
+        language,
+        language.text(i18n::LOGIN_RECOVERY_CODE),
+        &body,
+        false,
+    )
 }
 
 pub async fn login_recovery(
@@ -997,18 +1071,19 @@ pub async fn login_recovery(
     headers: HeaderMap,
     Form(form): Form<RecoveryLoginForm>,
 ) -> Response {
+    let language = Language::negotiate(&headers);
     if !csrf_ok(&headers, &form.csrf) {
-        return (StatusCode::FORBIDDEN, page_public("Sécurité", "<h1>Session expirée</h1><p>Rechargez la page et réessayez.</p>")).into_response();
+        return localized_expired(language, false);
     }
     let account = form.account.trim().to_lowercase();
     if too_many_attempts(&app, &account) {
-        return bad_request("Trop de tentatives. Réessayez dans une minute.");
+        return localized_bad_request(language, i18n::AUTH_RATE_LIMITED, false);
     }
     let code = form.code.trim().to_uppercase();
     let token = {
         let store = match app.store.lock() {
             Ok(store) => store,
-            Err(_) => return unavailable(),
+            Err(_) => return localized_unavailable(language),
         };
         let hashes = store.recovery_code_hashes(&account).unwrap_or_default();
         let mut matched = None;
@@ -1027,7 +1102,7 @@ pub async fn login_recovery(
     };
     let Some(token) = token else {
         record_failure(&app, &account);
-        return bad_request("Identifiant ou code de récupération incorrect.");
+        return localized_bad_request(language, i18n::AUTH_INVALID_RECOVERY, false);
     };
     clear_failures(&app, &account);
     let response = Redirect::to("/set-password").into_response();
@@ -1035,70 +1110,87 @@ pub async fn login_recovery(
 }
 
 pub async fn login_key_page(State(app): State<App>, headers: HeaderMap) -> Response {
+    let language = Language::negotiate(&headers);
     if current_account(&app, &headers).is_some() {
         return Redirect::to("/app").into_response();
     }
-    let body = r#"<h1>Se connecter avec une clé API</h1>
-<p>Réservé à une clé d'administration, pour une première connexion sur un compte existant. Une clé mémoire n'ouvre pas le site : elle sert seulement aux assistants.</p>
+    let body = format!(
+        r#"<h1>{key_login_heading}</h1>
+<p>{key_login_help}</p>
 <form method="post" action="/login/key">
   <div class="card">
-    SECRET_FIELD_LOGIN
-    <button type="submit">Se connecter</button>
+    {secret_field}
+    <button type="submit">{auth_submit}</button>
   </div>
 </form>
-<p class="muted"><a href="/">Revenir à la connexion</a></p>"#
-        .replace("SECRET_FIELD_LOGIN", &secret_field("key", "key", "Clé API"));
-    page_public("Clé API", &body).into_response()
+<p class="muted"><a href="/">{auth_back}</a></p>"#,
+        key_login_heading = language.text(i18n::KEY_LOGIN_HEADING),
+        key_login_help = language.text(i18n::KEY_LOGIN_HELP),
+        auth_submit = language.text(i18n::AUTH_SUBMIT),
+        auth_back = language.text(i18n::AUTH_BACK),
+        secret_field = secret_field(language, "key", "key", language.text(i18n::API_KEY)),
+    );
+    localized_page(language, language.text(i18n::API_KEY), &body, false)
 }
 
-pub async fn login_key(State(app): State<App>, Form(form): Form<LoginForm>) -> Response {
+pub async fn login_key(
+    State(app): State<App>,
+    headers: HeaderMap,
+    Form(form): Form<LoginForm>,
+) -> Response {
+    let language = Language::negotiate(&headers);
     let key = form.key.trim();
-    let (account, token, has_password) = {
+    let (token, has_password) = {
         let store = match app.store.lock() {
             Ok(store) => store,
-            Err(_) => return unavailable(),
+            Err(_) => return localized_unavailable(language),
         };
         let Some(auth) = store.account_for_key(key).ok().flatten() else {
-            return bad_request("Clé inconnue ou révoquée.");
+            return localized_bad_request(language, i18n::KEY_LOGIN_UNKNOWN, false);
         };
         if !auth.is_admin() {
-            return bad_request(
-                "Cette clé ne donne pas accès au site : elle sert seulement aux assistants.",
-            );
+            return localized_bad_request(language, i18n::KEY_LOGIN_RESTRICTED, false);
         }
         let account = auth.account;
         let has_password = store.password_hash(&account).ok().flatten().is_some();
         let token = match store.create_session(&account, SESSION_TTL) {
             Ok(token) => token,
-            Err(_) => return unavailable(),
+            Err(_) => return localized_unavailable(language),
         };
-        (account, token, has_password)
+        (token, has_password)
     };
     let next = if has_password { "/app" } else { "/set-password" };
     let response = Redirect::to(next).into_response();
-    let mut response = attach_session(&app, response, &token);
-    let _ = account;
-    response
+    attach_session(&app, response, &token)
 }
 
 pub async fn password_page(State(app): State<App>, headers: HeaderMap) -> Response {
+    let language = Language::negotiate(&headers);
     if current_account(&app, &headers).is_none() {
         return Redirect::to("/").into_response();
     }
-    let body = r#"<h1>Choisissez votre mot de passe</h1>
-<p>Il ouvre le site. La clé d'accès ne sert plus qu'aux assistants.</p>
+    let body = format!(
+        r#"<h1>{password_choose}</h1>
+<p>{password_help}</p>
 <form method="post" action="/set-password">
   <div class="card">
-    <label for="current">Mot de passe actuel (si un mot de passe existe déjà)</label>
+    <label for="current">{password_current_if_set}</label>
     <input type="password" id="current" name="current" autocomplete="current-password">
-    <label for="password">Nouveau mot de passe (10 caractères minimum)</label>
+    <label for="password">{account_new_password}</label>
     <input type="password" id="password" name="password" required minlength="10" autocomplete="new-password">
-    <label for="confirm">Confirmer</label>
+    <label for="confirm">{setup_confirm}</label>
     <input type="password" id="confirm" name="confirm" required minlength="10" autocomplete="new-password">
-    <button type="submit">Enregistrer</button>
+    <button type="submit">{journal_save}</button>
   </div>
-</form>"#;
-    page("Mot de passe", body).into_response()
+</form>"#,
+        password_choose = language.text(i18n::PASSWORD_CHOOSE),
+        password_help = language.text(i18n::PASSWORD_HELP),
+        password_current_if_set = language.text(i18n::PASSWORD_CURRENT_IF_SET),
+        account_new_password = language.text(i18n::ACCOUNT_NEW_PASSWORD),
+        setup_confirm = language.text(i18n::SETUP_CONFIRM),
+        journal_save = language.text(i18n::JOURNAL_SAVE),
+    );
+    memory_page(language, language.text(i18n::PASSWORD_TITLE), &body)
 }
 
 #[derive(Deserialize)]
@@ -1129,36 +1221,37 @@ pub async fn set_password(
     headers: HeaderMap,
     Form(form): Form<SetPasswordForm>,
 ) -> Response {
+    let language = Language::negotiate(&headers);
     if !csrf_ok(&headers, &form.csrf) {
-        return (StatusCode::FORBIDDEN, page("Sécurité", "<h1>Session expirée</h1><p>Votre session est ancienne. <a href=\"/\">Reconnectez-vous</a>, puis réessayez.</p>")).into_response();
+        return localized_expired(language, true);
     }
 
     let Some(account) = current_account(&app, &headers) else {
         return Redirect::to("/").into_response();
     };
     if form.password.len() < 10 {
-        return bad_request("Le mot de passe doit faire au moins 10 caractères.");
+        return localized_bad_request(language, i18n::PASSWORD_TOO_SHORT, true);
     }
     if form.password != form.confirm {
-        return bad_request("Les deux mots de passe ne correspondent pas.");
+        return localized_bad_request(language, i18n::PASSWORD_MISMATCH, true);
     }
     let Some(hash) = hash_password(&form.password) else {
-        return unavailable();
+        return localized_unavailable(language);
     };
     {
         let store = match app.store.lock() {
             Ok(store) => store,
-            Err(_) => return unavailable(),
+            Err(_) => return localized_unavailable(language),
         };
         // Replacing an existing password requires it: a session opened with a
         // key must not let someone else take the account over.
         if let Ok(Some(current)) = store.password_hash(&account) {
             if !verify_password(&form.current, &current) {
-                return bad_request("Mot de passe actuel incorrect.");
+                return localized_bad_request(language, i18n::PASSWORD_CURRENT_INCORRECT, true);
             }
         }
         if store.set_password(&account, &hash).is_err() {
-            return unavailable();
+            return localized_unavailable(language);
         }
         // A new password closes the sessions OAuth applications still hold.
         let _ = store.oauth_revoke_account(&account);
@@ -1174,8 +1267,9 @@ pub async fn account_recovery_codes(
     headers: HeaderMap,
     Form(form): Form<CsrfOnly>,
 ) -> Response {
+    let language = Language::negotiate(&headers);
     if !csrf_ok(&headers, &form.csrf) {
-        return (StatusCode::FORBIDDEN, page("Sécurité", "<h1>Session expirée</h1><p>Votre session est ancienne. <a href=\"/\">Reconnectez-vous</a>, puis réessayez.</p>")).into_response();
+        return localized_expired(language, true);
     }
     let Some(account) = current_account(&app, &headers) else {
         return Redirect::to("/").into_response();
@@ -1185,26 +1279,26 @@ pub async fn account_recovery_codes(
     {
         let store = match app.store.lock() {
             Ok(store) => store,
-            Err(_) => return unavailable(),
+            Err(_) => return localized_unavailable(language),
         };
         if store.replace_recovery_codes(&account, &hashes).is_err() {
-            return unavailable();
+            return localized_unavailable(language);
         }
     }
-    let body_text = format!(
-        "Arcula — codes de récupération\nCompte : {account}\n\n{}",
-        codes.join("\n")
+    let body_text = language.format(
+        i18n::ACCOUNT_RECOVERY_FILE,
+        &[("account", &account), ("codes", &codes.join("\n"))],
     );
     let codes_html: String = codes
         .iter()
         .map(|code| format!("<li><code>{code}</code></li>"))
         .collect();
     let body = format!(
-        r#"<h1>Codes de récupération</h1>
-<p>Dix codes à usage unique. Chacun remplace votre mot de passe une seule fois.</p>
+        r#"<h1>{account_recovery}</h1>
+<p>{account_recovery_codes_help}</p>
 <ul>{codes_html}</ul>
 <form method="post" action="/account/keys/revoke" hidden></form>
-<p><a id="download-again" href="/account">Télécharger à nouveau</a> · <a href="/account">Retour au compte</a></p>
+<p><a id="download-again" href="/account">{recovery_download_again}</a> · <a href="/account">{account_recovery_back}</a></p>
 <script>
 (function () {{
   var text = {body_js};
@@ -1220,10 +1314,14 @@ pub async fn account_recovery_codes(
   document.getElementById("download-again").addEventListener("click", function (event) {{ event.preventDefault(); save(); }});
 }})();
 </script>"#,
+        account_recovery = language.text(i18n::ACCOUNT_RECOVERY),
+        account_recovery_codes_help = language.text(i18n::ACCOUNT_RECOVERY_CODES_HELP),
+        recovery_download_again = language.text(i18n::RECOVERY_DOWNLOAD_AGAIN),
+        account_recovery_back = language.text(i18n::ACCOUNT_RECOVERY_BACK),
         codes_html = codes_html,
         body_js = serde_json::to_string(&body_text).unwrap_or_else(|_| "\"\"".into())
     );
-    page("Codes de récupération", &body).into_response()
+    memory_page(language, language.text(i18n::ACCOUNT_RECOVERY), &body)
 }
 
 #[derive(Deserialize)]
@@ -1309,7 +1407,14 @@ fn excerpt(text: &str) -> String {
 }
 
 /// Small form that pins or unpins a note; `back` is where to return (`note` or `space`).
-fn pin_form(space: &str, id: &str, pin: bool, back: &str, csrf: &str) -> String {
+fn pin_form(
+    space: &str,
+    id: &str,
+    pin: bool,
+    back: &str,
+    csrf: &str,
+    language: Language,
+) -> String {
     format!(
         "<form class=\"pin\" method=\"post\" action=\"/app/note/{}/{}/epingler\"><input type=\"hidden\" name=\"csrf\" value=\"{}\"><input type=\"hidden\" name=\"pinned\" value=\"{}\"><input type=\"hidden\" name=\"back\" value=\"{}\"><button class=\"btn quiet\" type=\"submit\">{}</button></form>",
         crate::ui::enc(space),
@@ -1317,7 +1422,7 @@ fn pin_form(space: &str, id: &str, pin: bool, back: &str, csrf: &str) -> String 
         escape(csrf),
         if pin { "1" } else { "0" },
         back,
-        if pin { "Épingler" } else { "Désépingler" }
+        language.text(if pin { i18n::PIN } else { i18n::UNPIN })
     )
 }
 
@@ -1393,6 +1498,7 @@ fn note_item(tree: &crate::ui::TreeData, note: &arcula_core::Note, with_space: b
 }
 
 pub async fn app_home(State(app): State<App>, headers: HeaderMap) -> Response {
+    let language = Language::negotiate(&headers);
     let Some(account) = current_account(&app, &headers) else {
         return Redirect::to("/").into_response();
     };
@@ -1406,11 +1512,11 @@ pub async fn app_home(State(app): State<App>, headers: HeaderMap) -> Response {
     }
     let store = match app.memory(&account) {
         Some(store) => store,
-        None => return unavailable(),
+        None => return localized_unavailable(language),
     };
     let state = match store.state() {
         Ok(state) => state,
-        Err(_) => return unavailable(),
+        Err(_) => return localized_unavailable(language),
     };
     let tree = crate::ui::TreeData::build(&state, &account);
     let stats = crate::stats::compute(&state, &account, None);
@@ -1421,22 +1527,29 @@ pub async fn app_home(State(app): State<App>, headers: HeaderMap) -> Response {
         .collect();
     notes.sort_by(|a, b| b.updated_at.cmp(&a.updated_at));
 
-    let mut content = String::from("<h1>Ma mémoire</h1>");
+    let title = language.text(i18n::MY_MEMORY);
+    let mut content = format!("<h1>{title}</h1>");
     if notes.is_empty() && tree.total() == 0 {
-        content.push_str(
-            "<div class=\"empty\"><strong>Votre mémoire est vide.</strong><p>Elle se remplit quand votre assistant y écrit des notes. Commencez par le brancher.</p><p><a class=\"btn\" href=\"/brancher\">Brancher un assistant</a></p></div>",
-        );
+        content.push_str(&format!(
+            "<div class=\"empty\"><strong>{}</strong><p>{}</p><p><a class=\"btn\" href=\"/brancher\">{}</a></p></div>",
+            language.text(i18n::MEMORY_EMPTY),
+            language.text(i18n::MEMORY_EMPTY_HELP),
+            language.text(i18n::CONNECT_ASSISTANT),
+        ));
     } else {
         content.push_str(&format!(
             "<div class=\"stats\"><div class=\"stat\"><strong>{}</strong>{}</div><div class=\"stat\"><strong>{}</strong>{}</div><div class=\"stat\"><strong>{}</strong>{}</div><div class=\"stat\"><strong>{}</strong>{}</div></div>",
-            notes.len(), if notes.len() == 1 { "note" } else { "notes" },
-            tree.total(), if tree.total() == 1 { "espace" } else { "espaces" },
-            stats.dashboards, if stats.dashboards == 1 { "tableau de bord" } else { "tableaux de bord" },
-            stats.bases, if stats.bases == 1 { "base" } else { "bases" }
+            notes.len(), language.text(if notes.len() == 1 { i18n::NOTE } else { i18n::NOTE_COUNT }),
+            tree.total(), language.text(if tree.total() == 1 { i18n::SPACE } else { i18n::SPACE_COUNT }),
+            stats.dashboards, language.text(if stats.dashboards == 1 { i18n::DASHBOARD } else { i18n::DASHBOARD_COUNT }),
+            stats.bases, language.text(if stats.bases == 1 { i18n::BASE } else { i18n::BASE_COUNT })
         ));
-        content.push_str("<h2>Dernières notes</h2>");
+        content.push_str(&format!("<h2>{}</h2>", language.text(i18n::RECENT_NOTES)));
         if notes.is_empty() {
-            content.push_str("<div class=\"empty\">Aucune note pour l'instant. Choisissez un espace dans l'arbre pour voir son contenu.</div>");
+            content.push_str(&format!(
+                "<div class=\"empty\">{}</div>",
+                language.text(i18n::NO_RECENT_NOTES)
+            ));
         } else {
             content.push_str("<ul class=\"notes\">");
             for note in notes.iter().take(15) {
@@ -1445,7 +1558,11 @@ pub async fn app_home(State(app): State<App>, headers: HeaderMap) -> Response {
             content.push_str("</ul>");
         }
     }
-    page("Ma mémoire", &crate::ui::memory_layout(&tree, None, &content)).into_response()
+    memory_page(
+        language,
+        title,
+        &crate::ui::memory_layout_in_language(&tree, None, &content, language),
+    )
 }
 
 pub async fn account_page(
@@ -1455,6 +1572,39 @@ pub async fn account_page(
     let Some(account) = current_account(&app, &headers) else {
         return Redirect::to("/").into_response();
     };
+    let language = Language::negotiate(&headers);
+    let created = language.text(i18n::ACCOUNT_CREATED);
+    let email_saved = language.text(i18n::ACCOUNT_EMAIL_SAVED);
+    let password_saved = language.text(i18n::ACCOUNT_PASSWORD_SAVED);
+    let remove = language.text(i18n::ACCOUNT_REMOVE);
+    let no_passkey = language.text(i18n::ACCOUNT_NO_PASSKEY);
+    let manage = language.text(i18n::ACCOUNT_MANAGE);
+    let linked_title = language.text(i18n::ACCOUNT_LINKED);
+    let linked_help = language.text(i18n::ACCOUNT_LINKED_HELP);
+    let memory_id = language.text(i18n::ACCOUNT_MEMORY_ID);
+    let identity = language.text(i18n::ACCOUNT_IDENTITY);
+    let account_id = language.text(i18n::ACCOUNT_ACCOUNT_ID);
+    let email = language.text(i18n::ACCOUNT_EMAIL);
+    let current_password = language.text(i18n::ACCOUNT_CURRENT_PASSWORD);
+    let save_email = language.text(i18n::ACCOUNT_SAVE_EMAIL);
+    let email_help = language.text(i18n::ACCOUNT_EMAIL_HELP);
+    let new_password = language.text(i18n::ACCOUNT_NEW_PASSWORD);
+    let confirm_password = language.text(i18n::ACCOUNT_CONFIRM_PASSWORD);
+    let change_password = language.text(i18n::ACCOUNT_CHANGE_PASSWORD);
+    let passkey_title = language.text(i18n::ACCOUNT_PASSKEY_TITLE);
+    let passkey_help = language.text(i18n::ACCOUNT_PASSKEY_HELP);
+    let add_passkey = language.text(i18n::ACCOUNT_ADD_PASSKEY);
+    let recovery = language.text(i18n::ACCOUNT_RECOVERY);
+    let recovery_help = language.text(i18n::ACCOUNT_RECOVERY_HELP);
+    let make_codes = language.text(i18n::ACCOUNT_MAKE_CODES);
+    let intro = language.text(i18n::ACCOUNT_INTRO);
+    let assistants = language.text(i18n::ACCOUNT_ASSISTANTS);
+    let assistants_help = language.text(i18n::ACCOUNT_ASSISTANTS_HELP);
+    let tutorial = language.text(i18n::ACCOUNT_TUTORIAL);
+    let preparing = serde_json::json!(language.text(i18n::ACCOUNT_PREPARING));
+    let cancelled = serde_json::json!(language.text(i18n::ACCOUNT_CANCELLED));
+    let failed = serde_json::json!(language.text(i18n::ACCOUNT_FAILED));
+    let passkey_failed = serde_json::json!(language.text(i18n::ACCOUNT_PASSKEY_FAILED));
     let flash = headers
         .get(header::COOKIE)
         .and_then(|value| value.to_str().ok())
@@ -1466,7 +1616,7 @@ pub async fn account_page(
             })
         })
         .filter(|value| !value.is_empty());
-    let (email, created_at) = app
+    let (stored_email, created_at) = app
         .store
         .lock()
         .ok()
@@ -1481,15 +1631,15 @@ pub async fn account_page(
         .and_then(|at| chrono::DateTime::from_timestamp(at, 0))
         .map(|at| {
             format!(
-                " · compte créé le {}",
+                " · {created} {}",
                 at.with_timezone(&chrono::Local).format("%d/%m/%Y")
             )
         })
         .unwrap_or_default();
     let saved_line = match flash.as_deref() {
-        Some("email") => "<p><strong>Adresse e-mail enregistrée.</strong></p>",
-        Some("password") => "<p><strong>Mot de passe changé. Les autres sessions ont été déconnectées.</strong></p>",
-        _ => "",
+        Some("email") => format!("<p><strong>{email_saved}</strong></p>"),
+        Some("password") => format!("<p><strong>{password_saved}</strong></p>"),
+        _ => String::new(),
     };
     let passkeys = passkeys_of(&app, &account);
     let mut passkey_rows = String::new();
@@ -1498,13 +1648,13 @@ pub async fn account_page(
         let id = base64::engine::general_purpose::URL_SAFE_NO_PAD.encode(passkey.cred_id().as_slice());
         let short: String = id.chars().take(12).collect();
         passkey_rows.push_str(&format!(
-            r#"<li><code>{short}…</code> <form method="post" action="/account/passkey/delete" style="display:inline"><input type="hidden" name="credential_id" value="{id}"><button type="submit">Retirer</button></form></li>"#,
+            r#"<li><code>{short}…</code> <form method="post" action="/account/passkey/delete" style="display:inline"><input type="hidden" name="credential_id" value="{id}"><button type="submit">{remove}</button></form></li>"#,
             short = escape(&short),
             id = escape(&id)
         ));
     }
     let passkey_list = if passkeys.is_empty() {
-        "<p class=\"muted\">Aucune clé d'accès pour ce compte.</p>".to_string()
+        format!("<p class=\"muted\">{no_passkey}</p>")
     } else {
         format!("<ul>{passkey_rows}</ul>")
     };
@@ -1517,10 +1667,15 @@ pub async fn account_page(
         .is_some();
     let identity_card = if linked {
         let manage = crate::loculus::account_url()
-            .map(|url| format!("<p><a class=\"btn\" href=\"{}\">Gérer mon compte Loculus</a></p>", escape(&url)))
+            .map(|url| {
+                format!(
+                    "<p><a class=\"btn\" href=\"{}\">{manage}</a></p>",
+                    escape(&url)
+                )
+            })
             .unwrap_or_default();
         format!(
-            "<div class=\"card\" id=\"identite\"><h2>Connecté avec votre compte Loculus</h2>{saved_line}<p>Vous vous connectez à Arcula avec votre compte Loculus. Votre mot de passe et vos moyens de connexion se gèrent chez Loculus, pas ici.</p>{manage}<p class=\"muted\">Identifiant de votre mémoire : <code>{account}</code>{created_line}</p></div>",
+            "<div class=\"card\" id=\"identite\"><h2>{linked_title}</h2>{saved_line}<p>{linked_help}</p>{manage}<p class=\"muted\">{memory_id} <code>{account}</code>{created_line}</p></div>",
             saved_line = saved_line,
             manage = manage,
             account = escape(&account),
@@ -1529,33 +1684,33 @@ pub async fn account_page(
     } else {
         format!(
             r#"<div class="card" id="identite">
-  <h2>Identité et mot de passe</h2>
+  <h2>{identity}</h2>
   {saved_line}
-  <p>Identifiant : <code>{account}</code>{created_line}</p>
+  <p>{account_id} <code>{account}</code>{created_line}</p>
   <form method="post" action="/account/email">
     <input type="text" name="username" value="{account}" autocomplete="username" readonly hidden>
-    <label for="account-email">Adresse e-mail</label>
-    <input type="email" id="account-email" name="email" value="{email}" autocomplete="email">
-    <label for="email-current">Mot de passe actuel</label>
+    <label for="account-email">{email}</label>
+    <input type="email" id="account-email" name="email" value="{contact_value}" autocomplete="email">
+    <label for="email-current">{current_password}</label>
     <input type="password" id="email-current" name="password" required autocomplete="current-password">
-    <button type="submit">Enregistrer l'adresse</button>
-    <p class="muted">L'adresse reste une information de contact : Arcula ne l'utilise pas encore pour envoyer des codes.</p>
+    <button type="submit">{save_email}</button>
+    <p class="muted">{email_help}</p>
   </form>
   <hr>
   <form method="post" action="/account/password">
     <input type="text" name="username" value="{account}" autocomplete="username" readonly hidden>
-    <label for="password-current">Mot de passe actuel</label>
+    <label for="password-current">{current_password}</label>
     <input type="password" id="password-current" name="current" autocomplete="current-password">
-    <label for="password-new">Nouveau mot de passe (10 caractères minimum)</label>
+    <label for="password-new">{new_password}</label>
     <input type="password" id="password-new" name="new" required minlength="10" autocomplete="new-password">
-    <label for="password-confirm">Confirmer le nouveau mot de passe</label>
+    <label for="password-confirm">{confirm_password}</label>
     <input type="password" id="password-confirm" name="confirm" required minlength="10" autocomplete="new-password">
-    <button type="submit">Changer le mot de passe</button>
+    <button type="submit">{change_password}</button>
   </form>
 </div>
 "#,
             account = escape(&account),
-            email = escape(&email),
+            contact_value = escape(&stored_email),
             created_line = created_line,
             saved_line = saved_line
         )
@@ -1565,10 +1720,10 @@ pub async fn account_page(
     } else {
         format!(
             r#"<div class="card" id="passkey">
-  <h2>Clé d'accès (passkey)</h2>
-  <p>Une clé d'accès remplace le mot de passe sur ce site : empreinte, visage ou code de l'appareil. Elle ne sert qu'à vous connecter ici.</p>
+  <h2>{passkey_title}</h2>
+  <p>{passkey_help}</p>
   {passkey_list}
-  <button type="button" id="passkey-add">Ajouter une clé d'accès</button>
+  <button type="button" id="passkey-add">{add_passkey}</button>
   <p id="passkey-msg" class="muted"></p>
 </div>
 "#,
@@ -1578,29 +1733,32 @@ pub async fn account_page(
     let recovery_card = if linked {
         String::new()
     } else {
-        "<div class=\"card\" id=\"recuperation\"><h2>Codes de récupération</h2><p>Dix codes à usage unique pour vous reconnecter si vous oubliez votre mot de passe. Gardez-les en lieu sûr : chaque code ne fonctionne qu'une fois.</p><form method=\"post\" action=\"/account/recovery-codes\"><button type=\"submit\">Générer de nouveaux codes</button></form></div>".to_string()
+        format!("<div class=\"card\" id=\"recuperation\"><h2>{recovery}</h2><p>{recovery_help}</p><form method=\"post\" action=\"/account/recovery-codes\"><button type=\"submit\">{make_codes}</button></form></div>")
     };
+    let title = language.text(i18n::ACCOUNT);
+    let connect = language.text(i18n::CONNECT_ASSISTANT);
+    let back = language.text(i18n::BACK_TO_MEMORY);
     let body = format!(
-        r#"<h1>Compte</h1>
-<p class="lead">Votre connexion et la sécurité de votre compte. Les assistants et applications se gèrent dans <a href="/connexions">Connexions</a>.</p>
+        r#"<h1>{title}</h1>
+<p class="lead">{intro}</p>
 
 {identity_card}
 
 {passkey_card}
 
 <div class="card" id="connexions-lien">
-  <h2>Assistants et applications</h2>
-  <p>Les clés de vos assistants et les applications autorisées se gèrent maintenant dans <a href="/connexions">Connexions</a>.</p>
+  <h2>{assistants}</h2>
+  <p>{assistants_help}</p>
 </div>
 
 {recovery_card}
 
 <div class="card">
-  <h2>Brancher un assistant</h2>
-  <p>Pour relier Claude, ChatGPT ou un autre assistant à votre mémoire, suivez le tutoriel <a href="/brancher">Brancher Arcula à votre IA</a>.</p>
+  <h2>{connect}</h2>
+  <p>{tutorial}</p>
 </div>
 
-<p style="margin-top:2rem"><a href="/app">Retour à ma mémoire</a></p>
+<p style="margin-top:2rem"><a href="/app">{back}</a></p>
 <script>
 (function () {{
   function csrf() {{
@@ -1615,7 +1773,7 @@ pub async fn account_page(
   var button = document.getElementById("passkey-add");
   var message = document.getElementById("passkey-msg");
   if (button) button.addEventListener("click", async function () {{
-    message.textContent = "Préparation…";
+    message.textContent = {preparing};
     var started = await fetch("/account/passkey/start", {{ method: "POST", headers: {{ "x-csrf": csrf() }} }});
     if (!started.ok) {{ message.textContent = await started.text(); return; }}
     var challenge = await started.json();
@@ -1623,7 +1781,7 @@ pub async fn account_page(
     try {{
       credential = await navigator.credentials.create(challenge.options);
     }} catch (error) {{
-      message.textContent = "Création annulée : " + error;
+      message.textContent = {cancelled} + error;
       return;
     }}
     var payload = {{
@@ -1641,8 +1799,8 @@ pub async fn account_page(
     }});
     if (finished.ok) {{ location.reload(); }}
     else {{
-      var data = await finished.json().catch(function () {{ return {{ error: "Échec." }}; }});
-      message.textContent = data.error || "La clé n'a pas pu être ajoutée.";
+      var data = await finished.json().catch(function () {{ return {{ error: {failed} }}; }});
+      message.textContent = data.error || {passkey_failed};
     }}
   }});
 }})();
@@ -1651,7 +1809,7 @@ pub async fn account_page(
         passkey_card = passkey_card,
         recovery_card = recovery_card,
     );
-    let mut response = page("Compte", &body).into_response();
+    let mut response = memory_page(language, title, &body);
     if flash.is_some() {
         if let Ok(value) = header::HeaderValue::from_str(&format!(
             "{}=; HttpOnly; SameSite=Strict; Path=/account; Max-Age=0",
@@ -1905,33 +2063,34 @@ pub async fn account_email(
     headers: HeaderMap,
     Form(form): Form<EmailChangeForm>,
 ) -> Response {
+    let language = Language::negotiate(&headers);
     if !csrf_ok(&headers, &form.csrf) {
-        return (StatusCode::FORBIDDEN, page("Sécurité", "<h1>Session expirée</h1><p>Votre session est ancienne. <a href=\"/\">Reconnectez-vous</a>, puis réessayez.</p>")).into_response();
+        return localized_expired(language, true);
     }
     let Some(account) = current_account(&app, &headers) else {
         return Redirect::to("/").into_response();
     };
     let email = form.email.trim().to_lowercase();
     if !email.is_empty() && !valid_email(&email) {
-        return bad_request("Cette adresse e-mail n'est pas valide.");
+        return localized_bad_request(language, i18n::ACCOUNT_INVALID_EMAIL, true);
     }
     let hash = match app.store.read().password_hash(&account) {
         Ok(Some(hash)) => hash,
-        Ok(None) => return bad_request("Définissez d'abord un mot de passe pour ce compte."),
-        Err(_) => return unavailable(),
+        Ok(None) => return localized_bad_request(language, i18n::ACCOUNT_PASSWORD_REQUIRED, true),
+        Err(_) => return localized_unavailable(language),
     };
     if !verify_password(&form.password, &hash) {
-        return bad_request("Mot de passe actuel incorrect.");
+        return localized_bad_request(language, i18n::PASSWORD_CURRENT_INCORRECT, true);
     }
     let store = match app.store.lock() {
         Ok(store) => store,
-        Err(_) => return unavailable(),
+        Err(_) => return localized_unavailable(language),
     };
     if store
         .set_email(&account, (!email.is_empty()).then_some(email.as_str()))
         .is_err()
     {
-        return unavailable();
+        return localized_unavailable(language);
     }
     flash_to_account(&app, "email")
 }
@@ -1953,33 +2112,34 @@ pub async fn account_password(
     headers: HeaderMap,
     Form(form): Form<PasswordChangeForm>,
 ) -> Response {
+    let language = Language::negotiate(&headers);
     if !csrf_ok(&headers, &form.csrf) {
-        return (StatusCode::FORBIDDEN, page("Sécurité", "<h1>Session expirée</h1><p>Votre session est ancienne. <a href=\"/\">Reconnectez-vous</a>, puis réessayez.</p>")).into_response();
+        return localized_expired(language, true);
     }
     let Some(account) = current_account(&app, &headers) else {
         return Redirect::to("/").into_response();
     };
     if form.new.len() < 10 {
-        return bad_request("Le nouveau mot de passe doit faire au moins 10 caractères.");
+        return localized_bad_request(language, i18n::ACCOUNT_PASSWORD_TOO_SHORT, true);
     }
     if form.new != form.confirm {
-        return bad_request("Les deux mots de passe ne correspondent pas.");
+        return localized_bad_request(language, i18n::PASSWORD_MISMATCH, true);
     }
     let token = session_token(&headers).unwrap_or_default();
     let store = match app.store.lock() {
         Ok(store) => store,
-        Err(_) => return unavailable(),
+        Err(_) => return localized_unavailable(language),
     };
     if let Ok(Some(hash)) = store.password_hash(&account) {
         if !verify_password(&form.current, &hash) {
-            return bad_request("Mot de passe actuel incorrect.");
+            return localized_bad_request(language, i18n::PASSWORD_CURRENT_INCORRECT, true);
         }
     }
     let Some(hash) = hash_password(&form.new) else {
-        return unavailable();
+        return localized_unavailable(language);
     };
     if store.set_password(&account, &hash).is_err() {
-        return unavailable();
+        return localized_unavailable(language);
     }
     if !token.is_empty() {
         let _ = store.delete_other_sessions(&account, &token);
@@ -2108,7 +2268,7 @@ pub async fn create_key(State(app): State<App>, headers: HeaderMap, body: String
     drop(store);
 
     let address = external_base(&app, &headers);
-    let key_html = key_block(&account, &key, &address, "clé API");
+    let key_html = key_block(&account, &key, &address, "clé API", Language::French);
     let body = format!(
         r#"<h1>Clé créée</h1><p>{name}</p>{key_html}<p><a href="/connexions#cles-api">Retour à mes clés</a></p>"#,
         name = escape(name)
@@ -2251,7 +2411,7 @@ pub async fn rotate_key(
         );
     }
     let address = external_base(&app, &headers);
-    let key_html = key_block(&account, &key, &address, "nouvelle clé");
+    let key_html = key_block(&account, &key, &address, "nouvelle clé", Language::French);
     let body = format!(
         r#"<h1>Nouvelle clé</h1><p>{name} — l'ancienne reste active jusqu'à sa révocation ou sa date de fin.</p>{key_html}<p><a href="/connexions#cles-api">Retour à Connexions</a></p>"#,
         name = escape(&name)
@@ -2362,60 +2522,88 @@ pub async fn setup_page(State(app): State<App>, headers: HeaderMap) -> Response 
         return Redirect::to("/").into_response();
     };
     let _ = account;
+    let language = Language::negotiate(&headers);
     let chosen = ensure_storage(&app).unwrap_or_default();
     let body = format!(
-        r#"<h1>Mise en place</h1>
-<p class="muted">Choisissez où vit votre mémoire. Vous pourrez en ajouter d'autres plus tard.</p>
+        r#"<h1>{heading}</h1>
+<p class="muted">{intro}</p>
 
-<form method="post" action="/setup">
+<form method="post" action="/setup" class="setup-storage">
 <div class="bento">
   <label class="bento-card bento-wide {sqlite_class}">
     <input type="radio" name="storage" value="sqlite" {sqlite_checked}>
-    <strong>SQLite <span class="badge">Recommandé</span></strong>
-    <p>Une base de données dans le dossier de l'application.</p>
+    <strong>SQLite <span class="badge">{recommended}</span></strong>
+    <p>{sqlite_storage}</p>
     <ul class="pros">
-      <li>Tout fonctionne : tableaux de bord, bases, historique.</li>
-      <li>Disponible dès le redémarrage, sans manipulation.</li>
-      <li>Rapide.</li>
+      <li>{sqlite_features}</li>
+      <li>{sqlite_restart}</li>
+      <li>{sqlite_speed}</li>
     </ul>
     <ul class="cons">
-      <li>Fichier en clair sur la machine. Protégez le disque : FileVault, BitLocker ou LUKS2.</li>
+      <li>{sqlite_disk}</li>
     </ul>
   </label>
 
   <div class="bento-card">
     <label><input type="radio" name="storage" value="sqlcipher" {cipher_checked}> <strong>SQLCipher</strong></label>
-    <p>La même base, chiffrée par une phrase de passe.</p>
-    <ul class="pros"><li>Chiffrée sur la machine.</li><li>Tout fonctionne.</li></ul>
-    <ul class="cons"><li>Verrouillée après chaque redémarrage : les assistants n'ont plus de mémoire tant que vous ne l'avez pas déverrouillée.</li><li>Phrase de passe perdue = données perdues sans la clé de récupération.</li></ul>
-    <label for="passphrase">Phrase de passe (10 caractères minimum)</label>
+    <p>{cipher_storage}</p>
+    <ul class="pros"><li>{cipher_disk}</li><li>{cipher_features}</li></ul>
+    <ul class="cons"><li>{cipher_restart}</li><li>{cipher_recovery}</li></ul>
+    <label for="passphrase">{passphrase}</label>
     <input type="password" id="passphrase" name="passphrase" autocomplete="new-password">
-    <label for="cipher-confirm">Confirmer</label>
+    <label for="cipher-confirm">{confirm}</label>
     <input type="password" id="cipher-confirm" name="confirm" autocomplete="new-password">
-    <p><label><input type="checkbox" name="accept" value="yes"> Je comprends que la mémoire sera verrouillée après chaque redémarrage.</label></p>
+    <p><label><input type="checkbox" name="accept" value="yes"> {acknowledge}</label></p>
   </div>
 
   <div class="bento-card disabled">
-    <strong>Dossier sur ce serveur</strong>
-    <p>Des fichiers Markdown, lisibles dans Obsidian ou un dossier synchronisé (Drive, OneDrive, iCloud, Syncthing).</p>
-    <ul class="pros"><li>Lisible et modifiable partout.</li><li>Synchronisable avec votre cloud.</li></ul>
-    <ul class="cons"><li>En clair ; le service cloud voit vos notes.</li><li>Sans tableaux de bord ni bases.</li><li>Historique seulement avec git.</li></ul>
-    <p class="soon">Dans la prochaine version</p>
+    <strong>{folder}</strong>
+    <p>{folder_storage}</p>
+    <ul class="pros"><li>{folder_read}</li><li>{folder_cloud}</li></ul>
+    <ul class="cons"><li>{folder_privacy}</li><li>{folder_features}</li><li>{folder_history}</li></ul>
+    <p class="soon">{next_release}</p>
   </div>
 
   <div class="bento-card disabled">
     <strong>Google Docs (Gemini, NotebookLM)</strong>
-    <p>Un Doc et des Sheets tenus à jour dans votre Drive.</p>
-    <p class="soon">Bientôt</p>
+    <p>{docs}</p>
+    <p class="soon">{soon}</p>
   </div>
 </div>
-<p><button type="submit">Continuer</button></p>
+<p><button type="submit">{continue_button}</button></p>
 </form>"#,
+        heading = language.text(i18n::SETUP_TITLE),
+        intro = language.text(i18n::SETUP_INTRO),
+        recommended = language.text(i18n::SETUP_RECOMMENDED),
+        sqlite_storage = language.text(i18n::SETUP_SQLITE_STORAGE),
+        sqlite_features = language.text(i18n::SETUP_SQLITE_FEATURES),
+        sqlite_restart = language.text(i18n::SETUP_SQLITE_RESTART),
+        sqlite_speed = language.text(i18n::SETUP_SQLITE_SPEED),
+        sqlite_disk = language.text(i18n::SETUP_SQLITE_DISK),
+        cipher_storage = language.text(i18n::SETUP_CIPHER_STORAGE),
+        cipher_disk = language.text(i18n::SETUP_CIPHER_DISK),
+        cipher_features = language.text(i18n::SETUP_CIPHER_FEATURES),
+        cipher_restart = language.text(i18n::SETUP_CIPHER_RESTART),
+        cipher_recovery = language.text(i18n::SETUP_CIPHER_RECOVERY),
+        passphrase = language.text(i18n::SETUP_PASSPHRASE),
+        confirm = language.text(i18n::SETUP_CONFIRM),
+        acknowledge = language.text(i18n::SETUP_ACKNOWLEDGE),
+        folder = language.text(i18n::SETUP_FOLDER),
+        folder_storage = language.text(i18n::SETUP_FOLDER_STORAGE),
+        folder_read = language.text(i18n::SETUP_FOLDER_READ),
+        folder_cloud = language.text(i18n::SETUP_FOLDER_CLOUD),
+        folder_privacy = language.text(i18n::SETUP_FOLDER_PRIVACY),
+        folder_features = language.text(i18n::SETUP_FOLDER_FEATURES),
+        folder_history = language.text(i18n::SETUP_FOLDER_HISTORY),
+        next_release = language.text(i18n::SETUP_NEXT_RELEASE),
+        docs = language.text(i18n::SETUP_DOCS),
+        soon = language.text(i18n::SETUP_SOON),
+        continue_button = language.text(i18n::SETUP_CONTINUE_BUTTON),
         sqlite_class = if chosen == "sqlcipher" { "" } else { "chosen" },
         sqlite_checked = if chosen == "sqlcipher" { "" } else { "checked" },
         cipher_checked = if chosen == "sqlcipher" { "checked" } else { "" },
     );
-    page("Mise en place", &body).into_response()
+    memory_page(language, language.text(i18n::SETUP_TITLE), &body)
 }
 
 #[derive(Deserialize)]
@@ -2437,9 +2625,9 @@ pub async fn setup_save(
     headers: HeaderMap,
     Form(form): Form<SetupForm>,
 ) -> Response {
+    let language = Language::negotiate(&headers);
     if !csrf_ok(&headers, &form.csrf) {
-        return (StatusCode::FORBIDDEN, page("Sécurité", "<h1>Session expirée</h1><p>Votre session est ancienne. <a href=\"/\">Reconnectez-vous</a>, puis réessayez.</p>"))
-            .into_response();
+        return localized_expired(language, true);
     }
     let Some(account) = current_account(&app, &headers) else {
         return Redirect::to("/").into_response();
@@ -2453,19 +2641,21 @@ pub async fn setup_save(
         }
         "sqlcipher" => {
             if form.accept.as_deref() != Some("yes") {
-                return bad_request(
-                    "Il faut confirmer que la mémoire sera verrouillée après chaque redémarrage.",
-                );
+                return localized_bad_request(language, i18n::SETUP_CIPHER_ACK_REQUIRED, true);
             }
             if form.passphrase.len() < 10 || form.passphrase != form.confirm {
-                return bad_request("Phrase de passe trop courte ou différente de la confirmation.");
+                return localized_bad_request(
+                    language,
+                    i18n::SETUP_CIPHER_PASSPHRASE_INVALID,
+                    true,
+                );
             }
             let recovery = crate::keyring::new_recovery_key();
             let Some((keyring, db_key)) = crate::keyring::Keyring::create(&form.passphrase, &recovery) else {
-                return unavailable();
+                return localized_unavailable(language);
             };
             let Some(store) = app.memory(&account) else {
-                return unavailable();
+                return localized_unavailable(language);
             };
             let dir = app.accounts_dir.join(&account);
             let plain = dir.join("arcula.db");
@@ -2475,17 +2665,17 @@ pub async fn setup_save(
             let _ = std::fs::remove_file(&cipher);
             let _ = std::fs::remove_file(&backup);
             if store.export_encrypted(&cipher, &db_key).is_err() {
-                return unavailable();
+                return localized_unavailable(language);
             }
             drop(store);
             if std::fs::rename(&plain, &backup).is_err()
                 || std::fs::rename(&cipher, &plain).is_err()
             {
-                return unavailable();
+                return localized_unavailable(language);
             }
             if keyring.save(&dir).is_err() {
                 let _ = std::fs::rename(&backup, &plain);
-                return unavailable();
+                return localized_unavailable(language);
             }
             // The ciphertext replaced the plaintext database. Verify it opens
             // with the new key, then remove the clear copy: it must not survive
@@ -2499,7 +2689,7 @@ pub async fn setup_save(
                 let _ = std::fs::remove_file(crate::keyring::Keyring::path(&dir));
                 let _ = std::fs::remove_file(&plain);
                 let _ = std::fs::rename(&backup, &plain);
-                return unavailable();
+                return localized_unavailable(language);
             }
             if let Ok(mut keys) = app.unlock_keys.lock() {
                 keys.insert(account.clone(), db_key.clone());
@@ -2511,8 +2701,16 @@ pub async fn setup_save(
             if let Ok(mut pending) = app.pending_recovery.lock() {
                 pending.insert(account.clone(), (recovery.clone(), positions.clone()));
             }
-            let body = recovery_panel(&account, &recovery, &positions, "/setup/recovery-ack", "/import", "");
-            page("Clé de récupération", &body).into_response()
+            let body = recovery_panel(
+                language,
+                &account,
+                &recovery,
+                &positions,
+                "/setup/recovery-ack",
+                "/import",
+                "",
+            );
+            memory_page(language, language.text(i18n::STORAGE_RECOVERY_KEY), &body)
         }
         _ => {
             // Resubmitting the page without picking a storage must not fail
@@ -2520,7 +2718,7 @@ pub async fn setup_save(
             if !ensure_storage(&app).unwrap_or_default().is_empty() {
                 return Redirect::to("/import").into_response();
             }
-            bad_request("Ce stockage arrive dans la prochaine version.")
+            localized_bad_request(language, i18n::SETUP_STORAGE_UNAVAILABLE, true)
         }
     }
 }
@@ -2545,6 +2743,7 @@ fn challenge_positions() -> Vec<usize> {
 }
 
 fn recovery_panel(
+    language: Language,
     account: &str,
     recovery: &str,
     positions: &[usize],
@@ -2566,11 +2765,17 @@ fn recovery_panel(
         let character = recovery.chars().nth(*index).unwrap_or('?');
         let group = index / 5 + 1;
         fields.push_str(&format!(
-            r#"<label for="c{order}">Caractère n°{order} (groupe {group})</label>
+            r#"<label for="c{order}">{position_label}</label>
 <input type="text" id="c{order}" name="c{order}" maxlength="1" size="2" required autocomplete="off">
 "#,
             order = order + 1,
-            group = group
+            position_label = language.format(
+                i18n::RECOVERY_POSITION,
+                &[
+                    ("order", &(order + 1).to_string()),
+                    ("group", &group.to_string()),
+                ]
+            ),
         ));
         let _ = character;
     }
@@ -2579,22 +2784,27 @@ fn recovery_panel(
     } else {
         format!(r#"<p class="warn">{}</p>"#, escape(error))
     };
-    let body_text = format!(
-        "Arcula — clé de récupération\nCompte : {account}\n\n{recovery}\n\nSans cette clé, si la machine ou sa puce change, vos données sont perdues. Personne, pas même nous, ne peut les récupérer."
+    let body_text = language.format(
+        i18n::RECOVERY_DOWNLOAD_TEXT,
+        &[
+            ("account", account),
+            ("recovery", recovery),
+            ("warning", language.text(i18n::RECOVERY_WARNING)),
+        ],
     );
     format!(
-        r#"<h1>Votre clé de récupération</h1>
-<p class="warn"><strong>Sans cette clé, si la machine ou sa puce change, vos données sont perdues. Personne, pas même nous, ne peut les récupérer.</strong></p>
+        r#"<h1>{recovery_heading}</h1>
+<p class="warn"><strong>{recovery_warning}</strong></p>
 <pre>{display}</pre>
-<p>Le fichier a été téléchargé automatiquement.</p>
-<p><a id="download-again" href="/storage">Télécharger à nouveau</a></p>
+<p>{recovery_downloaded}</p>
+<p><a id="download-again" href="/storage">{recovery_download_again}</a></p>
 {error_line}
 <form method="post" action="{action}">
   <input type="hidden" name="next" value="{next}">
-  <p>Recopiez les quatre caractères surlignés : c'est la seule vérification qui prouve que vous avez bien noté la clé.</p>
+  <p>{recovery_copy_check}</p>
   {fields}
-  <p><label><input type="checkbox" name="ack" value="yes" required> Je l'ai rangée en lieu sûr (gestionnaire de mots de passe ou papier).</label></p>
-  <button type="submit">Continuer</button>
+  <p><label><input type="checkbox" name="ack" value="yes" required> {recovery_saved}</label></p>
+  <button type="submit">{continue_button}</button>
 </form>
 <script>
 (function () {{
@@ -2611,6 +2821,13 @@ fn recovery_panel(
   document.getElementById("download-again").addEventListener("click", function (event) {{ event.preventDefault(); save(); }});
 }})();
 </script>"#,
+        recovery_heading = language.text(i18n::RECOVERY_HEADING),
+        recovery_warning = language.text(i18n::RECOVERY_WARNING),
+        recovery_downloaded = language.text(i18n::RECOVERY_DOWNLOADED),
+        recovery_download_again = language.text(i18n::RECOVERY_DOWNLOAD_AGAIN),
+        recovery_copy_check = language.text(i18n::RECOVERY_COPY_CHECK),
+        recovery_saved = language.text(i18n::RECOVERY_SAVED),
+        continue_button = language.text(i18n::SETUP_CONTINUE_BUTTON),
         body_js = serde_json::to_string(&body_text).unwrap_or_else(|_| "\"\"".into())
     )
 }
@@ -2645,9 +2862,9 @@ pub async fn recovery_ack(
     headers: HeaderMap,
     Form(form): Form<AckOnly>,
 ) -> Response {
+    let language = Language::negotiate(&headers);
     if !csrf_ok(&headers, &form.csrf) {
-        return (StatusCode::FORBIDDEN, page("Sécurité", "<h1>Session expirée</h1><p>Votre session est ancienne. <a href=\"/\">Reconnectez-vous</a>, puis réessayez.</p>"))
-            .into_response();
+        return localized_expired(language, true);
     }
     let Some(account) = current_account(&app, &headers) else {
         return Redirect::to("/").into_response();
@@ -2658,7 +2875,7 @@ pub async fn recovery_ack(
         .ok()
         .and_then(|pending| pending.get(&account).cloned());
     let Some((recovery, positions)) = pending else {
-        return bad_request("Aucune clé de récupération n'attend d'être vérifiée.");
+        return localized_bad_request(language, i18n::RECOVERY_NOT_PENDING, true);
     };
     let typed = [form.c1.as_str(), form.c2.as_str(), form.c3.as_str(), form.c4.as_str()];
     let mut ok = typed.len() == positions.len();
@@ -2673,14 +2890,19 @@ pub async fn recovery_ack(
     }
     if !ok {
         let body = recovery_panel(
+            language,
             &account,
             &recovery,
             &positions,
             "/setup/recovery-ack",
             ack_next(&form.next),
-            "Ces quatre caractères ne correspondent pas à la clé. Vérifiez votre copie et réessayez.",
+            language.text(i18n::RECOVERY_MISMATCH),
         );
-        return (StatusCode::BAD_REQUEST, page("Clé de récupération", &body)).into_response();
+        return (
+            StatusCode::BAD_REQUEST,
+            memory_page(language, language.text(i18n::STORAGE_RECOVERY_KEY), &body),
+        )
+            .into_response();
     }
     if form.ack.as_deref() == Some("yes") {
         if let Ok(store) = app.store.lock() {
@@ -2694,6 +2916,7 @@ pub async fn recovery_ack(
 }
 
 pub async fn storage_recovery_page(State(app): State<App>, headers: HeaderMap) -> Response {
+    let language = Language::negotiate(&headers);
     let Some(account) = current_account(&app, &headers) else {
         return Redirect::to("/").into_response();
     };
@@ -2704,20 +2927,29 @@ pub async fn storage_recovery_page(State(app): State<App>, headers: HeaderMap) -
     if !crate::keyring::Keyring::path(&dir).exists() {
         return Redirect::to("/storage").into_response();
     }
-    let body = r#"<h1>Clé de récupération</h1>
-<p>La clé de récupération ouvre la mémoire chiffrée si la phrase de passe est perdue et si la puce TPM change. La régénérer rend l'ancienne clé définitivement inutilisable.</p>
+    let body = format!(
+        r#"<h1>{storage_recovery_key}</h1>
+<p>{storage_recovery_help}</p>
 <div class="card">
-  <h2>Régénérer la clé</h2>
-  <p class="muted">Entrez la phrase de passe actuelle (ou l'ancienne clé de récupération). Une nouvelle clé sera affichée une seule fois et téléchargée.</p>
+  <h2>{storage_recovery_rotate}</h2>
+  <p class="muted">{storage_recovery_rotate_help}</p>
   <form method="post" action="/storage/recovery">
-    <label for="secret">Phrase de passe ou ancienne clé</label>
+    <label for="secret">{storage_recovery_secret}</label>
     <input type="password" id="secret" name="secret" required autocomplete="current-password">
-    <p><label><input type="checkbox" name="confirm" value="yes" required> Je comprends que l'ancienne clé ne fonctionnera plus.</label></p>
-    <button type="submit">Régénérer la clé</button>
+    <p><label><input type="checkbox" name="confirm" value="yes" required> {storage_recovery_ack}</label></p>
+    <button type="submit">{storage_recovery_rotate}</button>
   </form>
 </div>
-<p><a href="/storage">Retour au stockage</a></p>"#;
-    page("Clé de récupération", body).into_response()
+<p><a href="/storage">{storage_recovery_back}</a></p>"#,
+        storage_recovery_key = language.text(i18n::STORAGE_RECOVERY_KEY),
+        storage_recovery_help = language.text(i18n::STORAGE_RECOVERY_HELP),
+        storage_recovery_rotate = language.text(i18n::STORAGE_RECOVERY_ROTATE),
+        storage_recovery_rotate_help = language.text(i18n::STORAGE_RECOVERY_ROTATE_HELP),
+        storage_recovery_secret = language.text(i18n::STORAGE_RECOVERY_SECRET),
+        storage_recovery_ack = language.text(i18n::STORAGE_RECOVERY_ACK),
+        storage_recovery_back = language.text(i18n::STORAGE_RECOVERY_BACK),
+    );
+    memory_page(language, language.text(i18n::STORAGE_RECOVERY_KEY), &body)
 }
 
 #[derive(Deserialize)]
@@ -2735,8 +2967,9 @@ pub async fn storage_recovery(
     headers: HeaderMap,
     Form(form): Form<RecoveryForm>,
 ) -> Response {
+    let language = Language::negotiate(&headers);
     if !csrf_ok(&headers, &form.csrf) {
-        return (StatusCode::FORBIDDEN, page("Sécurité", "<h1>Session expirée</h1><p>Votre session est ancienne. <a href=\"/\">Reconnectez-vous</a>, puis réessayez.</p>")).into_response();
+        return localized_expired(language, true);
     }
     let Some(account) = current_account(&app, &headers) else {
         return Redirect::to("/").into_response();
@@ -2746,21 +2979,29 @@ pub async fn storage_recovery(
     }
     let dir = app.accounts_dir.join(&account);
     let Some(mut keyring) = crate::keyring::Keyring::load(&dir) else {
-        return bad_request("Cette mémoire n'est pas chiffrée.");
+        return localized_bad_request(language, i18n::RECOVERY_NOT_ENCRYPTED, true);
     };
     let Some(key) = keyring.unwrap_with(form.secret.trim()) else {
-        return bad_request("Phrase de passe ou clé de récupération incorrecte.");
+        return localized_bad_request(language, i18n::RECOVERY_SECRET_INVALID, true);
     };
     let recovery = crate::keyring::new_recovery_key();
     if !keyring.replace_recovery(&recovery, &key) || keyring.save(&dir).is_err() {
-        return unavailable();
+        return localized_unavailable(language);
     }
     let positions = challenge_positions();
     if let Ok(mut pending) = app.pending_recovery.lock() {
         pending.insert(account.clone(), (recovery.clone(), positions.clone()));
     }
-    let body = recovery_panel(&account, &recovery, &positions, "/setup/recovery-ack", "/storage", "");
-    page("Nouvelle clé de récupération", &body).into_response()
+    let body = recovery_panel(
+        language,
+        &account,
+        &recovery,
+        &positions,
+        "/setup/recovery-ack",
+        "/storage",
+        "",
+    );
+    memory_page(language, language.text(i18n::RECOVERY_NEW_KEY), &body)
 }
 
 #[derive(Deserialize)]
@@ -2847,6 +3088,7 @@ pub async fn storage_convert(
 }
 
 pub async fn unlock_page(State(app): State<App>, headers: HeaderMap) -> Response {
+    let language = Language::negotiate(&headers);
     let Some(account) = current_account(&app, &headers) else {
         return Redirect::to("/").into_response();
     };
@@ -2857,19 +3099,24 @@ pub async fn unlock_page(State(app): State<App>, headers: HeaderMap) -> Response
         return Redirect::to("/app").into_response();
     }
     let body = format!(
-        r#"<h1>Mémoire verrouillée</h1>
-<p>Cette mémoire est chiffrée. Entrez la phrase de passe ou la clé de récupération pour la déverrouiller.</p>
+        r#"<h1>{unlock_title}</h1>
+<p>{unlock_help}</p>
 <form method="post" action="/unlock">
   <div class="card">
-    <label for="secret">Phrase de passe ou clé de récupération</label>
+    <label for="secret">{unlock_secret}</label>
     <input type="password" id="secret" name="secret" required autocomplete="current-password">
-    <button type="submit">Déverrouiller</button>
+    <button type="submit">{unlock_button}</button>
   </div>
 </form>
-<p class="muted">Compte : {account}</p>"#,
+<p class="muted">{unlock_account} {account}</p>"#,
+        unlock_title = language.text(i18n::UNLOCK_TITLE),
+        unlock_help = language.text(i18n::UNLOCK_HELP),
+        unlock_secret = language.text(i18n::UNLOCK_SECRET),
+        unlock_button = language.text(i18n::UNLOCK_BUTTON),
+        unlock_account = language.text(i18n::UNLOCK_ACCOUNT),
         account = escape(&account)
     );
-    page("Mémoire verrouillée", &body).into_response()
+    memory_page(language, language.text(i18n::UNLOCK_TITLE), &body)
 }
 
 #[derive(Deserialize)]
@@ -2884,22 +3131,22 @@ pub async fn unlock_submit(
     headers: HeaderMap,
     Form(form): Form<UnlockForm>,
 ) -> Response {
+    let language = Language::negotiate(&headers);
     if !csrf_ok(&headers, &form.csrf) {
-        return (StatusCode::FORBIDDEN, page("Sécurité", "<h1>Session expirée</h1><p>Votre session est ancienne. <a href=\"/\">Reconnectez-vous</a>, puis réessayez.</p>"))
-            .into_response();
+        return localized_expired(language, true);
     }
     let Some(account) = current_account(&app, &headers) else {
         return Redirect::to("/").into_response();
     };
     let dir = app.accounts_dir.join(&account);
     let Some(keyring) = crate::keyring::Keyring::load(&dir) else {
-        return bad_request("Cette mémoire n'est pas chiffrée.");
+        return localized_bad_request(language, i18n::RECOVERY_NOT_ENCRYPTED, true);
     };
     let Some(key) = keyring.unwrap_with(form.secret.trim()) else {
-        return bad_request("Phrase de passe ou clé de récupération incorrecte.");
+        return localized_bad_request(language, i18n::RECOVERY_SECRET_INVALID, true);
     };
     if arcula_core::Store::open_with_key(dir.join("arcula.db"), &key).is_err() {
-        return bad_request("Impossible d'ouvrir la mémoire avec cette clé.");
+        return localized_bad_request(language, i18n::UNLOCK_FAILED, true);
     }
     if let Ok(mut keys) = app.unlock_keys.lock() {
         keys.insert(account.clone(), key);
@@ -3117,6 +3364,7 @@ pub async fn space_page(
         Ok(state) => state,
         Err(_) => return unavailable(),
     };
+    let language = Language::negotiate(&headers);
     let tree = crate::ui::TreeData::build(&state, &account);
     let known = state.spaces.contains_key(&(account.clone(), space.clone()))
         || state
@@ -3124,12 +3372,19 @@ pub async fn space_page(
             .values()
             .any(|note| note.account == account && note.space == space);
     if !known {
-        let content = "<h1>Espace introuvable</h1><div class=\"empty\">Cet espace n'existe pas ou a été retiré. Choisissez un autre espace dans l'arbre.</div><p><a class=\"btn\" href=\"/app\">Retour à la mémoire</a></p>";
-        return (
-            StatusCode::NOT_FOUND,
-            page("Espace introuvable", &crate::ui::memory_layout(&tree, None, content)),
-        )
-            .into_response();
+        let title = language.text(i18n::SPACE_NOT_FOUND);
+        let content = format!(
+            "<h1>{title}</h1><div class=\"empty\">{}</div><p><a class=\"btn\" href=\"/app\">{}</a></p>",
+            language.text(i18n::NO_SUCH_SPACE),
+            language.text(i18n::BACK_TO_MEMORY),
+        );
+        let mut response = memory_page(
+            language,
+            title,
+            &crate::ui::memory_layout_in_language(&tree, None, &content, language),
+        );
+        *response.status_mut() = StatusCode::NOT_FOUND;
+        return response;
     }
     let stats = crate::stats::compute(&state, &account, Some(&space));
     let wanted = query.r#type.trim();
@@ -3150,7 +3405,10 @@ pub async fn space_page(
     notes.retain(|note| !note.pinned);
     let csrf = csrf_token(&headers);
 
-    let mut content = String::from("<p class=\"crumbs\"><a href=\"/app\">Mémoire</a>");
+    let mut content = format!(
+        "<p class=\"crumbs\"><a href=\"/app\">{}</a>",
+        language.text(i18n::MEMORY)
+    );
     for ancestor in tree.ancestors(&space) {
         content.push_str(&format!(
             " › <a href=\"/app/space/{}\">{}</a>",
@@ -3160,18 +3418,33 @@ pub async fn space_page(
     }
     content.push_str("</p>");
     content.push_str(&format!("<h1>{}</h1>", escape(tree.label(&space))));
-    let mut facts = vec![plural(stats.active, "note active", "notes actives")];
+    let mut facts = vec![plural(
+        stats.active,
+        language.text(i18n::ACTIVE_NOTE),
+        language.text(i18n::ACTIVE_NOTES),
+    )];
     if stats.replaced > 0 {
-        facts.push(plural(stats.replaced, "version remplacée", "versions remplacées"));
+        facts.push(plural(
+            stats.replaced,
+            language.text(i18n::REPLACED_VERSION),
+            language.text(i18n::REPLACED_VERSIONS),
+        ));
     }
     if stats.retracted > 0 {
-        facts.push(plural(stats.retracted, "note retirée", "notes retirées"));
+        facts.push(plural(
+            stats.retracted,
+            language.text(i18n::RETRACTED_NOTE),
+            language.text(i18n::RETRACTED_NOTES),
+        ));
     }
     content.push_str(&format!("<p class=\"muted\">{}</p>", facts.join(" · ")));
 
     let kids = tree.children_of(&space);
     if !kids.is_empty() {
-        content.push_str("<h2>Sous-espaces</h2><div class=\"chips\">");
+        content.push_str(&format!(
+            "<h2>{}</h2><div class=\"chips\">",
+            language.text(i18n::CHILD_SPACES)
+        ));
         for kid in kids {
             content.push_str(&format!(
                 "<a class=\"chip\" href=\"/app/space/{}\">{} <span class=\"count\">{}</span></a>",
@@ -3185,17 +3458,40 @@ pub async fn space_page(
 
     let base = format!("/app/space/{}", crate::ui::enc(&space));
     let filters = [
-        ("", "Tout".to_string()),
-        ("note", format!("Notes {}", stats.notes)),
-        ("todo", format!("À faire {}", stats.todo)),
-        ("instructions", format!("Instructions {}", stats.instructions)),
-        ("etat", format!("États {}", stats.etat)),
-        ("reve", format!("Rêves {}", stats.reve)),
-        ("sante", format!("Données de santé {}", stats.sante)),
+        ("", language.text(i18n::ALL).to_string()),
+        (
+            "note",
+            format!("{} {}", language.text(i18n::NOTES), stats.notes),
+        ),
+        (
+            "todo",
+            format!("{} {}", language.text(i18n::TODO), stats.todo),
+        ),
+        (
+            "instructions",
+            format!(
+                "{} {}",
+                language.text(i18n::INSTRUCTIONS),
+                stats.instructions
+            ),
+        ),
+        (
+            "etat",
+            format!("{} {}", language.text(i18n::STATES), stats.etat),
+        ),
+        (
+            "reve",
+            format!("{} {}", language.text(i18n::DREAMS), stats.reve),
+        ),
+        (
+            "sante",
+            format!("{} {}", language.text(i18n::HEALTH_DATA), stats.sante),
+        ),
     ];
     if !pinned.is_empty() {
         content.push_str(&format!(
-            "<details class=\"pinned\" id=\"pinned\" open><summary>Épinglées <span class=\"count\">{}</span></summary><ul class=\"notes pins\">",
+            "<details class=\"pinned\" id=\"pinned\" open><summary>{} <span class=\"count\">{}</span></summary><ul class=\"notes pins\">",
+            language.text(i18n::PINNED_NOTES),
             pinned.len()
         ));
         for note in &pinned {
@@ -3205,12 +3501,15 @@ pub async fn space_page(
                 id = crate::ui::enc(&note.id),
                 title = escape(&note.title),
                 preview = escape(&excerpt(&note.body)),
-                form = pin_form(&space, &note.id, false, "space", &csrf),
+                form = pin_form(&space, &note.id, false, "space", &csrf, language),
             ));
         }
         content.push_str("</ul></details><script>(function(){var d=document.getElementById('pinned');if(!d)return;var k='arcula.pinned.open';try{if(localStorage.getItem(k)==='0')d.open=false;d.addEventListener('toggle',function(){localStorage.setItem(k,d.open?'1':'0')});}catch(e){}})();</script>");
     }
-    content.push_str("<h2>Notes</h2><div class=\"chips\">");
+    content.push_str(&format!(
+        "<h2>{}</h2><div class=\"chips\">",
+        language.text(i18n::NOTES)
+    ));
     for (kind, label) in filters {
         let href = if kind.is_empty() { base.clone() } else { format!("{base}?type={kind}") };
         let current = if kind == wanted { " aria-current=\"true\"" } else { "" };
@@ -3220,11 +3519,15 @@ pub async fn space_page(
     if notes.is_empty() && !pinned.is_empty() && wanted.is_empty() {
         // Everything is pinned: the block above is the whole list.
     } else if notes.is_empty() {
-        content.push_str(if wanted.is_empty() {
-            "<div class=\"empty\">Aucune note dans cet espace pour l'instant. Elles apparaîtront ici dès que votre assistant en écrira.</div>"
+        let label = if wanted.is_empty() {
+            i18n::NO_NOTES_IN_SPACE
         } else {
-            "<div class=\"empty\">Aucune note de ce type dans cet espace. Choisissez « Tout » pour tout voir.</div>"
-        });
+            i18n::NO_NOTES_OF_TYPE
+        };
+        content.push_str(&format!(
+            "<div class=\"empty\">{}</div>",
+            language.text(label)
+        ));
     } else {
         content.push_str("<ul class=\"notes\">");
         for note in notes.iter().take(500) {
@@ -3232,10 +3535,17 @@ pub async fn space_page(
         }
         content.push_str("</ul>");
         if notes.len() > 500 {
-            content.push_str("<p class=\"muted\">Les 500 notes les plus récentes sont affichées. Utilisez la recherche pour trouver les autres.</p>");
+            content.push_str(&format!(
+                "<p class=\"muted\">{}</p>",
+                language.text(i18n::NOTE_LIMIT)
+            ));
         }
     }
-    page(tree.label(&space), &crate::ui::memory_layout(&tree, Some(&space), &content)).into_response()
+    memory_page(
+        language,
+        tree.label(&space),
+        &crate::ui::memory_layout_in_language(&tree, Some(&space), &content, language),
+    )
 }
 
 pub async fn note_page(
@@ -3255,15 +3565,27 @@ pub async fn note_page(
         Err(_) => return unavailable(),
     };
     let tree = crate::ui::TreeData::build(&state, &account);
+    let language = Language::negotiate(&headers);
     let Some(note) = state.note(&account, &space, &id) else {
-        let content = "<h1>Note introuvable</h1><div class=\"empty\">Cette note n'existe pas ou a été retirée. Retrouvez-la avec la recherche ou depuis l'arbre des espaces.</div><p><a class=\"btn\" href=\"/app\">Retour à la mémoire</a></p>";
-        return (
-            StatusCode::NOT_FOUND,
-            page("Note introuvable", &crate::ui::memory_layout(&tree, None, content)),
-        )
-            .into_response();
+        let title = language.text(i18n::NOTE_NOT_FOUND);
+        let content = format!(
+            "<h1>{}</h1><div class=\"empty\">{}</div><p><a class=\"btn\" href=\"/app\">{}</a></p>",
+            title,
+            language.text(i18n::NO_SUCH_NOTE),
+            language.text(i18n::BACK_TO_MEMORY)
+        );
+        let mut response = memory_page(
+            language,
+            title,
+            &crate::ui::memory_layout_in_language(&tree, None, &content, language),
+        );
+        *response.status_mut() = StatusCode::NOT_FOUND;
+        return response;
     };
-    let mut content = String::from("<p class=\"crumbs\"><a href=\"/app\">Mémoire</a>");
+    let mut content = format!(
+        "<p class=\"crumbs\"><a href=\"/app\">{}</a>",
+        language.text(i18n::MEMORY)
+    );
     for ancestor in tree.ancestors(&space) {
         content.push_str(&format!(
             " › <a href=\"/app/space/{}\">{}</a>",
@@ -3277,20 +3599,33 @@ pub async fn note_page(
         escape(tree.label(&space))
     ));
     let status = match note.status {
-        arcula_core::NoteStatus::Active => "active",
-        arcula_core::NoteStatus::Replaced => "remplacée par une version plus récente",
-        arcula_core::NoteStatus::Retracted => "retirée",
-        arcula_core::NoteStatus::Confirmed => "état confirmé",
+        arcula_core::NoteStatus::Active => language.text(i18n::NOTE_STATUS_ACTIVE),
+        arcula_core::NoteStatus::Replaced => language.text(i18n::NOTE_STATUS_REPLACED),
+        arcula_core::NoteStatus::Retracted => language.text(i18n::NOTE_STATUS_RETRACTED),
+        arcula_core::NoteStatus::Confirmed => language.text(i18n::NOTE_STATUS_CONFIRMED),
     };
+    let version_line = language.format(
+        i18n::NOTE_VERSION_LINE,
+        &[
+            ("version", &note.version.to_string()),
+            ("status", status),
+            ("date", &when(note.updated_at)),
+        ],
+    );
     content.push_str(&format!(
-        "<h1>{}</h1><p class=\"muted\">Version {} · {} · modifiée le {}</p>",
+        "<h1>{}</h1><p class=\"muted\">{}</p>",
         escape(&note.title),
-        note.version,
-        status,
-        when(note.updated_at)
+        version_line
     ));
     if is_live(note) {
-        content.push_str(&pin_form(&space, &id, !note.pinned, "note", &csrf_token(&headers)));
+        content.push_str(&pin_form(
+            &space,
+            &id,
+            !note.pinned,
+            "note",
+            &csrf_token(&headers),
+            language,
+        ));
     }
     if !note.tags.is_empty() {
         content.push_str("<div class=\"chips\">");
@@ -3300,26 +3635,38 @@ pub async fn note_page(
         content.push_str("</div>");
     }
     content.push_str(&format!("<pre class=\"note\">{}</pre>", escape(&note.body)));
-    content.push_str("<h2>Historique</h2>");
+    content.push_str(&format!("<h2>{}</h2>", language.text(i18n::NOTE_HISTORY)));
     if note.history.is_empty() {
-        content.push_str("<p class=\"muted\">Cette note n'a pas été modifiée depuis sa création.</p>");
+        content.push_str(&format!(
+            "<p class=\"muted\">{}</p>",
+            language.text(i18n::NOTE_NO_HISTORY)
+        ));
     } else {
         content.push_str("<ul class=\"history\">");
         for version in note.history.iter().rev().take(50) {
-            content.push_str(&format!(
-                "<li>Version {} — {} — {}</li>",
-                version.version,
-                when(version.at),
-                escape(&version.title)
-            ));
+            let line = language.format(
+                i18n::NOTE_HISTORY_LINE,
+                &[
+                    ("version", &version.version.to_string()),
+                    ("date", &when(version.at)),
+                    ("title", &escape(&version.title)),
+                ],
+            );
+            content.push_str(&format!("<li>{}</li>", line));
         }
         content.push_str("</ul>");
     }
     content.push_str(&format!(
-        "<p><a class=\"btn quiet\" href=\"/app/space/{}\">Retour à l'espace</a></p>",
-        crate::ui::enc(&space)
+        "<p><a class=\"btn quiet\" href=\"/app/space/{}\">{}</a></p>",
+        crate::ui::enc(&space),
+        language.text(i18n::BACK_TO_SPACE)
     ));
-    page(&note.title, &crate::ui::memory_layout(&tree, Some(&space), &content)).into_response()
+    memory_page(
+        language,
+        &note.title,
+        &crate::ui::memory_layout_in_language(&tree, Some(&space), &content, language),
+    )
+    .into_response()
 }
 
 #[derive(Deserialize)]
@@ -3345,6 +3692,7 @@ pub async fn search_page(
         Err(_) => return unavailable(),
     };
     let tree = crate::ui::TreeData::build(&state, &account);
+    let language = Language::negotiate(&headers);
     let needle = query.q.trim().to_lowercase();
     let mut hits: Vec<&arcula_core::Note> = Vec::new();
     if !needle.is_empty() {
@@ -3359,17 +3707,28 @@ pub async fn search_page(
         }
     }
     hits.sort_by(|a, b| b.updated_at.cmp(&a.updated_at));
-    let mut content = String::from("<h1>Recherche</h1>");
+    let mut content = format!("<h1>{}</h1>", language.text(i18n::SEARCH));
     if needle.is_empty() {
-        content.push_str("<div class=\"empty\">Tapez un mot dans la barre de recherche en haut de la page : titres, textes et tags sont fouillés.</div>");
-    } else {
         content.push_str(&format!(
-            "<p class=\"muted\">{} pour « {} »</p>",
-            plural(hits.len(), "résultat", "résultats"),
-            escape(query.q.trim())
+            "<div class=\"empty\">{}</div>",
+            language.text(i18n::SEARCH_EMPTY)
         ));
+    } else {
+        let count = plural(
+            hits.len(),
+            language.text(i18n::RESULT),
+            language.text(i18n::RESULTS),
+        );
+        let line = language.format(
+            i18n::SEARCH_RESULTS,
+            &[("count", &count), ("query", &escape(query.q.trim()))],
+        );
+        content.push_str(&format!("<p class=\"muted\">{}</p>", line));
         if hits.is_empty() {
-            content.push_str("<div class=\"empty\">Aucune note ne correspond. Essayez un mot plus court ou une autre orthographe.</div>");
+            content.push_str(&format!(
+                "<div class=\"empty\">{}</div>",
+                language.text(i18n::SEARCH_NO_MATCH)
+            ));
         } else {
             content.push_str("<ul class=\"notes\">");
             for note in hits.iter().take(200) {
@@ -3385,11 +3744,19 @@ pub async fn search_page(
             }
             content.push_str("</ul>");
             if hits.len() > 200 {
-                content.push_str("<p class=\"muted\">Les 200 résultats les plus récents sont affichés : précisez votre recherche.</p>");
+                content.push_str(&format!(
+                    "<p class=\"muted\">{}</p>",
+                    language.text(i18n::SEARCH_LIMIT)
+                ));
             }
         }
     }
-    page("Recherche", &crate::ui::memory_layout(&tree, None, &content)).into_response()
+    memory_page(
+        language,
+        language.text(i18n::SEARCH),
+        &crate::ui::memory_layout_in_language(&tree, None, &content, language),
+    )
+    .into_response()
 }
 
 fn french_date(at: i64) -> String {
@@ -4015,11 +4382,12 @@ pub async fn join_submit(
 }
 
 pub async fn providers_page(State(app): State<App>, headers: HeaderMap) -> Response {
+    let language = Language::negotiate(&headers);
     let Some(account) = current_account(&app, &headers) else {
         return Redirect::to("/").into_response();
     };
     if !is_owner(&app, &account) {
-        return crate::ui::forbidden("Fournisseurs");
+        return crate::ui::localized_forbidden(language, language.text(i18n::SETTINGS_PROVIDERS));
     }
     let providers = app
         .store
@@ -4032,41 +4400,54 @@ pub async fn providers_page(State(app): State<App>, headers: HeaderMap) -> Respo
         rows.push_str(&format!(
             r#"<tr><td>{name}</td><td>{model}</td><td>{base_url}</td><td class="prov-state">{state}</td><td class="prov-error">{error}</td>
 <td>
-<form method="post" action="/providers/test" class="prov-test" style="display:inline"><input type="hidden" name="id" value="{id}"><button type="submit">Tester</button></form>
-<form method="post" action="/providers/delete" style="display:inline"><input type="hidden" name="id" value="{id}"><button type="submit" class="danger small">Supprimer</button></form>
+<form method="post" action="/providers/test" class="prov-test" style="display:inline"><input type="hidden" name="id" value="{id}"><button type="submit">{provider_test}</button></form>
+<form method="post" action="/providers/delete" style="display:inline"><input type="hidden" name="id" value="{id}"><button type="submit" class="danger small">{provider_delete}</button></form>
 </td></tr>"#,
+        provider_test = language.text(i18n::PROVIDER_TEST),
+        provider_delete = language.text(i18n::PROVIDER_DELETE),
             name = escape(name),
             model = escape(model),
             base_url = escape(base_url),
-            state = escape(state),
-            error = escape(error.as_deref().unwrap_or("—")),
+            state = escape(match state.as_str() {
+                "connecté" => language.text(i18n::PROVIDER_CONNECTED),
+                "non vérifié" => language.text(i18n::PROVIDER_UNVERIFIED),
+                "en erreur" => language.text(i18n::PROVIDER_ERROR),
+                "inconnu" => language.text(i18n::PROVIDER_UNKNOWN),
+                other => other,
+            }),
+            error = escape(match (language, error.as_deref()) {
+                (_, None) => "—",
+                (Language::French, Some(error)) => error,
+                (Language::English, Some(_)) => language.text(i18n::PROVIDER_FAILED_CHECK),
+            }),
             id = escape(id)
         ));
     }
+    let json_label = |label| serde_json::Value::String(language.text(label).to_owned());
     let body = format!(
-        r#"<h1>Fournisseurs d'IA</h1>
-<p>Utilisés par le ménage automatique et, plus tard, par d'autres fonctions. La clé est chiffrée sur l'instance et n'est jamais réaffichée.</p>
+        r#"<h1>{provider_heading}</h1>
+<p>{provider_help}</p>
 <div class="card">
-  <h2>Configurés</h2>
-  <div class="table-wrap" tabindex="0" role="region" aria-label="Tableau"><table border="1" cellpadding="6"><tr><th>Nom</th><th>Modèle</th><th>Adresse</th><th>État</th><th>Dernière erreur</th><th>Actions</th></tr>{rows}</table></div>
-  <p><button type="button" id="prov-open">Ajouter un fournisseur</button></p>
+  <h2>{provider_configured}</h2>
+  <div class="table-wrap" tabindex="0" role="region" aria-label="{provider_table}"><table border="1" cellpadding="6"><tr><th>{provider_name}</th><th>{provider_model}</th><th>{provider_address}</th><th>{provider_state}</th><th>{provider_last_error}</th><th>{provider_actions}</th></tr>{rows}</table></div>
+  <p><button type="button" id="prov-open">{provider_add}</button></p>
 </div>
 <dialog id="prov-dialog">
   <form method="post" action="/providers/add" id="prov-form">
-    <h2>Ajouter un fournisseur</h2>
-    <label for="name">Nom</label><input type="text" id="name" name="name" required autocomplete="off" placeholder="Mon fournisseur">
-    <label for="base_url">Adresse du service</label><input type="text" id="base_url" name="base_url" required autocomplete="off" spellcheck="false" placeholder="https://exemple.tld/v1">
-    <label for="kind">Type de service</label>
-    <select id="kind" name="kind"><option value="auto">Détection automatique</option><option value="openai">Compatible OpenAI (OpenRouter, Ollama, LM Studio, vLLM…)</option><option value="anthropic">Anthropic</option></select>
+    <h2>{provider_add}</h2>
+    <label for="name">{provider_name}</label><input type="text" id="name" name="name" required autocomplete="off" placeholder="{provider_name_example}">
+    <label for="base_url">{provider_address_label}</label><input type="text" id="base_url" name="base_url" required autocomplete="off" spellcheck="false" placeholder="{provider_address_example}">
+    <label for="kind">{provider_kind}</label>
+    <select id="kind" name="kind"><option value="auto">{provider_kind_auto}</option><option value="openai">{provider_kind_openai} (OpenRouter, Ollama, LM Studio, vLLM…)</option><option value="anthropic">Anthropic</option></select>
     {secret_field}
-    <label for="model">Modèle</label>
-    <input type="text" id="model" name="model" list="prov-models" required autocomplete="off" spellcheck="false" placeholder="Choisir dans la liste ou saisir un nom">
+    <label for="model">{provider_model}</label>
+    <input type="text" id="model" name="model" list="prov-models" required autocomplete="off" spellcheck="false" placeholder="{provider_choose_model}">
     <datalist id="prov-models"></datalist>
-    <p id="prov-status" class="muted" role="status" aria-live="polite">La liste des modèles se charge dès que l'adresse et la clé sont saisies.</p>
-    <p><button type="submit">Enregistrer</button> <button type="button" class="secondary" id="prov-close">Annuler</button></p>
+    <p id="prov-status" class="muted" role="status" aria-live="polite">{provider_waiting}</p>
+    <p><button type="submit">{provider_save}</button> <button type="button" class="secondary" id="prov-close">{provider_cancel}</button></p>
   </form>
 </dialog>
-<p><a href="/settings">Paramètres</a></p>
+<p><a href="/settings">{settings}</a></p>
 <script>
 (function () {{
   var dialog = document.getElementById("prov-dialog");
@@ -4074,15 +4455,15 @@ pub async fn providers_page(State(app): State<App>, headers: HeaderMap) -> Respo
   var status = document.getElementById("prov-status");
   var list = document.getElementById("prov-models");
   document.getElementById("prov-open").addEventListener("click", function () {{ dialog.showModal(); }});
-  form.addEventListener("submit", function () {{ var b = form.querySelector('button[type="submit"]'); if (b) {{ b.disabled = true; b.textContent = "Enregistrement…"; }} }});
+  form.addEventListener("submit", function () {{ var b = form.querySelector('button[type="submit"]'); if (b) {{ b.disabled = true; b.textContent = {js_provider_saving}; }} }});
   document.getElementById("prov-close").addEventListener("click", function () {{ dialog.close(); }});
   function csrf(f) {{ var c = f.querySelector('input[name="csrf"]'); return c ? c.value : ""; }}
   var timer = null, seq = 0;
   function discover() {{
     var url = form.elements.base_url.value.trim(), key = form.elements.key.value.trim();
     var mine = ++seq;
-    if (!url || !key) {{ list.textContent = ""; status.textContent = "La liste des modèles se charge dès que l'adresse et la clé sont saisies."; return; }}
-    status.textContent = "Lecture des modèles en cours…";
+    if (!url || !key) {{ list.textContent = ""; status.textContent = {js_provider_waiting}; return; }}
+    status.textContent = {js_provider_loading};
     var body = new URLSearchParams({{ csrf: csrf(form), base_url: url, key: key, kind: form.elements.kind.value }});
     fetch("/providers/models", {{ method: "POST", body: body, credentials: "same-origin" }})
       .then(function (r) {{ if (!r.ok || r.redirected) {{ throw new Error("session"); }} return r.json(); }})
@@ -4091,12 +4472,12 @@ pub async fn providers_page(State(app): State<App>, headers: HeaderMap) -> Respo
         list.textContent = "";
         if (d.ok) {{
           d.models.forEach(function (m) {{ var o = document.createElement("option"); o.value = m; list.appendChild(o); }});
-          status.textContent = "Connexion vérifiée : " + d.models.length + " modèle(s). Choisissez dans la liste ou saisissez un nom.";
+          status.textContent = {js_provider_models_prefix} + d.models.length + {js_provider_models_suffix};
         }} else {{
-          status.textContent = d.error + " Vous pouvez saisir le nom du modèle à la main.";
+          status.textContent = d.error + {js_provider_enter_model};
         }}
       }})
-      .catch(function (e) {{ if (mine === seq) {{ status.textContent = (e && e.message === "session" ? "Session expirée : rechargez la page et reconnectez-vous." : "Le serveur n'a pas répondu.") + " Vous pouvez saisir le nom du modèle à la main."; }} }});
+      .catch(function (e) {{ if (mine === seq) {{ status.textContent = (e && e.message === "session" ? {js_provider_session_expired} : {js_provider_no_response}) + {js_provider_enter_model}; }} }});
   }}
   function later() {{ clearTimeout(timer); seq++; list.textContent = ""; timer = setTimeout(discover, 700); }}
   ["base_url", "key", "kind"].forEach(function (n) {{ form.elements[n].addEventListener("input", later); form.elements[n].addEventListener("change", later); }});
@@ -4104,23 +4485,57 @@ pub async fn providers_page(State(app): State<App>, headers: HeaderMap) -> Respo
     f.addEventListener("submit", function (e) {{
       e.preventDefault();
       var row = f.closest("tr"), state = row.querySelector(".prov-state"), err = row.querySelector(".prov-error");
-      state.textContent = "Test en cours…";
+      state.textContent = {js_provider_testing};
       var body = new URLSearchParams({{ csrf: csrf(f), id: f.elements.id.value }});
       fetch("/providers/test", {{ method: "POST", body: body, credentials: "same-origin", headers: {{ "X-Requested-With": "fetch" }} }})
         .then(function (r) {{ if (!r.ok || r.redirected) {{ throw new Error("session"); }} return r.json(); }})
         .then(function (d) {{
-          if (d.ok) {{ state.textContent = "OK, " + d.count + " modèle(s)"; err.textContent = "—"; }}
-          else {{ state.textContent = "en erreur"; err.textContent = d.error; }}
+          if (d.ok) {{ state.textContent = "OK, " + d.count + {js_provider_model_count}; err.textContent = "—"; }}
+          else {{ state.textContent = {js_provider_error}; err.textContent = d.error; }}
         }})
-        .catch(function (e) {{ state.textContent = "inconnu"; err.textContent = e && e.message === "session" ? "Session expirée : rechargez la page et reconnectez-vous." : "Le serveur n'a pas répondu."; }});
+        .catch(function (e) {{ state.textContent = {js_provider_unknown}; err.textContent = e && e.message === "session" ? {js_provider_session_expired} : {js_provider_no_response}; }});
     }});
   }});
 }})();
 </script>"#,
+        provider_heading = language.text(i18n::PROVIDER_HEADING),
+        provider_help = language.text(i18n::PROVIDER_HELP),
+        provider_configured = language.text(i18n::PROVIDER_CONFIGURED),
+        provider_table = language.text(i18n::PROVIDER_TABLE),
+        provider_address_label = language.text(i18n::PROVIDER_ADDRESS_LABEL),
+        provider_address_example = language.text(i18n::PROVIDER_ADDRESS_EXAMPLE),
+        provider_last_error = language.text(i18n::PROVIDER_LAST_ERROR),
+        provider_actions = language.text(i18n::PROVIDER_ACTIONS),
+        provider_add = language.text(i18n::PROVIDER_ADD),
+        provider_name_example = language.text(i18n::PROVIDER_NAME_EXAMPLE),
+        provider_kind = language.text(i18n::PROVIDER_KIND),
+        provider_kind_auto = language.text(i18n::PROVIDER_KIND_AUTO),
+        provider_kind_openai = language.text(i18n::PROVIDER_KIND_OPENAI),
+        provider_choose_model = language.text(i18n::PROVIDER_CHOOSE_MODEL),
+        provider_waiting = language.text(i18n::PROVIDER_WAITING),
+        provider_address = language.text(i18n::PROVIDER_ADDRESS),
+        provider_name = language.text(i18n::PROVIDER_NAME),
+        provider_model = language.text(i18n::PROVIDER_MODEL),
+        provider_state = language.text(i18n::PROVIDER_STATE),
+        provider_save = language.text(i18n::PROVIDER_SAVE),
+        provider_cancel = language.text(i18n::PROVIDER_CANCEL),
+        js_provider_saving = json_label(i18n::PROVIDER_SAVING),
+        js_provider_waiting = json_label(i18n::PROVIDER_WAITING),
+        js_provider_loading = json_label(i18n::PROVIDER_LOADING),
+        js_provider_models_prefix = json_label(i18n::PROVIDER_MODELS_PREFIX),
+        js_provider_models_suffix = json_label(i18n::PROVIDER_MODELS_SUFFIX),
+        js_provider_enter_model = json_label(i18n::PROVIDER_ENTER_MODEL),
+        js_provider_session_expired = json_label(i18n::PROVIDER_SESSION_EXPIRED),
+        js_provider_no_response = json_label(i18n::PROVIDER_NO_RESPONSE),
+        js_provider_testing = json_label(i18n::PROVIDER_TESTING),
+        js_provider_model_count = json_label(i18n::PROVIDER_MODEL_COUNT),
+        js_provider_error = json_label(i18n::PROVIDER_ERROR),
+        js_provider_unknown = json_label(i18n::PROVIDER_UNKNOWN),
+        settings = language.text(i18n::SETTINGS_TITLE),
         rows = rows,
-        secret_field = secret_field("key", "key", "Clé API")
+        secret_field = secret_field(language, "key", "key", language.text(i18n::API_KEY))
     );
-    page("Fournisseurs", &body).into_response()
+    memory_page(language, language.text(i18n::SETTINGS_PROVIDERS), &body)
 }
 
 #[derive(Deserialize)]
@@ -4139,56 +4554,90 @@ pub struct ProviderForm {
     pub model: String,
 }
 
-/// Page shown when a provider cannot be saved: French text, same template.
-fn provider_problem(status: StatusCode, message: &str) -> Response {
+/// Explain why a provider could not be saved.
+fn provider_problem(language: Language, status: StatusCode, message: &str) -> Response {
+    let body = format!(
+        "<h1>{}</h1><p>{}</p><p>{}</p><p><a href=\"/providers\">{}</a></p>",
+        language.text(i18n::PROVIDER_NOT_SAVED),
+        escape(message),
+        language.text(i18n::PROVIDER_NOT_SAVED_HELP),
+        language.text(i18n::PROVIDER_RETURN),
+    );
     (
         status,
-        page(
-            "Fournisseur d'IA",
-            &format!(
-                "<h1>Le fournisseur n'a pas été enregistré</h1><p>{}</p><p>Rien n'a été conservé. Vous pouvez corriger et recommencer.</p><p><a href=\"/providers\">Retour aux fournisseurs</a></p>",
-                escape(message)
-            ),
-        ),
+        memory_page(language, language.text(i18n::PROVIDER_ERROR_TITLE), &body),
     )
         .into_response()
 }
 
 /// Owner-only gate shared by the provider handlers: Err carries the response to return.
-fn provider_owner(app: &App, headers: &HeaderMap, csrf: &str) -> Result<(), Response> {
+fn provider_owner(
+    app: &App,
+    headers: &HeaderMap,
+    csrf: &str,
+    language: Language,
+) -> Result<(), Response> {
     if !csrf_ok(headers, csrf) {
-        return Err((StatusCode::FORBIDDEN, page("Sécurité", "<h1>Session expirée</h1><p>Votre session est ancienne. <a href=\"/\">Reconnectez-vous</a>, puis réessayez.</p>")).into_response());
+        return Err(localized_expired(language, true));
     }
     let Some(account) = current_account(app, headers) else {
         return Err(Redirect::to("/").into_response());
     };
     if !is_owner(app, &account) {
-        return Err(StatusCode::FORBIDDEN.into_response());
+        return Err(crate::ui::localized_forbidden(
+            language,
+            language.text(i18n::SETTINGS_PROVIDERS),
+        ));
     }
     Ok(())
 }
 
+fn localized_provider_address_error(language: Language, message: String) -> String {
+    match language {
+        Language::French => message,
+        Language::English => language.text(i18n::PROVIDER_INVALID_ADDRESS).to_owned(),
+    }
+}
+
 /// Read the model list with the key sent by the form (it is never sent back).
-async fn read_models(form: &ProviderForm) -> Result<(String, Vec<String>), (bool, String)> {
+async fn read_models(
+    form: &ProviderForm,
+    language: Language,
+) -> Result<(String, Vec<String>), (bool, String)> {
     let key = form.key.trim().to_string();
     if key.is_empty() || key.chars().any(char::is_control) {
-        return Err((true, "La clé est vide ou contient un caractère interdit.".into()));
+        return Err((true, language.text(i18n::PROVIDER_KEY_INVALID).into()));
     }
     let api = crate::providers::Api::choose(form.kind.trim(), &form.base_url);
-    let base_url = crate::providers::normalize_base(api, &form.base_url).map_err(|m| (true, m))?;
+    let base_url = crate::providers::normalize_base(api, &form.base_url)
+        .map_err(|message| (true, localized_provider_address_error(language, message)))?;
     let listing = base_url.clone();
     match tokio::task::spawn_blocking(move || crate::providers::list_models(api, &listing, &key)).await {
         Ok(Ok(models)) => Ok((base_url, models)),
         Ok(Err(crate::providers::ListError::Refused(code))) => {
             eprintln!("arcula: fournisseur: clé refusée (HTTP {code})");
-            Err((true, format!("Le serveur refuse cette clé (HTTP {code}). Vérifiez la clé et l'adresse.")))
+            Err((
+                true,
+                language.format(i18n::PROVIDER_KEY_REJECTED, &[("code", &code.to_string())]),
+            ))
         }
         Ok(Err(other)) => {
             let text = other.message();
             eprintln!("arcula: fournisseur: liste des modèles indisponible : {text}");
-            Err((false, format!("La liste des modèles n'a pas pu être lue ({text}).")))
+            Err((
+                false,
+                match language {
+                    Language::French => {
+                        format!("La liste des modèles n'a pas pu être lue ({text}).")
+                    }
+                    Language::English => language.text(i18n::PROVIDER_MODELS_FAILED).to_owned(),
+                },
+            ))
         }
-        Err(_) => Err((false, "La vérification a été interrompue. Réessayez.".into())),
+        Err(_) => Err((
+            false,
+            language.text(i18n::PROVIDER_CHECK_INTERRUPTED).into(),
+        )),
     }
 }
 
@@ -4198,10 +4647,11 @@ pub async fn providers_models(
     headers: HeaderMap,
     Form(form): Form<ProviderForm>,
 ) -> Response {
-    if let Err(response) = provider_owner(&app, &headers, &form.csrf) {
+    let language = Language::negotiate(&headers);
+    if let Err(response) = provider_owner(&app, &headers, &form.csrf, language) {
         return response;
     }
-    match read_models(&form).await {
+    match read_models(&form, language).await {
         Ok((_, models)) => axum::Json(json!({ "ok": true, "models": models })).into_response(),
         Err((_, error)) => axum::Json(json!({ "ok": false, "error": error })).into_response(),
     }
@@ -4214,21 +4664,38 @@ pub async fn providers_add(
     headers: HeaderMap,
     Form(form): Form<ProviderForm>,
 ) -> Response {
-    if let Err(response) = provider_owner(&app, &headers, &form.csrf) {
+    let language = Language::negotiate(&headers);
+    if let Err(response) = provider_owner(&app, &headers, &form.csrf, language) {
         return response;
     }
     let name = form.name.trim().to_string();
     let model = form.model.trim().to_string();
-    if name.is_empty() || name.chars().any(char::is_control) || model.is_empty() || model.chars().any(char::is_control) {
-        return provider_problem(StatusCode::BAD_REQUEST, "Donnez un nom, une clé et un modèle.");
+    if name.is_empty()
+        || name.chars().any(char::is_control)
+        || model.is_empty()
+        || model.chars().any(char::is_control)
+    {
+        return provider_problem(
+            language,
+            StatusCode::BAD_REQUEST,
+            language.text(i18n::PROVIDER_FIELDS_REQUIRED),
+        );
     }
     let api = crate::providers::Api::choose(form.kind.trim(), &form.base_url);
-    let (base_url, verified) = match read_models(&form).await {
+    let (base_url, verified) = match read_models(&form, language).await {
         Ok((base_url, _)) => (base_url, true),
-        Err((true, message)) => return provider_problem(StatusCode::BAD_REQUEST, &message),
+        Err((true, message)) => {
+            return provider_problem(language, StatusCode::BAD_REQUEST, &message)
+        }
         Err(_) => match crate::providers::normalize_base(api, &form.base_url) {
             Ok(base_url) => (base_url, false),
-            Err(message) => return provider_problem(StatusCode::BAD_REQUEST, &message),
+            Err(message) => {
+                return provider_problem(
+                    language,
+                    StatusCode::BAD_REQUEST,
+                    &localized_provider_address_error(language, message),
+                )
+            }
         },
     };
     let dir = crate::providers::base_dir(&app.db_path);
@@ -4236,7 +4703,11 @@ pub async fn providers_add(
         Ok(cipher) => cipher,
         Err(cause) => {
             eprintln!("arcula: fournisseur {name}: clé non chiffrée : {cause}");
-            return provider_problem(StatusCode::SERVICE_UNAVAILABLE, "La clé n'a pas pu être chiffrée sur le serveur. L'incident est journalisé ; prévenez l'administrateur.");
+            return provider_problem(
+                language,
+                StatusCode::SERVICE_UNAVAILABLE,
+                language.text(i18n::PROVIDER_ENCRYPTION_ERROR),
+            );
         }
     };
     let state = if verified { "connecté" } else { "non vérifié" };
@@ -4254,7 +4725,11 @@ pub async fn providers_add(
         Ok(()) => Redirect::to("/providers").into_response(),
         Err(cause) => {
             eprintln!("arcula: fournisseur {name}: enregistrement impossible : {cause}");
-            provider_problem(StatusCode::SERVICE_UNAVAILABLE, "Le magasin est momentanément occupé ou indisponible. L'incident est journalisé ; réessayez dans un instant.")
+            provider_problem(
+                language,
+                StatusCode::SERVICE_UNAVAILABLE,
+                language.text(i18n::PROVIDER_STORAGE_ERROR),
+            )
         }
     }
 }
@@ -4272,14 +4747,9 @@ pub async fn providers_test(
     headers: HeaderMap,
     Form(form): Form<ProviderIdForm>,
 ) -> Response {
-    if !csrf_ok(&headers, &form.csrf) {
-        return (StatusCode::FORBIDDEN, page("Sécurité", "<h1>Session expirée</h1><p>Votre session est ancienne. <a href=\"/\">Reconnectez-vous</a>, puis réessayez.</p>")).into_response();
-    }
-    let Some(account) = current_account(&app, &headers) else {
-        return Redirect::to("/").into_response();
-    };
-    if !is_owner(&app, &account) {
-        return StatusCode::FORBIDDEN.into_response();
+    let language = Language::negotiate(&headers);
+    if let Err(response) = provider_owner(&app, &headers, &form.csrf, language) {
+        return response;
     }
     let cipher = app
         .store
@@ -4287,10 +4757,10 @@ pub async fn providers_test(
         .ok()
         .and_then(|store| store.provider_cipher(&form.id).ok().flatten());
     let Some((cipher, base_url)) = cipher else {
-        return bad_request("Fournisseur introuvable.");
+        return localized_bad_request(language, i18n::PROVIDER_NOT_FOUND, true);
     };
     let Some(secret) = crate::providers::decrypt(&crate::providers::base_dir(&app.db_path), &cipher) else {
-        return unavailable();
+        return localized_unavailable(language);
     };
     let outcome = tokio::task::spawn_blocking(move || crate::providers::test(&base_url, &secret))
         .await
@@ -4308,7 +4778,10 @@ pub async fn providers_test(
     if headers.get("x-requested-with").is_some_and(|v| v == "fetch") {
         return axum::Json(match outcome {
             Ok(count) => json!({ "ok": true, "count": count }),
-            Err(error) => json!({ "ok": false, "error": error }),
+            Err(error) => json!({ "ok": false, "error": match language {
+                Language::French => error,
+                Language::English => language.text(i18n::PROVIDER_FAILED_CHECK).to_owned(),
+            } }),
         })
         .into_response();
     }
@@ -4320,14 +4793,9 @@ pub async fn providers_delete(
     headers: HeaderMap,
     Form(form): Form<ProviderIdForm>,
 ) -> Response {
-    if !csrf_ok(&headers, &form.csrf) {
-        return (StatusCode::FORBIDDEN, page("Sécurité", "<h1>Session expirée</h1><p>Votre session est ancienne. <a href=\"/\">Reconnectez-vous</a>, puis réessayez.</p>")).into_response();
-    }
-    let Some(account) = current_account(&app, &headers) else {
-        return Redirect::to("/").into_response();
-    };
-    if !is_owner(&app, &account) {
-        return StatusCode::FORBIDDEN.into_response();
+    let language = Language::negotiate(&headers);
+    if let Err(response) = provider_owner(&app, &headers, &form.csrf, language) {
+        return response;
     }
     if let Ok(store) = app.store.lock() {
         let _ = store.delete_provider(&form.id);
@@ -4884,11 +5352,12 @@ pub async fn storage_markdown(
 }
 
 pub async fn settings_page(State(app): State<App>, headers: HeaderMap) -> Response {
+    let language = Language::negotiate(&headers);
     let Some(account) = current_account(&app, &headers) else {
         return Redirect::to("/").into_response();
     };
     if !is_owner(&app, &account) {
-        return crate::ui::forbidden("Paramètres");
+        return crate::ui::localized_forbidden(language, language.text(i18n::SETTINGS_TITLE));
     }
     let address = external_base(&app, &headers);
     let version = env!("CARGO_PKG_VERSION");
@@ -4899,34 +5368,34 @@ pub async fn settings_page(State(app): State<App>, headers: HeaderMap) -> Respon
         .and_then(|store| store.onboarding_window_open().ok())
         .unwrap_or(false);
     let window_line = if window {
-        "Une fenêtre d'installation est ouverte (15 minutes)."
+        language.text(i18n::SETTINGS_WINDOW_OPEN)
     } else {
-        "Aucune fenêtre d'installation ouverte."
+        language.text(i18n::SETTINGS_WINDOW_CLOSED)
     };
     let body = format!(
-        r#"<h1>Paramètres du serveur</h1>
+        r#"<h1>{heading}</h1>
 
 <div class="card">
-  <h2>Adresse et accès</h2>
-  <p>Adresse publique de cette instance : <code>{address}</code></p>
+  <h2>{access}</h2>
+  <p>{public_address} <code>{address}</code></p>
   <p>MCP : <code>{address}/mcp</code></p>
-  <p>Accès local : <code>http://127.0.0.1:8791</code> (ou l'adresse de la machine sur votre réseau).</p>
+  <p>{local_access} <code>http://127.0.0.1:8791</code> {local_help}</p>
 </div>
 
 <div class="card">
-  <h2>Fenêtre d'installation</h2>
-  <p>{window_line} Elle permet de créer le premier compte depuis une route publique.</p>
-  <form method="post" action="/settings/window"><button type="submit">Ouvrir 15 minutes</button></form>
+  <h2>{window_title}</h2>
+  <p>{window_line} {window_help}</p>
+  <form method="post" action="/settings/window"><button type="submit">{open_window}</button></form>
 </div>
 
 <div class="card">
-  <h2>Stockage et mémoire</h2>
-  <p><a href="/storage">Stockage</a> · <a href="/providers">Fournisseurs</a> · <a href="/janitor">Ménage</a> · <a href="/users">Utilisateurs</a></p>
+  <h2>{storage_title}</h2>
+  <p><a href="/storage">{storage}</a> · <a href="/providers">{providers}</a> · <a href="/janitor">{janitor}</a> · <a href="/users">{users}</a></p>
 </div>
 
 <div class="card">
   <h2>Service</h2>
-  <p>Démarrage automatique : géré par le service du système. Pour l'activer ou le désactiver :</p>
+  <p>{service_help}</p>
   <pre>sudo systemctl enable --now arcula
 sudo systemctl disable --now arcula</pre>
 </div>
@@ -4935,11 +5404,25 @@ sudo systemctl disable --now arcula</pre>
   <h2>Version</h2>
   <p>Arcula {version}</p>
 </div>"#,
+        heading = language.text(i18n::SETTINGS_HEADING),
+        access = language.text(i18n::SETTINGS_ACCESS),
+        public_address = language.text(i18n::SETTINGS_PUBLIC_ADDRESS),
+        local_access = language.text(i18n::SETTINGS_LOCAL_ACCESS),
+        local_help = language.text(i18n::SETTINGS_LOCAL_HELP),
+        window_title = language.text(i18n::SETTINGS_WINDOW_TITLE),
+        window_help = language.text(i18n::SETTINGS_WINDOW_HELP),
+        open_window = language.text(i18n::SETTINGS_OPEN_WINDOW),
+        storage_title = language.text(i18n::SETTINGS_STORAGE_TITLE),
+        storage = language.text(i18n::SETTINGS_STORAGE),
+        providers = language.text(i18n::SETTINGS_PROVIDERS),
+        janitor = language.text(i18n::SETTINGS_JANITOR),
+        users = language.text(i18n::SETTINGS_USERS),
+        service_help = language.text(i18n::SETTINGS_SERVICE_HELP),
         address = escape(&address),
         window_line = window_line,
         version = version
     );
-    page("Paramètres", &body).into_response()
+    memory_page(language, language.text(i18n::SETTINGS_TITLE), &body)
 }
 
 #[derive(Deserialize)]
@@ -4953,12 +5436,9 @@ pub async fn settings_window(
     headers: HeaderMap,
     Form(form): Form<WindowForm>,
 ) -> Response {
+    let language = Language::negotiate(&headers);
     if !csrf_ok(&headers, &form.csrf) {
-        return (
-            StatusCode::FORBIDDEN,
-            page("Sécurité", "<h1>Session expirée</h1><p>Votre session est ancienne. <a href=\"/\">Reconnectez-vous</a>, puis réessayez.</p>"),
-        )
-            .into_response();
+        return localized_expired(language, true);
     }
     let Some(account) = current_account(&app, &headers) else {
         return Redirect::to("/").into_response();
@@ -5017,6 +5497,37 @@ pub(crate) fn bad_request(message: &str) -> Response {
         .into_response()
 }
 
+fn localized_bad_request(language: Language, message: i18n::Label, nav: bool) -> Response {
+    let body = format!(
+        "<h1>{}</h1><p>{}</p><p><a href=\"/\">{}</a></p>",
+        language.text(i18n::ERROR_HEADING),
+        escape(language.text(message)),
+        language.text(i18n::ERROR_BACK),
+    );
+    (
+        StatusCode::BAD_REQUEST,
+        localized_page(language, language.text(i18n::ERROR_TITLE), &body, nav),
+    )
+        .into_response()
+}
+
+pub(crate) fn localized_expired(language: Language, nav: bool) -> Response {
+    let body = format!(
+        "<h1>{}</h1><p>{}</p>",
+        language.text(i18n::SESSION_EXPIRED),
+        language.text(if nav {
+            i18n::SESSION_EXPIRED_SIGN_IN
+        } else {
+            i18n::SESSION_EXPIRED_HELP
+        }),
+    );
+    (
+        StatusCode::FORBIDDEN,
+        localized_page(language, language.text(i18n::SECURITY), &body, nav),
+    )
+        .into_response()
+}
+
 /// A dashboard whose stored payload cannot be decoded fails on its own page,
 /// never for the rest of the memory. The page keeps the application shell.
 pub(crate) fn broken_dashboard(id: &str) -> Response {
@@ -5031,14 +5542,22 @@ pub(crate) fn broken_dashboard(id: &str) -> Response {
 /// and a journal line that names the place of the failure.
 #[track_caller]
 pub(crate) fn unavailable() -> Response {
+    localized_unavailable(Language::French)
+}
+
+#[track_caller]
+fn localized_unavailable(language: Language) -> Response {
     let place = std::panic::Location::caller();
     eprintln!("arcula: stockage indisponible ({}:{})", place.file(), place.line());
+    let title = language.text(i18n::SERVICE_UNAVAILABLE_TITLE);
+    let body = format!(
+        "<h1>{title}</h1><p>{}</p><p><a href=\"/\">{}</a></p>",
+        language.text(i18n::SERVICE_UNAVAILABLE_HELP),
+        language.text(i18n::BACK_HOME),
+    );
     (
         StatusCode::SERVICE_UNAVAILABLE,
-        page_public(
-            "Service momentanément indisponible",
-            "<h1>Service momentanément indisponible</h1><p>Arcula n'a pas pu accéder à son stockage. Rien n'a été perdu ; réessayez dans un instant. Si cela dure, prévenez l'administrateur : l'incident est journalisé.</p><p><a href=\"/\">Retour à l'accueil</a></p>",
-        ),
+        localized_page(language, title, &body, false),
     )
         .into_response()
 }
@@ -5047,15 +5566,16 @@ pub(crate) fn unavailable() -> Response {
 /// password managers do not offer to save it. A button shows it on demand.
 /// `-webkit-text-security` does the masking; where the browser lacks it, the script
 /// falls back to a real password field (masked, and a manager may then react).
-pub(crate) fn secret_field(id: &str, name: &str, label: &str) -> String {
+fn secret_field(language: Language, id: &str, name: &str, label: &str) -> String {
     format!(
         "<label for=\"{id}\">{label}</label>\n    <div class=\"secret-row\"><input type=\"text\" id=\"{id}\" name=\"{name}\" class=\"secret-field\" required \
 autocomplete=\"off\" autocapitalize=\"off\" autocorrect=\"off\" spellcheck=\"false\" \
 data-1p-ignore data-op-ignore data-lpignore=\"true\" data-bwignore=\"true\" data-form-type=\"other\">\
-<button type=\"button\" class=\"secondary small\" data-secret-toggle=\"{id}\" aria-pressed=\"false\">Afficher</button></div>",
+<button type=\"button\" class=\"secondary small\" data-secret-toggle=\"{id}\" aria-pressed=\"false\">{show}</button></div>",
         id = id,
         name = name,
-        label = label
+        label = label,
+        show = language.text(i18n::SHOW_SECRET)
     )
 }
 

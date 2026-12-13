@@ -17,6 +17,7 @@ pub mod compat;
 pub mod guard;
 pub mod health;
 pub mod import;
+mod i18n;
 pub mod markdown;
 pub mod keyring;
 pub mod janitor;
