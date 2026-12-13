@@ -440,7 +440,13 @@ async fn ensure_csrf_cookie(State(app): State<App>, request: Request, next: Next
         .to_string();
     let has_csrf = cookies.contains("arcula_csrf=");
     let mut response = next.run(request).await;
-    if !has_csrf {
+    let response_sets_csrf = response
+        .headers()
+        .get_all(header::SET_COOKIE)
+        .iter()
+        .filter_map(|value| value.to_str().ok())
+        .any(|value| value.starts_with("arcula_csrf="));
+    if !has_csrf && !response_sets_csrf {
         let token = uuid::Uuid::new_v4().simple().to_string();
         let secure = if app.public { "; Secure" } else { "" };
         let cookie = format!(

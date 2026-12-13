@@ -18,7 +18,7 @@ const port = Number(process.env.E2E_PORT || 18798);
 const url = `http://127.0.0.1:${port}`;
 const shots = process.env.SHOTS;
 const dir = mkdtempSync(join(tmpdir(), "arcula-e2e-"));
-const env = { ...process.env, ARCULA_DB: join(dir, "arcula.db"), ARCULA_DATA_DIR: dir };
+const env = { ...process.env, ARCULA_DB: join(dir, "arcula.db"), ARCULA_DATA_DIR: dir, ARCULA_APP_ROUTES: "entrainement=health/entrainement.app.html" };
 const cli = (...args) => execFileSync(binary, args, { env, encoding: "utf8" });
 cli("init");
 const server = spawn(binary, ["serve", "--bind", `127.0.0.1:${port}`], { env, stdio: ["ignore", "ignore", "inherit"] });
@@ -111,6 +111,8 @@ try {
   const source = readFileSync(new URL("../../examples/apps/entrainement.app.html", import.meta.url), "utf8");
   await put("health", "entrainement.app.html", source, "text/html");
   await put("health", "signes.app.html", readFileSync(new URL("../../examples/apps/signes.app.html", import.meta.url), "utf8"), "text/html");
+  // Fichier non-page : les pages applicatives sont masquées du dépôt, il sert de repère à la liste.
+  await put("health", "plan-essai.csv", "date;groupe;objectif_series\n2026-03-01;Pectoraux;6\n", "text/csv");
 
   await page.goto(url + "/app/dashboards");
   await page.locator("a.dtile", { hasText: "Entraînement" }).click();
@@ -279,6 +281,33 @@ try {
   assert.match(content.headers()["content-security-policy"], /^sandbox allow-scripts allow-forms allow-downloads; default-src 'none'/);
   const forged = await context.request.post(`${url}/app/page/health/${stored.id}/api`, { data: { csrf: "faux", op: "bases" } });
   assert.equal(forged.status(), 403);
+  // Session sans cookie CSRF au départ : le pont relit le cookie posé par la première réponse, l'API répond 200 et la page n'affiche pas d'erreur.
+  const session = (await context.cookies()).find((c) => c.name === "arcula_session");
+  assert.ok(session, "cookie de session du compte");
+  for (const [nom, cible, attendu] of [
+    // Page applicative plein écran (/apps/{slug}) : le titre de séance s'affiche.
+    ["application", `${url}/apps/entrainement/`, null],
+    // Table via le pont de la vue tableur (host()).
+    ["table", `${url}/app/base/health/${ids.carnet}`, null],
+    // Fichiers via le pont du dépôt (host()).
+    ["fichiers", `${url}/app/files/health`, "plan-essai.csv"],
+  ]) {
+    const froide = await browser.newContext({ viewport: { width: 390, height: 844 }, locale: "fr-FR" });
+    await froide.addCookies([{ name: "arcula_session", value: session.value, url, sameSite: "Lax", httpOnly: true }]);
+    assert.equal((await froide.cookies()).length, 1, `${nom} : jar chargé sans arcula_csrf`);
+    const p = await froide.newPage();
+    const apiStatus = [];
+    p.on("response", (r) => { if (r.url().endsWith("/api")) apiStatus.push(r.status()); });
+    await p.goto(cible, { waitUntil: "networkidle" });
+    const cadre = p.frameLocator("iframe.page-app");
+    if (nom === "application") await cadre.getByRole("heading", { level: 1 }).first().waitFor({ timeout: 15000 });
+    else if (attendu) await cadre.getByText(attendu).first().waitFor({ timeout: 15000 });
+    else await cadre.locator("tbody").waitFor({ timeout: 15000 });
+    assert.ok(apiStatus.length >= 1, `${nom} : au moins un appel api`);
+    assert.ok(apiStatus.every((s) => s === 200), `${nom} : api ${apiStatus.join(",")} au lieu de 200`);
+    assert.equal(await cadre.getByText("Session expirée").count(), 0, `${nom} : aucune erreur affichée`);
+    await froide.close();
+  }
   // Tables : liste, ajout, modification, collage, annulation, retrait, import et export.
   await page.goto(`${url}/app/bases`);
   await page.getByRole("link", { name: /^Objectifs\b/ }).click();
