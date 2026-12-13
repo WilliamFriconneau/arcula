@@ -349,14 +349,14 @@ async fn the_space_tree_nests_opens_the_current_branch_and_encodes_names() {
     tool(&f, "space_create", json!({"name": "maison", "label": "Foyer"})).await;
     tool(&f, "remember", json!({"space": "pro-clients-a", "text": "Compte rendu\n\nTexte fictif."})).await;
     let (_, home) = get(&f, "/app", &f.admin).await;
-    assert!(!main_of(&home).contains("<details") && !main_of(&home).contains("<summary"), "rien ne se plie");
+    assert_eq!(main_of(&home).matches("<details").count(), 1, "un seul tiroir, rien ne se plie à l'intérieur");
     assert!(home.contains("Client A") && home.contains("Clients été"), "libellés affichés");
     // Toujours déplié : les sous-espaces sont imbriqués, jamais cachés.
-    assert!(home.contains("<li><a href=\"/app/space/pro\">Travail</a>") && home.contains("<ul><li><a href=\"/app/space/pro-clients\">"), "{home}");
+    assert!(home.contains("<li><a href=\"/app/space/pro\"><span class=\"t\">Travail</span></a>") && home.contains("<ul><li><a href=\"/app/space/pro-clients\">"), "{home}");
     let (status, page) = get(&f, "/app/space/pro-clients-a", &f.admin).await;
     assert_eq!(status, StatusCode::OK);
     assert!(page.contains("<a href=\"/app/space/pro\">Travail</a>"), "parents visibles");
-    assert!(page.contains("aria-current=\"page\">Client A"));
+    assert!(page.contains("aria-current=\"page\"><span class=\"t\">Client A</span>"));
     assert!(page.contains("Mémoire</a> › <a href=\"/app/space/pro\">Travail</a> › <a href=\"/app/space/pro-clients\">Clients été</a>"), "{page}");
     assert!(page.contains("Compte rendu"));
     // Un espace sans note dit quoi faire.
@@ -380,7 +380,7 @@ async fn hundreds_of_nested_spaces_still_render() {
     let (status, html) = get(&f, "/app", &f.admin).await;
     assert_eq!(status, StatusCode::OK);
     assert_eq!(html.matches("<li><a href=\"/app/space/").count() >= 198, true);
-    assert!(html.contains("<strong>198</strong>espaces"));
+    assert!(html.contains("<strong>198</strong><span class=\"stat-lbl\">espaces</span>"));
 }
 
 #[tokio::test]
@@ -620,7 +620,8 @@ async fn every_space_shows_in_the_tree_even_with_a_parent_cycle_and_deep_chains(
     for name in std::iter::once("racine".to_string()).chain((0..20).map(|l| format!("niveau-{l}"))).chain(["boucle-a".to_string(), "boucle-b".to_string()]) {
         assert!(html.contains(&format!("href=\"/app/space/{name}\"")), "{name} absent de l'arbre");
     }
-    assert!(!main_of(&html).contains("<details") && !html.contains("▸"));
+    assert_eq!(main_of(&html).matches("<details").count(), 1, "un seul tiroir");
+    assert!(!html.contains("▸"));
 }
 
 /// The page without its header: the account bubble in the header is a `<details>` menu.

@@ -289,6 +289,8 @@ pub(crate) fn localized_page(language: Language, title: &str, body: &str, nav: b
 }
 
 const SHELL_CSS: &str = r#"
+  /* Geist (SIL OFL 1.1, licence dans crates/server/assets/geist-OFL.txt), hébergée localement. */
+  @font-face { font-family: "Geist"; src: url("/font/geist.woff2") format("woff2"); font-weight: 100 900; font-style: normal; font-display: swap; }
   :root { color-scheme: light dark; --bg:#faf9f7; --surface:#ffffff; --ink:#1d1d1f; --muted:#6e6e73; --line:#e4e1da; --line-strong:#b9b5ac; --soft:#f1efea; --accent:#c2402f; --hl:rgba(194,64,47,.08); --hl-ink:#b23a2e; --btn-ink:#2b0f0c; --ok:#1a7f37; --ok-soft:rgba(26,127,55,.12); --bad:#c03434; --bad-soft:rgba(192,52,52,.10); --warn:#b54708; --coral:#c2402f; --coral-soft:rgba(194,64,47,.10); --blue:#3e7fc4; --blue-soft:rgba(62,127,196,.12); --green:#2e7d4f; --green-soft:rgba(46,125,79,.12); --purple:#7a4fb5; --purple-soft:rgba(122,79,181,.12); --grad-a:#3e7fc4; --grad-b:#d96a58; --halo-1:rgba(242,117,106,.10); --halo-2:rgba(62,127,196,.08); --radius:14px; --shadow:0 1px 2px rgba(16,24,40,.04), 0 4px 14px -6px rgba(16,24,40,.08); --glass:rgba(250,249,247,.82); }
   @media (prefers-color-scheme: dark) { :root { --bg:#151515; --surface:#1d1d1f; --ink:#f3f2ef; --muted:#b3b4b9; --line:#2e2e31; --line-strong:#55555a; --soft:#26262a; --accent:#ff968a; --hl:rgba(255,150,138,.14); --hl-ink:#ffb3a9; --btn-ink:#2b0f0c; --ok:#7fd99a; --ok-soft:rgba(127,217,154,.14); --bad:#ff9a93; --bad-soft:rgba(255,154,147,.12); --warn:#f1cd7c; --coral:#ff968a; --coral-soft:rgba(255,150,138,.14); --blue:#7fb4e8; --blue-soft:rgba(127,180,232,.14); --green:#7fd99a; --green-soft:rgba(127,217,154,.14); --purple:#c9a6f5; --purple-soft:rgba(201,166,245,.14); --grad-a:#8fc7f0; --grad-b:#ffafa3; --halo-1:rgba(255,150,138,.12); --halo-2:rgba(127,180,232,.09); --shadow:none; --glass:rgba(21,21,21,.82); } }
   * { box-sizing: border-box; }
@@ -302,7 +304,7 @@ const SHELL_CSS: &str = r#"
   .secret-field { -webkit-text-security: disc; text-security: disc; }
   .secret-field.shown { -webkit-text-security: none; text-security: none; }
   html { background: var(--bg); }
-  body { margin: 0; font: 16px/1.6 system-ui, -apple-system, "Segoe UI", sans-serif; color: var(--ink); -webkit-font-smoothing: antialiased; }
+  body { margin: 0; font: 16px/1.6 "Geist", system-ui, -apple-system, "Segoe UI", sans-serif; color: var(--ink); -webkit-font-smoothing: antialiased; }
   body::before { content: ""; position: fixed; inset: 0; z-index: -1; pointer-events: none; background: radial-gradient(56rem 34rem at 12% -8%, var(--halo-1), transparent 62%), radial-gradient(48rem 30rem at 88% -10%, var(--halo-2), transparent 62%); }
   main { max-width: 46rem; margin: 0 auto; padding: 2.5rem 1.25rem 5rem; }
   main:has(.mem), main:has(.settings) { max-width: 76rem; }
@@ -484,13 +486,24 @@ const SHELL_CSS: &str = r#"
   .tree a { text-decoration: none; color: var(--ink); display: inline-flex; align-items: center; min-height: 32px; overflow-wrap: anywhere; border-radius: 8px; padding: 0 .3rem; }
   .tree a:hover { background: var(--soft); }
   .tree a[aria-current="page"] { font-weight: 650; background: var(--hl); color: var(--hl-ink); }
-  .count { font-size: .72rem; color: var(--muted); background: var(--soft); border-radius: 999px; padding: 0 .5rem; margin-left: .35rem; }
+  .count { font-size: .72rem; color: var(--muted); background: var(--soft); border-radius: 999px; padding: 0 .5rem; margin-left: .35rem; flex: none; }
+  /* Arbre : ligne = étiquette (une ligne, pointillés si trop longue) + compteur à droite. */
+  .tree li { display: flex; align-items: center; flex-wrap: wrap; }
+  .tree li > a { flex: 1 1 auto; min-width: 0; }
+  .tree li > a .t { display: block; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+  .tree li > ul { flex-basis: 100%; }
+  /* Tiroir des espaces : titre cliquable sur mobile, simple titre sur bureau. */
+  .tree-drawer summary { list-style: none; cursor: default; }
+  .tree-drawer summary::-webkit-details-marker { display: none; }
+  @media (min-width: 60.01rem) { .tree-drawer summary { pointer-events: none; } }
   .crumbs { font-size: .9rem; color: var(--muted); margin: 0 0 .5rem; }
   .crumbs a { color: var(--muted); }
   .hero-title { font-size: clamp(2.3rem, 1.7rem + 2.4vw, 3.5rem); line-height: 1.08; letter-spacing: -.03em; font-weight: 700; margin: 0 0 .2rem; }
   .grad { background: linear-gradient(94deg, var(--grad-a), var(--grad-b)); -webkit-background-clip: text; background-clip: text; color: transparent; }
   .hero-status { display: flex; align-items: center; gap: .5rem; color: var(--muted); font-size: .95rem; margin: 0; }
   .dot { width: .55rem; height: .55rem; border-radius: 50%; background: var(--ok); box-shadow: 0 0 0 4px var(--ok-soft); flex: none; }
+  .hero-actions { margin: 1rem 0 0; }
+  .hero-actions .btn { margin-top: 0; min-height: 44px; padding: .55rem 1.2rem; }
   .stats { display: grid; grid-template-columns: repeat(auto-fit, minmax(9.5rem, 1fr)); gap: .75rem; margin: 1.5rem 0; }
   .stat { display: flex; flex-direction: column; background: var(--surface); border: 1px solid var(--line); border-radius: var(--radius); padding: 1rem 1.15rem; box-shadow: var(--shadow); color: var(--muted); }
   .stat strong { font-size: 1.9rem; line-height: 1.15; color: var(--ink); letter-spacing: -.02em; margin-top: .5rem; }
@@ -591,6 +604,17 @@ const SHELL_CSS: &str = r#"
     .side .group { display: none; }
     .side a { border: 1px solid var(--line); }
     .tree { max-height: 50vh; }
+    /* Tiroir replié par défaut : une ligne « Espaces » avec chevron. */
+    .tree-drawer summary { cursor: pointer; min-height: 44px; }
+    .tree-drawer summary::after { content: ""; width: .5rem; height: .5rem; margin-left: auto; border-right: 2px solid var(--muted); border-bottom: 2px solid var(--muted); transform: rotate(45deg); transition: transform .12s; flex: none; }
+    .tree-drawer[open] summary::after { transform: rotate(-135deg); }
+    /* Compteurs compacts : deux petites rangées au lieu de grandes cartes. */
+    .stats { grid-template-columns: repeat(2, 1fr); gap: .5rem; margin: 1.1rem 0; }
+    .stat { flex-direction: row; align-items: center; gap: .6rem; padding: .55rem .7rem; }
+    .stat strong { font-size: 1.3rem; margin-top: 0; }
+    .stat-ico { width: 1.9rem; height: 1.9rem; border-radius: .65rem; }
+    .stat-ico .ic { width: 1.05rem; height: 1.05rem; }
+    .stat-lbl { font-size: .78rem; line-height: 1.2; }
   }
   /* Téléphone : en-tête sur deux bandes basses. Logo, recherche et déconnexion sur la première ;
      menu en ruban qui défile sur la seconde (le dernier onglet visible est coupé, ce qui montre la suite), pour laisser le contenu dans le premier écran. */
@@ -1549,6 +1573,13 @@ pub async fn app_home(State(app): State<App>, headers: HeaderMap) -> Response {
         word = language.text(i18n::MEMORY_TITLE_WORD),
         online = language.text(i18n::ONLINE),
     );
+    if tree.total() > 0 {
+        content.push_str(&format!(
+            "<p class=\"hero-actions\"><a class=\"btn\" href=\"/app/new\">{icon}{label}</a></p>",
+            icon = crate::ui::icon("plus"),
+            label = language.text(i18n::NEW_NOTE),
+        ));
+    }
     if notes.is_empty() && tree.total() == 0 {
         content.push_str(&format!(
             "<div class=\"empty\"><strong>{}</strong><p>{}</p><p><a class=\"btn\" href=\"/brancher\">{}</a></p></div>",
@@ -1558,7 +1589,7 @@ pub async fn app_home(State(app): State<App>, headers: HeaderMap) -> Response {
         ));
     } else {
         content.push_str(&format!(
-            "<div class=\"stats\"><div class=\"stat\"><span class=\"stat-ico c-coral\">{}</span><strong>{}</strong>{}</div><div class=\"stat\"><span class=\"stat-ico c-blue\">{}</span><strong>{}</strong>{}</div><div class=\"stat\"><span class=\"stat-ico c-green\">{}</span><strong>{}</strong>{}</div><div class=\"stat\"><span class=\"stat-ico c-purple\">{}</span><strong>{}</strong>{}</div></div>",
+            "<div class=\"stats\"><div class=\"stat\"><span class=\"stat-ico c-coral\">{}</span><strong>{}</strong><span class=\"stat-lbl\">{}</span></div><div class=\"stat\"><span class=\"stat-ico c-blue\">{}</span><strong>{}</strong><span class=\"stat-lbl\">{}</span></div><div class=\"stat\"><span class=\"stat-ico c-green\">{}</span><strong>{}</strong><span class=\"stat-lbl\">{}</span></div><div class=\"stat\"><span class=\"stat-ico c-purple\">{}</span><strong>{}</strong><span class=\"stat-lbl\">{}</span></div></div>",
             crate::ui::icon("pen"),
             notes.len(), language.text(if notes.len() == 1 { i18n::NOTE } else { i18n::NOTE_COUNT }),
             crate::ui::icon("folder"),
@@ -1587,6 +1618,178 @@ pub async fn app_home(State(app): State<App>, headers: HeaderMap) -> Response {
         title,
         &crate::ui::memory_layout_in_language(&tree, None, &content, language),
     )
+}
+
+#[derive(Deserialize)]
+pub struct NewNoteForm {
+    #[serde(default)]
+    pub csrf: String,
+    #[serde(default)]
+    pub space: String,
+    #[serde(default)]
+    pub title: String,
+    #[serde(default)]
+    pub body: String,
+}
+
+fn new_note_form(
+    language: Language,
+    tree: &crate::ui::TreeData,
+    csrf: &str,
+    error: Option<&str>,
+    sent: Option<(&str, &str, &str)>,
+) -> String {
+    let mut options = String::new();
+    for name in tree.all() {
+        let selected = sent.is_some_and(|(space, _, _)| space == name);
+        options.push_str(&format!(
+            "<option value=\"{}\"{}>{}</option>",
+            escape(&name),
+            if selected { " selected" } else { "" },
+            escape(tree.label(&name))
+        ));
+    }
+    let sent_title = sent.map(|(_, title, _)| escape(title)).unwrap_or_default();
+    let sent_body = sent.map(|(_, _, body)| escape(body)).unwrap_or_default();
+    let banner = error
+        .map(|error| format!("<div class=\"banner err\">{}</div>", escape(error)))
+        .unwrap_or_default();
+    format!(
+        "<p class=\"crumbs\"><a href=\"/app\">{home}</a> › {title}</p>\
+         <h1>{title}</h1>\
+         <p class=\"muted\">{help}</p>\
+         {banner}\
+         <form method=\"post\" action=\"/app/new\">\
+           <input type=\"hidden\" name=\"csrf\" value=\"{csrf}\">\
+           <div class=\"card\">\
+             <label for=\"space\">{space_label}</label>\
+             <select id=\"space\" name=\"space\">{options}</select>\
+             <label for=\"title\">{title_label}</label>\
+             <input type=\"text\" id=\"title\" name=\"title\" required maxlength=\"200\" value=\"{sent_title}\">\
+             <label for=\"body\">{body_label}</label>\
+             <textarea id=\"body\" name=\"body\" rows=\"8\">{sent_body}</textarea>\
+             <button type=\"submit\">{save}</button>\
+           </div>\
+         </form>",
+        home = language.text(i18n::MY_MEMORY),
+        title = language.text(i18n::NEW_NOTE),
+        help = language.text(i18n::NEW_NOTE_HELP),
+        space_label = language.text(i18n::NEW_NOTE_SPACE),
+        title_label = language.text(i18n::NEW_NOTE_TITLE),
+        body_label = language.text(i18n::NEW_NOTE_BODY),
+        save = language.text(i18n::NEW_NOTE_SAVE),
+    )
+}
+
+pub async fn new_note_page(State(app): State<App>, headers: HeaderMap) -> Response {
+    let language = Language::negotiate(&headers);
+    let Some(account) = current_account(&app, &headers) else {
+        return Redirect::to("/").into_response();
+    };
+    let store = match app.memory(&account) {
+        Some(store) => store,
+        None => return localized_unavailable(language),
+    };
+    let state = match store.state() {
+        Ok(state) => state,
+        Err(_) => return localized_unavailable(language),
+    };
+    let tree = crate::ui::TreeData::build(&state, &account);
+    if tree.total() == 0 {
+        return Redirect::to("/app").into_response();
+    }
+    let content = new_note_form(language, &tree, &csrf_token(&headers), None, None);
+    memory_page(
+        language,
+        language.text(i18n::NEW_NOTE),
+        &crate::ui::memory_layout_in_language(&tree, None, &content, language),
+    )
+}
+
+pub async fn new_note_save(
+    State(app): State<App>,
+    headers: HeaderMap,
+    Form(form): Form<NewNoteForm>,
+) -> Response {
+    let language = Language::negotiate(&headers);
+    if !csrf_ok(&headers, &form.csrf) {
+        return (StatusCode::FORBIDDEN, page("Sécurité", "<h1>Session expirée</h1><p>Votre session est ancienne. <a href=\"/\">Reconnectez-vous</a>, puis réessayez.</p>"))
+            .into_response();
+    }
+    let Some(account) = current_account(&app, &headers) else {
+        return Redirect::to("/").into_response();
+    };
+    let mut store = match app.memory(&account) {
+        Some(store) => store,
+        None => return localized_unavailable(language),
+    };
+    let state = match store.state() {
+        Ok(state) => state,
+        Err(_) => return localized_unavailable(language),
+    };
+    let tree = crate::ui::TreeData::build(&state, &account);
+    let title = form.title.trim().to_string();
+    let body = form.body.trim().to_string();
+    let known_space = state
+        .spaces
+        .contains_key(&(account.clone(), form.space.clone()))
+        || state
+            .notes
+            .values()
+            .any(|note| note.account == account && note.space == form.space);
+    let error: Option<String> = if title.is_empty() {
+        Some(language.text(i18n::NEW_NOTE_NEEDS_TITLE).to_string())
+    } else if !known_space {
+        Some(language.text(i18n::NO_SUCH_SPACE).to_string())
+    } else {
+        let auth = arcula_core::KeyAuth::local(&account);
+        match crate::compat::guard_text(&app, &state, &auth, &[form.space.as_str()], &format!("{title}\n{body}"), false) {
+            Ok(_) => None,
+            Err((_, detail)) => Some(detail),
+        }
+    };
+    if let Some(error) = &error {
+        let content = new_note_form(
+            language,
+            &tree,
+            &csrf_token(&headers),
+            Some(error),
+            Some((&form.space, &title, &body)),
+        );
+        let mut response = memory_page(
+            language,
+            language.text(i18n::NEW_NOTE),
+            &crate::ui::memory_layout_in_language(&tree, None, &content, language),
+        );
+        *response.status_mut() = StatusCode::BAD_REQUEST;
+        return response;
+    }
+    let note_id = crate::compat::new_id();
+    let payload = arcula_core::NotePayload {
+        note_id: Some(note_id.clone()),
+        title,
+        body,
+        tags: Vec::new(),
+        links: Vec::new(),
+        source: None,
+        pinned: false,
+        replaces: None,
+    };
+    let Ok(value) = serde_json::to_value(payload) else {
+        return localized_unavailable(language);
+    };
+    if store
+        .append(&account, &form.space, EventKind::NoteCreated, "web", value)
+        .is_err()
+    {
+        return localized_unavailable(language);
+    }
+    Redirect::to(&format!(
+        "/app/note/{}/{}",
+        crate::ui::enc(&form.space),
+        crate::ui::enc(&note_id)
+    ))
+    .into_response()
 }
 
 pub async fn account_page(
@@ -5634,6 +5837,10 @@ mod account_name_tests {
 /// The logo and the icons, served from the binary (public: the login page uses them too).
 pub async fn logo_svg() -> Response {
     asset("image/svg+xml", include_bytes!("../assets/arcula-logo.svg"))
+}
+
+pub async fn geist_font() -> Response {
+    asset("font/woff2", include_bytes!("../assets/geist.woff2"))
 }
 
 pub async fn favicon_32() -> Response {
