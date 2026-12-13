@@ -94,7 +94,7 @@ async function inspect(page, where) {
     check(!/_/.test(label) && !RAW.test(label) && !/^[a-zà-ÿ]/.test(label), `${where} : libellé brut « ${label} »`);
   }
   check(report.crushed.length === 0, `${where} : mots écrasés dans un tableau : ${report.crushed.slice(0, 3).join(", ")}`);
-  check(report.tab === "Tableaux de bord", `${where} : onglet actif « ${report.tab} »`);
+  check(report.tab === "Tableaux", `${where} : onglet actif « ${report.tab} »`);
   check(report.overflow <= 0, `${where} : la page déborde de ${report.overflow}px`);
   return report.text;
 }

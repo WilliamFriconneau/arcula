@@ -279,7 +279,7 @@ try {
   assert.equal(forged.status(), 403);
   // Tables : liste, ajout, modification, collage, annulation, retrait, import et export.
   await page.goto(`${url}/app/bases`);
-  await page.getByRole("link", { name: "Objectifs", exact: true }).click();
+  await page.getByRole("link", { name: /^Objectifs\b/ }).click();
   const cell = (name) => app.getByRole("textbox", { name, exact: true });
   const status = (text) => app.getByRole("status").filter({ hasText: text }).waitFor();
   const goals = async () => (await rowsOf("objectifs")).map((v) => `${v.groupe}:${v.objectif_series ?? ""}`).sort();
@@ -342,7 +342,7 @@ try {
   await app.locator("#pick").setInputFiles({ name: "piege.app.html", mimeType: "text/html", buffer: Buffer.from("<script></script>") });
   await app.getByRole("status").filter({ hasText: "Rien n'a été enregistré" }).waitFor();
   await page.goto(`${url}/app/bases`);
-  await page.getByRole("link", { name: "Objectifs", exact: true }).click();
+  await page.getByRole("link", { name: /^Objectifs\b/ }).click();
   await app.getByRole("combobox", { name: "Importer un fichier déposé" }).selectOption({ label: "releve-demo.csv" });
   await app.getByRole("button", { name: "Ajouter 1 ligne" }).click();
   await status("1 ligne ajoutée");

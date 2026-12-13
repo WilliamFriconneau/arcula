@@ -66,7 +66,7 @@ async fn the_page_is_one_flat_prefilled_window_with_validate_and_adjust() {
     assert!(html.contains("Validate the proposed setup"), "{html}");
     assert!(html.contains(">Validate<") && html.contains(">Adjust<"), "{html}");
     assert!(html.contains("A Health vault") && html.contains("Apple Health sync"), "{html}");
-    assert!(!html.contains("<details") && !html.contains("<summary"), "rien ne se plie : {html}");
+    assert!(!html[html.find("<main").unwrap_or(0)..].contains("<details") && !html[html.find("<main").unwrap_or(0)..].contains("<summary"), "rien ne se plie : {html}");
 }
 
 #[tokio::test]
