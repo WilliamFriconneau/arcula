@@ -19,7 +19,7 @@ const MAX_BYTES: u64 = 1024 * 1024;
 const MAX_UPLOAD: usize = 8_000_000;
 /// Corps d'une requête de page : un fichier de 8 Mo en base64, et son enveloppe.
 pub const MAX_BODY: usize = 12_000_000;
-const FILE_KINDS: &[&str] = &["pdf", "csv", "tsv", "txt", "ofx", "qif", "png", "jpg", "jpeg", "webp", "heic", "xlsx", "ods"];
+const FILE_KINDS: &[&str] = &["pdf", "csv", "tsv", "txt", "ofx", "qif", "png", "jpg", "jpeg", "webp", "heic", "xlsx", "ods", "json"];
 const FILES: &str = include_str!("files.html");
 
 /// Marque une réponse qui garde sa propre politique de sécurité (contenu isolé).
@@ -320,7 +320,7 @@ fn frame(found: &Page, csrf: &str, query: Option<String>) -> String {
     // The page query (e.g. a demo flag) reaches the sandboxed content, which reads its own URL.
     let query = query.filter(|q| !q.is_empty()).map(|q| format!("?{}", escape(&q))).unwrap_or_default();
     format!(
-        "<iframe id=\"page-app\" class=\"page-app\" title=\"{title}\" sandbox=\"allow-scripts allow-forms\" src=\"/app/page/{space}/{id}/contenu{query}\" data-api=\"/app/page/{space}/{id}/api\" data-csrf=\"{}\"></iframe>{BRIDGE}",
+        "<iframe id=\"page-app\" class=\"page-app\" title=\"{title}\" sandbox=\"allow-scripts allow-forms allow-downloads\" allow=\"clipboard-write\" src=\"/app/page/{space}/{id}/contenu{query}\" data-api=\"/app/page/{space}/{id}/api\" data-csrf=\"{}\"></iframe>{BRIDGE}",
         escape(csrf)
     )
 }
@@ -350,6 +350,7 @@ pub async fn content(State(app): State<App>, headers: HeaderMap, Path((space, id
     };
     let mut response = ([(header::CACHE_CONTROL, "no-store")], Html(html)).into_response();
     response.extensions_mut().insert(Isolated);
+    response.extensions_mut().insert(Downloads);
     response
 }
 
