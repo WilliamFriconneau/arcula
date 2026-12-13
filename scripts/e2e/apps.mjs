@@ -268,13 +268,15 @@ try {
     document.getElementById('out').textContent=JSON.stringify(out)})()</script>`;
   const stored = await put("health", "essai.app.html", probe, "text/html");
   await page.goto(`${url}/app/page/health/${stored.id}`);
+  assert.match((await page.locator("iframe.page-app").getAttribute("sandbox")) ?? "", /allow-downloads/);
+  assert.equal(await page.locator("iframe.page-app").getAttribute("allow"), "clipboard-write");
   await app.getByText('"bases"').waitFor();
   const seen = JSON.parse(await app.locator("#out").innerText());
   assert.deepEqual(seen, { network: false, cookie: "bloqué", rows: false, add: false, tool: false, bases: 5 });
   assert.equal((await rowsOf("secret")).length, 1);
 
   const content = await context.request.get(`${url}/app/page/health/${stored.id}/contenu`);
-  assert.match(content.headers()["content-security-policy"], /^sandbox allow-scripts allow-forms; default-src 'none'/);
+  assert.match(content.headers()["content-security-policy"], /^sandbox allow-scripts allow-forms allow-downloads; default-src 'none'/);
   const forged = await context.request.post(`${url}/app/page/health/${stored.id}/api`, { data: { csrf: "faux", op: "bases" } });
   assert.equal(forged.status(), 403);
   // Tables : liste, ajout, modification, collage, annulation, retrait, import et export.
