@@ -523,7 +523,7 @@ async fn security_headers(request: Request, next: Next) -> Response {
     );
     if let Ok(value) = header::HeaderValue::from_str(&format!(
         "default-src 'none'; script-src 'nonce-{nonce}'; style-src 'unsafe-inline'; \
-         img-src 'self' data:; connect-src 'self'; form-action 'self'; \
+         img-src 'self' data:; font-src 'self'; connect-src 'self'; form-action 'self'; \
          base-uri 'none'; frame-ancestors 'none'; frame-src 'self'; object-src 'none'"
     )) {
         headers.insert(header::CONTENT_SECURITY_POLICY, value);

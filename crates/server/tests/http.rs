@@ -1754,6 +1754,7 @@ async fn security_headers_are_sent_on_every_route() {
             .unwrap();
         assert!(csp.contains("frame-ancestors 'none'"), "{path}: {csp}");
         assert!(csp.contains("script-src 'nonce-"), "{path}: {csp}");
+        assert!(csp.contains("font-src 'self'"), "{path}: {csp}");
         assert!(!csp.contains("script-src 'unsafe-inline'"), "{path}: {csp}");
         assert_eq!(
             headers.get("x-content-type-options").unwrap(),
