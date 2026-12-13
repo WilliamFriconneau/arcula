@@ -50,7 +50,7 @@ pub fn tools(auth: &KeyAuth) -> Vec<Value> {
     let mut list = vec![
         tool(
             "daily_append",
-            "Append text to the end of the daily page (journal space). Each paragraph or bullet becomes a note, routed by its #space or #alias; an unknown # is a tag and the note goes to the inbox. The text is kept word for word; sending the same text again creates no duplicate, so a retry is safe.",
+            "Append text to the end of the daily page (journal space). Each paragraph or bullet becomes a note, routed by its #space or #alias; an unknown # is a tag and the note goes to the inbox. The text is kept word for word; sending the same text again creates no duplicate, so a retry is safe. The journal page shows each entry as its first sentence, with the time and the key name: start each entry with one short plain-language sentence a person understands at a glance (what changed, for whom), and put technical detail (commits, paths, hashes) after a colon or on the next lines, where it stays folded.",
             json!({
                 "date": date, "text": { "type": "string", "description": "Texte à ajouter." },
                 "row": { "type": "object", "description": "A base row to write with a new block, all or nothing: {base, values, origin}. Required for a block whose destination space has a write rule that matches its tags (see regles_lire); one row per such block." },
@@ -607,12 +607,100 @@ pub fn read(app: &App, auth: &KeyAuth, date: &str) -> Result<Value, Fail> {
     Ok(result)
 }
 
+/// The actor stored on journal writes: the web page, a key by its name, or a local session.
+fn actor_of(auth: &KeyAuth) -> String {
+    if auth.name == WEB_WRITER {
+        format!("daily:{WEB_WRITER}")
+    } else if auth.key_id.is_empty() {
+        "daily".to_string()
+    } else {
+        format!("daily:{}", auth.name)
+    }
+}
+
+/// The name the web page signs its saves with.
+pub const WEB_WRITER: &str = "web";
+
+/// When each block first appeared on the page and who wrote it, from the page's history.
+/// The writer is the key name, `web` for the page itself, or `None` for older writes.
+pub fn block_origins(app: &App, account: &str, page_id: &str, ids: &[String]) -> BTreeMap<String, (i64, Option<String>)> {
+    let mut found = BTreeMap::new();
+    let Some(store) = app.memory(account) else { return found };
+    let Ok(writes) = store.note_writes(account, JOURNAL, page_id) else { return found };
+    for (at, actor, body) in writes {
+        for id in ids {
+            if !found.contains_key(id) && body.contains(&format!("^{id}")) {
+                let writer = actor.strip_prefix("daily:").filter(|w| !w.is_empty()).map(str::to_string);
+                found.insert(id.clone(), (at, writer));
+            }
+        }
+    }
+    found
+}
+
+/// The writer named at the start of an entry, as in « Titre (agent, 12/12) : détail ».
+pub fn named_writer(text: &str) -> Option<String> {
+    let line = text.lines().find(|l| !l.trim().is_empty())?;
+    let open = line.find(" (")?;
+    if line[..open].chars().count() > 120 {
+        return None;
+    }
+    let inside = &line[open + 2..];
+    let end = inside.find([',', ')'])?;
+    let name = inside[..end].trim();
+    let ok = !name.is_empty()
+        && name.chars().count() <= 32
+        && name.chars().all(|c| c.is_alphanumeric() || c == '-' || c == '_' || c == '.')
+        && name.chars().any(char::is_alphabetic);
+    ok.then(|| name.to_string())
+}
+
+fn hashtag_line(line: &str) -> bool {
+    let words: Vec<&str> = line.split_whitespace().collect();
+    !words.is_empty() && words.iter().all(|w| w.starts_with('#'))
+}
+
+const SUMMARY_CHARS: usize = 110;
+
+/// A short readable summary of an entry: its first clause without the writer's note nor the
+/// hashtags, at most `SUMMARY_CHARS` characters. The flag tells whether the text says more.
+pub fn summary(text: &str) -> (String, bool) {
+    let lines: Vec<&str> = text.lines().map(str::trim).filter(|l| !l.is_empty() && !hashtag_line(l)).collect();
+    let Some(first) = lines.first() else { return (String::new(), false) };
+    let first = first.trim_start_matches(['-', '*', '•']).trim_start();
+    let mut cuts: Vec<usize> = [" : ", ": ", ". ", "; ", " — ", " – "].iter().filter_map(|p| first.find(p)).collect();
+    if named_writer(first).is_some() {
+        cuts.extend(first.find(" ("));
+    }
+    let head = match cuts.into_iter().filter(|&c| c > 0).min() {
+        Some(cut) if first[..cut].chars().count() >= 8 => &first[..cut],
+        _ => first,
+    };
+    let words: Vec<&str> = head
+        .split_whitespace()
+        .filter(|w| !(w.starts_with('#') && w.chars().nth(1).is_some_and(char::is_alphanumeric)))
+        .collect();
+    let mut short = words.join(" ").trim_end_matches(['.', ',', ';', ':']).to_string();
+    let mut cut_short = false;
+    if short.chars().count() > SUMMARY_CHARS {
+        let kept: String = short.chars().take(SUMMARY_CHARS).collect();
+        let at = kept.rfind(' ').unwrap_or(kept.len());
+        short = format!("{}…", kept[..at].trim_end_matches([',', ';', ':']));
+        cut_short = true;
+    }
+    let whole: Vec<&str> = lines.iter().flat_map(|l| l.split_whitespace()).filter(|w| !w.starts_with('#')).collect();
+    let whole = whole.join(" ");
+    let whole = whole.trim_start_matches(['-', '*', '•']).trim().trim_end_matches('.');
+    let more = cut_short || whole != short;
+    (short, more)
+}
+
 pub enum Edit {
     Replace(String),
     Append(String),
 }
 
-fn ensure_space(state: &State, account: &str, space: &str, now: i64, batch: &mut Vec<NewEvent>, done: &mut BTreeSet<String>) -> Result<(), Fail> {
+fn ensure_space(state: &State, account: &str, space: &str, now: i64, batch: &mut Vec<NewEvent>, done: &mut BTreeSet<String>, actor: &str) -> Result<(), Fail> {
     if live_space(state, account, space) || done.contains(space) {
         return Ok(());
     }
@@ -625,19 +713,19 @@ fn ensure_space(state: &State, account: &str, space: &str, now: i64, batch: &mut
         space: space.to_string(),
         kind: EventKind::SpaceCreated,
         at: now,
-        actor: "daily".to_string(),
+        actor: actor.to_string(),
         payload: json!({}),
     });
     Ok(())
 }
 
-fn note_event(account: &str, space: &str, kind: EventKind, at: i64, payload: &NotePayload) -> Result<NewEvent, Fail> {
+fn note_event(account: &str, space: &str, kind: EventKind, at: i64, payload: &NotePayload, actor: &str) -> Result<NewEvent, Fail> {
     Ok(NewEvent {
         account: account.to_string(),
         space: space.to_string(),
         kind,
         at,
-        actor: "daily".to_string(),
+        actor: actor.to_string(),
         payload: serde_json::to_value(payload).map_err(|e| ("internal_error", e.to_string()))?,
     })
 }
@@ -662,6 +750,7 @@ pub fn save_with_rows(app: &App, auth: &KeyAuth, date: &str, edit: Edit, specs: 
     let internal = |e: arcula_core::Error| ("internal_error", e.to_string());
     let state = store.state().map_err(internal)?;
     let now = arcula_core::now();
+    let actor = actor_of(auth);
     let page = find_page(&state, &account, date);
     let old_body = page.map(|p| p.body.clone()).unwrap_or_default();
     let text = match edit {
@@ -702,7 +791,7 @@ pub fn save_with_rows(app: &App, auth: &KeyAuth, date: &str, edit: Edit, specs: 
     let mut batch: Vec<NewEvent> = Vec::new();
     let mut created_spaces: BTreeSet<String> = BTreeSet::new();
     let mut warnings: Vec<Value> = Vec::new();
-    ensure_space(&state, &account, JOURNAL, now, &mut batch, &mut created_spaces)?;
+    ensure_space(&state, &account, JOURNAL, now, &mut batch, &mut created_spaces, &actor)?;
 
     let existing = derived(&state, &account, date);
     let rules_cfg = crate::rules::load(app, &account);
@@ -723,7 +812,7 @@ pub fn save_with_rows(app: &App, auth: &KeyAuth, date: &str, edit: Edit, specs: 
         if !auth.writes_space(&want.space) {
             return fail("space_not_allowed", format!("espace « {} » (écriture)", want.space));
         }
-        ensure_space(&state, &account, &want.space, now, &mut batch, &mut created_spaces)?;
+        ensure_space(&state, &account, &want.space, now, &mut batch, &mut created_spaces, &actor)?;
         warnings.extend(crate::compat::guard_text(app, &state, auth, &[want.space.as_str()], &want.text, false)?);
         let note_id = crate::compat::new_id();
         // A new block in a space with write rules needs its row; an edited block already had its note.
@@ -746,7 +835,7 @@ pub fn save_with_rows(app: &App, auth: &KeyAuth, date: &str, edit: Edit, specs: 
             pinned: false,
             replaces: current.map(|n| n.id.clone()),
         };
-        batch.push(note_event(&account, &want.space, EventKind::NoteCreated, now, &payload)?);
+        batch.push(note_event(&account, &want.space, EventKind::NoteCreated, now, &payload, &actor)?);
         if current.is_some() {
             superseded += 1;
         } else {
@@ -759,7 +848,7 @@ pub fn save_with_rows(app: &App, auth: &KeyAuth, date: &str, edit: Edit, specs: 
                 return fail("space_not_allowed", format!("espace « {} » (écriture)", note.space));
             }
             let payload = NotePayload { note_id: Some(note.id.clone()), ..Default::default() };
-            batch.push(note_event(&account, &note.space, EventKind::NoteRetracted, now, &payload)?);
+            batch.push(note_event(&account, &note.space, EventKind::NoteRetracted, now, &payload, &actor)?);
             retired += 1;
         }
     }
@@ -778,7 +867,7 @@ pub fn save_with_rows(app: &App, auth: &KeyAuth, date: &str, edit: Edit, specs: 
             replaces: None,
         };
         let kind = if page.is_none() { EventKind::NoteCreated } else { EventKind::NoteUpdated };
-        batch.push(note_event(&account, JOURNAL, kind, now, &payload)?);
+        batch.push(note_event(&account, JOURNAL, kind, now, &payload, &actor)?);
     }
 
     if consumed.iter().any(|used| !used) {
@@ -820,6 +909,24 @@ pub fn save_with_rows(app: &App, auth: &KeyAuth, date: &str, edit: Edit, specs: 
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn an_entry_reads_as_a_short_summary_with_its_writer() {
+        let text = "Socle livré (poste-b, 3 févr.) : bibliothèque vendoriée, route locale /v/{file}, empreintes sha256. Commit 10d1d01.\n#dev";
+        assert_eq!(named_writer(text).as_deref(), Some("poste-b"));
+        assert_eq!(summary(text), ("Socle livré".to_string(), true));
+        // A short plain entry stays whole, without its hashtags, and has nothing more to show.
+        assert_eq!(summary("- un point #docs"), ("un point".to_string(), false));
+        assert_eq!(named_writer("Rendez-vous (dentiste demain)"), None);
+        assert_eq!(summary("Rendez-vous (dentiste demain)").0, "Rendez-vous (dentiste demain)");
+        // A long first sentence is cut on a word with an ellipsis.
+        let long = "mot ".repeat(60);
+        let (short, more) = summary(&long);
+        assert!(more && short.ends_with('…') && short.chars().count() <= SUMMARY_CHARS + 1, "{short}");
+        // The first clause, not a too short head.
+        assert_eq!(summary("Note : x").0, "Note : x");
+        assert_eq!(summary("Appeler le garage; demander le devis").0, "Appeler le garage");
+    }
 
     #[test]
     fn blocks_are_paragraphs_and_bullets() {
@@ -869,6 +976,38 @@ mod tests {
 // Web page
 
 pub mod web {
+
+    /// Styles of the Journal page only: day switcher, entry cards and folded sections.
+    /// Kept here so the shared shell stylesheet stays untouched.
+    const JOURNAL_CSS: &str = r#"
+.day-title { white-space: nowrap; font-size: clamp(1.3rem, 6.2vw, 2rem); }
+.daynav { display: flex; flex-wrap: nowrap; align-items: stretch; margin: .9rem 0 1.25rem; padding: 3px; gap: 3px; background: var(--soft); border-radius: 12px; max-width: 26rem; }
+.daynav a { flex: 1 1 0; display: inline-flex; align-items: center; justify-content: center; gap: .3rem; min-height: 44px; padding: 0 .6rem; border-radius: 9px; background: transparent; color: var(--ink); font-weight: 600; font-size: .92rem; text-decoration: none; white-space: nowrap; }
+.daynav a:hover { background: var(--surface); color: var(--ink); }
+.daynav a[aria-current="date"] { background: var(--surface); box-shadow: 0 1px 3px rgba(16,24,40,.12); }
+.daynav a span { font-size: 1.2rem; line-height: 1; }
+.entries { display: grid; gap: .75rem; margin: 0 0 1.25rem; }
+.entry { background: var(--surface); border: 1px solid var(--line); border-radius: 14px; padding: .8rem 1rem .85rem; box-shadow: var(--shadow); min-width: 0; }
+.entry-meta { margin: 0 0 .25rem; font-size: .82rem; color: var(--muted); }
+.entry-meta time { font-variant-numeric: tabular-nums; font-weight: 600; color: var(--ink); }
+.entry-who { font-weight: 600; }
+.entry-sum { margin: 0; font-size: 1.05rem; line-height: 1.4; font-weight: 600; overflow-wrap: anywhere; display: -webkit-box; -webkit-line-clamp: 3; -webkit-box-orient: vertical; overflow: hidden; }
+.entry-more > summary { cursor: pointer; list-style: none; display: inline-flex; align-items: center; gap: .3rem; min-height: 44px; margin-bottom: -.5rem; color: var(--accent); font-weight: 600; font-size: .9rem; }
+.entry-more > summary::-webkit-details-marker { display: none; }
+.entry-more > summary::after { content: ""; width: .45rem; height: .45rem; border-right: 2px solid currentColor; border-bottom: 2px solid currentColor; transform: rotate(-45deg); }
+.entry-more[open] > summary { margin-bottom: .25rem; }
+.entry-more[open] > summary::after { transform: rotate(45deg); }
+.entry-text { white-space: pre-wrap; overflow-wrap: anywhere; font-size: .88rem; line-height: 1.5; color: var(--muted); max-height: 55vh; overflow: auto; padding: .6rem .75rem; background: var(--soft); border-radius: 10px; }
+.entries-empty { margin: 0; padding: 1.25rem 1rem; text-align: center; color: var(--muted); background: var(--surface); border: 1px dashed var(--line); border-radius: 14px; }
+details.fold { border: 1px solid var(--line); border-radius: 14px; padding: 0 1rem; margin: .75rem 0; background: var(--surface); }
+details.fold[open] { padding-bottom: 1rem; }
+details.fold > summary { cursor: pointer; list-style: none; display: flex; align-items: center; justify-content: space-between; min-height: 48px; font-weight: 600; }
+details.fold > summary::-webkit-details-marker { display: none; }
+details.fold > summary::after { content: "+"; font-size: 1.35rem; line-height: 1; color: var(--accent); }
+details.fold[open] > summary::after { content: "\2212"; }
+.fold-h { font-size: 1rem; margin: 1.25rem 0 .5rem; }
+.routing { padding-left: 1.1rem; font-size: .9rem; overflow-wrap: anywhere; }
+"#;
     use axum::extract::{Query, State};
     use axum::http::{HeaderMap, StatusCode};
     use axum::response::{IntoResponse, Redirect, Response};
@@ -876,7 +1015,7 @@ pub mod web {
     use serde::Deserialize;
     use serde_json::Value;
 
-    use super::{aliases_of, read, save, today, Edit, INBOX, JOURNAL};
+    use super::{aliases_of, block_origins, named_writer, read, save, summary, today, Edit, INBOX, JOURNAL, WEB_WRITER};
     use crate::site::{csrf_ok, current_account, escape, page};
     use crate::App;
 
@@ -1017,6 +1156,57 @@ pub mod web {
                 rows
             }
         };
+        let entries = {
+            let blocks: Vec<&Value> = preview["blocks"].as_array().map(|a| a.iter().collect()).unwrap_or_default();
+            let ids: Vec<String> = blocks.iter().filter_map(|b| b["id"].as_str().map(str::to_string)).collect();
+            let origins = preview["page_id"].as_str().map(|p| block_origins(app, account, p, &ids)).unwrap_or_default();
+            let mut html = String::new();
+            for block in &blocks {
+                let id = block["id"].as_str().unwrap_or("");
+                let text = block["text"].as_str().unwrap_or("");
+                let (short, more) = summary(text);
+                let origin = origins.get(id);
+                let writer = match origin.and_then(|(_, w)| w.as_deref()) {
+                    Some(WEB_WRITER) => Some("Vous".to_string()),
+                    Some(name) => Some(name.to_string()),
+                    None => named_writer(text),
+                };
+                let mut meta: Vec<String> = Vec::new();
+                if let Some((at, _)) = origin {
+                    meta.push(format!("<time>{}</time>", crate::civil::paris_clock(*at)));
+                }
+                if let Some(writer) = writer {
+                    meta.push(format!("<span class=\"entry-who\">{}</span>", escape(&writer)));
+                }
+                let spaces: Vec<String> = block["spaces"]
+                    .as_array()
+                    .map(|a| a.iter().filter_map(Value::as_str).map(|s| if s == INBOX { "à trier".to_string() } else { s.to_string() }).collect())
+                    .unwrap_or_default();
+                if !spaces.is_empty() {
+                    meta.push(format!("<span class=\"entry-space\">{}</span>", escape(&spaces.join(", "))));
+                }
+                let shown = if short.is_empty() { "(entrée vide)".to_string() } else { short };
+                let detail = if more {
+                    format!("<details class=\"entry-more\"><summary>Détail</summary><div class=\"entry-text\">{}</div></details>", escape(text))
+                } else {
+                    String::new()
+                };
+                html.push_str(&format!(
+                    "<article class=\"entry\"><p class=\"entry-meta\">{}</p><p class=\"entry-sum\">{}</p>{}</article>",
+                    meta.join("<span aria-hidden=\"true\"> · </span>"),
+                    escape(&shown),
+                    detail
+                ));
+            }
+            if html.is_empty() {
+                "<p class=\"entries-empty\">Rien pour ce jour.</p>".to_string()
+            } else {
+                html
+            }
+        };
+        let has_blocks = preview["blocks"].as_array().is_some_and(|a| !a.is_empty());
+        let edit_open = if !has_blocks || !message.is_empty() { " open" } else { "" };
+        let edit_label = if has_blocks { "Modifier la page" } else { "Écrire dans le journal" };
         let prev = shift(date, -1).unwrap_or_default();
         let next = shift(date, 1).unwrap_or_default();
         // Dates courtes pour que les trois liens tiennent sur une ligne de téléphone ; la date complète reste lue par le lecteur d'écran.
@@ -1025,22 +1215,26 @@ pub mod web {
         let known_json = serde_json::to_string(&known).unwrap_or_else(|_| "[]".to_string());
         let message_html = if message.is_empty() { String::new() } else { format!("<p class=\"card\"><strong>{}</strong></p>", escape(message)) };
         let body = format!(
-            r##"<h1>Journal du {title_date}</h1>
-<p class="daynav"><a href="/journal?date={prev}" aria-label="Jour précédent, {prev_long}">← {prev_short}</a><a href="/journal?date={today}">Aujourd'hui</a><a href="/journal?date={next}" aria-label="Jour suivant, {next_long}">{next_short} →</a></p>
+            r##"<style>{journal_css}</style>
+<h1 class="day-title">Journal du {title_date}</h1>
+<nav class="daynav" aria-label="Changer de jour"><a href="/journal?date={prev}" aria-label="Jour précédent, {prev_long}"><span aria-hidden="true">‹</span>{prev_short}</a><a href="/journal?date={today}"{today_mark}>Aujourd'hui</a><a href="/journal?date={next}" aria-label="Jour suivant, {next_long}">{next_short}<span aria-hidden="true">›</span></a></nav>
 {message_html}
+<section class="entries" aria-label="Entrées du jour">{entries}</section>
+<details class="fold edit-page"{edit_open}><summary>{edit_label}</summary>
 <form method="post" action="/journal">
   <input type="hidden" name="date" value="{date_e}">
   <input type="hidden" name="base" value="{version_e}">
-  <textarea name="text" id="journal-text" rows="16" style="width:100%" aria-label="Page du {date_e}" data-known='{known_attr}'>{text_e}</textarea>
+  <textarea name="text" id="journal-text" rows="12" style="width:100%" aria-label="Page du {date_e}" data-known='{known_attr}'>{text_e}</textarea>
   <p class="muted">Un paragraphe ou une puce = une note. <code>#espace</code> ou <code>#alias</code> envoie le bloc dans cet espace ; un autre <code>#mot</code> est une étiquette et le bloc va dans l'inbox. Le repère <code>^…</code> en fin de bloc est ajouté par Arcula : gardez-le pour que la note suive vos modifications.</p>
   <div id="journal-chips">{chips}</div>
   <ul id="journal-suggest" role="listbox" aria-label="Suggestions" style="list-style:none;margin:0;padding:0"></ul>
   <p id="journal-unknown" class="muted" aria-live="polite"></p>
   <button type="submit" class="btn">Enregistrer</button>
 </form>
-<div class="card"><h2>Routage de la page enregistrée</h2><ul>{routing}</ul></div>
-<div class="card"><h2>Alias</h2><ul>{alias_rows}</ul>
-<form method="post" action="/journal/alias"><label for="alias">Alias (sans #)</label> <input id="alias" name="alias" maxlength="32"> <label for="alias-space">Espace</label> <input id="alias-space" name="space" list="journal-spaces"> <datalist id="journal-spaces">{options}</datalist> <button type="submit" class="btn">Définir</button></form></div>
+<h2 class="fold-h">Où va chaque bloc</h2><ul class="routing">{routing}</ul>
+</details>
+<details class="fold"><summary>Alias</summary><ul>{alias_rows}</ul>
+<form method="post" action="/journal/alias"><label for="alias">Alias (sans #)</label> <input id="alias" name="alias" maxlength="32"> <label for="alias-space">Espace</label> <input id="alias-space" name="space" list="journal-spaces"> <datalist id="journal-spaces">{options}</datalist> <button type="submit" class="btn">Définir</button></form></details>
 <script>
 (function () {{
   var area = document.getElementById("journal-text");
@@ -1094,7 +1288,12 @@ pub mod web {
             prev = escape(&prev),
             next = escape(&next),
             today = escape(&today()),
+            today_mark = if date == today() { " aria-current=\"date\"" } else { "" },
+            journal_css = JOURNAL_CSS,
             message_html = message_html,
+            entries = entries,
+            edit_open = edit_open,
+            edit_label = edit_label,
             known_attr = escape(&known_json).replace('\'', "&#39;"),
             version_e = escape(&version),
             text_e = escape(text),
@@ -1129,7 +1328,8 @@ pub mod web {
         let Some(account) = current_account(&app, &headers) else {
             return Redirect::to("/").into_response();
         };
-        let auth = arcula_core::KeyAuth::local(&account);
+        let mut auth = arcula_core::KeyAuth::local(&account);
+        auth.name = WEB_WRITER.to_string();
         if let Some(base) = &form.base {
             let current = read(&app, &auth, &form.date).ok().map(|v| v["version"].to_string());
             if current.as_deref().is_some_and(|c| c != base) {
