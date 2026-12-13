@@ -62,6 +62,38 @@ pub fn kind_of(note: &Note) -> &'static str {
     }
 }
 
+/// Live notes of one space (active or confirmed, without replaced versions or retracted
+/// notes), in all and by type: the counts the space page shows in its header and its tabs.
+#[derive(Clone, Copy, Default, Debug, PartialEq, Eq)]
+pub struct LiveCounts {
+    pub all: usize,
+    pub notes: usize,
+    pub todo: usize,
+    pub instructions: usize,
+    pub etat: usize,
+    pub reve: usize,
+    pub sante: usize,
+}
+
+pub fn live_counts(state: &State, account: &str, space: &str) -> LiveCounts {
+    let mut counts = LiveCounts::default();
+    for note in state.notes_in(account, space) {
+        if !matches!(note.status, NoteStatus::Active | NoteStatus::Confirmed) {
+            continue;
+        }
+        counts.all += 1;
+        match kind_of(note) {
+            "todo" => counts.todo += 1,
+            "instructions" => counts.instructions += 1,
+            "etat" => counts.etat += 1,
+            "reve" => counts.reve += 1,
+            "sante" => counts.sante += 1,
+            _ => counts.notes += 1,
+        }
+    }
+    counts
+}
+
 pub fn compute(state: &State, account: &str, space: Option<&str>) -> Stats {
     compute_filtered(state, account, space, &|_| true)
 }

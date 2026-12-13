@@ -166,7 +166,8 @@ try {
     await p.goto(url + notePath);
     let m = await p.evaluate(measure);
     noOverflow(m, `${label} note`);
-    assert.ok(m.markdown.headings >= 2 && m.markdown.lists >= 2 && m.markdown.strong >= 1, `${label} : Markdown rendu ${JSON.stringify(m.markdown)}`);
+    // « # Todo » répète le titre : il n'est pas affiché, « ## Étapes » reste.
+    assert.ok(m.markdown.headings >= 1 && m.markdown.lists >= 2 && m.markdown.strong >= 1, `${label} : Markdown rendu ${JSON.stringify(m.markdown)}`);
     assert.deepEqual(m.markdown.links.filter((h) => !/^https:\/\//.test(h)), [], `${label} : liens sûrs seulement`);
     assert.equal(m.markdown.scripts, 0, `${label} : aucun élément HTML brut`);
     assert.equal(m.markdown.handlers, 0, `${label} : aucun attribut on…`);
