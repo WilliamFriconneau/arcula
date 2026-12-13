@@ -120,7 +120,7 @@ async fn the_space_tree_nests_opens_the_current_branch_and_encodes_names() {
     tool(&f, "space_create", json!({"name": "maison", "label": "Foyer"})).await;
     tool(&f, "remember", json!({"space": "pro-clients-a", "text": "Compte rendu\n\nTexte fictif."})).await;
     let (_, home) = get(&f, "/app", &f.admin).await;
-    assert!(!home.contains("<details") && !home.contains("<summary"), "rien ne se plie");
+    assert!(!main_of(&home).contains("<details") && !main_of(&home).contains("<summary"), "rien ne se plie");
     assert!(home.contains("Client A") && home.contains("Clients été"), "libellés affichés");
     // Toujours déplié : les sous-espaces sont imbriqués, jamais cachés.
     assert!(home.contains("<li><a href=\"/app/space/pro\">Travail</a>") && home.contains("<ul><li><a href=\"/app/space/pro-clients\">"), "{home}");
@@ -338,7 +338,7 @@ async fn key_end_dates_use_the_french_format_and_stay_visible() {
     assert!(!before.contains("class=\"key-edit\""), "rien à modifier sans clé");
     assert_eq!(post(&f, "/account/keys", &f.admin, "csrf=c&name=k&access=all&rights=rw&expiry=never").await, StatusCode::OK);
     let (_, html) = page(&f, "/connexions", &f.admin).await;
-    assert!(html.contains("class=\"key-edit\"") && !html.contains("<details"));
+    assert!(html.contains("class=\"key-edit\"") && !main_of(&html).contains("<details"));
     assert!(html.contains("placeholder=\"jj/mm/aaaa\""));
     assert!(!html.contains("type=\"date\""));
     let key_id = arcula_core::Store::open(&f.path).unwrap().list_keys("alice").unwrap().last().unwrap().key_id.clone();
@@ -391,5 +391,10 @@ async fn every_space_shows_in_the_tree_even_with_a_parent_cycle_and_deep_chains(
     for name in std::iter::once("racine".to_string()).chain((0..20).map(|l| format!("niveau-{l}"))).chain(["boucle-a".to_string(), "boucle-b".to_string()]) {
         assert!(html.contains(&format!("href=\"/app/space/{name}\"")), "{name} absent de l'arbre");
     }
-    assert!(!html.contains("<details") && !html.contains("▸"));
+    assert!(!main_of(&html).contains("<details") && !html.contains("▸"));
+}
+
+/// The page without its header: the account bubble in the header is a `<details>` menu.
+fn main_of(html: &str) -> &str {
+    html.find("<main").map_or(html, |i| &html[i..])
 }

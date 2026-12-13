@@ -110,22 +110,19 @@ fn is_admin_path(path: &str) -> bool {
             .any(|(href, _, _, _)| path == *href || path.starts_with(&format!("{href}/")))
 }
 
-fn nav_html(account: &str, admin: bool, path: &str, query: &str) -> String {
-    let links: Vec<(&str, &str, &str)> = {
-        let mut list = vec![
-            ("/app", "Mémoire", "home"),
-            ("/journal", "Journal", "pen"),
-            ("/app/dashboards", "Tableaux de bord", "dash"),
-            ("/app/bases", "Tables", "table"),
-            ("/app/files", "Fichiers", "folder"),
-            ("/connexions", "Connexions", "plug"),
-            ("/account", "Compte", "user"),
-        ];
-        if admin {
-            list.push(("/admin", "Administration", "shield"));
-        }
-        list
-    };
+fn nav_html(account: &str, admin: bool, linked: bool, path: &str, query: &str) -> String {
+    // Onglets du quotidien. Compte, Connexions et Administration vivent dans la bulle du compte.
+    let tabs_list: [(&str, &str, &str); 5] = [
+        ("/app", "Mémoire", "home"),
+        ("/journal", "Journal", "pen"),
+        ("/app/dashboards", "Tableaux", "dash"),
+        ("/app/bases", "Tables", "table"),
+        ("/app/files", "Fichiers", "folder"),
+    ];
+    let mut menu_list: Vec<(&str, &str, &str)> = vec![("/account", "Compte", "user"), ("/connexions", "Connexions", "plug")];
+    if admin {
+        menu_list.push(("/admin", "Administration", "shield"));
+    }
     let current = if is_admin_path(path) {
         Some("/admin")
     } else if path.starts_with("/app/files/") {
@@ -137,32 +134,49 @@ fn nav_html(account: &str, admin: bool, path: &str, query: &str) -> String {
     } else if path == "/aide" || path == "/brancher" {
         Some("/connexions")
     } else {
-        links
+        tabs_list
             .iter()
+            .chain(menu_list.iter())
             .filter(|(href, _, _)| path == *href || path.starts_with(&format!("{href}/")))
             .max_by_key(|(href, _, _)| href.len())
             .map(|(href, _, _)| *href)
     };
     let mut tabs = String::new();
-    for (href, label, ic) in &links {
+    for (href, label, ic) in &tabs_list {
         let mark = if Some(*href) == current { " aria-current=\"page\"" } else { "" };
-        tabs.push_str(&format!("<a href=\"{href}\"{mark}>{}{label}</a>", icon(ic)));
+        tabs.push_str(&format!("<a href=\"{href}\"{mark}>{}<span>{label}</span></a>", icon(ic)));
     }
-    let role = if admin { "<span class=\"badge\">Admin</span>" } else { "" };
+    let mut items = String::new();
+    for (href, label, ic) in &menu_list {
+        let mark = if Some(*href) == current { " aria-current=\"page\"" } else { "" };
+        items.push_str(&format!("<a href=\"{href}\"{mark}>{}<span>{label}</span></a>", icon(ic)));
+    }
+    let initial = account
+        .chars()
+        .find(|c| c.is_alphanumeric())
+        .map(|c| c.to_uppercase().collect::<String>())
+        .unwrap_or_else(|| "?".to_string());
+    let identity = if linked { "Loculus ID" } else { "Compte local" };
+    let role = if admin { " · Administrateur" } else { "" };
+    let acct_current = if current.is_some_and(|c| menu_list.iter().any(|(h, _, _)| *h == c)) { " data-current" } else { "" };
     format!(
         r##"<a class="skip" href="#contenu">Aller au contenu</a>
 <header class="top">
   <div class="bar">
-    <a class="brand" href="/app">{logo}Arcula</a>
+    <a class="brand" href="/app">{logo}<span>Arcula</span></a>
+    <nav class="tabs" aria-label="Menu principal">{tabs}</nav>
     <form class="find" role="search" method="get" action="/app/search">
       <input type="search" name="q" value="{query}" placeholder="Rechercher" aria-label="Rechercher dans ma mémoire" enterkeyhint="search">
-      <button type="submit" class="btn">Chercher</button>
     </form>
-    <div class="who"><span class="muted">{account}</span> {role}
-      <form method="post" action="/logout"><button type="submit" class="btn quiet">Se déconnecter</button></form>
-    </div>
+    <details class="acct"{acct_current}>
+      <summary aria-label="Mon compte ({account})"><span class="avatar">{initial}</span></summary>
+      <div class="acct-menu">
+        <div class="acct-id"><span class="avatar lg">{initial}</span><div><strong>{account}</strong><span>{identity}{role}</span></div></div>
+        {items}
+        <form method="post" action="/logout"><button type="submit" class="acct-out">Se déconnecter</button></form>
+      </div>
+    </details>
   </div>
-  <nav class="tabs" aria-label="Menu principal">{tabs}</nav>
 </header>"##,
         logo = LOGO,
         account = escape(account),
@@ -242,7 +256,7 @@ pub async fn nav_middleware(State(app): State<App>, request: Request, next: Next
                     )
                 })
                 .unwrap_or((false, false));
-            (nav_html(&account, admin, &path, &query), side_nav(&path, admin, linked))
+            (nav_html(&account, admin, linked, &path, &query), side_nav(&path, admin, linked))
         }
         None => (String::new(), None),
     };
