@@ -33,17 +33,18 @@ console.log("décompte par muscle : ok (" + Object.keys(cases).length + " cas)")
 
 // Charge sur 7 jours depuis le carnet.
 const blk = html.match(/\/\/ <charge-activite>([\s\S]*?)\/\/ <\/charge-activite>/)[1];
-const c = new Function(blk + "; return {isSet, loadOf, weekLoad};")();
-const act = (date, extra) => ({ date, statut: "fait", exercice: "Activité", ...extra });
+const c = new Function(blk + "; return {isSet, weekLoad};")();
+const set = (date, extra) => ({ date, statut: "fait", exercice: "Squat", serie: 1, charge: 60, reps: 8, ...extra });
+const act = (date, extra) => ({ date, statut: "fait", exercice: "Activité", duree_min: 40, ...extra });
 const vals = [
-  act("2026-12-10", { charge_trimp: 40.4 }), act("2026-12-07", { charge_trimp: 30 }), act("2026-12-03", { charge_trimp: 99 }),
-  act("2026-12-09", { charge_trimp: 50, statut: "prévu" }), act("2026-12-08", { duree_min: 25 }),
-  { date: "2026-12-10", statut: "fait", exercice: "Squat", serie: 1, charge: 60, reps: 8 },
+  set("2026-12-10"), set("2026-12-09", { serie: 2, charge: 62.5, reps: 6 }), set("2026-12-04", { charge: 100 }),
+  set("2026-12-09", { echauffement: true, charge: 20 }), set("2026-12-08", { statut: "prévu" }),
+  act("2026-12-10"), act("2026-12-08", { charge_trimp: 50 }),
 ];
 const w = c.weekLoad(vals, "2026-12-03", "2026-12-10");
-assert.equal(w.total, 70.4); assert.equal(w.count, 2); assert.equal(w.kind, "trimp"); assert.equal(w.last, "2026-12-10");
-assert.equal(c.weekLoad([act("2026-12-10", { duree_min: 25 })], "2026-12-03", "2026-12-10"), null);
-assert.equal(c.weekLoad([act("2026-12-10", { charge_srpe: 120 })], "2026-12-03", "2026-12-10").kind, "srpe");
-assert.equal(c.weekLoad([act("2026-12-10", { charge_srpe: 120 }), act("2026-12-09", { charge_trimp: 10 })], "2026-12-03", "2026-12-10").kind, "mixte");
-assert.equal(c.isSet(act("2026-12-10", { charge_trimp: 40 })), false); assert.equal(c.isSet(vals[5]), true);
-console.log("charge sur 7 jours depuis le carnet : ok");
+assert.equal(w.total, 60 * 8 + 62.5 * 6 + 100 * 8); assert.equal(w.count, 3);
+const w7 = c.weekLoad(vals, "2026-12-04", "2026-12-10");
+assert.equal(w7.total, 60 * 8 + 62.5 * 6); assert.equal(w7.count, 2);
+assert.deepEqual(c.weekLoad([act("2026-12-10")], "2026-12-03", "2026-12-10"), { total: 0, count: 0 });
+assert.equal(c.isSet(vals[5]), false); assert.equal(c.isSet(vals[0]), true);
+console.log("charge sur 7 jours depuis les séries du carnet : ok");
