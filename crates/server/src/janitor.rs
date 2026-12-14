@@ -314,6 +314,24 @@ pub fn propose(app: &App, auth: &KeyAuth) -> Result<Value, String> {
         tags += 1;
     }
 
+    // A note with no title but a body: propose a title from its first line.
+    let mut titles = 0usize;
+    for note in state.notes.values() {
+        if note.account != auth.account
+            || note.status != arcula_core::NoteStatus::Active
+            || !note.title.trim().is_empty()
+            || note.body.trim().is_empty()
+        {
+            continue;
+        }
+        let proposed = crate::compat::title_of(&note.body);
+        if proposed == "Sans titre" {
+            continue;
+        }
+        rows.push(("title", note.space.clone(), note.id.clone(), json!({ "title": proposed })));
+        titles += 1;
+    }
+
     // 2. Writes: short critical sections. The lock is released between chunks, and each
     // chunk is a single transaction (one disk sync instead of one per proposal).
     {
@@ -333,6 +351,7 @@ pub fn propose(app: &App, auth: &KeyAuth) -> Result<Value, String> {
     Ok(json!({
         "links": links,
         "tags": tags,
+        "titles": titles,
         "retractions": report.candidates.len(),
         "pending": pending,
     }))
@@ -363,6 +382,7 @@ pub fn decide(app: &App, auth: &KeyAuth, id: &str, accept: bool) -> Result<Value
     };
     let mut tags = note.tags.clone();
     let mut links = note.links.clone();
+    let mut title = note.title.clone();
     let mut kind_event = EventKind::NoteUpdated;
     match kind.as_str() {
         "link" => {
@@ -379,12 +399,19 @@ pub fn decide(app: &App, auth: &KeyAuth, id: &str, accept: bool) -> Result<Value
                 }
             }
         }
+        "title" => {
+            if let Some(new_title) = payload.get("title").and_then(|value| value.as_str()) {
+                if title.trim().is_empty() && !new_title.trim().is_empty() {
+                    title = new_title.to_string();
+                }
+            }
+        }
         "retract" => kind_event = EventKind::NoteRetracted,
         _ => {}
     }
     let payload = NotePayload {
         note_id: Some(note_id.clone()),
-        title: note.title.clone(),
+        title,
         body: note.body.clone(),
         tags,
         links,

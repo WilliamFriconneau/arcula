@@ -174,3 +174,43 @@ async fn writing_into_an_unknown_space_is_refused() {
     let (err, _) = tool(&app, &key, "remember", json!({ "space": "reel", "text": "x" })).await;
     assert!(!err);
 }
+
+#[tokio::test]
+async fn recall_ranks_relevance_before_pinning() {
+    let (app, key) = setup().await;
+    let (err, _) = tool(&app, &key, "space_create", json!({ "name": "proj", "label": "Projet" })).await;
+    assert!(!err);
+    // A pinned note that only mentions the keyword once, and a normal note that
+    // mentions it three times: the more relevant note must come out first, so a
+    // large pinned note cannot push real results out of the way.
+    let (_, pinned) = tool(&app, &key, "remember", json!({ "space": "proj", "text": "un mot clef ça tourne" })).await;
+    let pinned_id = pinned["fact"]["id"].as_str().unwrap().to_string();
+    let (err, _) = tool(&app, &key, "pin", json!({ "id": pinned_id })).await;
+    assert!(!err);
+    let (_, best) = tool(&app, &key, "remember", json!({ "space": "proj", "text": "mot clef en tête, mot clef au milieu, mot clef à la fin" })).await;
+    let best_id = best["fact"]["id"].as_str().unwrap().to_string();
+
+    let (err, hits) = tool(&app, &key, "recall", json!({ "query": "mot clef" })).await;
+    assert!(!err, "{hits}");
+    let ids: Vec<String> = hits
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|n| n["fact"]["id"].as_str().unwrap().to_string())
+        .collect();
+    let pos = |id: &str| ids.iter().position(|x| x == id).unwrap();
+    assert!(
+        pos(&best_id) < pos(&pinned_id),
+        "la note pertinente doit précéder l'épinglée: {ids:?}"
+    );
+
+    // Without query words the pinned note keeps first place (relevance is tied).
+    let (_, hits) = tool(&app, &key, "recall", json!({ "query": "" })).await;
+    let ids: Vec<String> = hits
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|n| n["fact"]["id"].as_str().unwrap().to_string())
+        .collect();
+    assert_eq!(ids.first(), Some(&pinned_id), "l'épinglée reste première sans requête: {ids:?}");
+}
