@@ -13,6 +13,10 @@ use tower::ServiceExt;
 /// dans le dépôt (fixture) et relu par Dev avant toute mise en service.
 const PROGRES_MANIFEST: &str = include_str!("fixtures/entrainement-progres.dashboard.json");
 
+/// Manifeste réel du tableau « Entraînement — Signes », gardé une seule fois
+/// dans le dépôt (fixture) et relu par Dev avant toute mise en service.
+const SIGNES_MANIFEST: &str = include_str!("fixtures/entrainement-signes.dashboard.json");
+
 struct Fixture {
     app: axum::Router,
     cookie: String,
@@ -327,6 +331,94 @@ async fn the_training_progress_manifest_renders_its_vega_cards_with_server_data(
     assert!(html.contains("vegaEmbed") && html.contains("ast: true"), "rendu sans eval");
     assert!(html.contains("\"exercice\":\"Squat\""), "les lignes de la base partent dans la spec : {html}");
     assert!(!html.contains("\"plane\""), "le filtre statut=fait exclut les lignes non faites : {html}");
+    assert!(!html.contains("<script src"), "bibliothèques inline, aucune requête externe");
+    // Chaque script exécutable porte le nonce de la page.
+    let executable = html.matches("<script").count() - html.matches("<script type=\"application/json\"").count();
+    assert_eq!(executable, html.matches("<script nonce=").count(), "scripts sans nonce");
+}
+
+async fn signes_bases(f: &Fixture) -> (String, String, String) {
+    // Les trois bases du tableau Signes, mêmes colonnes que les bases prod
+    // (santé b7c174f5…, symptômes 3cbce291…, humeur 7ea6b8dd…).
+    tool(f, "space_create", json!({"name": "sport"})).await;
+    let sante = tool(
+        f,
+        "base_create",
+        json!({"space": "sport", "name": "Santé quotidienne (priorité)", "columns": [
+            {"name": "date", "kind": "date", "required": true},
+            {"name": "sommeil_total_h", "kind": "number"},
+            {"name": "vfc_ms", "kind": "number"},
+            {"name": "fc_repos", "kind": "number"}
+        ]}),
+    )
+    .await;
+    let symptomes = tool(
+        f,
+        "base_create",
+        json!({"space": "sport", "name": "Symptômes", "columns": [
+            {"name": "date", "kind": "date", "required": true},
+            {"name": "libelle", "kind": "text"},
+            {"name": "intensite", "kind": "text"}
+        ]}),
+    )
+    .await;
+    let humeur = tool(
+        f,
+        "base_create",
+        json!({"space": "sport", "name": "Humeur (état d'esprit)", "columns": [
+            {"name": "date", "kind": "date", "required": true},
+            {"name": "heure", "kind": "text"},
+            {"name": "valence_libelle", "kind": "text"},
+            {"name": "emotions", "kind": "text"}
+        ]}),
+    )
+    .await;
+    (
+        sante["id"].as_str().unwrap().to_owned(),
+        symptomes["id"].as_str().unwrap().to_owned(),
+        humeur["id"].as_str().unwrap().to_owned(),
+    )
+}
+
+#[tokio::test]
+async fn the_training_signes_manifest_renders_its_vega_cards_with_server_data() {
+    // La fixture est le manifeste prod ; les id de base du journal prod
+    // (santé b7c174f5…, symptômes 3cbce291…, humeur 7ea6b8dd…) deviennent
+    // ceux des bases de test.
+    let f = fixture();
+    let (sante, symptomes, humeur) = signes_bases(&f).await;
+    let mut manifest: Value = serde_json::from_str(SIGNES_MANIFEST).unwrap();
+    for card in manifest["cards"].as_array_mut().unwrap() {
+        let id = card["base"].as_str().unwrap();
+        card["base"] = json!(if id.starts_with("b7c174f5") {
+            sante.clone()
+        } else if id.starts_with("3cbce291") {
+            symptomes.clone()
+        } else {
+            humeur.clone()
+        });
+    }
+    tool(&f, "base_add", json!({"base": sante, "rows": [
+        {"values": {"date": "2026-12-01", "sommeil_total_h": 6.9, "vfc_ms": 63.8, "fc_repos": 55.0}},
+        {"values": {"date": "2026-12-08", "sommeil_total_h": 4.5, "vfc_ms": 51.8, "fc_repos": 61.0}},
+        {"values": {"date": "2026-12-14", "sommeil_total_h": 6.75, "vfc_ms": 76.8, "fc_repos": 69.0}}
+    ]})).await;
+    tool(&f, "base_add", json!({"base": symptomes, "rows": [
+        {"values": {"date": "2026-12-09", "libelle": "Fatigue", "intensite": "modere"}},
+        {"values": {"date": "2026-12-12", "libelle": "Douleur", "intensite": "leger"}}
+    ]})).await;
+    tool(&f, "base_add", json!({"base": humeur, "rows": [
+        {"values": {"date": "2026-12-11", "heure": "07:30", "valence_libelle": "Agréable", "emotions": "plaisir"}}
+    ]})).await;
+    let id = put_manifest(&f, "sport", "entrainement-signes.dashboard.json", &manifest).await;
+    let (status, html) = get(&f, &format!("/app/dashboard/sport/{id}")).await;
+    assert_eq!(status, StatusCode::OK);
+    let shown = html.split("<script").next().unwrap_or_default();
+    assert!(!shown.contains("non pris en charge"), "{shown}");
+    assert_eq!(html.matches("<div class=\"vchart\"></div>").count(), 2, "{html}");
+    assert!(html.contains("vegaEmbed") && html.contains("ast: true"), "rendu sans eval");
+    assert!(html.contains("\"sommeil_total_h\":6.75"), "les lignes de la base partent dans la spec : {html}");
+    assert!(html.contains("Fatigue") && html.contains("Agréable"), "les tables symptômes et humeur montrent leurs lignes : {html}");
     assert!(!html.contains("<script src"), "bibliothèques inline, aucune requête externe");
     // Chaque script exécutable porte le nonce de la page.
     let executable = html.matches("<script").count() - html.matches("<script type=\"application/json\"").count();
