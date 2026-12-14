@@ -212,6 +212,54 @@ try {
     await shoot(p, `espace-${phone ? "telephone" : "ordinateur"}`);
   }
 
+  // A long reference is readable without scrolling the whole page sideways.
+  const matchingReference = "fixture" + "W".repeat(72);
+  const missingReference = "missing" + "W".repeat(72);
+  await tool("memory_write", {
+    space: "outillage-annexe", title: "Exemple de référence",
+    body: "Contenu fictif. ".repeat(20) + matchingReference,
+  });
+  const overflow = [];
+  let referenceCases = 0;
+  for (const width of [320, 390]) {
+    for (const locale of ["fr-FR", "en-GB"]) {
+      for (const colorScheme of ["light", "dark"]) {
+        const context = await browser.newContext({
+          viewport: { width, height: 844 }, locale, colorScheme,
+          storageState: await desktop.storageState(),
+        });
+        const searchPage = await context.newPage();
+        for (const [reference, count] of [[matchingReference, 1], [missingReference, 0]]) {
+          await searchPage.goto(`${url}/app/search?q=${encodeURIComponent(reference)}`);
+          const summary = searchPage.locator(".mem-main > p.meta");
+          assert.ok((await summary.innerText()).includes(reference));
+          assert.equal(await searchPage.locator(".mem-main ul.notes > li").count(), count);
+          const measured = await summary.evaluate((element) => {
+            const range = document.createRange();
+            range.selectNodeContents(element);
+            const lineCount = new Set([...range.getClientRects()].map((rect) => rect.top)).size;
+            return {
+              viewport: document.documentElement.clientWidth,
+              scrollWidth: document.documentElement.scrollWidth,
+              summaryWidth: element.clientWidth,
+              summaryScrollWidth: element.scrollWidth,
+              lineCount,
+            };
+          });
+          referenceCases++;
+          if (measured.scrollWidth !== measured.viewport ||
+              measured.summaryScrollWidth > measured.summaryWidth || measured.lineCount < 2) {
+            overflow.push({ width, locale, colorScheme, count, ...measured });
+          }
+        }
+        await context.close();
+      }
+    }
+  }
+  assert.equal(referenceCases, 16);
+  assert.deepEqual(overflow, [], JSON.stringify(overflow));
+  console.log(`ok : référence longue lisible sans défilement horizontal (${referenceCases}/16)`);
+
   // L'icône « Désépingler » garde son nom accessible et fonctionne.
   await page.goto(`${url}/app/space/outillage-annexe`);
   await page.locator("details#pinned li", { hasText: "Plan d'exemple 1" }).getByRole("button", { name: "Désépingler" }).click();

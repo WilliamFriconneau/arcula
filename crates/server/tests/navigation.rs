@@ -420,7 +420,7 @@ async fn search_result_counts_follow_the_browser_language() {
         let path = format!("/app/search?q={query}");
         let (status, _, html) = get_language(&f, &path, &f.admin, Some(language)).await;
         assert_eq!(status, StatusCode::OK, "{language}: {query}");
-        let summary = format!("<p class=\"muted meta\">{expected}</p>");
+        let summary = format!("<p class=\"muted meta search-summary\">{expected}</p>");
         assert!(html.contains(&summary), "{language}: {query}, expected {summary}");
     }
 }
