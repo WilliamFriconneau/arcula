@@ -9,6 +9,10 @@ use http_body_util::BodyExt;
 use serde_json::{json, Value};
 use tower::ServiceExt;
 
+/// Manifeste réel du tableau « Entraînement — Progrès », gardé une seule fois
+/// dans le dépôt (fixture) et relu par Dev avant toute mise en service.
+const PROGRES_MANIFEST: &str = include_str!("fixtures/entrainement-progres.dashboard.json");
+
 struct Fixture {
     app: axum::Router,
     cookie: String,
@@ -273,6 +277,57 @@ async fn a_vega_block_ships_its_data_and_libraries_under_the_page_nonce() {
     assert!(!html.contains("<script src"), "bibliothèques inline, aucune requête externe");
     assert!(html.contains("vegaEmbed") && html.contains("ast: true"), "rendu sans eval");
     assert!(html.contains("Ce bloc ne peut pas être affiché"), "un bloc vega sans spec est signalé : {html}");
+    // Chaque script exécutable porte le nonce de la page.
+    let executable = html.matches("<script").count() - html.matches("<script type=\"application/json\"").count();
+    assert_eq!(executable, html.matches("<script nonce=").count(), "scripts sans nonce");
+}
+
+#[tokio::test]
+async fn the_training_progress_manifest_renders_its_vega_cards_with_server_data() {
+    // Le manifeste est la fixture du dépôt ; les id de base du journal prod
+    // (carnet 8f4cf9b0…, suivi 2522b04f…) deviennent ceux des bases de test.
+    let f = fixture();
+    let carnet = training_base(&f).await;
+    let suivi = tool(
+        &f,
+        "base_create",
+        json!({"space": "sport", "name": "Suivi groupes", "columns": [
+            {"name": "date", "kind": "date", "required": true},
+            {"name": "groupe", "kind": "text", "required": true},
+            {"name": "series_semaine", "kind": "integer"},
+            {"name": "objectif_series", "kind": "integer"}
+        ]}),
+    )
+    .await;
+    let suivi = suivi["id"].as_str().unwrap().to_owned();
+    let mut manifest: Value = serde_json::from_str(PROGRES_MANIFEST).unwrap();
+    for card in manifest["cards"].as_array_mut().unwrap() {
+        if card["type"] == "vega" {
+            let id = card["base"].as_str().unwrap();
+            card["base"] = json!(if id.starts_with("2522b04f") { suivi.clone() } else { carnet.clone() });
+        }
+    }
+    tool(&f, "base_add", json!({"base": carnet, "rows": [
+        {"values": {"date": "2026-11-02", "exercice": "Squat", "charge": 80.0, "reps": 5, "statut": "fait"}},
+        {"values": {"date": "2026-11-09", "exercice": "Squat", "charge": 82.5, "reps": 5, "statut": "fait"}},
+        {"values": {"date": "2026-11-09", "exercice": "Squat", "charge": 60.0, "reps": 8, "statut": "fait"}},
+        {"values": {"date": "2026-11-16", "exercice": "Squat", "charge": 85.0, "reps": 5, "statut": "fait"}},
+        {"values": {"date": "2026-11-20", "exercice": "Squat", "charge": 90.0, "reps": 3, "statut": "plane"}}
+    ]})).await;
+    tool(&f, "base_add", json!({"base": suivi, "rows": [
+        {"values": {"date": "2026-12-08", "groupe": "Quadriceps (priorité)", "series_semaine": 4, "objectif_series": 10}},
+        {"values": {"date": "2026-12-15", "groupe": "Quadriceps (priorité)", "series_semaine": 7, "objectif_series": 10}}
+    ]})).await;
+    let id = put_manifest(&f, "sport", "entrainement-progres.dashboard.json", &manifest).await;
+    let (status, html) = get(&f, &format!("/app/dashboard/sport/{id}")).await;
+    assert_eq!(status, StatusCode::OK);
+    let shown = html.split("<script").next().unwrap_or_default();
+    assert!(!shown.contains("non pris en charge"), "{shown}");
+    assert_eq!(html.matches("<div class=\"vchart\"></div>").count(), 3, "{html}");
+    assert!(html.contains("vegaEmbed") && html.contains("ast: true"), "rendu sans eval");
+    assert!(html.contains("\"exercice\":\"Squat\""), "les lignes de la base partent dans la spec : {html}");
+    assert!(!html.contains("\"plane\""), "le filtre statut=fait exclut les lignes non faites : {html}");
+    assert!(!html.contains("<script src"), "bibliothèques inline, aucune requête externe");
     // Chaque script exécutable porte le nonce de la page.
     let executable = html.matches("<script").count() - html.matches("<script type=\"application/json\"").count();
     assert_eq!(executable, html.matches("<script nonce=").count(), "scripts sans nonce");

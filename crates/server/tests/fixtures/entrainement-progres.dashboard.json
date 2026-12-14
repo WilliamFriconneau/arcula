@@ -1,0 +1,369 @@
+{
+  "version": 2,
+  "title": "Entraînement — Progrès",
+  "cards": [
+    {
+      "type": "vega",
+      "title": "Charge maximale par séance · kg les plus lourds soulevés ce jour-là, pour l'exercice choisi dans le menu. Barres grises : volume de la séance (kg × répétitions).",
+      "base": "8f4cf9b05248b5f6024bac6e096c6f40",
+      "columns": [
+        "date",
+        "exercice",
+        "charge",
+        "reps"
+      ],
+      "filter": {
+        "statut": "fait"
+      },
+      "sort": "-date",
+      "period_days": 120,
+      "limit": 500,
+      "width": "w12",
+      "spec": {
+        "$schema": "https://vega.github.io/schema/vega-lite/v5.json",
+        "data": {
+          "values": []
+        },
+        "width": "container",
+        "height": 230,
+        "autosize": {
+          "type": "fit-x",
+          "contains": "padding"
+        },
+        "resolve": {
+          "scale": {
+            "y": "independent"
+          }
+        },
+        "config": {
+          "background": "transparent",
+          "font": "-apple-system, BlinkMacSystemFont, 'Segoe UI', sans-serif",
+          "view": {
+            "stroke": null
+          },
+          "axis": {
+            "labelColor": "#8f8a80",
+            "titleColor": "#8f8a80",
+            "labelFontSize": 11,
+            "titleFontSize": 11,
+            "titleFontWeight": "normal",
+            "domain": false,
+            "ticks": false,
+            "gridColor": "#8f8a80",
+            "gridOpacity": 0.28,
+            "gridDash": [
+              3,
+              4
+            ],
+            "labelPadding": 6
+          },
+          "axisX": {
+            "grid": false
+          },
+          "legend": {
+            "orient": "top",
+            "direction": "horizontal",
+            "title": null,
+            "symbolType": "circle",
+            "symbolSize": 110,
+            "symbolStrokeWidth": 2,
+            "symbolFillColor": "transparent"
+          }
+        },
+        "params": [
+          {
+            "name": "exercice",
+            "value": "Leg extension",
+            "bind": {
+              "input": "select",
+              "options": [
+                "Leg extension",
+                "Leg curl",
+                "Squat",
+                "Seated row",
+                "SDT",
+                "Triceps corde",
+                "Preacher curl",
+                "Adducteurs",
+                "Tirage vertical",
+                "Incliné",
+                "Dips assistés",
+                "Tractions assistées",
+                "Triceps poulie au-dessus de la tête",
+                "Presse",
+                "Crunch machine",
+                "Biceps barre EZ"
+              ]
+            }
+          }
+        ],
+        "transform": [
+          {
+            "filter": "datum.exercice === exercice"
+          },
+          {
+            "calculate": "datum.charge * (datum.reps || 0)",
+            "as": "volume"
+          },
+          {
+            "aggregate": [
+              {
+                "op": "max",
+                "field": "charge",
+                "as": "charge_max"
+              },
+              {
+                "op": "sum",
+                "field": "volume",
+                "as": "volume"
+              }
+            ],
+            "groupby": [
+              "date"
+            ]
+          }
+        ],
+        "layer": [
+          {
+            "mark": {
+              "type": "bar",
+              "color": "#8a8a90",
+              "opacity": 0.45
+            },
+            "encoding": {
+              "x": {
+                "field": "date",
+                "type": "temporal",
+                "title": null
+              },
+              "y": {
+                "field": "volume",
+                "type": "quantitative",
+                "title": "kg × répétitions"
+              }
+            }
+          },
+          {
+            "mark": {
+              "type": "line",
+              "color": "#e8c66a",
+              "interpolate": "monotone"
+            },
+            "encoding": {
+              "x": {
+                "field": "date",
+                "type": "temporal",
+                "title": null
+              },
+              "y": {
+                "field": "charge_max",
+                "type": "quantitative",
+                "title": "kg"
+              }
+            }
+          }
+        ]
+      }
+    },
+    {
+      "type": "vega",
+      "title": "Volume par semaine · somme des kg × répétitions de toutes les séries faites, par semaine.",
+      "base": "8f4cf9b05248b5f6024bac6e096c6f40",
+      "columns": [
+        "date",
+        "charge",
+        "reps"
+      ],
+      "filter": {
+        "statut": "fait"
+      },
+      "sort": "-date",
+      "period_days": 180,
+      "limit": 500,
+      "spec": {
+        "$schema": "https://vega.github.io/schema/vega-lite/v5.json",
+        "data": {
+          "values": []
+        },
+        "width": "container",
+        "height": 230,
+        "autosize": {
+          "type": "fit-x",
+          "contains": "padding"
+        },
+        "config": {
+          "background": "transparent",
+          "font": "-apple-system, BlinkMacSystemFont, 'Segoe UI', sans-serif",
+          "view": {
+            "stroke": null
+          },
+          "axis": {
+            "labelColor": "#8f8a80",
+            "titleColor": "#8f8a80",
+            "labelFontSize": 11,
+            "titleFontSize": 11,
+            "titleFontWeight": "normal",
+            "domain": false,
+            "ticks": false,
+            "gridColor": "#8f8a80",
+            "gridOpacity": 0.28,
+            "gridDash": [
+              3,
+              4
+            ],
+            "labelPadding": 6
+          },
+          "axisX": {
+            "grid": false
+          },
+          "legend": null
+        },
+        "transform": [
+          {
+            "calculate": "datum.charge * (datum.reps || 0)",
+            "as": "volume"
+          }
+        ],
+        "mark": {
+          "type": "bar",
+          "color": "#e8c66a"
+        },
+        "encoding": {
+          "x": {
+            "field": "date",
+            "type": "temporal",
+            "timeUnit": "week",
+            "title": null
+          },
+          "y": {
+            "field": "volume",
+            "aggregate": "sum",
+            "type": "quantitative",
+            "title": "kg"
+          }
+        }
+      }
+    },
+    {
+      "type": "vega",
+      "title": "Séries faites cette semaine vs objectif · dernière photo par groupe (Suivi groupes et récupération).",
+      "base": "2522b04f4d694d5a95fe5498bf99dab7",
+      "columns": [
+        "date",
+        "groupe",
+        "series_semaine",
+        "objectif_series"
+      ],
+      "sort": "date",
+      "limit": 100,
+      "spec": {
+        "$schema": "https://vega.github.io/schema/vega-lite/v5.json",
+        "data": {
+          "values": []
+        },
+        "width": "container",
+        "height": 230,
+        "autosize": {
+          "type": "fit-x",
+          "contains": "padding"
+        },
+        "config": {
+          "background": "transparent",
+          "font": "-apple-system, BlinkMacSystemFont, 'Segoe UI', sans-serif",
+          "view": {
+            "stroke": null
+          },
+          "axis": {
+            "labelColor": "#8f8a80",
+            "titleColor": "#8f8a80",
+            "labelFontSize": 11,
+            "titleFontSize": 11,
+            "titleFontWeight": "normal",
+            "domain": false,
+            "ticks": false,
+            "gridColor": "#8f8a80",
+            "gridOpacity": 0.28,
+            "gridDash": [
+              3,
+              4
+            ],
+            "labelPadding": 6
+          },
+          "axisX": {
+            "grid": false
+          },
+          "legend": {
+            "orient": "top",
+            "direction": "horizontal",
+            "title": null
+          }
+        },
+        "transform": [
+          {
+            "joinaggregate": [
+              {
+                "op": "max",
+                "field": "date",
+                "as": "_derniere"
+              }
+            ],
+            "groupby": [
+              "groupe"
+            ]
+          },
+          {
+            "filter": "datum.date === datum._derniere"
+          },
+          {
+            "fold": [
+              "series_semaine",
+              "objectif_series"
+            ],
+            "as": [
+              "mesure",
+              "valeur"
+            ]
+          }
+        ],
+        "mark": {
+          "type": "bar"
+        },
+        "encoding": {
+          "x": {
+            "field": "groupe",
+            "type": "nominal",
+            "title": null,
+            "axis": {
+              "labelAngle": -30
+            }
+          },
+          "y": {
+            "field": "valeur",
+            "type": "quantitative",
+            "title": "séries"
+          },
+          "color": {
+            "field": "mesure",
+            "type": "nominal",
+            "scale": {
+              "domain": [
+                "series_semaine",
+                "objectif_series"
+              ],
+              "range": [
+                "#e8c66a",
+                "#8a8a90"
+              ]
+            },
+            "legend": {
+              "values": [
+                "series_semaine",
+                "objectif_series"
+              ]
+            }
+          }
+        }
+      }
+    }
+  ]
+}
