@@ -1236,29 +1236,49 @@ async fn missing_dashboard_base_and_note_render_the_shared_error_page() {
         .unwrap();
     assert_eq!(setup.status(), StatusCode::SEE_OTHER);
 
-    for (route, heading, backlink) in [
-        ("/app/dashboard/maison/absent", "Tableau de bord introuvable", "Retour aux tableaux de bord"),
-        ("/app/base/maison/absente", "Base introuvable", "Retour aux bases"),
-        ("/app/note/maison/absente", "Note introuvable", "Retour à la mémoire"),
+    for (accept, lang, route, heading, detail, back_url, backlink) in [
+        ("en-GB", "en", "/app/dashboard/example/absent", "Dashboard not found", "This dashboard does not exist or has been retired.", "/app/dashboards", "Back to dashboards"),
+        ("en-GB", "en", "/app/base/example/absent", "Table not found", "This table does not exist or has been retired.", "/app/bases", "Back to tables"),
+        ("fr-FR", "fr", "/app/dashboard/example/absent", "Tableau de bord introuvable", "Ce tableau de bord n'existe pas ou a été retiré.", "/app/dashboards", "Retour aux tableaux de bord"),
+        ("fr-FR", "fr", "/app/base/example/absent", "Base introuvable", "Cette base n'existe pas ou a été retirée.", "/app/bases", "Retour aux bases"),
     ] {
         let response = app
             .clone()
             .oneshot(
                 Request::get(route)
                     .header("cookie", &cookie)
+                    .header("accept-language", accept)
                     .body(Body::empty())
                     .unwrap(),
             )
             .await
             .unwrap();
-        assert_eq!(response.status(), StatusCode::NOT_FOUND, "route {route}");
+        assert_eq!(response.status(), StatusCode::NOT_FOUND, "{accept} {route}");
+        assert_eq!(response.headers().get("content-language").and_then(|value| value.to_str().ok()), Some(lang), "{accept} {route}");
         let bytes = response.into_body().collect().await.unwrap().to_bytes();
         let html = String::from_utf8(bytes.to_vec()).unwrap();
-        assert!(html.contains("<html"), "route {route}: raw body {html}");
-        assert!(html.contains("<nav class=\"tabs\" aria-label=\"Menu principal\">"), "route {route}: no navigation");
-        assert!(html.contains(heading), "route {route}: missing heading");
-        assert!(html.contains(backlink), "route {route}: missing back link");
+        assert!(html.contains(&format!("<html lang=\"{lang}\"")), "{accept} {route}: wrong document language");
+        assert!(html.contains(&format!("<title>{heading}")), "{accept} {route}: wrong title");
+        assert!(html.contains(&format!("<h1>{heading}</h1>")), "{accept} {route}: wrong heading");
+        assert!(html.contains(detail), "{accept} {route}: wrong explanation");
+        assert!(html.contains(&format!("<a href=\"{back_url}\">{backlink}</a>")), "{accept} {route}: wrong back link");
     }
+
+    let response = app
+        .oneshot(
+            Request::get("/app/note/example/absent")
+                .header("cookie", &cookie)
+                .body(Body::empty())
+                .unwrap(),
+        )
+        .await
+        .unwrap();
+    assert_eq!(response.status(), StatusCode::NOT_FOUND);
+    let bytes = response.into_body().collect().await.unwrap().to_bytes();
+    let html = String::from_utf8(bytes.to_vec()).unwrap();
+    assert!(html.contains("<nav class=\"tabs\" aria-label=\"Menu principal\">"));
+    assert!(html.contains("Note introuvable"));
+    assert!(html.contains("Retour à la mémoire"));
 }
 
 #[tokio::test]

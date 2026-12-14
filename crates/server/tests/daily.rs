@@ -283,6 +283,57 @@ async fn appending_twice_keeps_one_page_and_the_web_page_needs_a_session() {
 
 
 #[tokio::test]
+async fn the_web_save_summary_agrees_with_each_count() {
+    for (language, expected) in [
+        ("fr-FR", [
+            "Enregistré : 1 créée, 0 modifiée, 0 retirée, 0 inchangée.",
+            "Enregistré : 2 créées, 1 modifiée, 0 retirée, 0 inchangée.",
+            "Enregistré : 0 créée, 0 modifiée, 2 retirées, 1 inchangée.",
+        ]),
+        ("en-GB", [
+            "Saved: 1 created, 0 modified, 0 retired, 0 unchanged.",
+            "Saved: 2 created, 1 modified, 0 retired, 0 unchanged.",
+            "Saved: 0 created, 0 modified, 2 retired, 1 unchanged.",
+        ]),
+    ] {
+        let f = fixture().await;
+        let meta = arcula_core::Store::open(f.dir.join("arcula.db")).unwrap();
+        let cookie = format!("arcula_session={}; arcula_csrf=c", meta.create_session("alice", 3600).unwrap());
+
+        let mut saved_text = String::new();
+        for (step, summary) in expected.into_iter().enumerate() {
+            let text = match step {
+                0 => "- première #docs".to_string(),
+                1 => format!("{}\n- seconde #docs\n- troisième #docs", saved_text.trim_end().replace("première", "mise à jour")),
+                _ => saved_text.lines().find(|line| line.contains("mise à jour")).unwrap().to_string(),
+            };
+            let response = f.app.clone().oneshot(
+                Request::post("/journal")
+                    .header("cookie", &cookie)
+                    .header("accept-language", language)
+                    .header("content-type", "application/x-www-form-urlencoded")
+                    .body(Body::from(format!("csrf=c&date={DAY}&text={}", urlencode(&text))))
+                    .unwrap(),
+            ).await.unwrap();
+            assert_eq!(response.status(), axum::http::StatusCode::SEE_OTHER);
+            let location = response.headers()["location"].to_str().unwrap();
+            let response = f.app.clone().oneshot(
+                Request::get(location)
+                    .header("cookie", &cookie)
+                    .header("accept-language", language)
+                    .body(Body::empty())
+                    .unwrap(),
+            ).await.unwrap();
+            let html = String::from_utf8(response.into_body().collect().await.unwrap().to_bytes().to_vec()).unwrap();
+            assert!(html.contains(summary), "Missing {summary} for {language} at step {step}");
+
+            let page = f.admin("daily_read", json!({ "date": DAY })).await.unwrap();
+            saved_text = page["text"].as_str().unwrap().to_string();
+        }
+    }
+}
+
+#[tokio::test]
 async fn the_web_page_escapes_the_text_and_shows_the_routing() {
     let f = fixture().await;
     let evil = "- <script>alert(1)</script> \"x\" #vague <b>#docs</b>";

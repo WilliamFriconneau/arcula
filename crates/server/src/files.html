@@ -1,5 +1,5 @@
 <!doctype html>
-<html lang="fr"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>Fichiers</title>
+<html lang="@@lang@@"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>Fichiers</title>
 <style>
 :root{color-scheme:light dark;--bg:#fffdf8;--ink:#2a261f;--muted:#6b665b;--line:#e7e2d6;--soft:#f2eee3;--bad:#b42318}
 @media (prefers-color-scheme:dark){:root{--bg:#1e1c19;--ink:#f1ede4;--muted:#aaa595;--line:#34312a;--soft:#191816;--bad:#f87171}}
@@ -13,34 +13,57 @@ ul{list-style:none;padding:0;margin:0}li{border-top:1px solid var(--line);paddin
 .preview{overflow:auto;max-height:60vh;margin-top:.4rem}.preview img{max-width:100%}pre{white-space:pre-wrap;overflow-wrap:anywhere}
 table{border-collapse:collapse}td{border:1px solid var(--line);padding:.2rem .5rem;white-space:nowrap}
 </style></head><body>
-<label id="drop"><b>Ajouter un fichier</b><span class="muted">Glissez-le ici ou touchez pour choisir (PDF, CSV, OFX, image, tableur ; 8 Mo au maximum)</span>
-<input type="file" id="pick" multiple accept=".pdf,.csv,.tsv,.txt,.ofx,.qif,.png,.jpg,.jpeg,.webp,.heic,.xlsx,.ods"></label>
+<label id="drop"><b id="pick-label">Ajouter un fichier</b><span id="pick-help" class="muted">Glissez-le ici ou touchez pour choisir (PDF, CSV, OFX, image, tableur ; 8 Mo au maximum)</span>
+<input type="file" id="pick" aria-labelledby="pick-label" aria-describedby="pick-help" multiple accept=".pdf,.csv,.tsv,.txt,.ofx,.qif,.png,.jpg,.jpeg,.webp,.heic,.xlsx,.ods"></label>
 <p id="status" role="status">Chargement…</p>
 <ul id="list"></ul>
 <script>
 const $=s=>document.querySelector(s);
+const english=document.documentElement.lang==='en';
+const msg=(fr,en)=>english?en:fr;
+const locale=msg('fr-FR','en-GB');
+const actionLabel=(action,name)=>msg(`${action} : ${name}`,`${action}: ${name}`);
+
+document.title=msg('Fichiers','Files');
+$('#pick-label').textContent=msg('Ajouter un fichier','Add a file');
+$('#pick-help').textContent=msg(
+  'Glissez-le ici ou touchez pour choisir (PDF, CSV, OFX, image, tableur ; 8 Mo au maximum)',
+  'Drag it here or tap to choose (PDF, CSV, OFX, image or spreadsheet; up to 8 MB)'
+);
+$('#status').textContent=msg('Chargement…','Loading…');
 const el=(tag,props={},...kids)=>{const e=Object.assign(document.createElement(tag),props);e.append(...kids);return e};
 const say=(text,bad)=>{const s=$('#status');s.textContent=text;s.className=bad?'bad':''};
 const run=task=>task().catch(e=>say(e.message,true));
-const size=n=>n<1000?n+' o':n<1e6?Math.round(n/1000)+' ko':(n/1e6).toFixed(1).replace('.',',')+' Mo';
+const decimal=new Intl.NumberFormat(locale,{minimumFractionDigits:1,maximumFractionDigits:1});
+function size(n){
+  if(n<1000) return `${n} ${msg('o','B')}`;
+  if(n<1e6) return `${Math.round(n/1000)} ${msg('ko','kB')}`;
+  return `${decimal.format(n/1e6)} ${msg('Mo','MB')}`;
+}
 const bytes=b64=>Uint8Array.from(atob(b64),c=>c.charCodeAt(0));
-const encode=file=>new Promise((ok,ko)=>{const r=new FileReader();r.onload=()=>ok(r.result.slice(r.result.indexOf(',')+1));r.onerror=()=>ko(new Error('Lecture impossible.'));r.readAsDataURL(file)});
+const encode=file=>new Promise((ok,ko)=>{const r=new FileReader();r.onload=()=>ok(r.result.slice(r.result.indexOf(',')+1));r.onerror=()=>ko(new Error(msg('Lecture impossible.','Could not read the file.')));r.readAsDataURL(file)});
 
 async function list(){
   const files=[];let cursor;
   do{const page=await arcula.call('files',cursor?{cursor}:{});files.push(...page.items);cursor=page.next_cursor}while(cursor&&files.length<1000);
   $('#list').replaceChildren(...files.map(item));
-  say(files.length?`${files.length} fichier${files.length>1?'s':''}`:'Aucun fichier pour le moment.');
+  const count=files.length;
+  say(count
+    ? msg(`${count} fichier${count===1?'':'s'}`,`${count} file${count===1?'':'s'}`)
+    : msg('Aucun fichier pour le moment.','No files yet.'));
 }
 function item(f){
   const box=el('div',{className:'preview'}), li=el('li');
-  const see=el('button',{type:'button',textContent:'Aperçu'}), get=el('button',{type:'button',textContent:'Télécharger'}), out=el('button',{type:'button',textContent:'Retirer'});
-  see.setAttribute('aria-label','Aperçu : '+f.name);get.setAttribute('aria-label','Télécharger : '+f.name);out.setAttribute('aria-label','Retirer : '+f.name);
+  const see=el('button',{type:'button',textContent:msg('Aperçu','Preview')});
+  const get=el('button',{type:'button',textContent:msg('Télécharger','Download')});
+  const out=el('button',{type:'button',textContent:msg('Retirer','Remove')});
+  for(const button of [see,get,out]) button.setAttribute('aria-label',actionLabel(button.textContent,f.name));
+  let confirming=false;
   see.onclick=()=>run(async()=>{
     if(box.firstChild) return box.replaceChildren();
     const full=await arcula.call('file',{id:f.id}), ext=f.name.split('.').pop().toLowerCase();
     if(['png','jpg','jpeg','webp','heic'].includes(ext)) return box.replaceChildren(el('img',{alt:f.name,src:`data:image/${ext==='jpg'?'jpeg':ext};base64,${full.base64}`}));
-    if(!['csv','tsv','txt','ofx','qif'].includes(ext)) return box.replaceChildren(el('p',{className:'muted',textContent:'Pas d’aperçu pour ce type : téléchargez-le.'}));
+    if(!['csv','tsv','txt','ofx','qif'].includes(ext)) return box.replaceChildren(el('p',{className:'muted',textContent:msg('Pas d’aperçu pour ce type : téléchargez-le.','Download this file to view it.')}));
     const lines=new TextDecoder().decode(bytes(full.base64)).split(/\r?\n/).filter(Boolean).slice(0,30);
     if(ext!=='csv'&&ext!=='tsv') return box.replaceChildren(el('pre',{textContent:lines.join('\n')}));
     const sep=lines[0]?.includes('\t')?'\t':lines[0]?.includes(';')?';':',';
@@ -52,16 +75,21 @@ function item(f){
     el('a',{href:url,download:f.name}).click();setTimeout(()=>URL.revokeObjectURL(url),60000);
   });
   out.onclick=()=>run(async()=>{
-    if(!out.textContent.startsWith('Confirmer')){out.textContent='Confirmer le retrait';return}
+    if(!confirming){
+      confirming=true;
+      out.textContent=msg('Confirmer le retrait','Confirm removal');
+      out.setAttribute('aria-label',actionLabel(out.textContent,f.name));
+      return;
+    }
     await arcula.call('retire_file',{id:f.id});await list();
   });
-  li.append(el('div',{className:'row'},el('b',{textContent:f.name}),el('span',{className:'muted',textContent:`${size(f.size)} · ${new Date(f.created_at*1000).toLocaleDateString('fr-FR')}`}),see,get,out),box);
+  li.append(el('div',{className:'row'},el('b',{textContent:f.name}),el('span',{className:'muted',textContent:`${size(f.size)} · ${new Date(f.created_at*1000).toLocaleDateString(locale)}`}),see,get,out),box);
   return li;
 }
 const add=files=>run(async()=>{
   for(const file of files){
-    if(file.size>8000000) throw new Error(`${file.name} dépasse 8 Mo.`);
-    say('Envoi de '+file.name+'…');
+    if(file.size>8000000) throw new Error(msg(`${file.name} dépasse 8 Mo.`,`${file.name} exceeds 8 MB.`));
+    say(msg(`Envoi de ${file.name}…`,`Uploading ${file.name}…`));
     await arcula.call('put_file',{name:file.name,mime:file.type||'application/octet-stream',base64:await encode(file)});
   }
   await list();

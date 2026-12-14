@@ -113,6 +113,12 @@ pub(crate) const TABLE_SESSION_EXPIRED: Label = Label(
     "Your session has expired. Reload the page.",
 );
 pub(crate) const TABLE_NOT_FOUND: Label = Label("Base introuvable.", "Table not found.");
+pub(crate) const TABLE_NOT_FOUND_TITLE: Label = Label("Base introuvable", "Table not found");
+pub(crate) const TABLE_NOT_FOUND_DETAIL: Label = Label(
+    "Cette base n'existe pas ou a été retirée.",
+    "This table does not exist or has been retired.",
+);
+pub(crate) const BACK_TO_TABLES: Label = Label("Retour aux bases", "Back to tables");
 pub(crate) const TABLE_UNKNOWN_OPERATION: Label =
     Label("Opération inconnue.", "Unknown operation.");
 pub(crate) const TABLE_ROW_CHANGED: Label = Label(
@@ -124,6 +130,15 @@ pub(crate) const TABLE_SAVE_FAILED: Label = Label(
     "Nothing was saved. Check the values and try again.",
 );
 pub(crate) const FILES: Label = Label("Fichiers", "Files");
+pub(crate) const FILES_INTRO: Label = Label(
+    "Un dépôt par espace. Vos assistants voient les fichiers déposés.",
+    "Each space has its own file area. Your assistants can see uploaded files.",
+);
+pub(crate) const FILES_BACK: Label = Label("Retour aux fichiers", "Back to files");
+pub(crate) const FILES_SPACE_NOT_FOUND: Label = Label("Espace introuvable", "Space not found");
+pub(crate) const FILE_COUNT: Label = Label("{count} fichier", "{count} file");
+pub(crate) const FILE_COUNT_PLURAL: Label = Label("{count} fichiers", "{count} files");
+
 pub(crate) const CONNECTIONS: Label = Label("Connexions", "Connections");
 pub(crate) const ACCOUNT: Label = Label("Compte", "Account");
 pub(crate) const ADMIN: Label = Label("Administration", "Administration");
@@ -133,6 +148,14 @@ pub(crate) const SEARCH_LABEL: Label = Label("Rechercher dans ma mémoire", "Sea
 pub(crate) const LOG_OUT: Label = Label("Se déconnecter", "Sign out");
 pub(crate) const MAIN_MENU: Label = Label("Menu principal", "Main menu");
 pub(crate) const DASHBOARDS: Label = Label("Tableaux", "Dashboards");
+pub(crate) const DASHBOARD_NOT_FOUND_TITLE: Label =
+    Label("Tableau de bord introuvable", "Dashboard not found");
+pub(crate) const DASHBOARD_NOT_FOUND_DETAIL: Label = Label(
+    "Ce tableau de bord n'existe pas ou a été retiré.",
+    "This dashboard does not exist or has been retired.",
+);
+pub(crate) const BACK_TO_DASHBOARDS: Label =
+    Label("Retour aux tableaux de bord", "Back to dashboards");
 pub(crate) const NAV_LOCAL_ACCOUNT: Label = Label("Compte local", "Local account");
 pub(crate) const NAV_ADMIN_ROLE: Label = Label(" · Administrateur", " · Administrator");
 pub(crate) const NAV_MY_ACCOUNT: Label = Label("Mon compte", "My account");
@@ -262,10 +285,29 @@ pub(crate) const JOURNAL_CONFLICT: Label = Label(
     "Non enregistré : la page a changé depuis son ouverture (un assistant ou un autre onglet). Votre texte est conservé ci-dessous ; rechargez la page, reprenez vos ajouts, puis enregistrez.",
     "Not saved: the page changed since it was opened (an assistant or another tab). Your text is kept below; reload the page, resume your additions, then save.",
 );
-pub(crate) const JOURNAL_SAVE_SUMMARY: Label = Label(
-    "Enregistré : {created} créée(s), {superseded} modifiée(s), {retired} retirée(s), {unchanged} inchangée(s).",
-    "Saved: {created} created, {superseded} modified, {retired} retired, {unchanged} unchanged.",
-);
+pub(crate) fn journal_save_summary(
+    language: Language,
+    created: u64,
+    modified: u64,
+    retired: u64,
+    unchanged: u64,
+) -> String {
+    match language {
+        Language::French => {
+            let suffix = |count| if count > 1 { "s" } else { "" };
+            format!(
+                "Enregistré : {created} créée{}, {modified} modifiée{}, {retired} retirée{}, {unchanged} inchangée{}.",
+                suffix(created),
+                suffix(modified),
+                suffix(retired),
+                suffix(unchanged),
+            )
+        }
+        Language::English => {
+            format!("Saved: {created} created, {modified} modified, {retired} retired, {unchanged} unchanged.")
+        }
+    }
+}
 pub(crate) const JOURNAL_SAVE_ERROR: Label = Label(
     "Non enregistré ({code}) : {detail}",
     "Not saved ({code}): {detail}",

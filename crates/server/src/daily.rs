@@ -1430,14 +1430,12 @@ details.fold[open] > summary::after { content: "\2212"; }
         let outcome = save(&app, &auth, &form.date, Edit::Replace(form.text.clone()));
         match outcome {
             Ok(result) => {
-                let summary = language.format(
-                    i18n::JOURNAL_SAVE_SUMMARY,
-                    &[
-                        ("created", &result["created"].to_string()),
-                        ("superseded", &result["superseded"].to_string()),
-                        ("retired", &result["retired"].to_string()),
-                        ("unchanged", &result["unchanged"].to_string()),
-                    ],
+                let summary = i18n::journal_save_summary(
+                    language,
+                    result["created"].as_u64().unwrap_or_default(),
+                    result["superseded"].as_u64().unwrap_or_default(),
+                    result["retired"].as_u64().unwrap_or_default(),
+                    result["unchanged"].as_u64().unwrap_or_default(),
                 );
                 let encoded: String = summary.bytes().map(|b| format!("%{b:02X}")).collect();
                 Redirect::to(&format!("/journal?date={}&saved={}", form.date, encoded)).into_response()

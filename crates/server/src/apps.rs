@@ -43,7 +43,7 @@ pub fn downloads_csp() -> String {
 /// Petit client injecté dans chaque page : `await arcula.call(op, arguments)`.
 const CLIENT: &str = "<script>(()=>{let n=0;const w=new Map();addEventListener('message',e=>{if(e.source!==parent)return;const p=w.get(e.data&&e.data.id);if(!p)return;w.delete(e.data.id);e.data.ok?p.ok(e.data.data):p.ko(new Error(e.data.error))});window.arcula={call(op,args){return new Promise((ok,ko)=>{const id=++n;w.set(id,{ok,ko});parent.postMessage({id,op,args:args||{}},'*')})}}})()</script>";
 
-const BRIDGE: &str = "<script>(()=>{const f=document.getElementById('page-app');addEventListener('message',async e=>{if(e.source!==f.contentWindow)return;const m=e.data||{};let out;try{const r=await fetch(f.dataset.api,{method:'POST',credentials:'same-origin',headers:{'content-type':'application/json'},body:JSON.stringify({csrf:(document.cookie.match(/(?:^|;\\s*)arcula_csrf=([^;]+)/)||[])[1]||f.dataset.csrf,op:m.op,args:m.args})});const b=await r.json();out=r.ok?{id:m.id,ok:true,data:b}:{id:m.id,ok:false,error:b.error}}catch(_){out={id:m.id,ok:false,error:'Connexion interrompue. Réessayez.'}}f.contentWindow.postMessage(out,'*')})})()</script>";
+const BRIDGE: &str = "<script>(()=>{const f=document.getElementById('page-app');addEventListener('message',async e=>{if(e.source!==f.contentWindow)return;const m=e.data||{};let out;try{const r=await fetch(f.dataset.api,{method:'POST',credentials:'same-origin',headers:{'content-type':'application/json'},body:JSON.stringify({csrf:(document.cookie.match(/(?:^|;\\s*)arcula_csrf=([^;]+)/)||[])[1]||f.dataset.csrf,op:m.op,args:m.args})});const b=await r.json();out=r.ok?{id:m.id,ok:true,data:b}:{id:m.id,ok:false,error:b.error}}catch(_){out={id:m.id,ok:false,error:document.documentElement.lang==='en'?'Connection interrupted. Try again.':'Connexion interrompue. Réessayez.'}}f.contentWindow.postMessage(out,'*')})})()</script>";
 
 pub struct Page {
     pub id: String,
@@ -105,27 +105,31 @@ fn live_base(app: &App, account: &str, space: &str, id: &str) -> Option<Base> {
     found
 }
 
-fn no_base() -> Response {
-    (StatusCode::NOT_FOUND, crate::site::page("Base introuvable", "<h1>Base introuvable</h1><p>Cette base n'existe pas ou a été retirée.</p><p><a href=\"/app/bases\">Retour aux bases</a></p>")).into_response()
+fn no_base(language: Language) -> Response {
+    let title = language.text(i18n::TABLE_NOT_FOUND_TITLE);
+    let detail = language.text(i18n::TABLE_NOT_FOUND_DETAIL);
+    let backlink = language.text(i18n::BACK_TO_TABLES);
+    let body = format!("<h1>{title}</h1><p>{detail}</p><p><a href=\"/app/bases\">{backlink}</a></p>");
+    (StatusCode::NOT_FOUND, crate::site::memory_page(language, title, &body)).into_response()
 }
 
 pub async fn table_page(State(app): State<App>, headers: HeaderMap, Path((space, id)): Path<(String, String)>) -> Response {
-    let Some(account) = current_account(&app, &headers) else { return Redirect::to("/").into_response() };
-    let Some(base) = live_base(&app, &account, &space, &id) else { return no_base() };
-    let url = format!("/app/base/{}/{}", escape(&base.space), escape(&base.id));
     let language = Language::negotiate(&headers);
+    let Some(account) = current_account(&app, &headers) else { return Redirect::to("/").into_response() };
+    let Some(base) = live_base(&app, &account, &space, &id) else { return no_base(language) };
+    let url = format!("/app/base/{}/{}", escape(&base.space), escape(&base.id));
     let export_label = language.text(i18n::TABLE_EXPORT_CSV);
     let export = format!(" <a href=\"{url}/export.csv\" download>{export_label}</a>");
     host(language, &base.name, ("/app/bases", language.text(i18n::TABLES)), &export, &format!("{url}/grille"), &format!("{url}/api"), &csrf_token(&headers))
 }
 
 pub async fn table_content(State(app): State<App>, headers: HeaderMap, Path((space, id)): Path<(String, String)>) -> Response {
-    let Some(account) = current_account(&app, &headers) else { return no_base() };
-    let Some(base) = live_base(&app, &account, &space, &id) else { return no_base() };
+    let language = Language::negotiate(&headers);
+    let Some(account) = current_account(&app, &headers) else { return no_base(language) };
+    let Some(base) = live_base(&app, &account, &space, &id) else { return no_base(language) };
     let columns: Vec<Value> = base.columns.iter().map(|c| json!({ "name": c.name, "label": crate::words::label(&c.name), "kind": c.kind, "required": c.required })).collect();
     // « < » échappé : un nom de colonne ne peut pas fermer la balise script.
     let meta = json!({ "columns": columns, "readonly": base.is_view }).to_string().replace('<', "\\u003c");
-    let language = Language::negotiate(&headers);
     let html = TABLE.replace("@@lang@@", language.code());
     let mut response = isolated(html.replacen("<head>", &format!("<head>{CLIENT}<script>const TABLE={meta}</script>"), 1));
     language.set_headers(response.headers_mut());
@@ -165,8 +169,9 @@ fn csv_field(text: &str) -> String {
 }
 
 pub async fn table_export(State(app): State<App>, headers: HeaderMap, Path((space, id)): Path<(String, String)>) -> Response {
+    let language = Language::negotiate(&headers);
     let Some(account) = current_account(&app, &headers) else { return Redirect::to("/").into_response() };
-    let Some(base) = live_base(&app, &account, &space, &id) else { return no_base() };
+    let Some(base) = live_base(&app, &account, &space, &id) else { return no_base(language) };
     let line = |cells: Vec<String>| cells.iter().map(|c| csv_field(c)).collect::<Vec<_>>().join(";") + "\r\n";
     let mut csv = String::from("\u{feff}") + &line(base.columns.iter().map(|c| c.name.clone()).collect());
     for row in base.active_rows() {
@@ -197,58 +202,129 @@ fn live_space(app: &App, account: &str, space: &str) -> bool {
     state.spaces.contains_key(&(account.to_string(), space.to_string())) && !state.is_retired(account, space)
 }
 
-fn no_space() -> Response {
-    (StatusCode::NOT_FOUND, crate::site::page("Espace introuvable", "<h1>Espace introuvable</h1><p><a href=\"/app/files\">Retour aux fichiers</a></p>")).into_response()
+fn no_space(language: Language) -> Response {
+    let title = language.text(i18n::FILES_SPACE_NOT_FOUND);
+    let back = language.text(i18n::FILES_BACK);
+    let body = format!("<h1>{title}</h1><p><a href=\"/app/files\">{back}</a></p>");
+    (
+        StatusCode::NOT_FOUND,
+        crate::site::localized_page(language, title, &body, true),
+    )
+        .into_response()
 }
 
 pub async fn files_list(State(app): State<App>, headers: HeaderMap) -> Response {
-    let Some(account) = current_account(&app, &headers) else { return Redirect::to("/").into_response() };
-    let Some(state) = app.memory(&account).and_then(|s| s.state().ok()) else { return no_space() };
-    let mut body = String::from("<h1>Fichiers</h1><p class=\"muted\">Un dépôt par espace. Vos assistants voient les fichiers déposés.</p><ul>");
-    for (_, space) in state.spaces.keys().filter(|(owner, space)| owner == &account && !state.is_retired(&account, space)) {
-        let count = state.files.values().filter(|f| f.account == account && &f.space == space && f.status == FileStatus::Active && !is_page(&f.name)).count();
-        body += &format!("<li><a href=\"/app/files/{}\">{}</a> <span class=\"muted\">{count} fichier{}</span></li>", escape(space), escape(&crate::words::label(space)), if count > 1 { "s" } else { "" });
+    let language = Language::negotiate(&headers);
+    let Some(account) = current_account(&app, &headers) else {
+        return Redirect::to("/").into_response();
+    };
+    let Some(state) = app.memory(&account).and_then(|store| store.state().ok()) else {
+        return no_space(language);
+    };
+    let title = language.text(i18n::FILES);
+    let intro = language.text(i18n::FILES_INTRO);
+    let mut body = format!("<h1>{title}</h1><p class=\"muted\">{intro}</p><ul>");
+    for (_, space) in state
+        .spaces
+        .keys()
+        .filter(|(owner, space)| owner == &account && !state.is_retired(&account, space))
+    {
+        let count = state
+            .files
+            .values()
+            .filter(|file| {
+                file.account == account
+                    && &file.space == space
+                    && file.status == FileStatus::Active
+                    && !is_page(&file.name)
+            })
+            .count();
+        let label = match language {
+            Language::French if count <= 1 => i18n::FILE_COUNT,
+            Language::English if count == 1 => i18n::FILE_COUNT,
+            _ => i18n::FILE_COUNT_PLURAL,
+        };
+        let count_label = language.format(label, &[("count", &count.to_string())]);
+        body += &format!(
+            "<li><a href=\"/app/files/{}\">{}</a> <span class=\"muted\">{count_label}</span></li>",
+            escape(space),
+            escape(&crate::words::label(space)),
+        );
     }
     body += "</ul>";
-    crate::site::page("Fichiers", &body).into_response()
+    crate::site::localized_page(language, title, &body, true)
 }
 
-pub async fn files_page(State(app): State<App>, headers: HeaderMap, Path(space): Path<String>) -> Response {
-    let Some(account) = current_account(&app, &headers) else { return Redirect::to("/").into_response() };
+pub async fn files_page(
+    State(app): State<App>,
+    headers: HeaderMap,
+    Path(space): Path<String>,
+) -> Response {
+    let language = Language::negotiate(&headers);
+    let Some(account) = current_account(&app, &headers) else {
+        return Redirect::to("/").into_response();
+    };
     if !live_space(&app, &account, &space) {
-        return no_space();
+        return no_space(language);
     }
     let url = format!("/app/files/{}", escape(&space));
-    host(Language::French, &crate::words::label(&space), ("/app/files", "Fichiers"), "", &format!("{url}/depot"), &format!("{url}/api"), &csrf_token(&headers))
+    host(
+        language,
+        &crate::words::label(&space),
+        ("/app/files", language.text(i18n::FILES)),
+        "",
+        &format!("{url}/depot"),
+        &format!("{url}/api"),
+        &csrf_token(&headers),
+    )
 }
 
-pub async fn files_content(State(app): State<App>, headers: HeaderMap, Path(space): Path<String>) -> Response {
-    let Some(account) = current_account(&app, &headers) else { return no_space() };
+pub async fn files_content(
+    State(app): State<App>,
+    headers: HeaderMap,
+    Path(space): Path<String>,
+) -> Response {
+    let language = Language::negotiate(&headers);
+    let Some(account) = current_account(&app, &headers) else {
+        return no_space(language);
+    };
     if !live_space(&app, &account, &space) {
-        return no_space();
+        return no_space(language);
     }
-    let mut response = isolated(FILES.replacen("<head>", &format!("<head>{CLIENT}"), 1));
+    let html = FILES.replace("@@lang@@", language.code());
+    let mut response = isolated(html.replacen("<head>", &format!("<head>{CLIENT}"), 1));
     response.extensions_mut().insert(Downloads);
+    language.set_headers(response.headers_mut());
     response
 }
 
-pub async fn files_api(State(app): State<App>, headers: HeaderMap, Path(space): Path<String>, Json(request): Json<Value>) -> Response {
-    let refuse = |status: StatusCode, text: &str| (status, Json(json!({ "error": text }))).into_response();
+pub async fn files_api(
+    State(app): State<App>,
+    headers: HeaderMap,
+    Path(space): Path<String>,
+    Json(request): Json<Value>,
+) -> Response {
+    let language = Language::negotiate(&headers);
+    let refuse = |status: StatusCode, label| {
+        (status, Json(json!({ "error": language.text(label) }))).into_response()
+    };
     if !csrf_ok(&headers, request["csrf"].as_str().unwrap_or("")) {
         eprintln!("apps: refus files_api /fichiers/{space} : csrf absent ou different");
-        return refuse(StatusCode::FORBIDDEN, "Session expirée. Rechargez la page.");
+        return refuse(StatusCode::FORBIDDEN, i18n::TABLE_SESSION_EXPIRED);
     }
     let Some(account) = current_account(&app, &headers) else {
         eprintln!("apps: refus files_api /fichiers/{space} : session inconnue");
-        return refuse(StatusCode::FORBIDDEN, "Session expirée. Rechargez la page.")
+        return refuse(StatusCode::FORBIDDEN, i18n::TABLE_SESSION_EXPIRED);
     };
     let op = request["op"].as_str().unwrap_or("");
-    if !live_space(&app, &account, &space) || !["files", "file", "put_file", "retire_file"].contains(&op) {
-        return refuse(StatusCode::BAD_REQUEST, "Opération inconnue.");
+    if !live_space(&app, &account, &space)
+        || !["files", "file", "put_file", "retire_file"].contains(&op)
+    {
+        return refuse(StatusCode::BAD_REQUEST, i18n::TABLE_UNKNOWN_OPERATION);
     }
     let mut auth = KeyAuth::local(&account);
     auth.name = account.clone();
-    answer(Language::French, operate(&app, &auth, &space, op, &request["args"]))
+    answer(language, operate(&app, &auth, &space, op, &request["args"]))
 }
 
 fn not_found() -> Response {
