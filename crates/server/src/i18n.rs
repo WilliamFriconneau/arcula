@@ -107,6 +107,22 @@ pub(crate) struct Label(&'static str, &'static str);
 pub(crate) const MEMORY: Label = Label("Mémoire", "Memory");
 pub(crate) const JOURNAL: Label = Label("Journal", "Journal");
 pub(crate) const TABLES: Label = Label("Tables", "Tables");
+pub(crate) const TABLE_EXPORT_CSV: Label = Label("Exporter en CSV", "Export CSV");
+pub(crate) const TABLE_SESSION_EXPIRED: Label = Label(
+    "Session expirée. Rechargez la page.",
+    "Your session has expired. Reload the page.",
+);
+pub(crate) const TABLE_NOT_FOUND: Label = Label("Base introuvable.", "Table not found.");
+pub(crate) const TABLE_UNKNOWN_OPERATION: Label =
+    Label("Opération inconnue.", "Unknown operation.");
+pub(crate) const TABLE_ROW_CHANGED: Label = Label(
+    "Cette ligne a changé. Rechargez la page.",
+    "This row has changed. Reload the page.",
+);
+pub(crate) const TABLE_SAVE_FAILED: Label = Label(
+    "Rien n'a été enregistré. Vérifiez les valeurs, puis réessayez.",
+    "Nothing was saved. Check the values and try again.",
+);
 pub(crate) const FILES: Label = Label("Fichiers", "Files");
 pub(crate) const CONNECTIONS: Label = Label("Connexions", "Connections");
 pub(crate) const ACCOUNT: Label = Label("Compte", "Account");
