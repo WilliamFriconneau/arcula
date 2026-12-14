@@ -465,3 +465,61 @@ async fn the_web_page_shows_each_entry_as_a_short_summary_with_time_and_writer()
     assert!(html.contains("<span class=\"entry-who\">Vous</span>"), "{html}");
 }
 
+
+#[tokio::test]
+async fn web_save_rechecks_the_page_version_after_a_concurrent_write() {
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("arcula.db");
+    let store = arcula_core::Store::open(&path).unwrap();
+    store.create_account("sample", None).unwrap();
+    let cookie = format!(
+        "arcula_session={}; arcula_csrf=c",
+        store.create_session("sample", 3600).unwrap(),
+    );
+    let app = arcula_server::app_at(store, false, path);
+    let auth = arcula_core::KeyAuth::local("sample");
+    let initial = arcula_server::daily::save(
+        &app, &auth, DAY, arcula_server::daily::Edit::Replace("- Original".into()),
+    ).unwrap();
+    let version = initial["version"].to_string();
+    let router = arcula_server::router_with_app(app.clone())
+        .layer(axum::Extension(ConnectInfo(SocketAddr::from(([127, 0, 0, 1], 4242)))));
+    let (started_tx, started_rx) = std::sync::mpsc::channel();
+    let (finished_tx, finished_rx) = std::sync::mpsc::channel();
+
+    let web = app.with_account_lock("sample", || {
+        let web = std::thread::spawn(move || {
+            let runtime = tokio::runtime::Builder::new_current_thread().enable_all().build().unwrap();
+            started_tx.send(()).unwrap();
+            let response = runtime.block_on(router.oneshot(
+                Request::post("/journal")
+                    .header("cookie", cookie)
+                    .header("accept-language", "en")
+                    .header("content-type", "application/x-www-form-urlencoded")
+                    .body(Body::from(format!("csrf=c&date={DAY}&base={}&text={}",
+                        urlencode(&version),
+                        urlencode("- Web draft"),
+                    )))
+                    .unwrap()
+            )).unwrap();
+            finished_tx.send(response).unwrap();
+        });
+        started_rx.recv().unwrap();
+        let early = finished_rx.recv_timeout(std::time::Duration::from_millis(500));
+        arcula_server::daily::save(
+            &app, &auth, DAY, arcula_server::daily::Edit::Append("- Concurrent entry".into()),
+        ).unwrap();
+        (web, early.ok())
+    }).unwrap();
+    let (thread, early) = web;
+    let response = early.unwrap_or_else(|| finished_rx.recv_timeout(std::time::Duration::from_secs(5)).unwrap());
+    thread.join().unwrap();
+    assert_eq!(response.status(), axum::http::StatusCode::OK);
+    let html = response.into_body().collect().await.unwrap().to_bytes();
+    assert!(std::str::from_utf8(&html).unwrap().contains("Web draft"));
+    let saved = arcula_server::daily::read(&app, &auth, DAY).unwrap();
+    let text = saved["text"].as_str().unwrap();
+    assert!(text.contains("Original"));
+    assert!(text.contains("Concurrent entry"));
+    assert!(!text.contains("Web draft"));
+}
