@@ -262,10 +262,29 @@ pub(crate) const JOURNAL_CONFLICT: Label = Label(
     "Non enregistré : la page a changé depuis son ouverture (un assistant ou un autre onglet). Votre texte est conservé ci-dessous ; rechargez la page, reprenez vos ajouts, puis enregistrez.",
     "Not saved: the page changed since it was opened (an assistant or another tab). Your text is kept below; reload the page, resume your additions, then save.",
 );
-pub(crate) const JOURNAL_SAVE_SUMMARY: Label = Label(
-    "Enregistré : {created} créée(s), {superseded} modifiée(s), {retired} retirée(s), {unchanged} inchangée(s).",
-    "Saved: {created} created, {superseded} modified, {retired} retired, {unchanged} unchanged.",
-);
+pub(crate) fn journal_save_summary(
+    language: Language,
+    created: u64,
+    modified: u64,
+    retired: u64,
+    unchanged: u64,
+) -> String {
+    match language {
+        Language::French => {
+            let suffix = |count| if count > 1 { "s" } else { "" };
+            format!(
+                "Enregistré : {created} créée{}, {modified} modifiée{}, {retired} retirée{}, {unchanged} inchangée{}.",
+                suffix(created),
+                suffix(modified),
+                suffix(retired),
+                suffix(unchanged),
+            )
+        }
+        Language::English => {
+            format!("Saved: {created} created, {modified} modified, {retired} retired, {unchanged} unchanged.")
+        }
+    }
+}
 pub(crate) const JOURNAL_SAVE_ERROR: Label = Label(
     "Non enregistré ({code}) : {detail}",
     "Not saved ({code}): {detail}",
