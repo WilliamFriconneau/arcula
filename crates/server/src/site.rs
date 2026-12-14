@@ -447,7 +447,7 @@ const SHELL_CSS: &str = r#"
     .top .bar { gap: .6rem; padding: 0 .75rem; height: 3.25rem; }
     .brand span { display: none; }
     .find { flex: 1 1 auto; }
-    .acct > summary { width: 2.5rem; height: 2.5rem; }
+    .find input, .acct-menu a, .acct-out { min-height: 2.75rem; }
     nav.tabs { position: fixed; left: 0; right: 0; bottom: 0; height: auto; z-index: 20; justify-content: space-around; gap: 0; padding: .3rem .25rem calc(.3rem + env(safe-area-inset-bottom)); background: var(--glass); -webkit-backdrop-filter: saturate(180%) blur(16px); backdrop-filter: saturate(180%) blur(16px); border-top: 1px solid var(--line); }
     nav.tabs a { flex: 1 1 0; flex-direction: column; gap: .15rem; padding: .25rem 0; min-height: 3rem; font-size: .68rem; font-weight: 550; justify-content: center; }
     nav.tabs a .ic { width: 1.45rem; height: 1.45rem; stroke-width: 1.9; }
