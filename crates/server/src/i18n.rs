@@ -113,6 +113,12 @@ pub(crate) const TABLE_SESSION_EXPIRED: Label = Label(
     "Your session has expired. Reload the page.",
 );
 pub(crate) const TABLE_NOT_FOUND: Label = Label("Base introuvable.", "Table not found.");
+pub(crate) const TABLE_NOT_FOUND_TITLE: Label = Label("Base introuvable", "Table not found");
+pub(crate) const TABLE_NOT_FOUND_DETAIL: Label = Label(
+    "Cette base n'existe pas ou a été retirée.",
+    "This table does not exist or has been retired.",
+);
+pub(crate) const BACK_TO_TABLES: Label = Label("Retour aux bases", "Back to tables");
 pub(crate) const TABLE_UNKNOWN_OPERATION: Label =
     Label("Opération inconnue.", "Unknown operation.");
 pub(crate) const TABLE_ROW_CHANGED: Label = Label(
@@ -133,6 +139,14 @@ pub(crate) const SEARCH_LABEL: Label = Label("Rechercher dans ma mémoire", "Sea
 pub(crate) const LOG_OUT: Label = Label("Se déconnecter", "Sign out");
 pub(crate) const MAIN_MENU: Label = Label("Menu principal", "Main menu");
 pub(crate) const DASHBOARDS: Label = Label("Tableaux", "Dashboards");
+pub(crate) const DASHBOARD_NOT_FOUND_TITLE: Label =
+    Label("Tableau de bord introuvable", "Dashboard not found");
+pub(crate) const DASHBOARD_NOT_FOUND_DETAIL: Label = Label(
+    "Ce tableau de bord n'existe pas ou a été retiré.",
+    "This dashboard does not exist or has been retired.",
+);
+pub(crate) const BACK_TO_DASHBOARDS: Label =
+    Label("Retour aux tableaux de bord", "Back to dashboards");
 pub(crate) const NAV_LOCAL_ACCOUNT: Label = Label("Compte local", "Local account");
 pub(crate) const NAV_ADMIN_ROLE: Label = Label(" · Administrateur", " · Administrator");
 pub(crate) const NAV_MY_ACCOUNT: Label = Label("Mon compte", "My account");
