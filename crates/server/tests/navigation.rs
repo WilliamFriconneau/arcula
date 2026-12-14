@@ -403,6 +403,29 @@ async fn the_header_search_keeps_the_query_and_empty_states_say_what_to_do() {
 }
 
 #[tokio::test]
+async fn search_result_counts_follow_the_browser_language() {
+    let f = fixture();
+    tool(&f, "space_create", json!({"name": "demo", "label": "Carnet fictif"})).await;
+    tool(&f, "memory_write", json!({"space": "demo", "title": "Boussole bleue"})).await;
+    tool(&f, "memory_write", json!({"space": "demo", "title": "Boussole verte"})).await;
+
+    for (language, query, expected) in [
+        ("en-GB", "introuvable", "0 results for “introuvable”"),
+        ("en-GB", "bleue", "1 result for “bleue”"),
+        ("en-GB", "boussole", "2 results for “boussole”"),
+        ("fr-FR", "introuvable", "0 résultat pour « introuvable »"),
+        ("fr-FR", "bleue", "1 résultat pour « bleue »"),
+        ("fr-FR", "boussole", "2 résultats pour « boussole »"),
+    ] {
+        let path = format!("/app/search?q={query}");
+        let (status, _, html) = get_language(&f, &path, &f.admin, Some(language)).await;
+        assert_eq!(status, StatusCode::OK, "{language}: {query}");
+        let summary = format!("<p class=\"muted meta\">{expected}</p>");
+        assert!(html.contains(&summary), "{language}: {query}, expected {summary}");
+    }
+}
+
+#[tokio::test]
 async fn texts_are_plain_and_admin_guides_stay_with_admins() {
     let f = fixture();
     let (_, aide) = get(&f, "/aide", &f.member).await;
