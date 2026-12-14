@@ -10,7 +10,8 @@ use axum::response::{IntoResponse, Redirect, Response};
 use serde_json::{json, Value};
 
 use crate::dashboards::WebDashboard;
-use crate::site::{csrf_ok, csrf_token, current_account, escape, page};
+use crate::i18n::{self, Language};
+use crate::site::{csrf_ok, csrf_token, current_account, escape, memory_page, page};
 use crate::ui::{enc, icon};
 use crate::vendor;
 use crate::words;
@@ -22,15 +23,13 @@ pub struct DashQuery {
     reprendre: Option<usize>,
 }
 
-fn not_found() -> Response {
-    (
-        StatusCode::NOT_FOUND,
-        page(
-            "Tableau de bord introuvable",
-            "<h1>Tableau de bord introuvable</h1><p>Ce tableau de bord n'existe pas ou a été retiré.</p><p><a href=\"/app/dashboards\">Retour aux tableaux de bord</a></p>",
-        ),
-    )
-        .into_response()
+fn not_found(headers: &HeaderMap) -> Response {
+    let language = Language::negotiate(headers);
+    let title = language.text(i18n::DASHBOARD_NOT_FOUND_TITLE);
+    let detail = language.text(i18n::DASHBOARD_NOT_FOUND_DETAIL);
+    let backlink = language.text(i18n::BACK_TO_DASHBOARDS);
+    let body = format!("<h1>{title}</h1><p>{detail}</p><p><a href=\"/app/dashboards\">{backlink}</a></p>");
+    (StatusCode::NOT_FOUND, memory_page(language, title, &body)).into_response()
 }
 
 fn unavailable() -> Response {
@@ -647,10 +646,10 @@ fn render_page(
     let WebDashboard { space: found_space, title, cards, .. } = match crate::dashboards::web_snapshot(app, &auth, id, arcula_core::now()) {
         Ok(done) => done,
         Err(("store_unavailable", _)) => return unavailable(),
-        Err(_) => return not_found(),
+        Err(_) => return not_found(headers),
     };
     if found_space != space {
-        return not_found();
+        return not_found(headers);
     }
     let csrf = csrf_token(headers);
     let mut body = format!(
@@ -772,11 +771,11 @@ pub async fn dashboard_entry(
     let auth = arcula_core::KeyAuth::local(&account);
     let WebDashboard { space: found_space, cards, .. } = match crate::dashboards::web_snapshot(&app, &auth, &id, arcula_core::now()) {
         Ok(done) => done,
-        Err(_) => return not_found(),
+        Err(_) => return not_found(&headers),
     };
     let card = match cards.get(index) {
         Some(card) if found_space == space && card["type"] == "entry" && card["error"].is_null() => card,
-        _ => return not_found(),
+        _ => return not_found(&headers),
     };
     let sent: HashMap<String, String> = form
         .iter()
