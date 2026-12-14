@@ -7,7 +7,7 @@
 use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
 
-use arcula_core::{EventKind, NotePayload};
+use arcula_core::{Error, EventKind, NotePayload, NoteStatus};
 use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
 
@@ -271,6 +271,10 @@ pub fn sync(app: &App, account: &str, root: &Path) -> Report {
                     .title
                     .unwrap_or_else(|| "Sans titre".to_string());
                 if let Some(note) = existing {
+                    if !matches!(note.status, NoteStatus::Active | NoteStatus::Confirmed) {
+                        report.skipped += 1;
+                        continue;
+                    }
                     if note.title == title && note.body == body && note.tags == parsed.tags {
                         continue;
                     }
@@ -282,16 +286,27 @@ pub fn sync(app: &App, account: &str, root: &Path) -> Report {
                         links: note.links.clone(),
                         source: Some("fichier".to_string()),
                         pinned: parsed.pinned,
-                        replaces: None,
+                        replaces: note.replaces.clone(),
                     };
-                    let _ = store.append(
+                    // Recheck under the write lock: the note may have been retired
+                    // or replaced after the folder scan.
+                    match store.update_note_checked(
                         account,
                         &note.space,
-                        EventKind::NoteUpdated,
+                        &note.id,
                         "file",
-                        serde_json::to_value(payload).unwrap_or_default(),
-                    );
-                    report.updated += 1;
+                        report.at,
+                        EventKind::NoteUpdated,
+                        &payload,
+                        true,
+                    ) {
+                        Ok(_) => report.updated += 1,
+                        Err(Error::Update(_)) => report.skipped += 1,
+                        Err(error) => {
+                            report.error = Some(error.to_string());
+                            return report;
+                        }
+                    }
                 } else {
                     if !known_spaces.contains(&space) {
                         let _ = store.append(
@@ -397,5 +412,55 @@ pub fn tick(app: &App) {
         if let Ok(text) = serde_json::to_string(&report) {
             let _ = store.set_setting("markdown_last_report", &text);
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use arcula_core::Store;
+    use serde_json::json;
+
+    #[test]
+    fn changed_markdown_does_not_restore_a_retracted_note() {
+        let data = tempfile::tempdir().unwrap();
+        let db_path = data.path().join("arcula.db");
+        let store = Store::open(&db_path).unwrap();
+        store.create_account("sample", None).unwrap();
+        let app = crate::app_at(store, false, db_path);
+        let mut memory = app.memory("sample").unwrap();
+        memory
+            .append(
+                "sample",
+                "inbox",
+                EventKind::NoteCreated,
+                "test",
+                json!({"note_id": "sample-note", "title": "Sample", "body": "Original"}),
+            )
+            .unwrap();
+
+        let folder = tempfile::tempdir().unwrap();
+        assert_eq!(sync(&app, "sample", folder.path()).written, 1);
+        let file = folder.path().join("inbox/sample-note.md");
+        let original = std::fs::read_to_string(&file).unwrap();
+
+        memory
+            .append(
+                "sample",
+                "inbox",
+                EventKind::NoteRetracted,
+                "test",
+                json!({"note_id": "sample-note"}),
+            )
+            .unwrap();
+        std::fs::write(&file, original.replace("Original", "Offline change")).unwrap();
+
+        let report = sync(&app, "sample", folder.path());
+        let state = memory.state().unwrap();
+        let note = state.note("sample", "inbox", "sample-note").unwrap();
+        assert_eq!(note.status, NoteStatus::Retracted);
+        assert_eq!(note.body, "Original");
+        assert_eq!(report.updated, 0);
+        assert!(std::fs::read_to_string(&file).unwrap().contains("status: retracted"));
     }
 }
