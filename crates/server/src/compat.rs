@@ -1070,7 +1070,26 @@ fn run(app: &App, auth: &KeyAuth, name: &str, args: &Value) -> Result<Value, Fai
                 })
                 .collect();
             if name == "recall" {
-                found.sort_by(|a, b| b.pinned.cmp(&a.pinned).then(b.updated_at.cmp(&a.updated_at)));
+                // Relevance first, pinning second, recency third: a pinned note no longer
+                // jumps the queue of a more relevant result. Relevance is the term
+                // frequency of the query words (the AND filter already guarantees every
+                // word is present, so "words present" alone would not differentiate).
+                let relevance = |note: &&Note| -> u64 {
+                    if words.is_empty() {
+                        return 0;
+                    }
+                    let hay =
+                        format!("{} {} {} {}", note.title, note.body, note.tags.join(" "), note.space)
+                            .to_lowercase();
+                    words.iter().map(|w| hay.matches(w).count() as u64).sum()
+                };
+                let mut scored: Vec<(u64, &Note)> = found.iter().map(|n| (relevance(n), *n)).collect();
+                scored.sort_by(|a, b| {
+                    b.0.cmp(&a.0)
+                        .then(b.1.pinned.cmp(&a.1.pinned))
+                        .then(b.1.updated_at.cmp(&a.1.updated_at))
+                });
+                found = scored.into_iter().map(|(_, n)| n).collect();
             } else if pinned == Some(true) {
                 found.sort_by(|a, b| b.updated_at.cmp(&a.updated_at));
             } else {
