@@ -8,13 +8,16 @@ use axum::{
     response::{IntoResponse, Response},
 };
 
-use crate::site::{escape, external_base, page_public};
+use crate::i18n::Language;
+use crate::site::{escape, external_base, localized_page};
 use crate::App;
 
 const CONSENT: &[u8] = include_bytes!("tutorial/autorisation.png");
 const GRANTS: &[u8] = include_bytes!("tutorial/acces.png");
 
-const BODY: &str = r##"<h1>Brancher Arcula à votre IA</h1>
+const ENGLISH_BODY: &str = include_str!("tutorial/brancher.en.html");
+
+const FRENCH_BODY: &str = r##"<h1>Brancher Arcula à votre IA</h1>
 <p>Quatre étapes : avoir une mémoire, y mettre des données, la relier à votre assistant, garder la main sur ses accès.</p>
 <p><a href="#compte">1. Votre mémoire</a> · <a href="#donnees">2. Vos données</a> · <a href="#assistant">3. Votre assistant</a> · <a href="#acces">4. Les accès</a></p>
 
@@ -187,12 +190,18 @@ opencode mcp list</pre>
 <p><a href="/">Retour à l'accueil</a> · <a href="/account">Mon compte</a></p>"##;
 
 pub async fn page(State(app): State<App>, headers: HeaderMap) -> Response {
+    let language = Language::negotiate(&headers);
+    let (title, body) = match language {
+        Language::French => ("Brancher Arcula à votre IA", FRENCH_BODY),
+        Language::English => ("Connect Arcula to your AI", ENGLISH_BODY),
+    };
     let address = format!("{}/mcp", external_base(&app, &headers));
-    page_public(
-        "Brancher Arcula à votre IA",
-        &BODY.replace("@@URL@@", &escape(&address)),
+    localized_page(
+        language,
+        title,
+        &body.replace("@@URL@@", &escape(&address)),
+        false,
     )
-    .into_response()
 }
 
 fn png(bytes: &'static [u8]) -> Response {
