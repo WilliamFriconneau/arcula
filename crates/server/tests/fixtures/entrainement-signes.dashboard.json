@@ -1,0 +1,569 @@
+{
+  "version": 2,
+  "title": "Entraînement — Signes",
+  "cards": [
+    {
+      "type": "vega",
+      "title": "Sommeil par nuit · heures totales, 14 derniers jours",
+      "base": "b7c174f579e24b6b87708e20c625f9be",
+      "columns": [
+        "date",
+        "sommeil_total_h"
+      ],
+      "period_days": 14,
+      "limit": 100,
+      "sort": "-date",
+      "width": "w12",
+      "spec": {
+        "$schema": "https://vega.github.io/schema/vega-lite/v5.json",
+        "data": {
+          "values": []
+        },
+        "width": "container",
+        "height": 230,
+        "autosize": {
+          "type": "fit-x",
+          "contains": "padding"
+        },
+        "config": {
+          "background": "transparent",
+          "font": "-apple-system, BlinkMacSystemFont, 'Segoe UI', sans-serif",
+          "view": {
+            "stroke": null
+          },
+          "axis": {
+            "labelColor": "#8f8a80",
+            "titleColor": "#8f8a80",
+            "labelFontSize": 11,
+            "titleFontSize": 11,
+            "titleFontWeight": "normal",
+            "domain": false,
+            "ticks": false,
+            "gridColor": "#8f8a80",
+            "gridOpacity": 0.28,
+            "gridDash": [
+              3,
+              4
+            ],
+            "labelPadding": 6
+          },
+          "axisX": {
+            "grid": false
+          },
+          "legend": {
+            "orient": "top",
+            "direction": "horizontal",
+            "title": null,
+            "symbolType": "circle",
+            "symbolSize": 110,
+            "symbolStrokeWidth": 2,
+            "symbolFillColor": "transparent",
+            "labelColor": "#8f8a80",
+            "labelFontSize": 12,
+            "columnPadding": 18,
+            "offset": 4
+          },
+          "line": {
+            "strokeWidth": 2.4,
+            "interpolate": "monotone"
+          }
+        },
+        "transform": [
+          {
+            "filter": "isValid(datum.date) && isValid(datum.sommeil_total_h)"
+          }
+        ],
+        "mark": {
+          "type": "bar",
+          "color": "#e8c66a",
+          "cornerRadiusEnd": 3
+        },
+        "encoding": {
+          "x": {
+            "field": "date",
+            "type": "temporal",
+            "axis": {
+              "format": "%d/%m"
+            }
+          },
+          "y": {
+            "field": "sommeil_total_h",
+            "type": "quantitative",
+            "title": "heures",
+            "scale": {
+              "zero": true
+            }
+          },
+          "tooltip": [
+            {
+              "field": "date",
+              "type": "temporal",
+              "title": "Réveil",
+              "format": "%d/%m/%Y"
+            },
+            {
+              "field": "sommeil_total_h",
+              "type": "quantitative",
+              "title": "Sommeil",
+              "format": ".1f"
+            }
+          ]
+        }
+      }
+    },
+    {
+      "type": "vega",
+      "title": "Récupération : VFC et pouls au repos · moyenne 7 jours. VFC haute et pouls bas = bien récupéré.",
+      "base": "b7c174f579e24b6b87708e20c625f9be",
+      "columns": [
+        "date",
+        "vfc_ms",
+        "fc_repos"
+      ],
+      "period_days": 30,
+      "limit": 100,
+      "sort": "-date",
+      "width": "w12",
+      "spec": {
+        "$schema": "https://vega.github.io/schema/vega-lite/v5.json",
+        "data": {
+          "values": []
+        },
+        "width": "container",
+        "height": 230,
+        "autosize": {
+          "type": "fit-x",
+          "contains": "padding"
+        },
+        "config": {
+          "background": "transparent",
+          "font": "-apple-system, BlinkMacSystemFont, 'Segoe UI', sans-serif",
+          "view": {
+            "stroke": null
+          },
+          "axis": {
+            "labelColor": "#8f8a80",
+            "titleColor": "#8f8a80",
+            "labelFontSize": 11,
+            "titleFontSize": 11,
+            "titleFontWeight": "normal",
+            "domain": false,
+            "ticks": false,
+            "gridColor": "#8f8a80",
+            "gridOpacity": 0.28,
+            "gridDash": [
+              3,
+              4
+            ],
+            "labelPadding": 6
+          },
+          "axisX": {
+            "grid": false
+          },
+          "legend": {
+            "orient": "top",
+            "direction": "horizontal",
+            "title": null,
+            "symbolType": "circle",
+            "symbolSize": 110,
+            "symbolStrokeWidth": 2,
+            "symbolFillColor": "transparent",
+            "labelColor": "#8f8a80",
+            "labelFontSize": 12,
+            "columnPadding": 18,
+            "offset": 4
+          },
+          "line": {
+            "strokeWidth": 2.4,
+            "interpolate": "monotone"
+          }
+        },
+        "transform": [
+          {
+            "filter": "isValid(datum.date)"
+          },
+          {
+            "calculate": "utcdate(datum.date) + ' ' + ['janv.','févr.','mars','avr.','mai','juin','juil.','août','sept.','oct.','nov.','déc.'][utcmonth(datum.date)]",
+            "as": "jour"
+          }
+        ],
+        "layer": [
+          {
+            "transform": [
+              {
+                "filter": "isValid(datum.vfc_ms)"
+              },
+              {
+                "window": [
+                  {
+                    "op": "mean",
+                    "field": "vfc_ms",
+                    "as": "vfc_ms_7j"
+                  }
+                ],
+                "sort": [
+                  {
+                    "field": "date"
+                  }
+                ],
+                "frame": [
+                  -3,
+                  3
+                ]
+              }
+            ],
+            "layer": [
+              {
+                "mark": {
+                  "type": "line",
+                  "interpolate": "monotone"
+                },
+                "encoding": {
+                  "x": {
+                    "field": "date",
+                    "type": "temporal",
+                    "scale": {
+                      "type": "utc"
+                    },
+                    "title": null,
+                    "axis": {
+                      "labelExpr": "utcdate(datum.value) + ' ' + ['janv.','févr.','mars','avr.','mai','juin','juil.','août','sept.','oct.','nov.','déc.'][utcmonth(datum.value)]",
+                      "tickCount": {
+                        "interval": "week",
+                        "step": 1
+                      },
+                      "labelOverlap": true,
+                      "labelSeparation": 6
+                    }
+                  },
+                  "y": {
+                    "field": "vfc_ms_7j",
+                    "type": "quantitative",
+                    "scale": {
+                      "zero": false,
+                      "nice": true
+                    },
+                    "axis": {
+                      "title": "VFC (ms)",
+                      "titleColor": "#4f7fe8",
+                      "orient": "left",
+                      "tickCount": 5
+                    }
+                  },
+                  "color": {
+                    "datum": "VFC SDNN",
+                    "type": "nominal",
+                    "scale": {
+                      "domain": [
+                        "VFC SDNN",
+                        "Pouls au repos"
+                      ],
+                      "range": [
+                        "#4f7fe8",
+                        "#e2703a"
+                      ]
+                    }
+                  }
+                }
+              },
+              {
+                "mark": {
+                  "type": "point",
+                  "filled": true,
+                  "size": 22,
+                  "opacity": 0.45
+                },
+                "encoding": {
+                  "x": {
+                    "field": "date",
+                    "type": "temporal",
+                    "scale": {
+                      "type": "utc"
+                    },
+                    "title": null,
+                    "axis": {
+                      "labelExpr": "utcdate(datum.value) + ' ' + ['janv.','févr.','mars','avr.','mai','juin','juil.','août','sept.','oct.','nov.','déc.'][utcmonth(datum.value)]",
+                      "tickCount": {
+                        "interval": "week",
+                        "step": 1
+                      },
+                      "labelOverlap": true,
+                      "labelSeparation": 6
+                    }
+                  },
+                  "y": {
+                    "field": "vfc_ms",
+                    "type": "quantitative",
+                    "scale": {
+                      "zero": false,
+                      "nice": true
+                    },
+                    "axis": {
+                      "title": "VFC (ms)",
+                      "titleColor": "#4f7fe8",
+                      "orient": "left",
+                      "tickCount": 5
+                    }
+                  },
+                  "color": {
+                    "datum": "VFC SDNN",
+                    "type": "nominal",
+                    "scale": {
+                      "domain": [
+                        "VFC SDNN",
+                        "Pouls au repos"
+                      ],
+                      "range": [
+                        "#4f7fe8",
+                        "#e2703a"
+                      ]
+                    }
+                  },
+                  "tooltip": [
+                    {
+                      "field": "jour",
+                      "title": "Jour"
+                    },
+                    {
+                      "field": "vfc_ms",
+                      "title": "VFC SDNN (ms)",
+                      "format": ".0f"
+                    },
+                    {
+                      "field": "vfc_ms_7j",
+                      "title": "Moyenne 7 j",
+                      "format": ".0f"
+                    }
+                  ]
+                }
+              }
+            ],
+            "resolve": {
+              "scale": {
+                "y": "shared"
+              }
+            }
+          },
+          {
+            "transform": [
+              {
+                "filter": "isValid(datum.fc_repos)"
+              },
+              {
+                "window": [
+                  {
+                    "op": "mean",
+                    "field": "fc_repos",
+                    "as": "fc_repos_7j"
+                  }
+                ],
+                "sort": [
+                  {
+                    "field": "date"
+                  }
+                ],
+                "frame": [
+                  -3,
+                  3
+                ]
+              }
+            ],
+            "layer": [
+              {
+                "mark": {
+                  "type": "line",
+                  "interpolate": "monotone"
+                },
+                "encoding": {
+                  "x": {
+                    "field": "date",
+                    "type": "temporal",
+                    "scale": {
+                      "type": "utc"
+                    },
+                    "title": null,
+                    "axis": {
+                      "labelExpr": "utcdate(datum.value) + ' ' + ['janv.','févr.','mars','avr.','mai','juin','juil.','août','sept.','oct.','nov.','déc.'][utcmonth(datum.value)]",
+                      "tickCount": {
+                        "interval": "week",
+                        "step": 1
+                      },
+                      "labelOverlap": true,
+                      "labelSeparation": 6
+                    }
+                  },
+                  "y": {
+                    "field": "fc_repos_7j",
+                    "type": "quantitative",
+                    "scale": {
+                      "zero": false,
+                      "nice": true
+                    },
+                    "axis": {
+                      "title": "Pouls (bpm)",
+                      "titleColor": "#e2703a",
+                      "orient": "right",
+                      "grid": false,
+                      "tickCount": 5
+                    }
+                  },
+                  "color": {
+                    "datum": "Pouls au repos",
+                    "type": "nominal"
+                  }
+                }
+              },
+              {
+                "mark": {
+                  "type": "point",
+                  "filled": true,
+                  "size": 22,
+                  "opacity": 0.45
+                },
+                "encoding": {
+                  "x": {
+                    "field": "date",
+                    "type": "temporal",
+                    "scale": {
+                      "type": "utc"
+                    },
+                    "title": null,
+                    "axis": {
+                      "labelExpr": "utcdate(datum.value) + ' ' + ['janv.','févr.','mars','avr.','mai','juin','juil.','août','sept.','oct.','nov.','déc.'][utcmonth(datum.value)]",
+                      "tickCount": {
+                        "interval": "week",
+                        "step": 1
+                      },
+                      "labelOverlap": true,
+                      "labelSeparation": 6
+                    }
+                  },
+                  "y": {
+                    "field": "fc_repos",
+                    "type": "quantitative",
+                    "scale": {
+                      "zero": false,
+                      "nice": true
+                    },
+                    "axis": {
+                      "title": "Pouls (bpm)",
+                      "titleColor": "#e2703a",
+                      "orient": "right",
+                      "grid": false,
+                      "tickCount": 5
+                    }
+                  },
+                  "color": {
+                    "datum": "Pouls au repos",
+                    "type": "nominal"
+                  },
+                  "tooltip": [
+                    {
+                      "field": "jour",
+                      "title": "Jour"
+                    },
+                    {
+                      "field": "fc_repos",
+                      "title": "Pouls au repos (bpm)",
+                      "format": ".0f"
+                    },
+                    {
+                      "field": "fc_repos_7j",
+                      "title": "Moyenne 7 j",
+                      "format": ".0f"
+                    }
+                  ]
+                }
+              }
+            ],
+            "resolve": {
+              "scale": {
+                "y": "shared"
+              }
+            }
+          },
+          {
+            "transform": [
+              {
+                "aggregate": [
+                  {
+                    "op": "max",
+                    "field": "date",
+                    "as": "der"
+                  }
+                ]
+              },
+              {
+                "calculate": "'Dernière valeur : ' + utcdate(datum.der) + ' ' + ['janv.','févr.','mars','avr.','mai','juin','juil.','août','sept.','oct.','nov.','déc.'][utcmonth(datum.der)]",
+                "as": "t"
+              }
+            ],
+            "mark": {
+              "type": "text",
+              "align": "right",
+              "baseline": "top",
+              "fontSize": 11,
+              "color": "#8f8a80",
+              "x": {
+                "expr": "width"
+              },
+              "y": {
+                "expr": "height + 26"
+              }
+            },
+            "encoding": {
+              "text": {
+                "field": "t"
+              }
+            }
+          }
+        ],
+        "resolve": {
+          "scale": {
+            "y": "independent"
+          }
+        }
+      }
+    },
+    {
+      "type": "table",
+      "title": "Symptômes · 7 derniers jours",
+      "base": "3cbce29158bb4e218de953b860c04e04",
+      "columns": [
+        "date",
+        "libelle",
+        "intensite"
+      ],
+      "labels": {
+        "date": "Date",
+        "libelle": "Symptôme",
+        "intensite": "Intensité"
+      },
+      "period_days": 7,
+      "limit": 30,
+      "sort": "-date",
+      "width": "w12"
+    },
+    {
+      "type": "table",
+      "title": "Humeur · 7 derniers jours",
+      "base": "7ea6b8ddba264093a4c8f1fc09a973cd",
+      "columns": [
+        "date",
+        "heure",
+        "valence_libelle",
+        "emotions"
+      ],
+      "labels": {
+        "date": "Date",
+        "heure": "Heure",
+        "valence_libelle": "Humeur",
+        "emotions": "Émotions"
+      },
+      "period_days": 7,
+      "limit": 30,
+      "sort": "-date",
+      "width": "w12"
+    }
+  ]
+}
