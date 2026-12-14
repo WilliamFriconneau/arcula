@@ -157,6 +157,52 @@ try {
   const notePath = `/app/note/outillage-annexe/${todo.note.id}`;
   const shoot = async (p, name) => { if (shots) await p.screenshot({ path: join(shots, `${name}.png`) }); };
 
+  // The keyboard skip link must stay above the sticky header.
+  const skipFailures = [];
+  let skipCases = 0;
+  for (const width of [320, 390, 800]) {
+    for (const [locale, label] of [["fr-FR", "Aller au contenu"], ["en-GB", "Skip to content"]]) {
+      for (const colorScheme of ["light", "dark"]) {
+        const context = await browser.newContext({
+          viewport: { width, height: 844 }, locale, colorScheme,
+          storageState: await desktop.storageState(),
+        });
+        const keyboardPage = await context.newPage();
+        for (const route of ["/account", "/app/search?q=todo"]) {
+          await keyboardPage.goto(url + route);
+          await keyboardPage.keyboard.press("Tab");
+          const link = keyboardPage.getByRole("link", { name: label, exact: true });
+          const measured = await link.evaluate((element) => {
+            const box = element.getBoundingClientRect();
+            const style = getComputedStyle(element);
+            const outline = parseFloat(style.outlineWidth) + parseFloat(style.outlineOffset);
+            const covered = [box.left + 8, (box.left + box.right) / 2, box.right - 8].some((x) =>
+              [box.top + 8, (box.top + box.bottom) / 2, box.bottom - 8].some((y) =>
+                !element.contains(document.elementFromPoint(x, y))));
+            return {
+              focused: element === document.activeElement,
+              outline: style.outlineStyle !== "none" && outline > 0,
+              inViewport: box.top >= outline && box.left >= outline &&
+                box.bottom + outline <= innerHeight && box.right + outline <= innerWidth,
+              covered,
+            };
+          });
+          await keyboardPage.keyboard.press("Enter");
+          const focusedContent = await keyboardPage.locator("#contenu").evaluate((main) =>
+            location.hash === "#contenu" && document.activeElement === main);
+          skipCases++;
+          if (!measured.focused || !measured.outline || !measured.inViewport || measured.covered || !focusedContent) {
+            skipFailures.push({ route, width, locale, colorScheme, ...measured, focusedContent });
+          }
+        }
+        await context.close();
+      }
+    }
+  }
+  assert.equal(skipCases, 24);
+  assert.deepEqual(skipFailures, [], JSON.stringify(skipFailures));
+  console.log(`ok : lien d’évitement visible et focus sur le contenu (${skipCases}/24)`);
+
   const report = {};
   for (const [label, context] of [["ordinateur", desktop], ["téléphone", await browser.newContext({ viewport: { width: 390, height: 844 }, locale: "fr-FR", deviceScaleFactor: 2, isMobile: true, hasTouch: true, storageState: await desktop.storageState() })]]) {
     const p = label === "ordinateur" ? page : await context.newPage();

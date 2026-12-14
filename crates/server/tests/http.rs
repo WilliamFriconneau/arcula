@@ -560,7 +560,7 @@ async fn pages_offer_a_skip_link_and_a_visible_focus_ring() {
     let text = String::from_utf8(body.to_vec()).unwrap();
     // A keyboard user can jump past the navigation.
     assert!(text.contains(r##"<a class="skip" href="#contenu">"##));
-    assert!(text.contains(r##"<main id="contenu">"##));
+    assert!(text.contains(r##"<main id="contenu" tabindex="-1">"##));
     // The focus ring is drawn by the stylesheet instead of the browser default,
     // which had a 1.13:1 contrast on the dark buttons.
     assert!(text.contains(":focus-visible { outline: 3px solid var(--accent);"));
