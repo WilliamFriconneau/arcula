@@ -4153,11 +4153,12 @@ pub async fn search_page(
             language.text(i18n::SEARCH_EMPTY)
         ));
     } else {
-        let count = plural(
-            hits.len(),
-            language.text(i18n::RESULT),
-            language.text(i18n::RESULTS),
-        );
+        let total = hits.len();
+        let noun = match (language, total) {
+            (Language::French, 0) | (_, 1) => i18n::RESULT,
+            _ => i18n::RESULTS,
+        };
+        let count = format!("{total} {}", language.text(noun));
         let line = language.format(
             i18n::SEARCH_RESULTS,
             &[("count", &count), ("query", &escape(query.q.trim()))],
