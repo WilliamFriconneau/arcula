@@ -178,7 +178,7 @@
         "statut": "fait"
       },
       "sort": "-date",
-      "period_days": 180,
+      "period_days": 110,
       "limit": 500,
       "spec": {
         "$schema": "https://vega.github.io/schema/vega-lite/v5.json",
@@ -323,6 +323,10 @@
               "mesure",
               "valeur"
             ]
+          },
+          {
+            "calculate": "datum.mesure === 'series_semaine' ? 'Séries faites' : 'Objectif'",
+            "as": "mesure_libelle"
           }
         ],
         "mark": {
@@ -343,12 +347,12 @@
             "title": "séries"
           },
           "color": {
-            "field": "mesure",
+            "field": "mesure_libelle",
             "type": "nominal",
             "scale": {
               "domain": [
-                "series_semaine",
-                "objectif_series"
+                "Séries faites",
+                "Objectif"
               ],
               "range": [
                 "#e8c66a",
@@ -357,8 +361,8 @@
             },
             "legend": {
               "values": [
-                "series_semaine",
-                "objectif_series"
+                "Séries faites",
+                "Objectif"
               ]
             }
           }
