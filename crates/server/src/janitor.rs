@@ -3,6 +3,7 @@
 //! duplicates when asked to apply. Nothing is ever deleted from the journal.
 
 use std::collections::BTreeMap;
+use std::sync::Mutex;
 
 use arcula_core::{now, EventKind, KeyAuth, NewEvent, NotePayload, NoteStatus, State, UpdateConflict};
 use serde_json::{json, Value};
@@ -240,9 +241,12 @@ pub fn reverify(app: &App, auth: &KeyAuth) -> Result<Value, String> {
 /// Proposals written per critical section (one transaction, then the store lock is released).
 pub const PROPOSAL_CHUNK: usize = 200;
 
+// A refresh releases the store lock between batches. Serialize the refreshes
+// themselves so one cannot clear the proposals another is rebuilding.
+static PROPOSAL_REFRESH: Mutex<()> = Mutex::new(());
+
 /// Build proposals from the current memory, without changing any note.
 pub fn propose(app: &App, auth: &KeyAuth) -> Result<Value, String> {
-    // Long background work: the watchdog tolerates a busy store lock while this guard lives.
     let store = app
         .memory(&auth.account)
         .ok_or_else(|| "memory unavailable".to_string())?;
@@ -334,10 +338,16 @@ pub fn propose(app: &App, auth: &KeyAuth) -> Result<Value, String> {
 
     // 2. Writes: short critical sections. The lock is released between chunks, and each
     // chunk is a single transaction (one disk sync instead of one per proposal).
-    {
+    let _refresh = PROPOSAL_REFRESH.lock().map_err(|_| "proposal refresh unavailable".to_string())?;
+    loop {
         let meta = app.store.lock().map_err(|_| "store busy".to_string())?;
-        meta.clear_proposals(&auth.account)
+        let removed = meta.clear_proposals_batch(&auth.account, PROPOSAL_CHUNK as u32)
             .map_err(|error| error.to_string())?;
+        drop(meta);
+        if removed < PROPOSAL_CHUNK {
+            break;
+        }
+        std::thread::yield_now();
     }
     for chunk in rows.chunks(PROPOSAL_CHUNK) {
         let meta = app.store.lock().map_err(|_| "store busy".to_string())?;

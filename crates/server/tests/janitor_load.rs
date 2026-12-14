@@ -118,3 +118,18 @@ fn the_ingest_run_is_stamped_before_the_work_starts() {
     drop(meta);
     let _ = std::fs::remove_dir_all(dir);
 }
+
+#[test]
+fn clearing_proposals_removes_only_one_batch_at_a_time() {
+    let store = Store::in_memory().unwrap();
+    let rows = (0..arcula_server::janitor::PROPOSAL_CHUNK + 1)
+        .map(|index| ("tag", "inbox".into(), index.to_string(), json!({"tag": "inbox"})))
+        .collect::<Vec<_>>();
+    store.add_proposals("sample", &rows).unwrap();
+    store.add_proposal("other", "tag", "inbox", "example", &json!({"tag": "inbox"})).unwrap();
+
+    let removed = store.clear_proposals_batch("sample", arcula_server::janitor::PROPOSAL_CHUNK as u32).unwrap();
+    assert_eq!(removed, arcula_server::janitor::PROPOSAL_CHUNK);
+    assert_eq!(store.list_proposals("sample").unwrap().len(), 1);
+    assert_eq!(store.list_proposals("other").unwrap().len(), 1);
+}
