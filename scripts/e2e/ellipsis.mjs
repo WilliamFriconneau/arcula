@@ -163,6 +163,23 @@ try {
   await mobile.locator(".tree-drawer summary").click();
   m = await mobile.evaluate(measure, LONG_LABEL);
   assert.ok(m.tree && m.tree.sameLine && m.tree.textOverflow === "ellipsis", `téléphone : libellé long sur une ligne (${JSON.stringify(m.tree)})`);
+
+  // Cibles tactiles : recherche, bulle du compte, liens du menu et déconnexion d'au moins 44 px.
+  const cible = await mobile.evaluate(() => {
+    const r = (sel) => { const el = document.querySelector(sel); return el ? { w: Math.round(el.getBoundingClientRect().width), h: Math.round(el.getBoundingClientRect().height) } : null; };
+    return { find: r(".find input"), bulle: r(".acct > summary") };
+  });
+  assert.ok(cible.find && cible.find.h >= 44, `téléphone : champ de recherche ≥ 44 px (${JSON.stringify(cible.find)})`);
+  assert.ok(cible.bulle && cible.bulle.w >= 44 && cible.bulle.h >= 44, `téléphone : bulle du compte ≥ 44 × 44 px (${JSON.stringify(cible.bulle)})`);
+  await mobile.locator(".acct > summary").click();
+  const menu = await mobile.evaluate(() => {
+    const liens = [...document.querySelectorAll(".acct-menu a")].map((a) => Math.round(a.getBoundingClientRect().height));
+    const out = document.querySelector(".acct-out");
+    return { liens, out: out ? Math.round(out.getBoundingClientRect().height) : null };
+  });
+  assert.ok(menu.liens.length >= 1 && menu.liens.every((h) => h >= 44), `téléphone : liens du menu du compte ≥ 44 px (${menu.liens})`);
+  assert.ok(menu.out >= 44, `téléphone : déconnexion ≥ 44 px (${menu.out})`);
+  await mobile.locator(".acct > summary").click();
   await shoot(mobile, "accueil-telephone");
   console.log("téléphone", JSON.stringify({ espace: m.tree }));
   await browser.close();
