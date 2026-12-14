@@ -11,6 +11,7 @@ use axum::response::{Html, IntoResponse, Redirect, Response};
 use axum::Json;
 use serde_json::{json, Value};
 
+use crate::i18n::{self, Language};
 use crate::site::{csrf_ok, csrf_token, current_account, escape};
 use crate::App;
 
@@ -83,13 +84,13 @@ pub fn listing(app: &App, account: &str) -> Vec<Page> {
 /// La vue tableur d'une base : la même page isolée et le même pont qu'une page applicative.
 const TABLE: &str = include_str!("table.html");
 
-fn host(title: &str, back: (&str, &str), extra: &str, content: &str, api: &str, csrf: &str) -> Response {
+fn host(language: Language, title: &str, back: (&str, &str), extra: &str, content: &str, api: &str, csrf: &str) -> Response {
     let (shown, back_url, back_label) = (escape(title), back.0, back.1);
     let body = format!(
         "<p class=\"crumbs page-bar\"><a href=\"{back_url}\">‹ {back_label}</a> <span>{shown}</span>{extra}</p><iframe id=\"page-app\" class=\"page-app\" title=\"{shown}\" sandbox=\"allow-scripts allow-forms allow-downloads\" src=\"{content}\" data-api=\"{api}\" data-csrf=\"{}\"></iframe>{BRIDGE}",
         escape(csrf)
     );
-    crate::site::page_public(title, &body).into_response()
+    crate::site::localized_page(language, title, &body, false)
 }
 
 fn isolated(html: String) -> Response {
@@ -112,8 +113,10 @@ pub async fn table_page(State(app): State<App>, headers: HeaderMap, Path((space,
     let Some(account) = current_account(&app, &headers) else { return Redirect::to("/").into_response() };
     let Some(base) = live_base(&app, &account, &space, &id) else { return no_base() };
     let url = format!("/app/base/{}/{}", escape(&base.space), escape(&base.id));
-    let export = format!(" <a href=\"{url}/export.csv\" download>Exporter en CSV</a>");
-    host(&base.name, ("/app/bases", "Tables"), &export, &format!("{url}/grille"), &format!("{url}/api"), &csrf_token(&headers))
+    let language = Language::negotiate(&headers);
+    let export_label = language.text(i18n::TABLE_EXPORT_CSV);
+    let export = format!(" <a href=\"{url}/export.csv\" download>{export_label}</a>");
+    host(language, &base.name, ("/app/bases", language.text(i18n::TABLES)), &export, &format!("{url}/grille"), &format!("{url}/api"), &csrf_token(&headers))
 }
 
 pub async fn table_content(State(app): State<App>, headers: HeaderMap, Path((space, id)): Path<(String, String)>) -> Response {
@@ -122,34 +125,39 @@ pub async fn table_content(State(app): State<App>, headers: HeaderMap, Path((spa
     let columns: Vec<Value> = base.columns.iter().map(|c| json!({ "name": c.name, "label": crate::words::label(&c.name), "kind": c.kind, "required": c.required })).collect();
     // « < » échappé : un nom de colonne ne peut pas fermer la balise script.
     let meta = json!({ "columns": columns, "readonly": base.is_view }).to_string().replace('<', "\\u003c");
-    isolated(TABLE.replacen("<head>", &format!("<head>{CLIENT}<script>const TABLE={meta}</script>"), 1))
+    let language = Language::negotiate(&headers);
+    let html = TABLE.replace("@@lang@@", language.code());
+    let mut response = isolated(html.replacen("<head>", &format!("<head>{CLIENT}<script>const TABLE={meta}</script>"), 1));
+    language.set_headers(response.headers_mut());
+    response
 }
 
 pub async fn table_api(State(app): State<App>, headers: HeaderMap, Path((space, id)): Path<(String, String)>, Json(mut request): Json<Value>) -> Response {
+    let language = Language::negotiate(&headers);
     let refuse = |status: StatusCode, text: &str| (status, Json(json!({ "error": text }))).into_response();
     if !csrf_ok(&headers, request["csrf"].as_str().unwrap_or("")) {
         eprintln!("apps: refus table_api /app/{space}/{id} : csrf absent ou different");
-        return refuse(StatusCode::FORBIDDEN, "Session expirée. Rechargez la page.");
+        return refuse(StatusCode::FORBIDDEN, language.text(i18n::TABLE_SESSION_EXPIRED));
     }
     let Some(account) = current_account(&app, &headers) else {
         eprintln!("apps: refus table_api /app/{space}/{id} : session inconnue");
-        return refuse(StatusCode::FORBIDDEN, "Session expirée. Rechargez la page.")
+        return refuse(StatusCode::FORBIDDEN, language.text(i18n::TABLE_SESSION_EXPIRED))
     };
-    let Some(base) = live_base(&app, &account, &space, &id) else { return refuse(StatusCode::NOT_FOUND, "Base introuvable.") };
+    let Some(base) = live_base(&app, &account, &space, &id) else { return refuse(StatusCode::NOT_FOUND, language.text(i18n::TABLE_NOT_FOUND)) };
     let op = request["op"].as_str().unwrap_or("").to_string();
     let mut args = request["args"].take();
     if !args.is_object() || !["rows", "add", "update", "retire", "files", "file"].contains(&op.as_str()) {
-        return refuse(StatusCode::BAD_REQUEST, "Opération inconnue.");
+        return refuse(StatusCode::BAD_REQUEST, language.text(i18n::TABLE_UNKNOWN_OPERATION));
     }
     // La grille n'agit que sur sa base.
     args["base"] = json!(base.id);
     if (op == "update" || op == "retire") && !base.active_rows().any(|row| args["row"] == json!(row.id)) {
-        return refuse(StatusCode::BAD_REQUEST, "Cette ligne a changé. Rechargez la page.");
+        return refuse(StatusCode::BAD_REQUEST, language.text(i18n::TABLE_ROW_CHANGED));
     }
     // Ce que la personne saisit est signé de son compte.
     let mut auth = KeyAuth::local(&account);
     auth.name = account.clone();
-    answer(operate(&app, &auth, &space, &op, &args))
+    answer(language, operate(&app, &auth, &space, &op, &args))
 }
 
 fn csv_field(text: &str) -> String {
@@ -168,12 +176,13 @@ pub async fn table_export(State(app): State<App>, headers: HeaderMap, Path((spac
     ([(header::CONTENT_TYPE, "text/csv; charset=utf-8".to_string()), (header::CACHE_CONTROL, "no-store".to_string()), (header::CONTENT_DISPOSITION, format!("attachment; filename=\"{name}.csv\""))], csv).into_response()
 }
 
-fn answer(done: Result<Value, String>) -> Response {
+fn answer(language: Language, done: Result<Value, String>) -> Response {
     match done {
         Ok(done) => Json(done).into_response(),
         Err(detail) => {
             eprintln!("arcula: page, opération refusée : {detail}");
-            (StatusCode::BAD_REQUEST, Json(json!({ "error": "Rien n'a été enregistré. Vérifiez les valeurs, puis réessayez." }))).into_response()
+            let error = language.text(i18n::TABLE_SAVE_FAILED);
+            (StatusCode::BAD_REQUEST, Json(json!({ "error": error }))).into_response()
         }
     }
 }
@@ -210,7 +219,7 @@ pub async fn files_page(State(app): State<App>, headers: HeaderMap, Path(space):
         return no_space();
     }
     let url = format!("/app/files/{}", escape(&space));
-    host(&crate::words::label(&space), ("/app/files", "Fichiers"), "", &format!("{url}/depot"), &format!("{url}/api"), &csrf_token(&headers))
+    host(Language::French, &crate::words::label(&space), ("/app/files", "Fichiers"), "", &format!("{url}/depot"), &format!("{url}/api"), &csrf_token(&headers))
 }
 
 pub async fn files_content(State(app): State<App>, headers: HeaderMap, Path(space): Path<String>) -> Response {
@@ -239,7 +248,7 @@ pub async fn files_api(State(app): State<App>, headers: HeaderMap, Path(space): 
     }
     let mut auth = KeyAuth::local(&account);
     auth.name = account.clone();
-    answer(operate(&app, &auth, &space, op, &request["args"]))
+    answer(Language::French, operate(&app, &auth, &space, op, &request["args"]))
 }
 
 fn not_found() -> Response {
@@ -455,5 +464,5 @@ pub async fn api(State(app): State<App>, headers: HeaderMap, Path((space, id)): 
         return refuse(StatusCode::NOT_FOUND, "Page introuvable.");
     }
     let auth = KeyAuth::local(&account);
-    answer(operate(&app, &auth, &space, request["op"].as_str().unwrap_or(""), &request["args"]))
+    answer(Language::French, operate(&app, &auth, &space, request["op"].as_str().unwrap_or(""), &request["args"]))
 }

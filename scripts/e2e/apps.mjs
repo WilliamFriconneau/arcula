@@ -357,6 +357,34 @@ try {
   await shoot("table-ordinateur");
   await page.goto(`${url}/app/bases`);
   await shoot("tables-liste");
+  // The embedded table and its controls use the same language as the host page.
+  const english = await browser.newContext({ locale: "en-GB", storageState: await context.storageState() });
+  try {
+    const p = await english.newPage();
+    await p.goto(`${url}/app/base/health/${ids.objectifs}`);
+    const grid = p.frameLocator("iframe.page-app");
+    const count = grid.getByRole("status");
+    await count.getByText("3 rows", { exact: true }).waitFor();
+    assert.equal(await p.locator("html").getAttribute("lang"), "en");
+    assert.equal(await grid.locator("html").getAttribute("lang"), "en");
+    const filter = grid.getByRole("searchbox", { name: "Filter Groupe" });
+    await filter.fill("Jambes");
+    await count.getByText("1 row", { exact: true }).waitFor();
+    await grid.getByRole("checkbox", { name: "Select row 1" }).check();
+    await grid.getByRole("button", { name: "Remove selected rows" }).click();
+    await grid.getByRole("button", { name: "Confirm removal (1)" }).waitFor();
+    await filter.fill("nothing matches");
+    await count.getByText("0 rows", { exact: true }).waitFor();
+    const [download] = await Promise.all([
+      p.waitForEvent("download"),
+      p.getByRole("link", { name: "Export CSV" }).click(),
+    ]);
+    assert.match(download.suggestedFilename(), /Objectifs.*\.csv$/);
+    await grid.locator("#csv").setInputFiles({ name: "empty.csv", mimeType: "text/csv", buffer: Buffer.alloc(0) });
+    await count.getByText("No rows to import.", { exact: true }).waitFor();
+  } finally {
+    await english.close();
+  }
   // Fichiers : dépôt, aperçu, refus d'une page, téléchargement, import dans une table, retrait.
   await page.setViewportSize({ width: 390, height: 844 });
   await page.goto(`${url}/app/files/health`);

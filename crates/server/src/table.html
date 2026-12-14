@@ -1,5 +1,5 @@
 <!doctype html>
-<html lang="fr"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>Table</title>
+<html lang="@@lang@@"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>Table</title>
 <style>
 :root{color-scheme:light dark;--bg:#fffdf8;--ink:#2a261f;--muted:#6b665b;--line:#e7e2d6;--soft:#f2eee3;--btn:#2e2a22;--btn-ink:#fffdf8;--bad:#b42318}
 @media (prefers-color-scheme:dark){:root{--bg:#1e1c19;--ink:#f1ede4;--muted:#aaa595;--line:#34312a;--soft:#191816;--btn:#f1ede4;--btn-ink:#151412;--bad:#f87171}}
@@ -20,7 +20,7 @@ tfoot td{background:var(--soft)}#preview{padding:.5rem;border-bottom:1px solid v
 <header>
 <button id="undo" disabled>Annuler</button>
 <button id="retire" class="danger" disabled>Retirer la sélection</button>
-<label class="file" id="importer">Importer un CSV<input type="file" id="csv" accept=".csv,.tsv,text/csv,text/plain"></label>
+<label class="file" id="importer"><span id="import-label">Importer un CSV</span><input type="file" id="csv" accept=".csv,.tsv,text/csv,text/plain"></label>
 <select id="stored" aria-label="Importer un fichier déposé" hidden></select>
 <p id="status" role="status">Chargement…</p>
 </header>
@@ -28,6 +28,17 @@ tfoot td{background:var(--soft)}#preview{padding:.5rem;border-bottom:1px solid v
 <div class="wrap" tabindex="0" role="region" aria-label="Tableau"><table><thead></thead><tbody></tbody><tfoot></tfoot></table></div>
 <script>
 const COLS=TABLE.columns, $=s=>document.querySelector(s), SHOW=500;
+const lang=document.documentElement.lang;
+const msg=(fr,en)=>lang==='en'?en:fr;
+const rowsLabel=count=>msg(`${count} ligne${count>1?'s':''}`,`${count} row${count===1?'':'s'}`);
+const removeSelected=msg('Retirer la sélection','Remove selected rows');
+
+$('#undo').textContent=msg('Annuler','Undo');
+$('#retire').textContent=removeSelected;
+$('#import-label').textContent=msg('Importer un CSV','Import CSV');
+$('#stored').setAttribute('aria-label',msg('Importer un fichier déposé','Import an uploaded file'));
+$('.wrap').setAttribute('aria-label',msg('Tableau','Table'));
+$('#status').textContent=msg('Chargement…','Loading…');
 let rows=[], sort=null, filters={}, picked=new Set(), history=[], busy=Promise.resolve();
 const el=(tag,props={},...kids)=>{const e=Object.assign(document.createElement(tag),props);e.append(...kids);return e};
 const say=(text,bad)=>{const s=$('#status');s.textContent=text;s.className=bad?'bad':''};
@@ -39,18 +50,18 @@ function parse(col,text){
   if(t==='') return null;
   if(col.kind==='number'||col.kind==='integer'){
     const n=Number(t.replace(/[\s\u00a0\u202f]/g,'').replace(',','.'));
-    if(!Number.isFinite(n)||(col.kind==='integer'&&!Number.isInteger(n))) throw new Error(`« ${t} » n'est pas un nombre valable pour ${col.label}.`);
+    if(!Number.isFinite(n)||(col.kind==='integer'&&!Number.isInteger(n))) throw new Error(msg(`« ${t} » n'est pas un nombre valable pour ${col.label}.`,`“${t}” is not a valid number for ${col.label}.`));
     return n;
   }
   if(col.kind==='bool'){
-    if(/^(oui|vrai|true|1|x)$/i.test(t)) return true;
-    if(/^(non|faux|false|0)$/i.test(t)) return false;
-    throw new Error(`Répondez oui ou non pour ${col.label}.`);
+    if(/^(oui|vrai|yes|true|1|x)$/i.test(t)) return true;
+    if(/^(non|faux|no|false|0)$/i.test(t)) return false;
+    throw new Error(msg(`Répondez oui ou non pour ${col.label}.`,`Enter yes or no for ${col.label}.`));
   }
   if(col.kind==='date'){
     const fr=t.match(/^(\d{1,2})[\/.](\d{1,2})[\/.](\d{4})$/);
     if(fr) t=`${fr[3]}-${fr[2].padStart(2,'0')}-${fr[1].padStart(2,'0')}`;
-    if(!/^\d{4}-\d{2}-\d{2}$/.test(t)) throw new Error(`« ${t} » n'est pas une date (JJ/MM/AAAA).`);
+    if(!/^\d{4}-\d{2}-\d{2}$/.test(t)) throw new Error(msg(`« ${t} » n'est pas une date (JJ/MM/AAAA).`,`“${t}” is not a date (DD/MM/YYYY).`));
   }
   return t;
 }
@@ -66,8 +77,8 @@ function field(col,value,label){
 const read=(col,input)=>col.kind==='bool'?input.checked:parse(col,input.value);
 
 function visible(){
-  const out=rows.filter(r=>COLS.every(c=>!filters[c.name]||String(r.values[c.name]??'').toLocaleLowerCase('fr').includes(filters[c.name])));
-  if(sort){const{name,way}=sort;out.sort((a,b)=>{const x=a.values[name],y=b.values[name];if(x==null||y==null)return (x==null)-(y==null);return way*(typeof x==='number'?x-y:String(x).localeCompare(String(y),'fr',{numeric:true}))})}
+  const out=rows.filter(r=>COLS.every(c=>!filters[c.name]||String(r.values[c.name]??'').toLocaleLowerCase(lang).includes(filters[c.name])));
+  if(sort){const{name,way}=sort;out.sort((a,b)=>{const x=a.values[name],y=b.values[name];if(x==null||y==null)return (x==null)-(y==null);return way*(typeof x==='number'?x-y:String(x).localeCompare(String(y),lang,{numeric:true}))})}
   return out;
 }
 function head(){
@@ -77,9 +88,9 @@ function head(){
     const b=el('button',{type:'button',textContent:c.label+(sort?.name===c.name?(sort.way>0?' ▲':' ▼'):'')});
     b.onclick=()=>{sort=sort?.name!==c.name?{name:c.name,way:1}:sort.way>0?{name:c.name,way:-1}:null;head();body()};
     tr.append(el('th',{},b));
-    const f=el('input',{type:'search',placeholder:'Filtrer',value:filters[c.name]||''});
-    f.setAttribute('aria-label','Filtrer '+c.label);
-    f.oninput=()=>{filters[c.name]=f.value.trim().toLocaleLowerCase('fr');body()};
+    const f=el('input',{type:'search',placeholder:msg('Filtrer','Filter'),value:filters[c.name]||''});
+    f.setAttribute('aria-label',msg(`Filtrer ${c.label}`,`Filter ${c.label}`));
+    f.oninput=()=>{filters[c.name]=f.value.trim().toLocaleLowerCase(lang);body()};
     find.append(el('td',{},f));
   }
   $('thead').replaceChildren(tr,find);
@@ -88,9 +99,9 @@ function body(){
   const list=visible();
   $('tbody').replaceChildren(...list.slice(0,SHOW).map((r,n)=>{
     const tr=el('tr'), pick=el('input',{type:'checkbox',checked:picked.has(r.id),disabled:TABLE.readonly});
-    tr.dataset.id=r.id;pick.dataset.pick='1';pick.setAttribute('aria-label','Sélectionner la ligne '+(n+1));
+    tr.dataset.id=r.id;pick.dataset.pick='1';pick.setAttribute('aria-label',msg(`Sélectionner la ligne ${n+1}`,`Select row ${n+1}`));
     tr.append(el('td',{},pick));
-    for(const c of COLS){const i=field(c,r.values[c.name],`${c.label}, ligne ${n+1}`);i.disabled=TABLE.readonly;tr.append(el('td',{},i))}
+    for(const c of COLS){const i=field(c,r.values[c.name],msg(`${c.label}, ligne ${n+1}`,`${c.label}, row ${n+1}`));i.disabled=TABLE.readonly;tr.append(el('td',{},i))}
     return tr;
   }));
   for(const [n,c] of COLS.entries()) if(c.kind==='text'){
@@ -98,18 +109,19 @@ function body(){
     d.replaceChildren(...[...new Set(rows.map(r=>r.values[c.name]).filter(Boolean))].slice(0,200).map(v=>el('option',{value:v})));
   }
   $('#retire').disabled=!picked.size;$('#undo').disabled=!history.length;
-  say(`${list.length} ligne${list.length>1?'s':''}${list.length>SHOW?`, ${SHOW} affichées : filtrez pour voir la suite`:''}`);
+  const limit=list.length>SHOW?msg(`, ${SHOW} affichées : filtrez pour voir la suite`,`, showing ${SHOW}; filter to see more`):'';
+  say(rowsLabel(list.length)+limit);
 }
 function foot(){
   if(TABLE.readonly) return $('#importer').remove();
-  const tr=el('tr'), add=el('button',{type:'button',className:'primary',textContent:'Ajouter'});
+  const tr=el('tr'), add=el('button',{type:'button',className:'primary',textContent:msg('Ajouter','Add')});
   tr.id='new';add.onclick=()=>run(async()=>{
     const values={};
     for(const c of COLS){const i=tr.querySelector(`[data-col="${CSS.escape(c.name)}"]`),v=c.kind==='bool'?(i.checked||(c.required?false:null)):read(c,i);if(v!=null)values[c.name]=v}
     await insert([values]);foot();
   });
   tr.append(el('td',{},add));
-  for(const c of COLS) tr.append(el('td',{},field(c,null,'Nouvelle ligne : '+c.label)));
+  for(const c of COLS) tr.append(el('td',{},field(c,null,msg(`Nouvelle ligne : ${c.label}`,`New row: ${c.label}`))));
   $('tfoot').replaceChildren(tr);
 }
 const send=values=>arcula.call('add',{values,origin:['table',crypto.randomUUID?crypto.randomUUID():Date.now()+'-'+Math.random()]}).then(out=>out[0].row);
@@ -118,7 +130,7 @@ async function insert(list){
   const done=[];
   try{for(const values of list){const row=await send(values);rows.push(row);done.push(row.id)}}
   finally{if(done.length){history.push(async()=>{for(const id of done){await arcula.call('retire',{row:id});rows=rows.filter(r=>r.id!==id)}});body()}}
-  say(`${done.length} ligne${done.length>1?'s':''} ajoutée${done.length>1?'s':''}.`);
+  say(msg(`${rowsLabel(done.length)} ajoutée${done.length>1?'s':''}.`,`${rowsLabel(done.length)} added.`));
 }
 // Une annulation vise la dernière version de la ligne, même modifiée plusieurs fois.
 const latest=new Map(), current=id=>{while(latest.has(id))id=latest.get(id);return rows.find(r=>r.id===id)};
@@ -128,11 +140,11 @@ async function edit(id,values){
   history.push(async()=>{const now=current(next.id);if(now){const back=await change(now,before);latest.set(now.id,back.id)}});
   if(picked.delete(id)) picked.add(next.id);
   const tr=document.querySelector(`tbody tr[data-id="${id}"]`); if(tr) tr.dataset.id=next.id;
-  $('#undo').disabled=false;say('Enregistré.');
+  $('#undo').disabled=false;say(msg('Enregistré.','Saved.'));
 }
 $('tbody').addEventListener('change',e=>{
   const i=e.target, id=i.closest('tr').dataset.id;
-  if(i.dataset.pick){i.checked?picked.add(id):picked.delete(id);$('#retire').disabled=!picked.size;$('#retire').textContent='Retirer la sélection';return}
+  if(i.dataset.pick){i.checked?picked.add(id):picked.delete(id);$('#retire').disabled=!picked.size;$('#retire').textContent=removeSelected;delete $('#retire').dataset.confirming;return}
   const col=COLS.find(c=>c.name===i.dataset.col);
   run(async()=>{
     const row=current(id), values={...row.values}, value=read(col,i);
@@ -142,16 +154,21 @@ $('tbody').addEventListener('change',e=>{
 });
 $('#retire').onclick=e=>{
   const b=e.currentTarget;
-  if(!b.textContent.startsWith('Confirmer')){b.textContent=`Confirmer le retrait (${picked.size})`;return}
-  b.textContent='Retirer la sélection';
+  if(!b.dataset.confirming){
+    b.dataset.confirming='1';
+    b.textContent=msg(`Confirmer le retrait (${picked.size})`,`Confirm removal (${picked.size})`);
+    return;
+  }
+  delete b.dataset.confirming;
+  b.textContent=removeSelected;
   run(async()=>{
     const gone=[];
     try{for(const id of [...picked]){const row=current(id);if(!row)continue;await arcula.call('retire',{row:row.id});rows=rows.filter(r=>r!==row);picked.delete(id);gone.push(row)}}
     finally{if(gone.length){history.push(async()=>{for(const old of gone){const row=await send(old.values);rows.push(row);latest.set(old.id,row.id)}});body()}}
-    say(`${gone.length} ligne${gone.length>1?'s':''} retirée${gone.length>1?'s':''}. « Annuler » les remet.`);
+    say(msg(`${rowsLabel(gone.length)} retirée${gone.length>1?'s':''}. « Annuler » les remet.`,`${rowsLabel(gone.length)} removed. Use Undo to restore.`));
   });
 };
-$('#undo').onclick=()=>run(async()=>{const back=history.pop();if(!back)return;await back();picked.clear();body();say('Annulé.')});
+$('#undo').onclick=()=>run(async()=>{const back=history.pop();if(!back)return;await back();picked.clear();body();say(msg('Annulé.','Undone.'))});
 
 // Texte collé ou fichier : en-têtes reconnus, sinon colonnes à partir de celle visée.
 function table(text){
@@ -170,14 +187,15 @@ function table(text){
   return out.filter(r=>r.some(c=>c.trim()!==''));
 }
 function convert(grid,start){
+  if(!grid.length) return [];
   const same=(a,b)=>a.trim().toLocaleLowerCase('fr')===b.toLocaleLowerCase('fr');
   let cols=grid[0].map(h=>COLS.find(c=>same(h,c.name)||same(h,c.label)));
   if(cols.every(Boolean)) grid=grid.slice(1); else cols=COLS.slice(start);
   return grid.map((line,n)=>{
     const values={};
     try{line.forEach((text,k)=>{if(!cols[k])return;const v=parse(cols[k],text);if(v!=null)values[cols[k].name]=v});
-      const missing=COLS.find(c=>c.required&&values[c.name]==null);if(missing)throw new Error(missing.label+' manque.')}
-    catch(e){throw new Error(`Ligne ${n+1} : ${e.message}`)}
+      const missing=COLS.find(c=>c.required&&values[c.name]==null);if(missing)throw new Error(msg(`${missing.label} manque.`,`${missing.label} is required.`))}
+    catch(e){throw new Error(msg(`Ligne ${n+1} : ${e.message}`,`Row ${n+1}: ${e.message}`))}
     return values;
   }).filter(v=>Object.keys(v).length);
 }
@@ -190,7 +208,7 @@ document.addEventListener('paste',e=>{
 $('#csv').addEventListener('change',e=>{
   const file=e.target.files[0];e.target.value='';
   if(file) run(async()=>{
-    if(file.size>1048576) throw new Error('Fichier trop gros (1 Mo au maximum).');
+    if(file.size>1048576) throw new Error(msg('Fichier trop gros (1 Mo au maximum).','File is too large (1 MB maximum).'));
     propose(await file.text());
   });
 });
@@ -198,17 +216,17 @@ $('#stored').addEventListener('change',e=>{
   const id=e.target.value;e.target.value='';
   if(id) run(async()=>{
     const bytes=Uint8Array.from(atob((await arcula.call('file',{id})).base64),c=>c.charCodeAt(0));
-    if(bytes.length>1048576) throw new Error('Fichier trop gros (1 Mo au maximum).');
+    if(bytes.length>1048576) throw new Error(msg('Fichier trop gros (1 Mo au maximum).','File is too large (1 MB maximum).'));
     propose(new TextDecoder().decode(bytes));
   });
 });
 function propose(text){
     const list=convert(table(text.replace(/^\ufeff/,'')),0), box=$('#preview');
-    if(!list.length) throw new Error('Aucune ligne à importer.');
-    if(list.length>1000) throw new Error('1 000 lignes au maximum par import.');
-    const ok=el('button',{type:'button',className:'primary',textContent:`Ajouter ${list.length} ligne${list.length>1?'s':''}`}), no=el('button',{type:'button',textContent:'Abandonner'});
+    if(!list.length) throw new Error(msg('Aucune ligne à importer.','No rows to import.'));
+    if(list.length>1000) throw new Error(msg('1 000 lignes au maximum par import.','Maximum 1,000 rows per import.'));
+    const ok=el('button',{type:'button',className:'primary',textContent:msg(`Ajouter ${rowsLabel(list.length)}`,`Add ${rowsLabel(list.length)}`)}), no=el('button',{type:'button',textContent:msg('Abandonner','Cancel')});
     ok.onclick=()=>{box.hidden=true;run(()=>insert(list))};no.onclick=()=>box.hidden=true;
-    box.replaceChildren(el('p',{textContent:`Aperçu : ${COLS.filter(c=>list[0][c.name]!=null).map(c=>`${c.label} = ${list[0][c.name]}`).join(', ')}`}),ok,' ',no);
+    box.replaceChildren(el('p',{textContent:msg('Aperçu : ','Preview: ')+COLS.filter(c=>list[0][c.name]!=null).map(c=>`${c.label} = ${list[0][c.name]}`).join(', ')}),ok,' ',no);
     box.hidden=false;
 }
 run(async()=>{
@@ -217,7 +235,7 @@ run(async()=>{
   head();foot();body();
   if(!TABLE.readonly){
     const found=(await arcula.call('files')).items.filter(f=>/\.(csv|tsv)$/i.test(f.name));
-    if(found.length){$('#stored').replaceChildren(el('option',{value:'',textContent:'Fichier déposé…'}),...found.map(f=>el('option',{value:f.id,textContent:f.name})));$('#stored').hidden=false}
+    if(found.length){$('#stored').replaceChildren(el('option',{value:'',textContent:msg('Fichier déposé…','Uploaded file…')}),...found.map(f=>el('option',{value:f.id,textContent:f.name})));$('#stored').hidden=false}
   }
 });
 </script></body></html>
