@@ -382,6 +382,29 @@ try {
     assert.match(download.suggestedFilename(), /Objectifs.*\.csv$/);
     await grid.locator("#csv").setInputFiles({ name: "empty.csv", mimeType: "text/csv", buffer: Buffer.alloc(0) });
     await count.getByText("No rows to import.", { exact: true }).waitFor();
+
+    await p.goto(`${url}/app/files`);
+    await p.getByRole("heading", { name: "Files", exact: true }).waitFor({ timeout: 5000 });
+    const space = p.getByRole("link", { name: "Ailleurs", exact: true });
+    assert.match(await space.locator("..").innerText(), /0 files/);
+    await space.click();
+    const files = p.frameLocator("iframe.page-app");
+    const fileStatus = files.getByRole("status");
+    assert.equal(await files.locator("html").getAttribute("lang"), "en");
+    await files.getByText("Add a file", { exact: true }).waitFor();
+    await files.getByText(/Drag it here or tap to choose/).waitFor();
+    await fileStatus.getByText("No files yet.", { exact: true }).waitFor();
+    await files.locator("#pick").setInputFiles({
+      name: "sample.csv", mimeType: "text/csv", buffer: Buffer.from("name,value\nExample,1\n"),
+    });
+    await fileStatus.getByText("1 file", { exact: true }).waitFor();
+    await p.reload();
+    await fileStatus.getByText("1 file", { exact: true }).waitFor();
+    await files.getByRole("button", { name: "Preview: sample.csv" }).click();
+    await files.getByRole("cell", { name: "Example" }).waitFor();
+    await files.getByRole("button", { name: "Remove: sample.csv" }).click();
+    await files.getByRole("button", { name: "Confirm removal: sample.csv" }).click();
+    await fileStatus.getByText("No files yet.", { exact: true }).waitFor();
   } finally {
     await english.close();
   }
@@ -408,7 +431,7 @@ try {
   assert.ok((await goals()).includes("Trapèzes:2"));
   await page.goto(`${url}/app/files/health`);
   await app.getByRole("button", { name: "Retirer : releve-demo.csv" }).click();
-  await app.getByRole("button", { name: "Retirer : releve-demo.csv" }).click();
+  await app.getByRole("button", { name: "Confirmer le retrait : releve-demo.csv" }).click();
   await app.getByText("releve-demo.csv", { exact: true }).waitFor({ state: "detached" });
   // Finances : trajectoire simulée, saisie rapide, import d'un relevé sans perdre le sens des montants.
   await tool("space_create", { name: "finances" });

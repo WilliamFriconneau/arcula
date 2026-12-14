@@ -124,6 +124,15 @@ pub(crate) const TABLE_SAVE_FAILED: Label = Label(
     "Nothing was saved. Check the values and try again.",
 );
 pub(crate) const FILES: Label = Label("Fichiers", "Files");
+pub(crate) const FILES_INTRO: Label = Label(
+    "Un dépôt par espace. Vos assistants voient les fichiers déposés.",
+    "Each space has its own file area. Your assistants can see uploaded files.",
+);
+pub(crate) const FILES_BACK: Label = Label("Retour aux fichiers", "Back to files");
+pub(crate) const FILES_SPACE_NOT_FOUND: Label = Label("Espace introuvable", "Space not found");
+pub(crate) const FILE_COUNT: Label = Label("{count} fichier", "{count} file");
+pub(crate) const FILE_COUNT_PLURAL: Label = Label("{count} fichiers", "{count} files");
+
 pub(crate) const CONNECTIONS: Label = Label("Connexions", "Connections");
 pub(crate) const ACCOUNT: Label = Label("Compte", "Account");
 pub(crate) const ADMIN: Label = Label("Administration", "Administration");
