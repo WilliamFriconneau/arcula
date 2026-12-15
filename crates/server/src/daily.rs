@@ -1445,14 +1445,17 @@ details.fold[open] > summary::after { content: "\2212"; }
                 let encoded: String = summary.bytes().map(|b| format!("%{b:02X}")).collect();
                 Redirect::to(&format!("/journal?date={}&saved={}", form.date, encoded)).into_response()
             }
-            Err(("version_conflict", _)) => render_page(
-                &app,
-                &account,
-                &form.date,
-                &form.text,
-                language.text(i18n::JOURNAL_CONFLICT),
-                language,
-            ),
+            Err(("version_conflict", _)) => {
+                let date = if crate::civil::parse_date(&form.date).is_some() { form.date.clone() } else { today() };
+                render_page(
+                    &app,
+                    &account,
+                    &date,
+                    &form.text,
+                    language.text(i18n::JOURNAL_CONFLICT),
+                    language,
+                )
+            }
             // The text is shown again, not lost.
             Err((code, detail)) => {
                 let date = if crate::civil::parse_date(&form.date).is_some() { form.date.clone() } else { today() };

@@ -245,6 +245,15 @@ pub const PROPOSAL_CHUNK: usize = 200;
 // themselves so one cannot clear the proposals another is rebuilding.
 static PROPOSAL_REFRESH: Mutex<()> = Mutex::new(());
 
+/// Take the refresh lock even after a panic poisoned it: a single failed refresh
+/// must not disable every later one for the life of the server.
+fn lock_recovering<T>(mutex: &Mutex<T>) -> std::sync::MutexGuard<'_, T> {
+    match mutex.lock() {
+        Ok(guard) => guard,
+        Err(poisoned) => poisoned.into_inner(),
+    }
+}
+
 /// Build proposals from the current memory, without changing any note.
 pub fn propose(app: &App, auth: &KeyAuth) -> Result<Value, String> {
     let store = app
@@ -338,7 +347,7 @@ pub fn propose(app: &App, auth: &KeyAuth) -> Result<Value, String> {
 
     // 2. Writes: short critical sections. The lock is released between chunks, and each
     // chunk is a single transaction (one disk sync instead of one per proposal).
-    let _refresh = PROPOSAL_REFRESH.lock().map_err(|_| "proposal refresh unavailable".to_string())?;
+    let _refresh = lock_recovering(&PROPOSAL_REFRESH);
     loop {
         let meta = app.store.lock().map_err(|_| "store busy".to_string())?;
         let removed = meta.clear_proposals_batch(&auth.account, PROPOSAL_CHUNK as u32)
@@ -764,5 +773,22 @@ impl App {
             let _ = meta.set_setting("janitor_last_run", &now().to_string());
         }
         let _ = propose(self, &auth);
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_panicked_refresh_does_not_disable_the_next_one() {
+        let once = Mutex::new(0);
+        let panicked = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
+            let _held = lock_recovering(&once);
+            panic!("refresh failed");
+        }));
+        assert!(panicked.is_err());
+        let guard = lock_recovering(&once);
+        assert_eq!(*guard, 0);
     }
 }
