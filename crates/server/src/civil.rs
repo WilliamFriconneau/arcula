@@ -68,6 +68,13 @@ fn paris_offset(now: i64) -> i64 {
     }
 }
 
+/// The instant (seconds) a Paris day starts, for a day number. The clock changes at 01:00 UTC,
+/// never at midnight Paris, so the offset one hour before midnight UTC is the one of that midnight.
+pub fn paris_day_start(days: i64) -> i64 {
+    let midnight = days * 86_400;
+    midnight - paris_offset(midnight - 3_600)
+}
+
 /// The Paris wall-clock time of an instant, as `HH:MM`.
 pub fn paris_clock(at: i64) -> String {
     let seconds = (at + paris_offset(at)).rem_euclid(86_400);

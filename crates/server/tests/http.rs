@@ -2605,11 +2605,11 @@ async fn a_health_key_deposits_vitals_days_only_in_its_space() {
         .iter()
         .filter_map(|tool| tool["name"].as_str())
         .collect();
-    assert_eq!(names, vec!["health_ingest", "health_targets", "health_status", "health_raw_put", "health_symptoms", "whoami", "spaces_list"]);
+    assert_eq!(names, vec!["health_ingest", "health_targets", "health_status", "health_raw_put", "health_symptoms", "health_statuses", "whoami", "spaces_list"]);
     // The targets list names the granted spaces and the accepted kinds, nothing stored.
     let (error, reply) = tool(&h.app, &key, "health_targets", json!({})).await;
     assert!(!error, "{reply}");
-    assert_eq!(reply, json!({ "spaces": ["health"], "default": null, "kinds": ["vitals_day", "symptom"] }));
+    assert_eq!(reply, json!({ "spaces": ["health"], "default": null, "kinds": ["vitals_day", "symptom", "status_period"] }));
     let (error, _) = tool(&h.app, &key, "health_targets", json!({ "space": "health" })).await;
     assert!(error, "un argument est refus\u{e9}");
     // A day of vitals goes in.
@@ -2857,7 +2857,7 @@ async fn health_status_gives_ranges_and_counts_never_a_value() {
     assert_eq!(reply["error"]["code"], "unknown_tool");
     let (_, listed) = call(h.app.clone(), &key, json!({ "jsonrpc": "2.0", "id": 4, "method": "tools/list" })).await;
     let names: Vec<&str> = listed["result"]["tools"].as_array().unwrap().iter().filter_map(|tool| tool["name"].as_str()).collect();
-    assert_eq!(names, vec!["health_ingest", "health_targets", "health_status", "health_raw_put", "health_symptoms", "whoami", "spaces_list"]);
+    assert_eq!(names, vec!["health_ingest", "health_targets", "health_status", "health_raw_put", "health_symptoms", "health_statuses", "whoami", "spaces_list"]);
 }
 
 #[tokio::test]

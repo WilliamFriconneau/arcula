@@ -216,7 +216,7 @@ pub const READ_ONLY: &[&str] = &[
     "keys_list", "storage_list", "import_status", "janitor_status", "janitor_review", "access",
     "start", "spaces", "list", "recall", "read", "tags", "history", "review", "anomalies",
     "dashboards", "daily_read", "base_rows", "base_list", "file_list", "file_get",
-    "dashboard_snapshot", "health_targets", "health_status", "health_symptoms", "regles_lire",
+    "dashboard_snapshot", "health_targets", "health_status", "health_symptoms", "health_statuses", "health_day", "regles_lire",
 ];
 const DESTRUCTIVE: &[&str] = &[
     "retire", "memory_retract", "space_retire", "base_drop", "base_retire", "file_retire",
@@ -224,7 +224,7 @@ const DESTRUCTIVE: &[&str] = &[
 const IDEMPOTENT: &[&str] = &[
     "pin", "tags_set", "restore", "confirm", "alias_set", "alias_remove", "move", "retire",
     "daily_alias_set", "space_move", "memory_retract", "space_retire", "base_retire", "file_retire",
-    "regles_modifier", "regles_annuler", "view_set",
+    "regles_modifier", "regles_annuler", "view_set", "health_status_set", "health_status_end",
 ];
 
 /// MCP hints on every tool, so a client can tell reads from writes and
@@ -255,6 +255,7 @@ fn tools_unannotated(auth: &KeyAuth) -> Vec<Value> {
             .chain(auth.spaces.is_some().then(crate::health::status_tool))
             .chain(auth.spaces.is_some().then(crate::health::raw_put_tool))
             .chain(auth.spaces.is_some().then(crate::health::symptoms_tool))
+            .chain(auth.spaces.is_some().then(crate::health::statuses::read_tool))
             .chain(
                 commands::COMMANDS
                     .iter()
@@ -273,6 +274,7 @@ fn tools_unannotated(auth: &KeyAuth) -> Vec<Value> {
         .chain(crate::files::tools())
         .chain(crate::bases::tools())
         .chain(crate::dashboards::tools())
+        .chain(crate::health::statuses::agent_tools())
         .collect()
 }
 
@@ -418,7 +420,7 @@ fn call_tool_inner(app: &App, auth: &KeyAuth, params: &Value) -> Value {
     if auth.scope == arcula_core::KeyScope::Health
         && (!matches!(
             name,
-            "health_ingest" | "health_targets" | "health_status" | "health_raw_put" | "health_symptoms" | "whoami" | "spaces_list"
+            "health_ingest" | "health_targets" | "health_status" | "health_raw_put" | "health_symptoms" | "health_statuses" | "whoami" | "spaces_list"
         )
             || auth.spaces.is_none())
     {
@@ -457,6 +459,18 @@ fn call_tool_inner(app: &App, auth: &KeyAuth, params: &Value) -> Value {
             return text(guides::payload("unknown_tool", Some(name)), true);
         }
         return match crate::health::targets(app, auth, &args) {
+            Ok(value) => text(value, false),
+            Err((code, detail)) => text(guides::payload(code, Some(&detail)), true),
+        };
+    }
+
+    if crate::health::statuses::handles_tool(name) {
+        if crate::health::statuses::is_write(name) {
+            if let Ok(meta) = app.store.lock() {
+                let _ = meta.set_setting("janitor_last_activity", &arcula_core::now().to_string());
+            }
+        }
+        return match crate::health::statuses::call(app, auth, name, &args) {
             Ok(value) => text(value, false),
             Err((code, detail)) => text(guides::payload(code, Some(&detail)), true),
         };
