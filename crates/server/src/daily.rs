@@ -1015,7 +1015,7 @@ details.fold[open] > summary::after { content: "\2212"; }
     use serde::Deserialize;
     use serde_json::Value;
 
-    use super::{aliases_of, block_origins, named_writer, read, save, summary, today, Edit, INBOX, JOURNAL, WEB_WRITER};
+    use super::{aliases_of, block_origins, fail, named_writer, read, save, summary, today, Edit, INBOX, JOURNAL, WEB_WRITER};
     use crate::i18n::{self, Language};
     use crate::site::{csrf_ok, current_account, escape, localized_expired, memory_page};
     use crate::App;
@@ -1413,21 +1413,26 @@ details.fold[open] > summary::after { content: "\2212"; }
         };
         let mut auth = arcula_core::KeyAuth::local(&account);
         auth.name = WEB_WRITER.to_string();
-        if let Some(base) = &form.base {
-            let current = read(&app, &auth, &form.date).ok().map(|v| v["version"].to_string());
-            if current.as_deref().is_some_and(|c| c != base) {
-                let date = if crate::civil::parse_date(&form.date).is_some() { form.date.clone() } else { today() };
-                return render_page(
-                    &app,
-                    &account,
-                    &date,
-                    &form.text,
-                    language.text(i18n::JOURNAL_CONFLICT),
-                    language,
-                );
-            }
-        }
-        let outcome = save(&app, &auth, &form.date, Edit::Replace(form.text.clone()));
+        let outcome = {
+            let app = app.clone();
+            let date = form.date.clone();
+            let base = form.base.clone();
+            let text = form.text.clone();
+            tokio::task::spawn_blocking(move || {
+                app.with_account_lock(&auth.account, || {
+                    if let Some(base) = base {
+                        let current = read(&app, &auth, &date)?;
+                        if current["version"].to_string() != base {
+                            return fail("version_conflict", "la page a changé");
+                        }
+                    }
+                    save(&app, &auth, &date, Edit::Replace(text))
+                })
+                .unwrap_or_else(|| fail("store_unavailable", "écriture en cours sur ce compte, réessayez"))
+            })
+            .await
+            .unwrap_or_else(|error| fail("internal_error", error.to_string()))
+        };
         match outcome {
             Ok(result) => {
                 let summary = i18n::journal_save_summary(
@@ -1440,6 +1445,14 @@ details.fold[open] > summary::after { content: "\2212"; }
                 let encoded: String = summary.bytes().map(|b| format!("%{b:02X}")).collect();
                 Redirect::to(&format!("/journal?date={}&saved={}", form.date, encoded)).into_response()
             }
+            Err(("version_conflict", _)) => render_page(
+                &app,
+                &account,
+                &form.date,
+                &form.text,
+                language.text(i18n::JOURNAL_CONFLICT),
+                language,
+            ),
             // The text is shown again, not lost.
             Err((code, detail)) => {
                 let date = if crate::civil::parse_date(&form.date).is_some() { form.date.clone() } else { today() };

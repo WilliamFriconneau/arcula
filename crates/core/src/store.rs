@@ -47,6 +47,7 @@ CREATE TABLE IF NOT EXISTS proposals (
     status TEXT NOT NULL DEFAULT 'propose',
     created_at INTEGER NOT NULL
 );
+CREATE INDEX IF NOT EXISTS proposals_account ON proposals(account);
 CREATE TABLE IF NOT EXISTS providers (
     id TEXT PRIMARY KEY,
     name TEXT NOT NULL,
@@ -1058,6 +1059,16 @@ impl Store {
             "UPDATE proposals SET status = ?3 WHERE account = ?1 AND id = ?2 AND status = 'propose'",
             params![account, id, status],
         )? > 0)
+    }
+
+    /// Remove at most one batch, so a large proposal refresh can release the writer lock.
+    pub fn clear_proposals_batch(&self, account: &str, limit: u32) -> Result<usize> {
+        Ok(self.conn.execute(
+            "DELETE FROM proposals WHERE rowid IN (
+                 SELECT rowid FROM proposals WHERE account = ?1 LIMIT ?2
+             )",
+            params![account, limit],
+        )?)
     }
 
     pub fn clear_proposals(&self, account: &str) -> Result<()> {
