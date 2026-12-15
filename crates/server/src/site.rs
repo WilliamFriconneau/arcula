@@ -341,7 +341,7 @@ const SHELL_CSS: &str = r#"
   ul { padding-left: 1.2rem; }
   :focus-visible { outline: 3px solid var(--accent); outline-offset: 2px; border-radius: 6px; }
   .skip { position: absolute; left: -999px; top: 0; }
-  .skip:focus { left: 1rem; top: 1rem; z-index: 10; background: var(--surface); color: var(--ink); padding: .5rem .75rem; border-radius: 12px; box-shadow: 0 2px 8px rgba(0,0,0,.2); }
+  .skip:focus { left: 1rem; top: 1rem; z-index: 30; background: var(--surface); color: var(--ink); padding: .5rem .75rem; border-radius: 12px; box-shadow: 0 2px 8px rgba(0,0,0,.2); }
   .chips { display: flex; flex-wrap: wrap; gap: .4rem; margin: .6rem 0; }
   .chip { display: inline-flex; align-items: center; min-height: 34px; padding: .1rem .8rem; border: 1px solid var(--line); border-radius: 999px; text-decoration: none; background: var(--surface); color: inherit; }
   a.chip:hover { background: var(--soft); }
@@ -742,7 +742,7 @@ fn shell(title: &str, body: &str, nav: bool, language: Language) -> Html<String>
 <link rel="apple-touch-icon" sizes="180x180" href="/apple-touch-icon.png">
 <style>@@CSS@@</style>
 </head>
-<body>@@TABS@@<main id="contenu"><!--arcula-side-open-->@@BODY@@<!--arcula-side-close--></main><script>
+<body>@@TABS@@<main id="contenu" tabindex="-1"><!--arcula-side-open-->@@BODY@@<!--arcula-side-close--></main><script>
 document.addEventListener("click", function (event) {
   document.querySelectorAll("details.acct[open]").forEach(function (menu) { if (!menu.contains(event.target)) { menu.removeAttribute("open"); } });
 });
