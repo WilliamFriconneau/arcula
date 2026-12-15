@@ -19,6 +19,7 @@ const SIGNES_MANIFEST: &str = include_str!("fixtures/entrainement-signes.dashboa
 
 struct Fixture {
     app: axum::Router,
+    state: arcula_server::App,
     cookie: String,
     key: String,
     _dir: tempfile::TempDir,
@@ -32,7 +33,9 @@ fn fixture() -> Fixture {
     store.set_setting("storage", "sqlite").unwrap();
     let cookie = format!("arcula_session={}; arcula_csrf=c", store.create_session("alice", 3600).unwrap());
     let key = store.create_key("alice", None).unwrap();
-    Fixture { app: arcula_server::router_at(store, true, path), cookie, key, _dir: dir }
+    let state = arcula_server::app_at(store, true, path);
+    let app = arcula_server::router_with_app(state.clone());
+    Fixture { app, state, cookie, key, _dir: dir }
 }
 
 async fn send(f: &Fixture, request: Request<Body>) -> (StatusCode, String, Option<String>) {
@@ -311,18 +314,30 @@ async fn the_training_progress_manifest_renders_its_vega_cards_with_server_data(
             card["base"] = json!(if id.starts_with("2522b04f") { suivi.clone() } else { carnet.clone() });
         }
     }
+    let today = arcula_server::civil::paris_today(arcula_core::now());
+    let day = |days_ago| arcula_server::civil::format_date(today - days_ago);
+    let snapshot_day = arcula_server::civil::days_from_civil(2026, 1, 15);
+    let snapshot_at_noon = snapshot_day * 86_400 + 12 * 3600;
+    let snapshot_date = |days_ago| arcula_server::civil::format_date(snapshot_day - days_ago);
     tool(&f, "base_add", json!({"base": carnet, "rows": [
-        {"values": {"date": "2026-11-02", "exercice": "Squat", "charge": 80.0, "reps": 5, "statut": "fait"}},
-        {"values": {"date": "2026-11-09", "exercice": "Squat", "charge": 82.5, "reps": 5, "statut": "fait"}},
-        {"values": {"date": "2026-11-09", "exercice": "Squat", "charge": 60.0, "reps": 8, "statut": "fait"}},
-        {"values": {"date": "2026-11-16", "exercice": "Squat", "charge": 85.0, "reps": 5, "statut": "fait"}},
-        {"values": {"date": "2026-11-20", "exercice": "Squat", "charge": 90.0, "reps": 3, "statut": "plane"}}
+        {"values": {"date": snapshot_date(111), "exercice": "WithinWindow", "charge": 50.0, "reps": 5, "statut": "fait"}},
+        {"values": {"date": snapshot_date(112), "exercice": "OutsideWindow", "charge": 50.0, "reps": 5, "statut": "fait"}},
+        {"values": {"date": day(14), "exercice": "Squat", "charge": 80.0, "reps": 5, "statut": "fait"}},
+        {"values": {"date": day(7), "exercice": "Squat", "charge": 82.5, "reps": 5, "statut": "fait"}},
+        {"values": {"date": day(7), "exercice": "Squat", "charge": 60.0, "reps": 8, "statut": "fait"}},
+        {"values": {"date": day(2), "exercice": "Squat", "charge": 85.0, "reps": 5, "statut": "fait"}},
+        {"values": {"date": day(1), "exercice": "Squat", "charge": 90.0, "reps": 3, "statut": "plane"}}
     ]})).await;
     tool(&f, "base_add", json!({"base": suivi, "rows": [
-        {"values": {"date": "2026-12-08", "groupe": "Quadriceps (priorité)", "series_semaine": 4, "objectif_series": 10}},
-        {"values": {"date": "2026-12-15", "groupe": "Quadriceps (priorité)", "series_semaine": 7, "objectif_series": 10}}
+        {"values": {"date": day(7), "groupe": "Quadriceps (priorité)", "series_semaine": 4, "objectif_series": 10}},
+        {"values": {"date": day(0), "groupe": "Quadriceps (priorité)", "series_semaine": 7, "objectif_series": 10}}
     ]})).await;
     let id = put_manifest(&f, "sport", "entrainement-progres.dashboard.json", &manifest).await;
+    let auth = arcula_core::KeyAuth::local("alice");
+    let dashboard = arcula_server::dashboards::web_snapshot(&f.state, &auth, &id, snapshot_at_noon).unwrap();
+    let rows = dashboard.cards[0]["rows"].as_array().unwrap();
+    assert!(rows.iter().any(|row| row["exercice"] == "WithinWindow"), "day 111 must be shown");
+    assert!(!rows.iter().any(|row| row["exercice"] == "OutsideWindow"), "day 112 falls outside the window");
     let (status, html) = get(&f, &format!("/app/dashboard/sport/{id}")).await;
     assert_eq!(status, StatusCode::OK);
     let shown = html.split("<script").next().unwrap_or_default();

@@ -80,6 +80,8 @@ pub struct App {
     pub unlock_keys: Arc<Mutex<HashMap<String, String>>>,
     /// One write lock per account: "read the state, then write" must not interleave.
     pub account_locks: Arc<Mutex<HashMap<String, Arc<Mutex<()>>>>>,
+    /// Separate lock for rebuilding a single account's proposals across write batches.
+    proposal_refresh_locks: Arc<Mutex<HashMap<String, Arc<Mutex<()>>>>>,
     /// Recovery key waiting for its four-character check, per account, with
     /// the character positions asked for.
     pub pending_recovery: Arc<Mutex<HashMap<String, (String, Vec<usize>)>>>,
@@ -140,6 +142,7 @@ impl App {
             login_failures: Arc::new(Mutex::new(HashMap::new())),
             unlock_keys: Arc::new(Mutex::new(HashMap::new())),
             account_locks: Arc::new(Mutex::new(HashMap::new())),
+            proposal_refresh_locks: Arc::new(Mutex::new(HashMap::new())),
             pending_recovery: Arc::new(Mutex::new(HashMap::new())),
             passkey_reg: Arc::new(Mutex::new(HashMap::new())),
             passkey_auth: Arc::new(Mutex::new(HashMap::new())),
@@ -209,6 +212,7 @@ pub fn app_full(
         login_failures: Arc::new(Mutex::new(HashMap::new())),
         unlock_keys: Arc::new(Mutex::new(HashMap::new())),
         account_locks: Arc::new(Mutex::new(HashMap::new())),
+        proposal_refresh_locks: Arc::new(Mutex::new(HashMap::new())),
         pending_recovery: Arc::new(Mutex::new(HashMap::new())),
         passkey_reg: Arc::new(Mutex::new(HashMap::new())),
         passkey_auth: Arc::new(Mutex::new(HashMap::new())),

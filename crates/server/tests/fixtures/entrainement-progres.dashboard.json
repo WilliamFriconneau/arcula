@@ -16,7 +16,7 @@
         "statut": "fait"
       },
       "sort": "-date",
-      "period_days": 120,
+      "period_days": 112,
       "limit": 500,
       "width": "w12",
       "spec": {

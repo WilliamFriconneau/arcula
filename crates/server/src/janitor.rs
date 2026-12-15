@@ -3,7 +3,7 @@
 //! duplicates when asked to apply. Nothing is ever deleted from the journal.
 
 use std::collections::BTreeMap;
-use std::sync::Mutex;
+use std::sync::{Arc, Mutex};
 
 use arcula_core::{now, EventKind, KeyAuth, NewEvent, NotePayload, NoteStatus, State, UpdateConflict};
 use serde_json::{json, Value};
@@ -241,9 +241,14 @@ pub fn reverify(app: &App, auth: &KeyAuth) -> Result<Value, String> {
 /// Proposals written per critical section (one transaction, then the store lock is released).
 pub const PROPOSAL_CHUNK: usize = 200;
 
-// A refresh releases the store lock between batches. Serialize the refreshes
-// themselves so one cannot clear the proposals another is rebuilding.
-static PROPOSAL_REFRESH: Mutex<()> = Mutex::new(());
+// A refresh releases the store lock between batches. Serialize rebuilds of
+// the same account so one cannot clear the proposals another is rebuilding.
+fn proposal_refresh_lock(app: &App, account: &str) -> Arc<Mutex<()>> {
+    lock_recovering(&app.proposal_refresh_locks)
+        .entry(account.to_owned())
+        .or_default()
+        .clone()
+}
 
 /// Take the refresh lock even after a panic poisoned it: a single failed refresh
 /// must not disable every later one for the life of the server.
@@ -347,7 +352,8 @@ pub fn propose(app: &App, auth: &KeyAuth) -> Result<Value, String> {
 
     // 2. Writes: short critical sections. The lock is released between chunks, and each
     // chunk is a single transaction (one disk sync instead of one per proposal).
-    let _refresh = lock_recovering(&PROPOSAL_REFRESH);
+    let refresh_lock = proposal_refresh_lock(app, &auth.account);
+    let _refresh = lock_recovering(&refresh_lock);
     loop {
         let meta = app.store.lock().map_err(|_| "store busy".to_string())?;
         let removed = meta.clear_proposals_batch(&auth.account, PROPOSAL_CHUNK as u32)
@@ -779,6 +785,26 @@ impl App {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn refreshes_only_block_others_for_the_same_account() {
+        let dir = tempfile::tempdir().unwrap();
+        let store = arcula_core::Store::open(&dir.path().join("test.db")).unwrap();
+        let app = App::with_public(store, false);
+
+        let first = proposal_refresh_lock(&app, "account-a");
+        let _held = lock_recovering(&first);
+        let same = proposal_refresh_lock(&app.clone(), "account-a");
+        assert!(matches!(
+            same.try_lock(),
+            Err(std::sync::TryLockError::WouldBlock)
+        ));
+        let other = proposal_refresh_lock(&app, "account-b");
+        assert!(
+            other.try_lock().is_ok(),
+            "an independent account must be able to refresh"
+        );
+    }
 
     #[test]
     fn a_panicked_refresh_does_not_disable_the_next_one() {
