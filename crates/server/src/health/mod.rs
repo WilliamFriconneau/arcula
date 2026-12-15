@@ -700,7 +700,10 @@ pub fn call(app: &App, auth: &KeyAuth, name: &str, args: &Value) -> Result<Value
                     );
                 }
             }
-            // A deposit-only key must not read stored values back through the summary.
+            // A deposit-only key must not read stored values back through the summary. The
+            // `statuses` array does give the outcome per record (created, updated, ignored), but
+            // only a key with a full grant on the space reaches this point (`writable` above
+            // refuses a deposit-only grant), and that key can read the same rows back anyway.
             if auth.scope == arcula_core::KeyScope::Health {
                 if let Some(map) = value.as_object_mut() {
                     // Counters that tell new from existing or equal from different would let the

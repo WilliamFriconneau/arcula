@@ -34,7 +34,7 @@ pub const SOURCES: [&str; 3] = ["app", "agent", "arcula"];
 /// A change dated further ahead than this is a wrong clock: it would shut out every later write.
 const MAX_AHEAD_SECONDS: i64 = 86_400;
 
-/// Local code system: neither LOINC nor HealthKit has a code for "unwell".
+/// Local code system: no LOINC code, and no code in the health-platform symptom lists checked, for "unwell".
 pub const LOCAL_SYSTEM: &str = "urn:arcula:codes";
 /// SNOMED CT 367391008 "Malaise (finding)", synonym "Feels unwell": the closest concept found.
 const SNOMED_SYSTEM: &str = "http://snomed.info/sct";
@@ -254,6 +254,17 @@ pub(super) fn condition(row: &Map<String, Value>) -> Value {
     out
 }
 
+/// The Condition as a contained resource: FHIR R4 invariant dom-4 forbids `meta.lastUpdated` and
+/// `meta.versionId` there, so only the copy placed in a Composition loses them.
+fn contained_condition(row: &Map<String, Value>) -> Value {
+    let mut out = condition(row);
+    if let Some(meta) = out.get_mut("meta").and_then(Value::as_object_mut) {
+        meta.remove("lastUpdated");
+        meta.remove("versionId");
+    }
+    out
+}
+
 fn row_of(entry: &Entry) -> Map<String, Value> {
     let mut row = Map::new();
     row.insert("id".into(), entry.id.clone().into());
@@ -317,6 +328,16 @@ pub(super) fn write(ctx: &mut Context<'_>, entries: &[Entry]) -> Result<Vec<(Out
     Ok(out)
 }
 
+/// Checks the base of the statuses before anything of the batch is written, so that a base with
+/// an unexpected schema refuses the call whole instead of after the other kinds were stored.
+/// Nothing is created or journaled here.
+pub(super) fn check_base(ctx: &Context<'_>, records: &[Record]) -> Result<(), WriteError> {
+    if records.iter().any(|record| handles(&record.kind)) {
+        ingest::ensure_table(ctx, STATUSES, STATUS_COLUMNS)?;
+    }
+    Ok(())
+}
+
 /// The records of kind `status_period` of a `health_ingest` call.
 pub(super) fn run(
     ctx: &mut Context<'_>,
@@ -352,12 +373,15 @@ pub(super) fn run(
 
 // ---- reading ---------------------------------------------------------------------------------
 
+/// Whether the period covers an instant, cancelled or not: started, and not yet ended.
+fn covers(row: &Map<String, Value>, at: &DateTime<Utc>) -> bool {
+    let Some(debut) = row_instant(row, "debut") else { return false };
+    debut <= *at && row_instant(row, "fin").is_none_or(|fin| *at < fin)
+}
+
 /// Whether the status holds at an instant: not cancelled, started, and not yet ended.
 fn active_at(row: &Map<String, Value>, at: &DateTime<Utc>) -> bool {
-    let Some(debut) = row_instant(row, "debut") else { return false };
-    !row.get("retire").and_then(Value::as_bool).unwrap_or(false)
-        && debut <= *at
-        && row_instant(row, "fin").is_none_or(|fin| *at < fin)
+    !row.get("retire").and_then(Value::as_bool).unwrap_or(false) && covers(row, at)
 }
 
 /// Whether the period meets `[from, to)`; a missing bound is open.
@@ -628,7 +652,7 @@ fn read(state: &State, auth: &KeyAuth, args: &Value, health: bool) -> Result<Val
         .into_iter()
         .filter(|row| wanted.is_none_or(|wanted| row.get("type").and_then(Value::as_str) == Some(wanted)))
         .filter(|row| all || !row.get("retire").and_then(Value::as_bool).unwrap_or(false))
-        .filter(|row| if period { overlaps(row, from.as_ref(), to.as_ref()) } else { active_at(row, &at) || (all && overlaps(row, Some(&at), Some(&at))) })
+        .filter(|row| if period { overlaps(row, from.as_ref(), to.as_ref()) } else { if all { covers(row, &at) } else { active_at(row, &at) } })
         .collect();
     sort_newest(&mut rows);
     let total = rows.len();
@@ -657,7 +681,7 @@ fn composition(date: &str, statuses: &[Map<String, Value>]) -> Value {
         "title": format!("Journée santé {date}"),
     });
     if !statuses.is_empty() {
-        out["contained"] = statuses.iter().map(condition).collect();
+        out["contained"] = statuses.iter().map(contained_condition).collect();
         out["section"] = json!([{
             "title": "Statuts",
             "entry": statuses.iter().map(|row| json!({ "reference": format!("#{}", row.get("id").and_then(Value::as_str).unwrap_or("")) })).collect::<Vec<_>>()
@@ -706,7 +730,17 @@ fn day(state: &State, auth: &KeyAuth, args: &Value) -> Result<Value, Fail> {
     Ok(json!({
         "space": space,
         "date": date,
-        "statuts": statuses.iter().map(|row| item_of(row, &now)).collect::<Vec<_>>(),
+        // Every status listed overlaps the day, so `actif` would say nothing here: the field is
+        // `actif_maintenant`, whether the status holds at this very moment.
+        "statuts": statuses.iter().map(|row| {
+            let mut item = item_of(row, &now);
+            if let Some(map) = item.as_object_mut() {
+                if let Some(flag) = map.remove("actif") {
+                    map.insert("actif_maintenant".into(), flag);
+                }
+            }
+            item
+        }).collect::<Vec<_>>(),
         "sante_quotidienne": daily,
         "signes": signs,
         "vue_compacte": lines.join("\n"),
@@ -776,6 +810,9 @@ mod tests {
         // The day of the change to summer time starts at +1 and ends at +2.
         assert_eq!(stamp(&parse_start("2026-03-29", "debut").unwrap()), "2026-03-28T23:00:00Z");
         assert_eq!(stamp(&parse_start("2026-03-30", "debut").unwrap()), "2026-03-29T22:00:00Z");
+        // The day of the change back to winter time starts at +2 and ends at +1.
+        assert_eq!(stamp(&parse_start("2026-10-25", "debut").unwrap()), "2026-10-24T22:00:00Z");
+        assert_eq!(stamp(&parse_start("2026-10-26", "debut").unwrap()), "2026-10-25T23:00:00Z");
         assert_eq!(parse_start("2026-01-05T08:00:00", "debut").unwrap_err().reason, "bad_timestamp");
         assert_eq!(parse_start("hier", "debut").unwrap_err().reason, "bad_timestamp");
     }
@@ -869,5 +906,26 @@ mod tests {
         assert_eq!(with["section"][0]["entry"][0]["reference"], format!("#{ID}"));
         assert_eq!(with["contained"][0]["id"], ID);
         assert!(composition("2026-01-05", &[]).get("section").is_none());
+    }
+
+    #[test]
+    fn a_contained_condition_carries_no_last_updated_nor_version() {
+        // FHIR R4 invariant dom-4: a contained resource has neither meta.versionId nor meta.lastUpdated.
+        let stored = row(&entry(None, false, "2026-01-05T08:00:00Z"));
+        let with = composition("2026-01-05", &[stored.clone()]);
+        let meta = &with["contained"][0]["meta"];
+        assert!(meta.get("lastUpdated").is_none() && meta.get("versionId").is_none());
+        // The Condition kept in the row is not changed by it.
+        assert!(condition(&stored)["meta"]["lastUpdated"].is_string());
+    }
+
+    #[test]
+    fn a_cancelled_period_is_listed_at_its_start_like_an_active_one() {
+        let at_start = at("2026-01-05T08:00:00Z");
+        for retired in [false, true] {
+            let stored = row(&entry(None, retired, "2026-01-05T08:00:00Z"));
+            assert!(covers(&stored, &at_start), "{retired}");
+            assert_eq!(active_at(&stored, &at_start), !retired);
+        }
     }
 }

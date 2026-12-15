@@ -186,6 +186,7 @@ pub(super) fn run(ctx: &mut Context<'_>, records: &[Record]) -> Result<Report, W
         )));
     }
     let mut report = Report::default();
+    super::statuses::check_base(ctx, records)?;
     report.written = run_model(ctx, records, false, &mut report.summary, true)?;
     journal::run(ctx, records, &mut report.summary, &mut report.written)?;
     super::statuses::run(ctx, records, &mut report.summary, &mut report.written, &mut report.statuses)?;

@@ -224,7 +224,7 @@ const DESTRUCTIVE: &[&str] = &[
 const IDEMPOTENT: &[&str] = &[
     "pin", "tags_set", "restore", "confirm", "alias_set", "alias_remove", "move", "retire",
     "daily_alias_set", "space_move", "memory_retract", "space_retire", "base_retire", "file_retire",
-    "regles_modifier", "regles_annuler", "view_set", "health_status_set", "health_status_end",
+    "regles_modifier", "regles_annuler", "view_set",
 ];
 
 /// MCP hints on every tool, so a client can tell reads from writes and
@@ -361,6 +361,7 @@ fn call_tool(app: &App, auth: &KeyAuth, params: &Value) -> Value {
         || crate::files::is_write(name)
         || crate::bases::is_write(name)
         || crate::rules::is_write(name)
+        || crate::health::statuses::is_write(name)
         || matches!(name, "memory_write" | "memory_retract" | "health_ingest" | "health_ingest_notes" | "janitor_run");
     let result = if writes {
         app.with_account_lock(&resolved_auth.account, || call_tool_inner(app, &resolved_auth, &resolved_params)).unwrap_or_else(|| {

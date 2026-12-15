@@ -323,7 +323,9 @@ async fn the_health_day_shows_the_statuses_active_that_day() {
     assert!(!error, "{day}");
     assert_eq!(day["date"], "2026-01-06");
     assert_eq!(day["statuts"][0]["id"], ID);
-    assert_eq!(day["statuts"][0]["actif"].as_bool().is_some(), true);
+    // The status ended in the past: it is listed for the day, and not active now.
+    assert_eq!(day["statuts"][0]["actif_maintenant"], false);
+    assert!(day["statuts"][0].get("actif").is_none());
     assert_eq!(day["signes"].as_array().unwrap().len(), 1);
     assert!(day["vue_compacte"].as_str().unwrap().contains("STATUT malade"));
     let composition = &day["composition"];
@@ -405,5 +407,161 @@ async fn the_tools_are_offered_to_the_right_keys() {
     assert_eq!(hint("health_statuses", "readOnlyHint"), true);
     assert_eq!(hint("health_day", "readOnlyHint"), true);
     assert_eq!(hint("health_status_set", "readOnlyHint"), false);
-    assert_eq!(hint("health_status_end", "idempotentHint"), true);
+    // A call without id makes a new status, and an end without a date ends now: not idempotent.
+    assert_eq!(hint("health_status_set", "idempotentHint"), false);
+    assert_eq!(hint("health_status_end", "idempotentHint"), false);
+    assert_eq!(hint("health_statuses", "idempotentHint"), true);
+}
+
+/// Both the app and an agent write the same id at the same time: the latest `modifie_le` wins,
+/// whichever lock order, and the first deposit makes one base only.
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn concurrent_set_and_ingest_on_one_id_keep_the_latest_change() {
+    let f = fixture().await;
+    let ids: Vec<String> = (0..6).map(|n| format!("0b1c2d3e-4f50-4a6b-9c7d-8e9fa0b1c2d{n}")).collect();
+    // Retries while the account is busy: the lock refuses instead of waiting.
+    async fn until_done(app: &axum::Router, key: &str, name: &str, args: Value) -> Value {
+        for _ in 0..200 {
+            let (error, reply) = tool(app, key, name, args.clone()).await;
+            if !error {
+                return reply;
+            }
+            assert_eq!(reply["error"]["code"], "store_unavailable", "{reply}");
+            tokio::time::sleep(std::time::Duration::from_millis(5)).await;
+        }
+        panic!("account stayed busy");
+    }
+    let mut jobs = Vec::new();
+    for id in &ids {
+        // The agent carries the later change, the app the earlier one.
+        let set = json!({ "space": "health", "id": id, "debut": "2026-01-05T00:00:00Z", "fin": "2026-01-06T00:00:00Z", "modifie_le": "2026-01-10T00:00:00Z" });
+        let records = json!([{ "kind": "status_period", "id": id, "data": { "type": "malade", "debut": "2026-01-05", "modifie_le": "2026-01-09T00:00:00Z" } }]);
+        let ingest = json!({ "space": "health", "source": "app", "records": records });
+        let (a, k1, k2) = (f.app.clone(), f.agent.clone(), f.health.clone());
+        let b = a.clone();
+        jobs.push(tokio::spawn(async move { until_done(&a, &k1, "health_status_set", set).await }));
+        jobs.push(tokio::spawn(async move { until_done(&b, &k2, "health_ingest", ingest).await }));
+    }
+    for job in jobs {
+        job.await.unwrap();
+    }
+    let all = f.statuses(&f.admin, json!({ "from": "2000-01-01", "include_retired": true })).await;
+    assert_eq!(all["total"], 6, "{all}");
+    for item in all["items"].as_array().unwrap() {
+        assert_eq!(item["modifie_le"], "2026-01-10T00:00:00Z", "{item}");
+        assert_eq!(item["source"], "agent");
+        assert_eq!(item["fin"], "2026-01-06T00:00:00Z");
+    }
+    let (_, listed) = tool(&f.app, &f.admin, "base_list", json!({ "space": "health" })).await;
+    assert_eq!(listed.as_array().unwrap().iter().filter(|base| base["name"] == "Statuts").count(), 1, "{listed}");
+}
+
+/// A batch is not all or nothing: each record is kept or refused on its own, across kinds.
+#[tokio::test]
+async fn a_mixed_batch_keeps_the_valid_records_and_refuses_the_others() {
+    let f = fixture().await;
+    let status = |id: &str, kind: &str| json!({ "kind": "status_period", "id": id, "data": { "type": kind, "debut": "2026-01-05", "modifie_le": "2026-01-05T08:00:00Z" } });
+    let symptom = |id: &str, intensity: &str| json!({ "kind": "symptom", "id": id, "data": { "at": "2026-01-05T08:30:00+01:00", "category": "fievre", "intensity": intensity } });
+    let vitals = json!({ "kind": "vitals_day", "id": "2026-01-05", "data": { "date": "2026-01-05", "steps": 4200 } });
+    let records = json!([vitals, symptom("s1", "leger"), symptom("s2", "enorme"), status(ID, "malade"), status(OTHER_ID, "fievre")]);
+    let (error, reply) = tool(&f.app, &f.health, "health_ingest", json!({ "space": "health", "source": "app", "records": records })).await;
+    assert!(!error, "{reply}");
+    assert_eq!(reply["records_ok"], 3, "{reply}");
+    assert_eq!(reply["errors_total"], 2, "{reply}");
+    assert_eq!(reply["errors_by_kind"]["unknown_type"], 1, "{reply}");
+    // Only the valid status is answered, and it is stored; so are the valid reading and symptom.
+    assert_eq!(reply["statuses"].as_array().unwrap().len(), 1);
+    assert_eq!(reply["statuses"][0]["id"], ID);
+    assert_eq!(f.statuses(&f.health, json!({})).await["total"], 1);
+    let (_, symptoms) = tool(&f.app, &f.health, "health_symptoms", json!({})).await;
+    assert_eq!(symptoms["total"], 1, "{symptoms}");
+}
+
+/// A base "Statuts" with other columns refuses the call before any record of the batch is written.
+#[tokio::test]
+async fn an_unexpected_statuts_base_refuses_the_whole_batch_before_writing() {
+    let f = fixture().await;
+    let (error, _) = tool(&f.app, &f.admin, "base_create", json!({ "space": "health", "name": "Statuts", "columns": [{ "name": "texte", "kind": "text" }] })).await;
+    assert!(!error);
+    let symptom = json!({ "kind": "symptom", "id": "s1", "data": { "at": "2026-01-05T08:30:00+01:00", "category": "fievre", "intensity": "leger" } });
+    let status = json!({ "kind": "status_period", "id": ID, "data": app_data("2026-01-05T08:00:00Z") });
+    let (error, reply) = tool(&f.app, &f.health, "health_ingest", json!({ "space": "health", "source": "app", "records": [symptom, status] })).await;
+    assert!(error, "{reply}");
+    let (_, symptoms) = tool(&f.app, &f.health, "health_symptoms", json!({})).await;
+    assert_eq!(symptoms["total"], 0, "{symptoms}");
+}
+
+/// Two records of one id in one batch are applied in order: the later change wins, an earlier
+/// one that comes second is ignored.
+#[tokio::test]
+async fn two_records_of_one_id_in_a_batch_follow_the_same_rule() {
+    let f = fixture().await;
+    let record = |modified: &str, fin: Option<&str>| {
+        let mut data = app_data(modified);
+        if let Some(fin) = fin {
+            data["fin"] = fin.into();
+        }
+        json!({ "kind": "status_period", "id": ID, "data": data })
+    };
+    let records = json!([record("2026-01-05T08:00:00Z", None), record("2026-01-06T08:00:00Z", Some("2026-01-06T07:00:00Z")), record("2026-01-05T12:00:00Z", None)]);
+    let (error, reply) = tool(&f.app, &f.health, "health_ingest", json!({ "space": "health", "source": "app", "records": records })).await;
+    assert!(!error, "{reply}");
+    let outcomes: Vec<&str> = reply["statuses"].as_array().unwrap().iter().map(|answer| answer["outcome"].as_str().unwrap()).collect();
+    assert_eq!(outcomes, vec!["created", "updated", "ignored"], "{reply}");
+    assert_eq!(reply["statuses"][2]["reason"], "older");
+    assert_eq!(reply["statuses"][2]["state"]["modifie_le"], "2026-01-06T08:00:00Z");
+    let all = f.statuses(&f.admin, json!({ "from": "2000-01-01" })).await;
+    assert_eq!(all["total"], 1);
+    assert_eq!(all["items"][0]["fin"], "2026-01-06T07:00:00Z");
+}
+
+/// A date alone as start: the day of the change back to winter time is 25 hours long.
+#[tokio::test]
+async fn a_date_alone_follows_paris_time_on_the_change_to_winter_time() {
+    let f = fixture().await;
+    let data = |debut: &str, modified: &str| json!({ "type": "malade", "debut": debut, "modifie_le": modified });
+    let (_, first) = f.ingest(&f.health, "app", ID, data("2026-10-25", "2026-10-25T08:00:00Z")).await;
+    assert_eq!(first["statuses"][0]["state"]["debut"], "2026-10-24T22:00:00Z", "{first}");
+    let (_, second) = f.ingest(&f.health, "app", OTHER_ID, data("2026-10-26", "2026-10-25T08:00:00Z")).await;
+    assert_eq!(second["statuses"][0]["state"]["debut"], "2026-10-25T23:00:00Z", "{second}");
+}
+
+/// The Condition contained in a Composition has no `meta.lastUpdated` (FHIR R4 dom-4), while the
+/// one stored with the row has.
+#[tokio::test]
+async fn contained_conditions_of_the_health_day_respect_dom_4() {
+    let f = fixture().await;
+    f.ingest(&f.health, "app", ID, app_data("2026-01-05T08:00:00Z")).await;
+    let (error, day) = tool(&f.app, &f.admin, "health_day", json!({ "space": "health", "date": "2026-01-05" })).await;
+    assert!(!error, "{day}");
+    let contained = &day["composition"]["contained"][0];
+    assert_eq!(contained["resourceType"], "Condition");
+    assert!(contained["meta"].get("lastUpdated").is_none() && contained["meta"].get("versionId").is_none(), "{contained}");
+    assert_eq!(contained["meta"]["source"], "urn:arcula:source:app");
+}
+
+/// For a health key, `health_statuses` and `health_symptoms` give the same access: the same keys
+/// read, the same keys are refused, for the same reason. (Other keys have no `health_symptoms`.)
+#[tokio::test]
+async fn health_statuses_and_health_symptoms_have_the_same_access() {
+    let f = fixture().await;
+    f.ingest(&f.health, "app", ID, app_data("2026-01-05T08:00:00Z")).await;
+    let keys = [
+        ("health", &f.health),
+        ("health_read", &f.health_read),
+        ("health_deposit", &f.health_deposit),
+        ("health_other", &f.health_other),
+    ];
+    for (label, key) in keys {
+        let args = json!({ "space": "health" });
+        let (symptoms_error, symptoms) = tool(&f.app, key, "health_symptoms", args.clone()).await;
+        let (statuses_error, statuses) = tool(&f.app, key, "health_statuses", args).await;
+        assert_eq!(symptoms_error, statuses_error, "{label}: {symptoms} / {statuses}");
+        if symptoms_error {
+            assert_eq!(symptoms["error"]["code"], statuses["error"]["code"], "{label}");
+        }
+    }
+    // A deposit-only key gets no `statuses` array back: its call is refused before any write.
+    let (error, reply) = f.ingest(&f.health_deposit, "app", OTHER_ID, app_data("2026-01-05T08:00:00Z")).await;
+    assert!(error && reply.get("statuses").is_none(), "{reply}");
 }
