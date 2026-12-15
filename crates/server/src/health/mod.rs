@@ -9,6 +9,7 @@ mod journal;
 mod model;
 mod normalize;
 mod notes;
+pub mod statuses;
 mod table;
 
 use arcula_core::{KeyAuth, State};
@@ -239,6 +240,9 @@ fn written(error: WriteError) -> Fail {
     }
 }
 
+/// What a deposit key (not a signed-in sender) may deposit.
+const DEPOSIT_KINDS: [&str; 3] = ["vitals_day", "symptom", statuses::KIND];
+
 /// Default destination of a health export, named like the folder Apple Health exports.
 const DEFAULT_SPACE: &str = "apple-health-export";
 
@@ -273,10 +277,10 @@ pub fn targets(app: &App, auth: &KeyAuth, args: &Value) -> Result<Value, Fail> {
     spaces.sort_unstable();
     // The default destination is only offered when the key can really write there.
     let default = spaces.iter().find(|space| **space == DEFAULT_SPACE);
-    let kinds: &[&str] = if auth.key_id.starts_with("oauth:") {
-        &normalize::KINDS
+    let kinds: Vec<&str> = if auth.key_id.starts_with("oauth:") {
+        normalize::KINDS.iter().copied().chain([statuses::KIND]).collect()
     } else {
-        &["vitals_day", "symptom"]
+        DEPOSIT_KINDS.to_vec()
     };
     Ok(json!({ "spaces": spaces, "default": default, "kinds": kinds }))
 }
@@ -565,11 +569,12 @@ pub fn token_spaces(app: &App, auth: &KeyAuth, whoami: bool) -> Value {
             .iter()
             .chain(journal::KINDS.iter())
             .copied()
+            .chain([statuses::KIND])
             .collect();
         let kinds: &[&str] = if auth.key_id.starts_with("oauth:") {
             &all
         } else {
-            &["vitals_day", "symptom"]
+            &DEPOSIT_KINDS
         };
         json!({
             "scope": auth.scope,
@@ -632,10 +637,10 @@ pub fn call(app: &App, auth: &KeyAuth, name: &str, args: &Value) -> Result<Value
             && input
                 .records
                 .iter()
-                .any(|record| !matches!(record.kind.as_str(), "vitals_day" | "symptom"))
+                .any(|record| !DEPOSIT_KINDS.contains(&record.kind.as_str()))
         {
             return Err(invalid(
-                "cette clé ne dépose que des relevés vitals_day et symptom",
+                "cette clé ne dépose que des relevés vitals_day, symptom et status_period",
             ));
         }
         if auth.scope == arcula_core::KeyScope::Health
@@ -695,7 +700,10 @@ pub fn call(app: &App, auth: &KeyAuth, name: &str, args: &Value) -> Result<Value
                     );
                 }
             }
-            // A deposit-only key must not read stored values back through the summary.
+            // A deposit-only key must not read stored values back through the summary. The
+            // `statuses` array does give the outcome per record (created, updated, ignored), but
+            // only a key with a full grant on the space reaches this point (`writable` above
+            // refuses a deposit-only grant), and that key can read the same rows back anyway.
             if auth.scope == arcula_core::KeyScope::Health {
                 if let Some(map) = value.as_object_mut() {
                     // Counters that tell new from existing or equal from different would let the

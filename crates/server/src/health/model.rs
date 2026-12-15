@@ -5,6 +5,7 @@ use arcula_core::BaseColumn;
 pub(super) const DAILY: &str = "Sant\u{e9} quotidienne";
 pub(super) const DAILY_VIEW: &str = "Sant\u{e9} quotidienne (priorit\u{e9})";
 pub(super) const ACTIVITIES: &str = "Activit\u{e9}s";
+pub(super) const STATUSES: &str = "Statuts";
 pub(super) const SYMPTOMS: &str = "Sympt\u{f4}mes";
 /// The two journals kept by hand: they exist before any deposit and are never created here.
 pub(super) const SIGNS_V2: &str = "Journal des signes v2";
@@ -16,6 +17,7 @@ pub(super) enum ColumnKind {
     Integer,
     Number,
     Text,
+    Bool,
 }
 
 impl ColumnKind {
@@ -25,11 +27,12 @@ impl ColumnKind {
             Self::Integer => "integer",
             Self::Number => "number",
             Self::Text => "text",
+            Self::Bool => "bool",
         }
     }
 }
 
-use ColumnKind::{Date, Integer, Number, Text};
+use ColumnKind::{Bool, Date, Integer, Number, Text};
 
 pub(super) type ColumnTable = [(&'static str, ColumnKind, bool)];
 
@@ -95,6 +98,21 @@ pub(super) const SYMPTOM_COLUMNS: &ColumnTable = &[
     ("source", Text, true),
     ("origine", Text, false),
     ("extra", Text, false),
+];
+
+/// One row per status period (the person is unwell from `debut` until `fin`, still open when
+/// `fin` is empty). `type` is open text checked in the code, so a new kind of status needs no
+/// change of the base. `retire` cancels a period without deleting it. `fhir_json` is the FHIR R4
+/// Condition of the row, derived from the other columns by the code.
+pub(super) const STATUS_COLUMNS: &ColumnTable = &[
+    ("id", Text, true),
+    ("type", Text, true),
+    ("debut", Text, true),
+    ("fin", Text, false),
+    ("source", Text, true),
+    ("modifie_le", Text, true),
+    ("retire", Bool, true),
+    ("fhir_json", Text, true),
 ];
 
 pub(super) fn columns(table: &ColumnTable) -> Vec<BaseColumn> {

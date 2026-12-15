@@ -140,6 +140,9 @@ pub(super) struct Report {
     pub summary: Summary,
     #[serde(flatten)]
     pub written: Written,
+    /// What was kept for each record of kind `status_period`: the state read back.
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    pub statuses: Vec<Value>,
 }
 
 pub(super) struct Context<'a> {
@@ -183,8 +186,10 @@ pub(super) fn run(ctx: &mut Context<'_>, records: &[Record]) -> Result<Report, W
         )));
     }
     let mut report = Report::default();
+    super::statuses::check_base(ctx, records)?;
     report.written = run_model(ctx, records, false, &mut report.summary, true)?;
     journal::run(ctx, records, &mut report.summary, &mut report.written)?;
+    super::statuses::run(ctx, records, &mut report.summary, &mut report.written, &mut report.statuses)?;
     Ok(report)
 }
 
@@ -218,7 +223,7 @@ fn run_model(
     // a workout. Two records with the same one are the same record, whatever their `id`.
     let mut seen: HashSet<(&'static str, Target, String)> = HashSet::new();
     for (index, record) in records.iter().enumerate() {
-        if journals && journal::handles(&record.kind) {
+        if journals && (journal::handles(&record.kind) || super::statuses::handles(&record.kind)) {
             continue;
         }
         if !KINDS.contains(&record.kind.as_str()) {
@@ -310,7 +315,7 @@ fn run_model(
 }
 
 /// Journals the base (when new) and the rows added or replaced since the last flush.
-fn flush(ctx: &mut Context<'_>, table: Option<&mut Table>) -> Result<(), WriteError> {
+pub(super) fn flush(ctx: &mut Context<'_>, table: Option<&mut Table>) -> Result<(), WriteError> {
     let Some(table) = table else { return Ok(()) };
     let events = table.take_events(ctx.account, ctx.space, ctx.author);
     if events.is_empty() {
@@ -525,7 +530,7 @@ fn find_base(state: &State, account: &str, space: &str, name: &str) -> Option<Ba
 
 /// Finds a base of the space by name (ignoring case) and checks its columns, or starts a
 /// new one: it is journaled with its first row.
-fn ensure_table(
+pub(super) fn ensure_table(
     ctx: &Context<'_>,
     name: &str,
     columns: &model::ColumnTable,
