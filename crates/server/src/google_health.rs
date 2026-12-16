@@ -661,6 +661,10 @@ fn read_days(reader: &Reader, from: i64, to: i64) -> Result<(Days, Vec<String>),
 
     let points = keep("pas", reader.points("steps", "steps", &between("steps.interval.start_time", &low, &high), 10_000))?;
     steps(&points, &mut days);
+    for day in days.values_mut() {
+        // Keep the hourly histogram when the authoritative civil total is unavailable.
+        day.remove("steps");
+    }
     let points = keep("total des pas", reader.days("steps", &STEP_TOTAL, from, to))?;
     step_totals(&points, &mut days);
     let points = keep("sommeil", reader.points("sleep", "sleep", &between("sleep.interval.end_time", &low, &high), 25))?;
@@ -968,14 +972,19 @@ fn disconnect_link(app: &App, account: &str, config: Option<&Cfg>) -> Result<boo
         agent().post(&c.revoke_url).send_form([("token", token.as_str())])
             .is_ok_and(|response| response.status() == StatusCode::OK)
     });
-    if revoked {
-        let store = app.store.lock().map_err(|_| unavailable())?;
-        if let Some(mut link) = read_link(&store).map_err(|_| unavailable())?.filter(|link| link.revision == revision) {
-            link.revoke_unconfirmed = false;
-            write_link(&store, &link).map_err(|_| unavailable())?;
-        }
+    if revoked && confirm_revocation(app, &revision).is_err() {
+        eprintln!("google-health: confirmation de retrait non enregistrée");
     }
     Ok(revoked)
+}
+
+fn confirm_revocation(app: &App, revision: &str) -> Result<(), Failure> {
+    let store = app.store.lock().map_err(|_| unavailable())?;
+    if let Some(mut link) = read_link(&store).map_err(|_| unavailable())?.filter(|link| link.revision == revision) {
+        link.revoke_unconfirmed = false;
+        write_link(&store, &link).map_err(|_| unavailable())?;
+    }
+    Ok(())
 }
 
 /// State of the source, without any secret.
