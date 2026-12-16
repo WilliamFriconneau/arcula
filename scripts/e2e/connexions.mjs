@@ -47,6 +47,7 @@ try {
   ];
   for (const name of names) {
     await page.goto(url + "/connexions");
+    await page.click('#cles-api [data-open="nouvelle-cle"]');
     await page.fill('form[action="/account/keys"] input[name="name"]', name);
     await page.selectOption('form[action="/account/keys"] select[name="expiry"]', "90");
     await page.click('form[action="/account/keys"] button[type="submit"]');

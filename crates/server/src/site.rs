@@ -330,12 +330,57 @@ const SHELL_CSS: &str = r#"
   code { background: var(--soft); border-radius: 6px; padding: .1em .35em; overflow-wrap: anywhere; }
   pre { background: var(--soft); padding: .9rem 1rem; border-radius: 12px; overflow-x: auto; }
   pre code { background: none; padding: 0; }
-  .connect details { border-top: 1px solid var(--line); }
-  .connect details > summary { cursor: pointer; font-weight: 600; min-height: 48px; display: flex; align-items: center; justify-content: space-between; }
-  .connect details > summary::-webkit-details-marker { display: none; }
-  .connect details > summary::after { content: "+"; color: var(--muted); font-size: 1.3rem; font-weight: 400; }
-  .connect details[open] > summary::after { content: "−"; }
-  .connect details .btn { margin-top: 0; }
+  .sr { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); white-space: nowrap; }
+  .logo-ai { width: 1.5rem; height: 1.5rem; flex: none; fill: currentColor; }
+  .logo-ai.claude { fill: #d97757; }
+  .assistants { list-style: none; padding: 0; margin: 1.5rem 0; background: var(--surface); border: 1px solid var(--line); border-radius: var(--radius); box-shadow: var(--shadow); }
+  .assistants li { display: flex; align-items: center; gap: 1rem; padding: 1rem 1.25rem; border-bottom: 1px solid var(--line); }
+  .assistants li:last-child { border-bottom: 0; }
+  .assistants .mark { display: inline-flex; width: 1.6rem; justify-content: center; flex: none; }
+  .assistants .mark .ic { width: 1.5rem; height: 1.5rem; }
+  .assistants .who-ai { flex: 1; min-width: 0; display: grid; gap: .1rem; line-height: 1.4; overflow-wrap: break-word; }
+  .assistants .who-ai .line { display: flex; flex-wrap: wrap; align-items: center; gap: .15rem .6rem; }
+  .assistants .who-ai .muted { font-size: .9rem; display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 2; overflow: hidden; }
+  .assistants button { flex: none; min-width: 7rem; min-height: 44px; }
+  .badge.on { background: var(--ok-soft); color: var(--ok); white-space: nowrap; }
+  @media (max-width: 359px) { .assistants li { gap: .6rem; padding: .9rem .8rem; } .assistants button { min-width: 0; padding: .3rem .7rem; } }
+  .phone-only { display: none; font-weight: 600; }
+  @media (max-width: 700px) and (pointer: coarse) { .phone-only { display: block; } }
+  body:has(dialog.sheet[open]) { overflow: hidden; }
+  dialog.sheet { width: min(34rem, calc(100vw - 2rem)); max-width: none; max-height: calc(100dvh - 2rem); padding: 0; border: 1px solid var(--line); border-radius: 18px; background: var(--surface); color: var(--ink); box-shadow: 0 24px 60px -12px rgba(0,0,0,.4); overflow-y: auto; overscroll-behavior: contain; }
+  dialog.sheet::backdrop { background: rgba(0,0,0,.5); }
+  .sheet-in { padding: 1.5rem; }
+  .sheet-head { display: flex; align-items: center; justify-content: space-between; gap: 1rem; margin-bottom: .5rem; }
+  .sheet-head h2:focus { outline: none; }
+  .sheet-head h2 { display: flex; align-items: center; gap: .7rem; margin: 0; }
+  .sheet-head .close { margin: -.5rem -.6rem -.5rem 0; width: 44px; min-height: 44px; padding: 0; flex: none; background: none; border: 0; box-shadow: none; color: var(--muted); }
+  .sheet-head .close:hover { background: var(--soft); color: var(--ink); }
+  .steps { list-style: none; counter-reset: step; padding: 0; margin: 1.25rem 0; display: grid; grid-template-columns: minmax(0, 1fr); gap: .9rem; }
+  .steps pre { white-space: pre-wrap; overflow-wrap: anywhere; }
+  .steps li { counter-increment: step; display: flex; gap: .8rem; }
+  .steps li::before { content: counter(step); flex: none; width: 1.6rem; height: 1.6rem; border-radius: 50%; background: var(--soft); color: var(--muted); font-size: .82rem; font-weight: 600; display: grid; place-items: center; }
+  .steps li > div { flex: 1; min-width: 0; }
+  .sheet .go { display: flex; flex-wrap: wrap; align-items: center; gap: .6rem 1.2rem; margin: 1.25rem 0 0; }
+  .sheet .go .btn, .sheet .go button { margin: 0; }
+  .sheet .go .logo-ai { width: 1.2rem; height: 1.2rem; fill: currentColor; }
+  .sheet .small:not(button) { font-size: .88rem; }
+  .accesses { list-style: none; padding: 0; margin: 1rem 0; }
+  .accesses li { display: flex; flex-wrap: wrap; align-items: center; gap: .6rem 1rem; padding: .9rem 0; border-top: 1px solid var(--line); }
+  .accesses li > div { flex: 1 1 14rem; min-width: 0; display: grid; overflow-wrap: anywhere; }
+  .accesses span { color: var(--muted); font-size: .9rem; }
+  .accesses form { margin: 0; }
+  .accesses button.danger { min-height: 44px; background: transparent; color: var(--bad); border: 1px solid var(--bad); }
+  details.again { border-top: 1px solid var(--line); }
+  details.again > summary { cursor: pointer; font-weight: 600; min-height: 48px; display: flex; align-items: center; justify-content: space-between; }
+  details.again > summary::-webkit-details-marker { display: none; }
+  details.again > summary::after { content: "+"; color: var(--muted); font-size: 1.3rem; font-weight: 400; }
+  details.again[open] > summary::after { content: "−"; }
+  .keys { margin-top: 2.5rem; }
+  .keys-head { display: flex; flex-wrap: wrap; align-items: flex-start; justify-content: space-between; gap: .6rem 1.5rem; }
+  .keys-head > div { flex: 1 1 18rem; }
+  .keys-head h2 { margin: 0; font-size: 1.05rem; }
+  .keys-head p { margin: .2rem 0 .6rem; font-size: .92rem; }
+  .keys-head button { min-height: 44px; }
   .copy-row { display: flex; gap: .6rem; align-items: stretch; margin: .8rem 0; }
   .copy-row pre { flex: 1; min-width: 0; margin: 0; }
   .copy-row button { margin: 0; flex: none; min-height: 44px; min-width: 6.5rem; padding: .4rem 1rem; align-self: center; }
@@ -2329,8 +2374,8 @@ pub async fn account_page(
 }
 
 
-/// Cartes « clés pour vos assistants » et « applications connectées », affichées dans Connexions.
-pub(crate) fn assistant_cards(app: &App, account: &str) -> String {
+/// Section « Clés pour vos assistants » de la page Connexions, et sa fenêtre de création.
+pub(crate) fn keys_section(app: &App, account: &str) -> String {
     let keys = app
         .store
         .lock()
@@ -2392,42 +2437,6 @@ pub(crate) fn assistant_cards(app: &App, account: &str) -> String {
         }
     }
 
-    let oauth_rows = app
-        .store
-        .lock()
-        .ok()
-        .and_then(|store| store.oauth_grants(&account).ok())
-        .unwrap_or_default();
-    let mut grants = String::new();
-    for (client_id, client_name, scopes, created_at, last_used) in &oauth_rows {
-        let format = |value: Option<i64>| {
-            value
-                .and_then(|at| chrono::DateTime::from_timestamp(at, 0))
-                .map(|at| at.with_timezone(&chrono::Local).format("%d/%m/%Y").to_string())
-                .unwrap_or_else(|| "—".to_string())
-        };
-        grants.push_str(&format!(
-            r#"<tr><td data-label="Application">{name}</td><td data-label="Droits">{scopes}</td><td data-label="Autorisée le">{created}</td><td data-label="Dernier appel">{used}</td><td data-label="Actions">
-<form method="post" action="/account/oauth/revoke" style="display:inline"><input type="hidden" name="client_id" value="{id}"><button type="submit" class="danger small">Retirer l'accès</button></form>
-</td></tr>"#,
-            name = escape(client_name),
-            scopes = escape(&grant_scopes_label(scopes)),
-            created = format(Some(*created_at)),
-            used = format(*last_used),
-            id = escape(client_id)
-        ));
-    }
-    let grants_table = if oauth_rows.is_empty() {
-        "<p class=\"muted\">Aucune application connectée pour l'instant. Pour en ajouter une, ouvrez « Ajouter un assistant », plus haut.</p>".to_string()
-    } else {
-        format!(
-            r#"<div class="table-wrap" tabindex="0" role="region" aria-label="Applications OAuth"><table class="cards-table">
-<thead><tr><th>Application</th><th>Droits</th><th>Autorisée le</th><th>Dernier appel</th><th>Actions</th></tr></thead>
-<tbody>{grants}</tbody>
-</table></div>"#
-        )
-    };
-
     let admin_user = is_owner(&app, &account);
     let tree = app
         .memory(&account)
@@ -2450,19 +2459,16 @@ pub(crate) fn assistant_cards(app: &App, account: &str) -> String {
         )
     };
     format!(
-        r#"<div class="card" id="cles-api">
-  <h2>Clés pour vos assistants</h2>
-  <p>Une clé est un mot de passe long, réservé aux applications : assistants (Claude, ChatGPT…), applications de bureau, scripts. Elle donne accès à votre mémoire sans passer par cette page, et elle n'est affichée qu'une fois, à sa création. Pour la plupart des assistants, la connexion par autorisation (« Ajouter un assistant », ci-dessus) est plus simple.</p>
+        r#"<section class="keys" id="cles-api">
+  <div class="keys-head"><div><h2>Clés pour vos assistants</h2>
+  <p class="muted">Pour un script ou une application qui ne sait pas ouvrir la page d'autorisation. Une clé donne accès à votre mémoire et ne s'affiche qu'une fois.</p></div>
+  <button type="button" class="secondary small" data-open="nouvelle-cle" aria-haspopup="dialog">{plus}Nouvelle clé</button></div>
   {active_table}
   {history}
-  {new_key_form}
-</div>
-
-<div class="card" id="applications">
-  <h2>Applications connectées</h2>
-  <p>Les applications qui utilisent la page de connexion d'Arcula apparaissent ici avec les droits que vous leur avez accordés.</p>
-  {grants_table}
-</div>"#
+</section>
+{new_key}"#,
+        plus = crate::ui::icon("plus"),
+        new_key = crate::assistants::window("nouvelle-cle", "Nouvelle clé", &new_key_form),
     )
 }
 
@@ -2516,8 +2522,7 @@ fn new_key_form(tree: Option<&crate::ui::TreeData>, admin: bool) -> String {
         ""
     };
     format!(
-        r#"<h3>Nouvelle clé</h3>
-  <form method="post" action="/account/keys">
+        r#"<form method="post" action="/account/keys">
     <label for="name">Nom de la clé <span class="muted">(par exemple « Assistant du bureau », « Téléphone »)</span></label>
     <input type="text" id="name" name="name" required>
     <fieldset><legend>Ce que la clé peut voir</legend>

@@ -46,7 +46,7 @@ try {
         "4. What your AI can do and how to revoke access",
       ],
       instruction: "Sign in, check the application's name",
-      imageNames: ["Arcula's Authorize access screen", "Connected applications section"],
+      imageNames: ["Arcula's Authorize access screen", "Window of a connected assistant"],
     },
     "fr-FR": {
       code: "fr",
@@ -58,7 +58,7 @@ try {
         "4. Ce que l'IA peut faire, et comment l'arrêter",
       ],
       instruction: "Connectez-vous, vérifiez le nom de l'application",
-      imageNames: ["Écran Arcula « Autoriser l'accès »", "Section Applications connectées"],
+      imageNames: ["Écran Arcula « Autoriser l'accès »", "Fenêtre d'un assistant connecté"],
     },
   };
   const views = [

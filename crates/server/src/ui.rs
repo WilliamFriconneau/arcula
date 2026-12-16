@@ -389,57 +389,20 @@ pub async fn connections_page(State(app): State<App>, headers: HeaderMap) -> Res
         .and_then(|value| value.to_str().ok())
         .is_some_and(|cookies| cookies.split(';').any(|part| part.trim() == format!("{FLASH_COOKIE}=oauth")));
     let saved_line = if flashed {
-        "<p><strong>Accès retiré.</strong> L'application ne peut plus lire ni écrire votre mémoire.</p>"
+        "<p class=\"alert ok\" role=\"status\"><strong>Accès retiré.</strong> L'application ne peut plus lire ni écrire votre mémoire.</p>"
     } else {
         ""
     };
-    let cards = crate::site::assistant_cards(&app, &account);
-    let address = external_base(&app, &headers);
     let body = format!(
         r#"<h1>Connexions</h1>
+<p class="muted">Connectez un assistant pour qu'il lise et écrive dans votre mémoire, en votre nom. <a href="/brancher">Guides&nbsp;pas&nbsp;à&nbsp;pas</a></p>
 {saved_line}
-<p class="muted">Branchez vos assistants (Claude, ChatGPT ou tout autre outil compatible MCP) à votre mémoire. Ils pourront lire et écrire des notes, dans la limite des droits que vous leur donnez.</p>
-<div class="card connect">
-  <h2>Ajouter un assistant</h2>
-  <p>À la première connexion, l'assistant ouvre une page Arcula : vous y choisissez ce qu'il peut faire (lire, écrire, déposer). Vous pouvez lui retirer l'accès plus bas, à tout moment.</p>
-  <details open>
-    <summary>Claude</summary>
-    <p><a class="btn" href="{claude}" target="_blank" rel="noopener">Ajouter à Claude</a></p>
-    <p class="muted">Le formulaire de Claude s'ouvre déjà rempli : validez, puis choisissez «&nbsp;Connect&nbsp;».</p>
-  </details>
-  <details>
-    <summary>ChatGPT</summary>
-    <p>1. Copiez l'adresse :</p>
-    <pre data-copy>{address}/mcp</pre>
-    <p>2. Ouvrez <a href="https://chatgpt.com/plugins" target="_blank" rel="noopener">les extensions de ChatGPT</a>, choisissez <strong>+</strong>, puis <strong>Add custom MCP server</strong>, et collez-la dans <strong>Server URL</strong>.</p>
-  </details>
-  <details>
-    <summary>Claude Code</summary>
-    <pre data-copy>claude mcp add --transport http arcula {address}/mcp &amp;&amp; claude mcp login arcula</pre>
-  </details>
-  <details>
-    <summary>Codex</summary>
-    <pre data-copy>codex mcp add arcula --url {address}/mcp</pre>
-  </details>
-  <details>
-    <summary>VS Code</summary>
-    <p><a class="btn" href="{vscode}">Ajouter à VS Code</a></p>
-    <p class="muted">VS Code doit être installé sur cet appareil.</p>
-  </details>
-  <details>
-    <summary>Autre assistant</summary>
-    <p>Ajoutez un serveur MCP (ou « connecteur personnalisé ») avec cette adresse :</p>
-    <pre data-copy>{address}/mcp</pre>
-    <p>L'outil ne sait pas ouvrir la page d'autorisation ? Créez une clé dans « Clés pour vos assistants », plus bas, et donnez-la avec la même adresse.</p>
-  </details>
-  <p><a href="/brancher">Guides pas à pas</a> pour Gemini, Mistral et les autres. Pour aller plus loin : <a href="/aide">l'aide</a>.</p>
-</div>
-{cards}"#,
-        address = escape(&address),
-        claude = escape(&crate::tutorial::claude_link(&format!("{address}/mcp"))),
-        vscode = escape(&crate::tutorial::vscode_link(&format!("{address}/mcp"))),
-        saved_line = saved_line,
-        cards = cards
+{assistants}
+{keys}
+{script}"#,
+        assistants = crate::assistants::list(&app, &account, &external_base(&app, &headers)),
+        keys = crate::site::keys_section(&app, &account),
+        script = crate::assistants::SCRIPT,
     );
     let mut response = page("Connexions", &body).into_response();
     if flashed {

@@ -1709,18 +1709,23 @@ impl Store {
         Ok(changed)
     }
 
-    /// Live OAuth grants of an account, one row per client: (client_id, name,
-    /// scopes, first authorized, last call).
+    /// Live OAuth grants of an account, one row per client and rights: (client_id, name,
+    /// scopes, first authorized, last call). An access token lives one hour and renewals
+    /// replace it: the dates are read from every token the client ever had.
     pub fn oauth_grants(
         &self,
         account: &str,
     ) -> Result<Vec<(String, String, String, i64, Option<i64>)>> {
         let mut statement = self.conn.prepare(
-            "SELECT client_id, scopes, MIN(created_at), MAX(last_used_at)
-             FROM oauth_tokens
+            "SELECT client_id, scopes,
+                    (SELECT MIN(created_at) FROM oauth_tokens past
+                     WHERE past.account = live.account AND past.client_id = live.client_id) AS first,
+                    (SELECT MAX(last_used_at) FROM oauth_tokens past
+                     WHERE past.account = live.account AND past.client_id = live.client_id)
+             FROM oauth_tokens live
              WHERE account = ?1 AND revoked_at IS NULL
                AND (expires_at IS NULL OR expires_at > ?2)
-             GROUP BY client_id, scopes ORDER BY MIN(created_at) DESC",
+             GROUP BY client_id, scopes ORDER BY first DESC",
         )?;
         let rows = statement.query_map(params![account, now()], |row| {
             Ok((
