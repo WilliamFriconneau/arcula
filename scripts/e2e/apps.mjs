@@ -4,10 +4,11 @@
 //
 //   node apps.mjs ../../target/debug/arcula      (SHOTS=dossier garde des captures)
 import { spawn, execFileSync } from "node:child_process";
-import { mkdtempSync, mkdirSync, readFileSync, rmSync } from "node:fs";
+import { mkdtempSync, mkdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
 import { createRequire } from "node:module";
+import { fileURLToPath } from "node:url";
 import assert from "node:assert/strict";
 
 const require = createRequire(import.meta.url);
@@ -642,6 +643,118 @@ try {
   await app.getByRole("button", { name: "Confirmer le retrait" }).click();
   await app.getByRole("button", { name: "Avant-bras" }).waitFor({ state: "detached" });
   assert.ok(!(await goals()).includes("Avant-bras:2"));
+  await tool("space_create", { name: "sport" });
+  // Catalogue : importer dans une instance jetable et laisser la banque d'origine intacte.
+  const raw = process.env.ROBUSTUS_CATALOGUE_SNAPSHOTS;
+  const legacyNames = raw ? ["2 Handed Kettlebell Swing", "Ab Roller"] : ["Flexion repère"];
+  const legacyRows = Array.from({ length: 20 }, (_, i) => ({
+    exercice: legacyNames[i] ?? `Atelier fictif ${i}`,
+    repos_s: 45 + i,
+    consigne: `Consigne fictive ${i}`,
+    actif: i !== 19,
+  }));
+  const legacyCols = [col("exercice", "text", true), col("repos_s", "integer"), col("consigne"), col("variantes"), col("actif", "bool")];
+  await base("legacy", "sport", "Banque d'exercices", legacyCols, legacyRows);
+  await base("w2-log", "sport", "Carnet", [
+    col("date", "date", true), col("exercice", "text", true), col("serie", "integer"),
+    col("charge_prevue", "number"), col("statut"),
+  ], []);
+  const fakeWger = [1, 2, 3].map((id) => ({
+    id, license: 2, license_author: "Crédit d’essai", variation_group: id < 3 ? 100 : null,
+    muscles: [{ name: "Quads" }], equipment: [{ name: "Dumbbell" }],
+    translations: [{
+      language: 12, name: ["Flexion repère", "Élévation fictive", "Ligne sans crédit"][id - 1],
+      description_source: "Description de recette.", license: 2, license_author: id === 3 ? "" : "Crédit d’essai",
+    }],
+  }));
+  const fakeFree = [{
+    id: "demonstration", name: "Tirage d’atelier", primaryMuscles: ["lats"],
+    secondaryMuscles: ["biceps"], equipment: "cable", category: "strength",
+    instructions: ["Description de recette."], level: "beginner",
+  }, {
+    id: "doublon", name: "Elevation fictive", primaryMuscles: ["quadriceps"],
+    equipment: "dumbbell", instructions: [],
+  }];
+  const wgerPath = raw ? join(raw, "wger.json") : join(dir, "wger.json");
+  const freePath = raw ? join(raw, "free-exercise-db.json") : join(dir, "free-exercise-db.json");
+  if (!raw) {
+    writeFileSync(wgerPath, JSON.stringify(fakeWger));
+    writeFileSync(freePath, JSON.stringify(fakeFree));
+  }
+  const legacy = join(dir, "banque-originale.json");
+  writeFileSync(legacy, JSON.stringify({ columns: legacyCols, rows: (await tool("base_rows", { base: ids.legacy })).items }));
+  const keyFile = join(dir, "cle-recette");
+  writeFileSync(keyFile, key, { mode: 0o600 });
+  const prepared = join(dir, "catalogue.json");
+  const importer = fileURLToPath(new URL("../import/catalogue_exercices.py", import.meta.url));
+  const command = [importer, "--ancien", legacy, "--wger", wgerPath, "--free-exercise-db", freePath,
+    "--sortie", prepared, "--nom", "Banque d'exercices (avec crédits)",
+    "--charger", url + "/mcp", "--espace", "sport", "--cle-fichier", keyFile];
+  execFileSync("python3", command);
+  execFileSync("python3", command); // Un second chargement doit être sans doublon.
+  const catalogue = JSON.parse(readFileSync(prepared, "utf8"));
+  if (shots) writeFileSync(join(shots, "robustus-migration.json"), JSON.stringify(catalogue.report, null, 2));
+  const newBank = (await tool("base_list", { space: "sport" })).find(b => b.name === catalogue.name);
+  const oldBank = (await tool("base_list", { space: "sport" })).find(b => b.id === ids.legacy);
+  assert.equal(newBank.rows, catalogue.rows.length);
+  assert.equal(oldBank.rows, 20);
+  assert.ok(catalogue.rows.some(row => row.values.source === "wger" && row.values.auteur));
+  assert.ok(catalogue.rows.some(row => row.values.source === "free-exercise-db" && row.values.licence === "Unlicense"));
+  for (const before of legacyRows) {
+    const after = catalogue.rows.find(row => row.values.exercice === before.exercice).values;
+    for (const [field, value] of Object.entries(before)) assert.equal(after[field], value);
+  }
+  if (!raw) {
+    assert.equal(catalogue.report.rapprochements, 1);
+    assert.equal(catalogue.report.wger_sans_texte_credite, 1);
+    assert.equal(catalogue.report.doublons_free, 1);
+    assert.equal(catalogue.rows.length, 22);
+  } else {
+    assert.equal(catalogue.rows.find(row => row.values.exercice === legacyNames[0]).values.source, "wger");
+    assert.equal(catalogue.rows.find(row => row.values.exercice === legacyNames[1]).values.source, "free-exercise-db");
+  }
+  await base("w2-plan", "sport", "Programme", [
+    col("seance", "text", true), col("exercice", "text", true), col("regle_arret"),
+    col("series", "integer"), col("reps_min", "integer"), col("reps_max", "integer"),
+  ], [{ seance: "Séance d’essai", exercice: legacyNames[0], series: 3, reps_min: 8, reps_max: 10 }]);
+  const sport = await put("sport", "entrainement.app.html", source, "text/html");
+  await page.goto(`${url}/app/page/sport/${sport.id}`);
+  await app.getByRole("button", { name: "Dossier", exact: true }).click();
+  await app.locator("#dbank summary").click();
+  const search = app.getByRole("searchbox", { name: "Rechercher un exercice" });
+  const imported = catalogue.rows.find(row => row.values.source === "wger" && row.values.groupe && row.values.materiel).values;
+  const choice = app.getByRole("button", { name: "Fiche : " + imported.exercice, exact: true });
+  await search.fill(imported.exercice.normalize("NFD").replace(/\p{M}/gu, ""));
+  await app.locator('[data-bank-filter="muscle"]').selectOption(imported.groupe.split(" / ")[0]);
+  await app.locator('[data-bank-filter="equipment"]').selectOption(imported.materiel.split(" / ")[0]);
+  await choice.waitFor();
+  await noOverflow(page.frames()[1]);
+  if (shots) await page.screenshot({ path: join(shots, "robustus-banque-390x844.png"), scale: "css" });
+  await search.fill("aucunexercicefictifnecorrespond");
+  await app.getByText("Aucun exercice ne correspond.").waitFor();
+  await search.fill(imported.exercice);
+  await choice.click();
+  await app.getByText(new RegExp("Source : wger")).waitFor();
+  if (shots) await page.screenshot({ path: join(shots, "robustus-fiche-390x844.png"), scale: "css" });
+  await app.getByRole("button", { name: "Annuler", exact: true }).click();
+  await app.getByRole("button", { name: "Crédits", exact: true }).click();
+  await app.getByRole("heading", { name: "Crédits" }).waitFor();
+  await noOverflow(page.frames()[1]);
+  if (shots) await page.screenshot({ path: join(shots, "robustus-credits-390x844.png"), scale: "css" });
+  await app.getByRole("button", { name: "Retour au dossier" }).click();
+  await app.locator("#dplan summary").click();
+  await app.getByRole("button", { name: "Nouveau programme" }).click();
+  await app.locator('[data-act="pg-ai"]').click();
+  await app.getByRole("button", { name: "Haltères et banc" }).click();
+  await app.getByRole("button", { name: "Préparer le texte pour l’IA" }).click();
+  const suggestions = (await app.getByRole("textbox", { name: "Texte à copier" }).inputValue())
+    .split("Exercices déjà présents dans l'application\n")[1];
+  assert.ok(suggestions.split("\n").length <= 60);
+  if (!raw) {
+    assert.match(suggestions, /Élévation fictive/);
+    assert.doesNotMatch(suggestions, /Tirage d’atelier/);
+  }
+  console.log(`ok : catalogue (${newBank.rows} lignes), rechargement idempotent, 20 lignes préservées, filtres, crédits, texte IA`);
   await browser.close();
   console.log("ok : entraînement, séance, journal, signes, finances, isolement");
 } finally {
