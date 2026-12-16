@@ -74,7 +74,7 @@ ol.list li>button{min-width:44px;min-height:44px}
 .tag{font-size:.75rem;border:1px solid currentColor;border-radius:6px;padding:0 .3rem;margin-left:.3rem}
 label.check{display:flex;gap:.6rem;align-items:center;min-height:44px}
 label.check input{width:1.4rem;height:1.4rem}
-/* Interface P0c (iOS), branchée sur les données Arcula */
+/* Interface mobile, branchée sur les données Arcula */
 :root{--p-card2:color-mix(in srgb,var(--card) 82%,var(--ink) 10%);--p-t1:var(--ink);--p-bg:var(--bg);--p-t2:var(--muted);--p-green:#15803d;--p-orange:#b45309;--p-blue:#1d4ed8;--p-red:var(--bad);--p-t3:color-mix(in srgb,var(--muted) 65%,transparent);--p-sep:var(--line)}
 @media(prefers-color-scheme:dark){:root{--p-card2:#2c2c2e;--p-green:#30d158;--p-orange:#ff9f0a;--p-blue:#0a84ff;--p-red:#ff453a;--p-t3:rgba(235,235,245,.3)}}
 #today,#journal,#stats,#manage,#signes{padding-bottom:.5rem}
@@ -209,8 +209,8 @@ nav.tabs button{flex:1 1 0;min-width:0;border:0;background:transparent;border-ra
 .act2 .big2{padding:2px 0 2px}.act2 .big2 .v{font-size:34px}.act2 .big2 .hint{font-size:11px;margin-top:0}
 .exc .ex-row .meta .mp{min-height:40px;border:0;background:transparent;padding:0 4px;font-weight:400}
 .exc .ex-row.on .meta,.exc .ex-row.on .meta .mp{font-size:15px}
-/* Robustus : reprise du prototype p0c (13/12). Thème sombre iOS en permanence, mêmes couleurs,
-   mêmes tailles et même barre d'onglets à icônes que le prototype validé. */
+/* Thème sombre en permanence, mêmes couleurs, mêmes tailles et même barre d'onglets à icônes
+   que la maquette validée. */
 :root,:root:root{color-scheme:dark;--bg:#000;--card:#1c1c1e;--ink:#fff;--muted:rgba(235,235,245,.6);--line:rgba(84,84,88,.6);--btn:#0a84ff;--btn-ink:#fff;--hl:#fff;--hl-ink:#000;--ok:#30d158;--bad:#ff453a;
   --p-card2:#2c2c2e;--p-t1:#fff;--p-bg:#000;--p-t2:rgba(235,235,245,.6);--p-t3:rgba(235,235,245,.55);--p-green:#30d158;--p-orange:#ff9f0a;--p-blue:#0a84ff;--p-red:#ff453a;--p-sep:rgba(84,84,88,.6)}
 html{background:#000}
@@ -395,7 +395,7 @@ nav.tabs button.on{background:transparent;color:var(--p-blue);font-weight:500}
 /* Accent vert pour les boutons et le focus du programme. */
 .pg button.primary{background:#146b34;border-color:#146b34;color:#fff}
 @media(prefers-color-scheme:dark){.pg button.primary{background:#157a3f;border-color:#157a3f}}
-/* Retour collant pour rester visible quand la liste est longue (r07). */
+/* Retour collant pour rester visible quand la liste est longue. */
 .pg .cal-nav{position:sticky;top:0;z-index:4;background:var(--bg);margin:0 0 6px}
 /* Titres de séances du Dossier : ne pas coller au sélecteur du bloc précédent. */
 #dplan h2{margin-top:24px}
@@ -435,7 +435,7 @@ const day=s=>new Date(s+'T12:00').toLocaleDateString('fr-FR',{weekday:'long',day
 const uid=()=>Date.now().toString(36)+Math.random().toString(36).slice(2,8);
 const TODO='prévu', DONE='fait';
 // Effort ressenti : à quoi ressemble chaque cible (répétitions encore possibles à la fin).
-// Libellés de l'échelle d'effort, repris tels quels du prototype validé (p0c).
+// Libellés de l'échelle d'effort, repris tels quels de la maquette validée.
 const FEEL_P={5:'Facile, rythme libre',6:'Vitesse constante',7:'Dernière répétition lente',8:'Deux dernières lentes',9:'Grimace, technique qui bouge',10:'Échec ou triche'};
 const FEEL={5:"facile, tu pourrais en faire 5 ou plus en plus ; c'est de la mise en route.",6:"il t'en resterait 4 : ça chauffe, mais la vitesse ne baisse pas.",7:"il t'en resterait 3 : les 2-3 dernières demandent de la concentration, la vitesse reste nette, technique propre, souffle contrôlé.",8:"il t'en resterait 2 : les dernières ralentissent nettement.",9:"il t'en resterait 1 : grosse lenteur, la grimace arrive, c'est la limite.",10:"plus rien en réserve : à éviter."};
 let signs=new Set(), painLvl=0, advice=null, ADV={}, restFrom=0, restPlan=0, extraRest=0;
@@ -449,25 +449,31 @@ const fit=(base,values)=>Object.fromEntries(Object.entries(values).filter(([k,v]
 
 const on=d=>log.filter(r=>r.values.date===d&&r.values.statut!=='annulé');
 // <repos> Un jour de repos confirmé est une ligne du carnet de type « Repos ».
-// Un jour de repos confirmé ne génère aucune séance, et une séance « Du jour »
-// générée par l'app devient caduque (annulée) si le repos a été décidé avant ou après sa génération.
-// Un repos annulé avant la génération ne compte pas. Les lignes déjà faites ne sont jamais touchées.
+// Un jour de repos confirmé ne génère aucune séance : une séance « Du jour » générée
+// par l'app devient caduque (annulée), que le repos ait été décidé avant ou après elle.
+// Un repos annulé ne compte plus : la séance qu'il avait rendue caduque redevient valable.
+// Les lignes déjà faites ne sont jamais touchées.
 const restRow=d=>{const rs=log.filter(r=>r.values.date===d&&r.values.type==='Repos');return rs.find(r=>r.values.statut!=='annulé')||rs[0]||null};
 const restActive=d=>{const r=restRow(d);return r&&r.values.statut!=='annulé'};
 const setsOf=d=>on(d).filter(r=>r.values.type!=='Repos'&&(r.values.seance!=='Activité'||isSet(r.values)));
+const REST_MARK='Repos confirmé';
 async function applyRestDecisions(){
   const days=[...new Set(log.map(r=>r.values).filter(v=>v.type==='Repos'&&v.date).map(v=>v.date))];
   for(const d of days){
     const rest=restRow(d);
+    const active=rest.values.statut!=='annulé';
     for(const row of log){
       const v=row.values;
-      if(v.date!==d||v.seance!=='Du jour'||v.source!=='application'||v.statut===DONE||v.statut==='annulé') continue;
-      // « at » porte l'heure de l'événement (la décision), « created_at » l'heure de l'écriture dans le carnet.
-      const t0=rest.at??rest.created_at, t1=row.at??row.created_at;
-      const before=t0!=null&&t1!=null&&t0<=t1;
-      if(rest.values.statut!=='annulé'||before){
+      if(v.date!==d||v.seance!=='Du jour'||v.source!=='application'||v.statut===DONE) continue;
+      if(active){
+        if(v.statut==='annulé') continue;
+        // « at » porte l'heure de la décision, « created_at » l'heure de l'écriture dans le carnet.
+        const t0=rest.at??rest.created_at;
         const when=t0?new Date(t0).toISOString().slice(0,10).split('-').reverse().slice(0,2).join('/'):'';
-        await save(row,{statut:'annulé',remarque:'Repos confirmé'+(when?' le '+when:'')+' : séance caduque'});
+        await save(row,{statut:'annulé',remarque:REST_MARK+(when?' le '+when:'')+' : séance caduque'});
+      }else if(v.statut==='annulé'&&String(v.remarque||'').startsWith(REST_MARK)){
+        // Le repos a été annulé : la séance qu'il avait rendue caduque redevient valable.
+        await save(row,{statut:TODO,remarque:''});
       }
     }
   }
@@ -2179,7 +2185,7 @@ function pgExport(){
 
 // ---- Actions -----------------------------------------------------------------------------
 function pgGo(v){view=v;if(v.startsWith('p:'))setPanel('today');render();scrollTo({top:0});
-  // Focus déplacé sur le titre à chaque écran (relecture r03) : le titre est annoncé sans montrer
+  // Focus déplacé sur le titre à chaque écran : le titre est annoncé sans montrer
   // d’anneau de focus.
   const h=document.querySelector('.cal.pg h1');if(h){h.tabIndex=-1;try{h.focus({preventScroll:true})}catch(e){h.focus()}}}
 function pgOpen(v){setPanel('today');pgGo(v)}

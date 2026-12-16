@@ -190,6 +190,32 @@ try {
   if (await app.locator("button.go2.today").isVisible()) await openToday();
   await activeExercise("Fente d'exemple").waitFor();
 
+  // Repos : un repos confirmé rend caduque la séance générée du jour, son annulation la rétablit.
+  const tomorrow = daysAgo(-1);
+  const sessionValues = {
+    date: tomorrow, seance: "Du jour", ordre: 1, exercice: "Presse d'exemple", serie: 1,
+    statut: "prévu", source: "application", type: "Musculation",
+  };
+  await tool("base_add", { base: ids.carnet, rows: [{ values: sessionValues }] });
+  const restRow = (await tool("base_add", { base: ids.carnet, rows: [{ values: { date: tomorrow, type: "Repos", statut: "fait", exercice: "Repos" } }] }))[0].row.id;
+  // Une ligne modifiée change d'identifiant : on la retrouve par son contenu.
+  const daySession = async () => (await tool("base_rows", { base: ids.carnet, limit: 200 })).items
+    .map((r) => r.values)
+    .find((v) => v.date === tomorrow && v.seance === "Du jour" && v.exercice === "Presse d'exemple");
+  const waitStatus = async (wanted) => {
+    const end = Date.now() + 15000;
+    while (Date.now() < end) {
+      if ((await daySession())?.statut === wanted) return;
+      await new Promise((r) => setTimeout(r, 250));
+    }
+    assert.fail(`séance du ${tomorrow} : statut ${(await daySession())?.statut}, attendu ${wanted}`);
+  };
+  await page.reload();
+  await waitStatus("annulé");
+  await tool("base_update", { row: restRow, values: { date: tomorrow, type: "Repos", statut: "annulé", exercice: "Repos" }, reason: "essai : repos annulé" });
+  await page.reload();
+  await waitStatus("prévu");
+
   // Les signes : rien de saisi en permanence ; une feuille, des curseurs, une ligne par signe.
   await page.goto(url + "/app/dashboards");
   await page.locator("a.dtile", { hasText: "Suivi des signes" }).click();
