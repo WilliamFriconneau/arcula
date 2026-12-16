@@ -16,6 +16,7 @@ pub mod daily;
 pub mod db;
 pub mod compat;
 pub mod guard;
+pub mod google_health;
 pub mod health;
 pub mod import;
 mod i18n;
@@ -247,6 +248,10 @@ pub fn router_with_app(app: App) -> Router {
         .route("/auth/loculus/start", get(loculus::start))
         .route("/auth/loculus/callback", get(loculus::callback))
         .route("/auth/loculus/create", post(loculus::create))
+        .route("/sources/google-health/start", get(google_health::start))
+        .route("/sources/google-health/callback", get(google_health::callback))
+        .route("/sources/google-health/disconnect", post(google_health::disconnect))
+        .route("/sources/google-health/status", get(google_health::status))
         .route(
             "/mcp",
             post(mcp::handle)
