@@ -652,10 +652,10 @@ async fn new_keys_are_chosen_in_plain_words() {
 async fn key_end_dates_use_the_french_format_and_stay_visible() {
     let f = account_fixture();
     let (_, before) = page(&f, "/connexions", &f.member).await;
-    assert!(!before.contains("class=\"key-edit\""), "rien à modifier sans clé");
+    assert!(!before.contains("class=\"key-end\""), "rien à modifier sans clé");
     assert_eq!(post(&f, "/account/keys", &f.admin, "csrf=c&name=k&access=all&rights=rw&expiry=never").await, StatusCode::OK);
     let (_, html) = page(&f, "/connexions", &f.admin).await;
-    let keys = main_of(&html).split_once("class=\"key-edit\"").expect("the key can be edited").1.to_owned();
+    let keys = main_of(&html).split_once("class=\"key-end\"").expect("the key can be edited").1.to_owned();
     assert!(!keys.contains("<details"), "the end date is never folded away");
     assert!(html.contains("placeholder=\"jj/mm/aaaa\""));
     assert!(!html.contains("type=\"date\""));
