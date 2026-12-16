@@ -55,7 +55,8 @@ try {
   }
   // Une clé révoquée par le formulaire ; une clé expirée par la base de l'instance jetable.
   await page.goto(url + "/connexions");
-  const revoke = page.locator('tr', { hasText: "Clé à révoquer" }).locator('form[action="/account/keys/revoke"] button');
+  await page.locator(".key-list li", { hasText: "Clé à révoquer" }).locator("button").click();
+  const revoke = page.locator('dialog[open] form[action="/account/keys/revoke"] button');
   await revoke.click();
   await page.waitForLoadState("networkidle");
   execFileSync("python3", ["-I", "-c",
@@ -70,7 +71,8 @@ try {
     const wraps = await page.evaluate(() =>
       [...document.querySelectorAll(".table-wrap")].map((w) => ({ label: w.getAttribute("aria-label"), scroll: w.scrollWidth, client: w.clientWidth })),
     );
-    assert.ok(wraps.length >= 2, `tableaux des clés et de l'historique présents (${name})`);
+    assert.ok(wraps.length >= 1, `historique des clés présent (${name})`);
+    assert.equal(await page.locator(".key-list li").count(), 3, `clés actives (${name})`);
     for (const w of wraps) soft(w.scroll <= w.client, `${name} : « ${w.label} » déborde (${w.scroll} > ${w.client})`);
     const page_overflow = await page.evaluate(() => document.documentElement.scrollWidth > window.innerWidth);
     soft(!page_overflow, `débordement de la page (${name})`);
@@ -83,6 +85,19 @@ try {
       }).length,
     );
     soft(cut === 0, `boutons coupés (${name}) : ${cut}`);
+    // La date de fin se lit en entier, jamais coupée par des points de suspension.
+    const clipped = await page.locator(".key-list .muted").evaluateAll((all) => all.filter((t) => t.scrollHeight > t.clientHeight + 1).length);
+    soft(clipped === 0, `détails de clé coupés (${name}) : ${clipped}`);
+    await page.locator(".key-list button").first().click();
+    const sheet = page.locator("dialog[open]");
+    soft(await sheet.evaluate((d) => d.scrollWidth <= d.clientWidth), `fenêtre de la clé déborde (${name})`);
+    soft((await sheet.locator("button").evaluateAll((all) => all.filter((b) => b.getBoundingClientRect().height < 44).length)) === 0, `boutons de la clé trop petits (${name})`);
+    if (shots) await page.screenshot({ path: join(shots, `cle-${name}.png`) });
+    await sheet.locator('input[name="date"]').fill("31/12/2030");
+    await sheet.locator('form[action="/account/keys/expiry"] button').click();
+    await page.waitForLoadState("networkidle");
+    soft((await page.locator("dialog.sheet").allTextContents()).some((t) => t.includes("fin le 31/12/2030")), `date de fin enregistrée (${name})`);
+    soft((await page.locator('dialog.sheet input[name="date"]').evaluateAll((all) => all.map((i) => i.value))).includes("31/12/2030"), `date de fin rappelée dans le champ (${name})`);
   }
   // La clé expirée ne garde que « Renouveler la clé » ; les droits sont en français.
   await page.setViewportSize({ width: 1280, height: 800 });

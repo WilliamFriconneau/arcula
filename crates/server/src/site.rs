@@ -381,6 +381,16 @@ const SHELL_CSS: &str = r#"
   .keys-head h2 { margin: 0; font-size: 1.05rem; }
   .keys-head p { margin: .2rem 0 .6rem; font-size: .92rem; }
   .keys-head button { min-height: 44px; }
+  .key-list { margin: .8rem 0 1.2rem; box-shadow: none; }
+  .key-list li { padding: .7rem 1.25rem; }
+  .key-list strong { font-weight: 500; }
+  .key-list .who-ai .muted { display: block; }
+  .key-end, .key-actions { display: flex; flex-wrap: wrap; gap: .6rem; align-items: stretch; }
+  .key-end input { flex: 1 1 9rem; min-width: 0; margin: 0; }
+  .key-end button, .key-actions button { margin: 0; min-height: 44px; }
+  .key-actions { margin-top: 1.5rem; padding-top: 1.25rem; border-top: 1px solid var(--line); }
+  .key-actions form { margin: 0; }
+  .key-actions button.danger { background: transparent; color: var(--bad); border: 1px solid var(--bad); }
   .copy-row { display: flex; gap: .6rem; align-items: stretch; margin: .8rem 0; }
   .copy-row pre { flex: 1; min-width: 0; margin: 0; }
   .copy-row button { margin: 0; flex: none; min-height: 44px; min-width: 6.5rem; padding: .4rem 1rem; align-self: center; }
@@ -428,7 +438,6 @@ const SHELL_CSS: &str = r#"
   th, td { text-align: left; vertical-align: top; padding: .65rem .6rem; border: 0; border-bottom: 1px solid var(--line); }
   th { font-size: .8rem; font-weight: 600; color: var(--muted); text-transform: none; border-bottom: 2px solid var(--line); }
   td form { margin: 0; }
-  td .key-edit form { display: flex; flex-wrap: wrap; gap: .4rem; align-items: center; margin: .4rem 0; }
   td input[type=text] { min-height: 36px; width: 9rem; max-width: 100%; }
   .keys-table td .actions { display: flex; flex-direction: column; align-items: flex-start; gap: .3rem; }
   .keys-table td .dates { display: grid; gap: .15rem; white-space: nowrap; }
@@ -2375,6 +2384,37 @@ pub async fn account_page(
 
 
 /// Section « Clés pour vos assistants » de la page Connexions, et sa fenêtre de création.
+/// One quiet line per active key; its dates and its actions are in a window.
+fn active_key(key: &arcula_core::store::KeyInfo) -> (String, String) {
+    use crate::assistants::{day, window};
+    let id = escape(&key.key_id);
+    let name = escape(if key.name.is_empty() { "clé" } else { &key.name });
+    let access = escape(&key_access_label(&key.scope, key.spaces.as_deref()));
+    let used = key.last_used_at.map_or_else(|| "jamais utilisée".to_string(), |at| format!("utilisée {}", day(at)));
+    let end = key.expires_at.map_or_else(|| "sans date de fin".to_string(), |at| format!("fin {}", date_label(at)));
+    let shown_end = key.expires_at.map(|_| format!(" · {end}")).unwrap_or_default();
+    let line = format!(
+        "<li><div class=\"who-ai\"><strong>{name}</strong><span class=\"muted\">{access} · {used}{shown_end}</span></div>\
+<button type=\"button\" class=\"secondary small\" data-open=\"cle-{id}\" aria-haspopup=\"dialog\" aria-label=\"Gérer la clé {name}\">Gérer</button></li>"
+    );
+    let content = format!(
+        r#"<p class="muted">{access}<br>Créée {created} · {used} · {end}</p>
+<form method="post" action="/account/keys/expiry"><input type="hidden" name="key_id" value="{id}"><label for="fin-{id}">Date de fin</label>
+<div class="key-end"><input type="text" id="fin-{id}" name="date" inputmode="numeric" pattern="[0-9]{{2}}/[0-9]{{2}}/[0-9]{{4}}" placeholder="jj/mm/aaaa" lang="fr" value="{set_end}"><button type="submit" class="secondary">Fixer la fin</button></div></form>
+<div class="key-actions"><form method="post" action="/account/keys/rotate"><input type="hidden" name="key_id" value="{id}"><button type="submit" class="secondary">Renouveler la clé</button></form>
+<form method="post" action="/account/keys/revoke"><input type="hidden" name="key_id" value="{id}"><button type="submit" class="danger">Révoquer</button></form></div>"#,
+        created = day(key.created_at),
+        set_end = key.expires_at.map(|at| date_label(at).replace("le ", "")).unwrap_or_default(),
+    );
+    (line, window(&format!("cle-{id}"), &name, &content))
+}
+
+fn date_label(at: i64) -> String {
+    chrono::DateTime::from_timestamp(at, 0)
+        .map(|at| format!("le {}", at.with_timezone(&chrono::Local).format("%d/%m/%Y")))
+        .unwrap_or_else(|| "—".to_string())
+}
+
 pub(crate) fn keys_section(app: &App, account: &str) -> String {
     let keys = app
         .store
@@ -2384,17 +2424,11 @@ pub(crate) fn keys_section(app: &App, account: &str) -> String {
         .unwrap_or_default();
     let now = arcula_core::now();
 
-    let mut rows = String::new();
+    let (mut rows, mut windows) = (String::new(), String::new());
     let mut history_rows = String::new();
     for key in &keys {
         let expired = key.revoked_at.is_none() && key.expires_at.is_some_and(|end| end <= now);
-        let state = if key.revoked_at.is_some() {
-            "révoquée".to_string()
-        } else if expired {
-            "expirée".to_string()
-        } else {
-            "active".to_string()
-        };
+        let state = if key.revoked_at.is_some() { "révoquée" } else { "expirée" };
         let format = |value: Option<i64>| {
             value
                 .and_then(|at| chrono::DateTime::from_timestamp(at, 0))
@@ -2411,15 +2445,14 @@ pub(crate) fn keys_section(app: &App, account: &str) -> String {
                 id = escape(&key.key_id)
             )
         } else {
-            format!(
-                r#"<div class="actions"><form method="post" action="/account/keys/revoke"><input type="hidden" name="key_id" value="{id}"><button type="submit" class="danger small">Révoquer</button></form>
-<div class="key-edit">
-<form method="post" action="/account/keys/expiry"><input type="hidden" name="key_id" value="{id}"><input type="text" name="date" inputmode="numeric" pattern="[0-9]{{2}}/[0-9]{{2}}/[0-9]{{4}}" placeholder="jj/mm/aaaa" lang="fr" aria-label="Date de fin de la clé (jj/mm/aaaa)"><button type="submit" class="secondary small">Fixer la fin</button></form>
-<form method="post" action="/account/keys/rotate"><input type="hidden" name="key_id" value="{id}"><button type="submit" class="secondary small">Renouveler la clé</button></form>
-</div></div>"#,
-                id = escape(&key.key_id)
-            )
+            String::new()
         };
+        if !revoked && !expired {
+            let (line, sheet) = active_key(key);
+            rows.push_str(&line);
+            windows.push_str(&sheet);
+            continue;
+        }
         let row = format!(
             "<tr><td data-label=\"Nom\">{name}</td><td data-label=\"Accès\">{access}</td><td data-label=\"Dates\"><div class=\"dates\"><span><b>Créée</b> {created}</span><span><b>Utilisée</b> {used}</span><span><b>Fin</b> {expires}</span></div></td><td data-label=\"État\">{state}</td><td data-label=\"Actions\">{actions}</td></tr>",
             name = escape(if key.name.is_empty() { "clé" } else { &key.name }),
@@ -2430,11 +2463,7 @@ pub(crate) fn keys_section(app: &App, account: &str) -> String {
             state = state,
             actions = actions,
         );
-        if revoked || expired {
-            history_rows.push_str(&row);
-        } else {
-            rows.push_str(&row);
-        }
+        history_rows.push_str(&row);
     }
 
     let admin_user = is_owner(&app, &account);
@@ -2447,7 +2476,7 @@ pub(crate) fn keys_section(app: &App, account: &str) -> String {
     let active_table = if rows.is_empty() {
         "<p class=\"muted\">Aucune clé active.</p>".to_string()
     } else {
-        format!("<div class=\"table-wrap\" tabindex=\"0\" role=\"region\" aria-label=\"Clés API\"><table class=\"keys-table cards-table\">{keys_head}<tbody>{rows}</tbody></table></div>")
+        format!("<ul class=\"assistants key-list\">{rows}</ul>{windows}")
     };
     let history = if history_rows.is_empty() {
         String::new()

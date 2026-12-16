@@ -124,7 +124,7 @@ fn grants(app: &App, account: &str) -> Vec<Grant> {
     out
 }
 
-fn day(at: i64) -> String {
+pub(crate) fn day(at: i64) -> String {
     let Some(at) = chrono::DateTime::from_timestamp(at, 0) else { return "—".to_string() };
     let date = at.with_timezone(&chrono::Local).date_naive();
     match (chrono::Local::now().date_naive() - date).num_days() {
