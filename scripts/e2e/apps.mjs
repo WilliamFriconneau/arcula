@@ -216,6 +216,18 @@ try {
   await page.reload();
   await waitStatus("prévu");
 
+  // Un repos annulé avant la génération de la séance ne l’annule pas : la séance reste valable.
+  const cancelledRestDay = daysAgo(-2);
+  await tool("base_add", { base: ids.carnet, rows: [{ values: { date: cancelledRestDay, type: "Repos", statut: "annulé", exercice: "Repos" } }] });
+  await tool("base_add", { base: ids.carnet, rows: [{ values: {
+    date: cancelledRestDay, seance: "Du jour", ordre: 1, exercice: "Rameur d'exemple", serie: 1, statut: "prévu", source: "application", type: "Musculation",
+  } }] });
+  await page.reload();
+  await app.locator("button.go2.today").or(activeExercise("Fente d'exemple")).waitFor();
+  await new Promise((r) => setTimeout(r, 1500));
+  const cancelledRestSession = (await rowsOf("carnet")).find((v) => v.date === cancelledRestDay && v.seance === "Du jour" && v.exercice === "Rameur d'exemple");
+  assert.equal(cancelledRestSession?.statut, "prévu", "un repos annulé avant la génération ne doit pas annuler la séance");
+
   // Les signes : rien de saisi en permanence ; une feuille, des curseurs, une ligne par signe.
   await page.goto(url + "/app/dashboards");
   await page.locator("a.dtile", { hasText: "Suivi des signes" }).click();
