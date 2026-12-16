@@ -176,6 +176,28 @@ async fn writing_into_an_unknown_space_is_refused() {
 }
 
 #[tokio::test]
+async fn recall_prefers_an_exact_title_to_repeated_body_mentions() {
+    let (app, key) = setup().await;
+    let (err, _) = tool(&app, &key, "space_create", json!({ "name": "proj" })).await;
+    assert!(!err);
+    let (err, pinned) = tool(&app, &key, "remember", json!({
+        "space": "proj", "text": format!("Journal des essais\n{}", "opaline ".repeat(80))
+    })).await;
+    assert!(!err);
+    let (err, _) = tool(&app, &key, "pin", json!({ "id": pinned["fact"]["id"] })).await;
+    assert!(!err);
+    let (err, exact) = tool(&app, &key, "remember", json!({
+        "space": "proj", "text": "Opaline\nFiche de référence."
+    })).await;
+    assert!(!err);
+    let (err, hits) = tool(&app, &key, "recall", json!({
+        "query": "opaline", "space": "proj", "limit": 1
+    })).await;
+    assert!(!err);
+    assert_eq!(hits["items"][0]["fact"]["id"], exact["fact"]["id"]);
+}
+
+#[tokio::test]
 async fn recall_ranks_relevance_before_pinning() {
     let (app, key) = setup().await;
     let (err, _) = tool(&app, &key, "space_create", json!({ "name": "proj", "label": "Projet" })).await;

@@ -1070,20 +1070,23 @@ fn run(app: &App, auth: &KeyAuth, name: &str, args: &Value) -> Result<Value, Fai
                 })
                 .collect();
             if name == "recall" {
-                // Relevance first, pinning second, recency third: a pinned note no longer
-                // jumps the queue of a more relevant result. Relevance is the term
-                // frequency of the query words (the AND filter already guarantees every
-                // word is present, so "words present" alone would not differentiate).
-                let relevance = |note: &&Note| -> u64 {
+                // An exact title can be the intended note even when a long journal repeats
+                // the search terms. For all other matches, keep the existing relevance order.
+                let relevance = |note: &&Note| {
                     if words.is_empty() {
-                        return 0;
+                        return (false, 0);
                     }
+                    let exact_title = note.title
+                        .to_lowercase()
+                        .split_whitespace()
+                        .eq(words.iter().map(String::as_str));
                     let hay =
                         format!("{} {} {} {}", note.title, note.body, note.tags.join(" "), note.space)
                             .to_lowercase();
-                    words.iter().map(|w| hay.matches(w).count() as u64).sum()
+                    let occurrences: usize = words.iter().map(|w| hay.matches(w).count()).sum();
+                    (exact_title, occurrences)
                 };
-                let mut scored: Vec<(u64, &Note)> = found.iter().map(|n| (relevance(n), *n)).collect();
+                let mut scored: Vec<_> = found.iter().map(|n| (relevance(n), *n)).collect();
                 scored.sort_by(|a, b| {
                     b.0.cmp(&a.0)
                         .then(b.1.pinned.cmp(&a.1.pinned))
