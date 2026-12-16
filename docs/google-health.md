@@ -14,6 +14,8 @@ Off unless the two secret files below exist. It is made for one person: one conn
 
 In the Google Cloud project: enable the Google Health API, add the three read-only scopes `googlehealth.activity_and_fitness.readonly`, `googlehealth.health_metrics_and_measurements.readonly` and `googlehealth.sleep.readonly`, then create a « Web application » client whose redirect address is `<ARCULA_PUBLIC_URL>/sources/google-health/callback`.
 
+Add the standard `openid` and `email` scopes to the consent configuration. [Google’s authorization endpoint](https://developers.google.com/identity/openid-connect/reference#authorization-endpoint) requires `openid` and either `email` or `profile`. Arcula requests `email` for that contract and discards it. It checks the ID token received directly from Google over TLS and stores only a hash of the stable subject identifier. The first verified Google account remains bound to the source after disconnection. A different account, or an existing link with history but no verified identity, cannot be bound automatically.
+
 An « External » project left in « Testing » gives an authorization that ends after 7 days ([Google](https://developers.google.com/identity/protocols/oauth2#expiration)).
 
 ## Use
@@ -24,9 +26,9 @@ Open **Sources** from **Connexions**. The page shows the server’s actual prior
 |---|---|
 | `POST /sources/google-health/start` | asks Google for the consent |
 | `GET /sources/google-health/status` | `configured`, `connected`, `reconnect`, `last_try`, `last_success`, `last_error` |
-| `POST /sources/google-health/disconnect` | forgets the authorization, here and at Google; the measures already read stay |
+| `POST /sources/google-health/disconnect` | removes the local authorization and reports whether Google confirmed revocation; the measures already read stay |
 
-All three need the owner’s Loculus session. Both POST actions require a CSRF token. The refresh token is encrypted like the provider keys.
+All three need the owner’s Loculus session. Both POST actions require a CSRF token. The refresh token is encrypted like the provider keys. A replacement token is saved before another import can write measures. If that write fails, the replacement stays in process memory for a retry. If the process stops first, a new consent may be needed. After an unconfirmed revocation, the local link stays disconnected and access can be removed in the Google account interface.
 
 ## What is read
 

@@ -29,6 +29,8 @@ use crate::App;
 
 pub const SOURCE: &str = "google-health";
 const SETTING: &str = "google_health";
+// Google’s authorization endpoint requires openid plus email or profile.
+const IDENTITY_SCOPES: &str = "openid email";
 const CALLBACK_PATH: &str = "/sources/google-health/callback";
 const STATE_COOKIE: &str = "arcula_ghstate";
 
@@ -95,6 +97,8 @@ fn cfg() -> Option<&'static Cfg> {
 #[serde(default)]
 struct Link {
     account: String,
+    subject_hash: String,
+    revision: String,
     refresh: String,
     connected_at: i64,
     last_try: i64,
@@ -103,46 +107,66 @@ struct Link {
     last_complete: i64,
     last_error: String,
     reconnect: bool,
+    revoke_unconfirmed: bool,
+}
+
+fn read_link(store: &arcula_core::Store) -> Result<Option<Link>, arcula_core::Error> {
+    store.setting(SETTING)?.filter(|text| !text.is_empty())
+        .map(|text| serde_json::from_str(&text).map_err(arcula_core::Error::from))
+        .transpose()
 }
 
 fn stored_link(app: &App) -> Option<Link> {
-    let text = app.store.read().setting(SETTING).ok().flatten()?;
-    serde_json::from_str(&text).ok()
+    read_link(&app.store.read()).ok().flatten()
 }
 
 fn load(app: &App) -> Option<Link> {
     stored_link(app).filter(|link| !link.refresh.is_empty())
 }
 
-fn save(app: &App, link: Option<&Link>) -> Result<(), String> {
-    let text = match link {
-        Some(link) => serde_json::to_string(link).map_err(|error| error.to_string())?,
-        None => String::new(),
-    };
-    let store = app.store.lock().map_err(|_| "base indisponible")?;
-    store.set_setting(SETTING, &text).map_err(|error| error.to_string())
+fn write_link(store: &arcula_core::Store, link: &Link) -> Result<(), arcula_core::Error> {
+    store.set_setting(SETTING, &serde_json::to_string(link)?)
+}
+
+#[cfg(test)]
+fn clear_test_link(app: &App) {
+    app.store.lock().unwrap().set_setting(SETTING, "").unwrap();
 }
 
 // Order connection changes and deposits without holding a lock during Google requests.
 static LINK_CHANGE: Mutex<()> = Mutex::new(());
+// Exchange, rotation and revocation are ordered so revocation cannot hit a newer grant.
+static GRANT_CHANGE: Mutex<Option<Rotation>> = Mutex::new(None);
+
+struct Rotation {
+    previous: String,
+    next: String,
+}
+
+fn unavailable() -> Failure {
+    Failure::Other("état local Google Health indisponible".into())
+}
+
+fn changed() -> Failure {
+    Failure::Other("connexion modifiée pendant la lecture".into())
+}
 
 fn connection_unchanged(app: &App, link: &Link) -> Result<(), Failure> {
     if load(app).is_some_and(|stored| stored.refresh == link.refresh) {
         Ok(())
     } else {
-        Err(Failure::Other("connexion modifiée pendant la lecture".into()))
+        Err(changed())
     }
 }
 
 /// Change the stored connection, unless it was removed or replaced since `refresh` was read.
-fn update(app: &App, refresh: &str, change: impl FnOnce(&mut Link)) {
-    let Ok(store) = app.store.lock() else { return };
-    let stored = store.setting(SETTING).ok().flatten().and_then(|text| serde_json::from_str::<Link>(&text).ok());
-    let Some(mut link) = stored.filter(|link| link.refresh == refresh) else { return };
+fn update(app: &App, refresh: &str, change: impl FnOnce(&mut Link)) -> Result<(), Failure> {
+    let store = app.store.lock().map_err(|_| unavailable())?;
+    let Some(mut link) = read_link(&store).map_err(|_| unavailable())?.filter(|link| link.refresh == refresh) else {
+        return Err(changed());
+    };
     change(&mut link);
-    if let Ok(text) = serde_json::to_string(&link) {
-        let _ = store.set_setting(SETTING, &text);
-    }
+    write_link(&store, &link).map_err(|_| unavailable())
 }
 
 // --- Google -----------------------------------------------------------------------------------
@@ -151,6 +175,8 @@ fn update(app: &App, refresh: &str, change: impl FnOnce(&mut Link)) {
 enum Failure {
     /// The authorization ended: only the person can give it again.
     Reconnect,
+    WrongAccount,
+    UnboundHistory,
     Other(String),
 }
 
@@ -158,6 +184,8 @@ impl Failure {
     fn text(&self) -> String {
         match self {
             Failure::Reconnect => "autorisation Google expirée ou retirée".into(),
+            Failure::WrongAccount => "Ce compte Google diffère de celui lié à cette source.".into(),
+            Failure::UnboundHistory => "L’identité du compte à l’origine des relevés ne peut pas être vérifiée.".into(),
             Failure::Other(text) => text.clone(),
         }
     }
@@ -167,6 +195,8 @@ fn agent() -> ureq::Agent {
     ureq::Agent::config_builder()
         .timeout_global(Some(Duration::from_secs(30)))
         .http_status_as_error(false)
+        .max_redirects(0)
+        .proxy(None)
         .build()
         .into()
 }
@@ -197,18 +227,56 @@ fn read_answer(answer: Answer) -> Result<Value, Failure> {
     Err(Failure::Other(format!("HTTP {status}{detail}")))
 }
 
-fn authorize_url(c: &Cfg, state: &str, challenge: &str) -> String {
+fn authorize_url(c: &Cfg, state: &str, challenge: &str, nonce: &str) -> String {
     format!(
-        "{}?client_id={}&redirect_uri={}&response_type=code&scope={}&access_type=offline&prompt=consent&state={state}&code_challenge={challenge}&code_challenge_method=S256",
+        "{}?client_id={}&redirect_uri={}&response_type=code&scope={}&access_type=offline&prompt=consent&state={state}&nonce={nonce}&code_challenge={challenge}&code_challenge_method=S256",
         c.authorize_url,
         encode(&c.client_id),
         encode(&c.redirect_uri),
-        encode(&SCOPES.join(" ")),
+        encode(&format!("{IDENTITY_SCOPES} {}", SCOPES.join(" "))),
     )
 }
 
-/// The refresh token given for an authorization code; the three rights must have been granted.
-fn exchange(c: &Cfg, code: &str, verifier: &str) -> Result<String, Failure> {
+#[derive(PartialEq)]
+struct Grant {
+    subject_hash: String,
+    refresh: String,
+}
+
+/// Only consume this ID token directly from the fixed Google token endpoint over authenticated TLS.
+/// OpenID Connect Core §3.1.3.7 permits that connection to authenticate the issuer.
+fn subject_hash(body: &Value, client_id: &str, nonce: &str) -> Option<String> {
+    let [header, payload, signature] = body["id_token"].as_str()?.split('.').collect::<Vec<_>>().try_into().ok()?;
+    if [header, payload, signature].into_iter().any(str::is_empty) {
+        return None;
+    }
+    let decoder = base64::engine::general_purpose::URL_SAFE_NO_PAD;
+    let claims: Value = serde_json::from_slice(&decoder.decode(payload).ok()?).ok()?;
+    let audience = match &claims["aud"] {
+        Value::String(audience) => audience == client_id,
+        Value::Array(audience) => audience.len() == 1 && audience[0].as_str() == Some(client_id),
+        _ => false,
+    };
+    let now = arcula_core::now();
+    if !matches!(claims["iss"].as_str(), Some("https://accounts.google.com" | "accounts.google.com"))
+        || !audience
+        || claims.get("azp").is_some_and(|azp| azp.as_str() != Some(client_id))
+        || claims["exp"].as_i64()? <= now
+        || claims["iat"].as_i64()? > now + 60
+        || claims["nonce"].as_str()? != nonce
+    {
+        return None;
+    }
+    let access = body["access_token"].as_str().filter(|access| !access.is_empty())?;
+    if claims["at_hash"].as_str()? != decoder.encode(&Sha256::digest(access)[..16]) {
+        return None;
+    }
+    let subject = claims["sub"].as_str().filter(|sub| !sub.is_empty() && sub.len() <= 255 && sub.is_ascii())?;
+    Some(decoder.encode(Sha256::digest(subject)))
+}
+
+/// The three health permissions and receipts come from the same authorized exchange.
+fn exchange(c: &Cfg, code: &str, verifier: &str, nonce: &str) -> Result<Grant, Failure> {
     let body = read_answer(agent().post(&c.token_url).send_form([
         ("grant_type", "authorization_code"),
         ("code", code),
@@ -221,11 +289,11 @@ fn exchange(c: &Cfg, code: &str, verifier: &str) -> Result<String, Failure> {
     if SCOPES.iter().any(|scope| !granted.contains(scope)) {
         return Err(Failure::Other("les trois droits de lecture demandés n'ont pas tous été acceptés".into()));
     }
-    body["refresh_token"]
-        .as_str()
-        .filter(|token| !token.is_empty())
-        .map(str::to_owned)
-        .ok_or_else(|| Failure::Other("Google n'a pas donné de jeton durable".into()))
+    let subject_hash = subject_hash(&body, &c.client_id, nonce)
+        .ok_or_else(|| Failure::Other("identité Google non vérifiée".into()))?;
+    let refresh = body["refresh_token"].as_str().filter(|token| !token.is_empty())
+        .ok_or_else(|| Failure::Other("Google n'a pas donné de jeton durable".into()))?;
+    Ok(Grant { subject_hash, refresh: refresh.to_owned() })
 }
 
 /// A fresh access token, and the new refresh token when Google replaces it.
@@ -236,9 +304,36 @@ fn renew(c: &Cfg, refresh: &str) -> Result<(String, Option<String>), Failure> {
         ("client_id", c.client_id.as_str()),
         ("client_secret", c.client_secret.as_str()),
     ]))?;
-    let access = body["access_token"].as_str().ok_or_else(|| Failure::Other("jeton absent".into()))?;
+    let access = body["access_token"].as_str().filter(|token| !token.is_empty())
+        .ok_or_else(|| Failure::Other("jeton absent".into()))?;
     let next = body["refresh_token"].as_str().filter(|token| !token.is_empty() && *token != refresh);
     Ok((access.to_owned(), next.map(str::to_owned)))
+}
+
+fn access_token(app: &App, c: &Cfg, link: &mut Link) -> Result<String, Failure> {
+    let mut rotation = GRANT_CHANGE.lock().unwrap_or_else(|error| error.into_inner());
+    connection_unchanged(app, link)?;
+    if rotation.as_ref().is_some_and(|saved| saved.previous == link.refresh) {
+        persist_rotation(app, link, &mut rotation)?;
+    }
+    let base = crate::providers::base_dir(&app.db_path);
+    // Acquire the key before asking Google to rotate the token.
+    let refresh = crate::providers::decrypt(&base, &link.refresh).ok_or(Failure::Reconnect)?;
+    let (access, replaced) = renew(c, &refresh)?;
+    if let Some(next) = replaced {
+        let next = crate::providers::encrypt_checked(&base, &next).map_err(|_| unavailable())?;
+        *rotation = Some(Rotation { previous: link.refresh.clone(), next });
+        persist_rotation(app, link, &mut rotation)?;
+    }
+    Ok(access)
+}
+
+fn persist_rotation(app: &App, link: &mut Link, rotation: &mut Option<Rotation>) -> Result<(), Failure> {
+    let Some(saved) = rotation.as_ref() else { return Ok(()) };
+    update(app, &saved.previous, |stored| stored.refresh.clone_from(&saved.next))?;
+    link.refresh.clone_from(&saved.next);
+    *rotation = None;
+    Ok(())
 }
 
 struct Reader<'a> {
@@ -502,15 +597,10 @@ fn first_day(link: &Link, today: i64) -> i64 {
 
 /// Read and store the missing days. Returns the number of days stored, and the types that failed.
 fn run(app: &App, c: &Cfg, link: &mut Link, now: i64) -> Result<(usize, Vec<String>), Failure> {
-    let base = crate::providers::base_dir(&app.db_path);
-    let refresh = crate::providers::decrypt(&base, &link.refresh)
-        .ok_or_else(|| Failure::Other("jeton illisible : reconnectez la source".into()))?;
-    let (access, replaced) = renew(c, &refresh)?;
-    if let Some(next) = replaced {
-        let sealed = crate::providers::encrypt_checked(&base, &next).map_err(Failure::Other)?;
-        update(app, &link.refresh, |stored| stored.refresh = sealed.clone());
-        link.refresh = sealed;
+    if link.subject_hash.is_empty() {
+        return Err(Failure::UnboundHistory);
     }
+    let access = access_token(app, c, link)?;
     let reader = Reader { c, agent: agent(), bearer: format!("Bearer {access}") };
     let mut auth = arcula_core::KeyAuth::local(&link.account);
     auth.name = SOURCE.into();
@@ -543,7 +633,7 @@ fn run(app: &App, c: &Cfg, link: &mut Link, now: i64) -> Result<(usize, Vec<Stri
 }
 
 fn due(link: &Link, now: i64) -> bool {
-    !link.reconnect && now - link.last_try >= SYNC_EVERY
+    !needs_reconnect(link) && now - link.last_try >= SYNC_EVERY
 }
 
 /// One run at a time: a second caller waits, then finds nothing due.
@@ -558,7 +648,7 @@ fn sync(app: &App, c: &Cfg, now: i64) {
         Err(error) => error.text(),
     };
     eprintln!("google-health: {line}");
-    update(app, &link.refresh, |stored| {
+    if update(app, &link.refresh, |stored| {
         stored.last_try = now;
         match outcome {
             Ok((_, errors)) => {
@@ -573,7 +663,9 @@ fn sync(app: &App, c: &Cfg, now: i64) {
                 stored.last_error = error.text();
             }
         }
-    });
+    }).is_err() {
+        eprintln!("google-health: état de la lecture non enregistré");
+    }
 }
 
 /// Called every minute; reads once an hour, and only when a Google account is connected.
@@ -590,6 +682,8 @@ pub fn tick(app: &App) {
 struct Pending {
     account: String,
     verifier: String,
+    nonce: String,
+    revision: String,
     expires: i64,
 }
 
@@ -626,7 +720,11 @@ fn start_with_config(app: &App, headers: &HeaderMap, csrf: &str, config: Option<
     let Some(c) = config else {
         return message(StatusCode::NOT_FOUND, "Google Health n'est pas configuré sur ce serveur.");
     };
-    let (state, verifier) = (random(), random());
+    let (state, verifier, nonce) = (random(), random(), random());
+    let revision = match read_link(&app.store.read()) {
+        Ok(link) => link.map_or_else(String::new, |link| link.revision),
+        Err(_) => return message(StatusCode::SERVICE_UNAVAILABLE, "État local Google Health indisponible."),
+    };
     let challenge = base64::engine::general_purpose::URL_SAFE_NO_PAD.encode(Sha256::digest(verifier.as_bytes()));
     {
         let mut waiting = pending().lock().unwrap_or_else(|poisoned| poisoned.into_inner());
@@ -635,10 +733,10 @@ fn start_with_config(app: &App, headers: &HeaderMap, csrf: &str, config: Option<
         if waiting.len() >= 20 {
             return message(StatusCode::TOO_MANY_REQUESTS, "Trop de demandes en cours. Réessayez dans dix minutes.");
         }
-        waiting.insert(state.clone(), Pending { account, verifier, expires: now + 600 });
+        waiting.insert(state.clone(), Pending { account, verifier, nonce: nonce.clone(), revision, expires: now + 600 });
     }
     let secure = if app.public { "; Secure" } else { "" };
-    let mut response = Redirect::to(&authorize_url(c, &state, &challenge)).into_response();
+    let mut response = Redirect::to(&authorize_url(c, &state, &challenge, &nonce)).into_response();
     let cookie = format!("{STATE_COOKIE}={state}; HttpOnly; SameSite=Lax; Path={CALLBACK_PATH}; Max-Age=600{secure}");
     if let Ok(cookie) = HeaderValue::from_str(&cookie) {
         response.headers_mut().append(header::SET_COOKIE, cookie);
@@ -674,9 +772,10 @@ pub async fn callback(
         return message(StatusCode::BAD_REQUEST, "Connexion annulée : rien n'a changé.");
     };
     let worker = app.clone();
-    let linked = tokio::task::spawn_blocking(move || -> Result<(), String> {
-        let refresh = exchange(c, &code, &entry.verifier).map_err(|error| error.text())?;
-        connect(&worker, &account, &refresh)
+    let linked = tokio::task::spawn_blocking(move || {
+        let _grant = GRANT_CHANGE.lock().unwrap_or_else(|error| error.into_inner());
+        let grant = exchange(c, &code, &entry.verifier, &entry.nonce)?;
+        connect(&worker, &account, &entry.revision, grant)
     })
     .await;
     match linked {
@@ -684,28 +783,40 @@ pub async fn callback(
             tokio::task::spawn_blocking(move || sync(&app, c, arcula_core::now()));
             message(StatusCode::OK, "Compte Google connecté. La première lecture est en cours.")
         }
-        Ok(Err(_)) => {
-            eprintln!("google-health: connexion refusée");
-            message(StatusCode::BAD_GATEWAY, "Connexion Google impossible. Retournez aux sources pour réessayer.")
+        Ok(Err(error @ (Failure::WrongAccount | Failure::UnboundHistory))) => {
+            message(StatusCode::CONFLICT, &error.text())
         }
+        Ok(Err(_)) => message(StatusCode::BAD_GATEWAY, "Connexion Google impossible. Retournez aux sources pour réessayer."),
         Err(_) => message(StatusCode::INTERNAL_SERVER_ERROR, "Connexion impossible : erreur interne."),
     }
 }
 
-fn connect(app: &App, account: &str, refresh: &str) -> Result<(), String> {
-    let sealed = crate::providers::encrypt_checked(&crate::providers::base_dir(&app.db_path), refresh)?;
+fn connect(app: &App, account: &str, revision: &str, grant: Grant) -> Result<(), Failure> {
     let _guard = LINK_CHANGE.lock().unwrap_or_else(|error| error.into_inner());
-    // A new consent of the same person goes on from the last reading.
-    let before = load(app).filter(|link| link.account == account).unwrap_or_default();
+    let store = app.store.lock().map_err(|_| unavailable())?;
+    let before = read_link(&store).map_err(|_| unavailable())?.unwrap_or_default();
+    if before.revision != revision {
+        return Err(changed());
+    }
+    if before.subject_hash.is_empty() && !before.account.is_empty() {
+        return Err(Failure::UnboundHistory);
+    }
+    if !before.subject_hash.is_empty() && (before.subject_hash != grant.subject_hash || before.account != account) {
+        return Err(Failure::WrongAccount);
+    }
+    let sealed = crate::providers::encrypt_checked(&crate::providers::base_dir(&app.db_path), &grant.refresh)
+        .map_err(|_| unavailable())?;
     let link = Link {
         account: account.into(),
+        subject_hash: grant.subject_hash,
+        revision: random(),
         refresh: sealed,
         connected_at: arcula_core::now(),
         last_success: before.last_success,
         last_complete: before.last_complete,
         ..Link::default()
     };
-    save(app, Some(&link))
+    write_link(&store, &link).map_err(|_| unavailable())
 }
 
 #[derive(Deserialize)]
@@ -723,35 +834,51 @@ pub async fn disconnect(State(app): State<App>, headers: HeaderMap, Form(form): 
     if !csrf_ok(&headers, &form.csrf) {
         return message(StatusCode::FORBIDDEN, "Session expirée. Rechargez la page Sources.");
     }
-    let done = tokio::task::spawn_blocking(move || {
-        let refresh = {
-            let _guard = LINK_CHANGE.lock().unwrap_or_else(|error| error.into_inner());
-            let store = app.store.lock().map_err(|_| "base indisponible".to_string())?;
-            let text = store.setting(SETTING).map_err(|error| error.to_string())?;
-            let Some(mut link) = text.and_then(|text| serde_json::from_str::<Link>(&text).ok())
-                .filter(|link| link.account == account && !link.refresh.is_empty()) else {
-                return Ok(());
-            };
-            let refresh = std::mem::take(&mut link.refresh);
-            link.reconnect = false;
-            link.last_complete = 0;
-            let text = serde_json::to_string(&link).map_err(|error| error.to_string())?;
-            store.set_setting(SETTING, &text).map_err(|error| error.to_string())?;
-            refresh
-        };
-        let refresh = crate::providers::decrypt(&crate::providers::base_dir(&app.db_path), &refresh);
-        if let (Some(c), Some(refresh)) = (cfg(), refresh) {
-            if let Err(error) = read_answer(agent().post(&c.revoke_url).send_form([("token", refresh.as_str())])) {
-                eprintln!("google-health: retrait chez Google non confirmé ({})", error.text());
-            }
-        }
-        Ok::<(), String>(())
-    })
-    .await;
+    let done = tokio::task::spawn_blocking(move || disconnect_link(&app, &account, cfg())).await;
     match done {
-        Ok(Ok(())) => message(StatusCode::OK, "Compte Google déconnecté. Les relevés déjà lus sont gardés."),
+        Ok(Ok(true)) => message(StatusCode::OK, "Compte Google déconnecté. Les relevés déjà lus sont gardés."),
+        Ok(Ok(false)) => message(StatusCode::OK, "Déconnexion locale effectuée. Google n’a pas confirmé le retrait. Vous pouvez retirer l’accès depuis votre compte Google."),
         _ => message(StatusCode::INTERNAL_SERVER_ERROR, "Déconnexion impossible. Réessayez."),
     }
+}
+
+fn disconnect_link(app: &App, account: &str, config: Option<&Cfg>) -> Result<bool, Failure> {
+    let mut rotation = GRANT_CHANGE.lock().unwrap_or_else(|error| error.into_inner());
+    let (sealed, revision) = {
+        let _guard = LINK_CHANGE.lock().unwrap_or_else(|error| error.into_inner());
+        let store = app.store.lock().map_err(|_| unavailable())?;
+        let Some(mut link) = read_link(&store).map_err(|_| unavailable())?.filter(|link| link.account == account) else {
+            return Ok(true);
+        };
+        if link.refresh.is_empty() {
+            return Ok(!link.revoke_unconfirmed);
+        }
+        let previous = std::mem::take(&mut link.refresh);
+        let staged = rotation.as_ref().filter(|saved| saved.previous == previous);
+        let sealed = staged.map_or_else(|| previous.clone(), |saved| saved.next.clone());
+        link.reconnect = false;
+        link.revision = random();
+        link.revoke_unconfirmed = true;
+        write_link(&store, &link).map_err(|_| unavailable())?;
+        if staged.is_some() {
+            *rotation = None;
+        }
+        (sealed, link.revision)
+    };
+
+    let refresh = crate::providers::decrypt(&crate::providers::base_dir(&app.db_path), &sealed);
+    let revoked = config.zip(refresh).is_some_and(|(c, token)| {
+        agent().post(&c.revoke_url).send_form([("token", token.as_str())])
+            .is_ok_and(|response| response.status() == StatusCode::OK)
+    });
+    if revoked {
+        let store = app.store.lock().map_err(|_| unavailable())?;
+        if let Some(mut link) = read_link(&store).map_err(|_| unavailable())?.filter(|link| link.revision == revision) {
+            link.revoke_unconfirmed = false;
+            write_link(&store, &link).map_err(|_| unavailable())?;
+        }
+    }
+    Ok(revoked)
 }
 
 /// State of the source, without any secret.
@@ -770,8 +897,9 @@ fn state_of(app: &App, account: &str, configured: bool) -> Value {
     json!({
         "source": SOURCE,
         "configured": configured,
-        "connected": linked && !shown.reconnect,
-        "reconnect": shown.reconnect,
+        "connected": linked && !needs_reconnect(&shown),
+        "reconnect": needs_reconnect(&shown),
+        "revoke_unconfirmed": shown.revoke_unconfirmed,
         "connected_at": at(shown.connected_at),
         "last_try": at(shown.last_try),
         "last_success": at(shown.last_success),
@@ -779,8 +907,16 @@ fn state_of(app: &App, account: &str, configured: bool) -> Value {
     })
 }
 
+fn needs_reconnect(link: &Link) -> bool {
+    link.reconnect || (!link.refresh.is_empty() && link.subject_hash.is_empty())
+}
+
 fn safe_error(link: &Link) -> &'static str {
-    if link.reconnect {
+    if !link.account.is_empty() && link.subject_hash.is_empty() {
+        "Identité du compte Google historique non vérifiable"
+    } else if link.revoke_unconfirmed {
+        "Retrait de l’autorisation chez Google non confirmé"
+    } else if link.reconnect {
         "Autorisation Google expirée ou retirée"
     } else if link.last_error.is_empty() {
         ""
@@ -802,7 +938,7 @@ pub(crate) fn source_state(app: &App, account: &str) -> SourceState {
     SourceState {
         configured: cfg().is_some(),
         linked: !link.refresh.is_empty(),
-        reconnect: link.reconnect,
+        reconnect: needs_reconnect(&link),
         last_success: link.last_success,
         last_error: safe_error(&link),
     }

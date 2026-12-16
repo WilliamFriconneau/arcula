@@ -36,7 +36,7 @@ fn google(reply: impl Fn(&str, &str) -> (u16, Value) + Send + 'static) -> (Strin
             let body = String::from_utf8(body).unwrap();
             log.lock().unwrap().push(format!("{} {body}", first.trim()));
             let (status, answer) = reply(&first, &body);
-            let answer = answer.to_string();
+            let answer = if answer.is_null() { String::new() } else { answer.to_string() };
             write!(
                 stream,
                 "HTTP/1.1 {status} X\r\ncontent-type: application/json\r\ncontent-length: {}\r\nconnection: close\r\n\r\n{answer}",
@@ -78,6 +78,29 @@ fn instance() -> (tempfile::TempDir, App) {
         }])
         .unwrap();
     (dir, crate::app_at(store, false, path))
+}
+
+fn grant(subject: &str, refresh: &str) -> Grant {
+    Grant {
+        subject_hash: base64::engine::general_purpose::URL_SAFE_NO_PAD.encode(Sha256::digest(subject)),
+        refresh: refresh.to_owned(),
+    }
+}
+
+fn link_account(app: &App, subject: &str, refresh: &str) -> Result<(), Failure> {
+    let revision = stored_link(app).map_or_else(String::new, |link| link.revision);
+    connect(app, "alice", &revision, grant(subject, refresh))
+}
+
+fn id_token(nonce: &str, audience: &str, subject: &str, access: &str) -> String {
+    let encoder = base64::engine::general_purpose::URL_SAFE_NO_PAD;
+    let claims = json!({
+        "iss": "https://accounts.google.com", "aud": audience,
+        "iat": arcula_core::now(), "exp": arcula_core::now() + 300,
+        "nonce": nonce, "sub": subject,
+        "at_hash": encoder.encode(&Sha256::digest(access)[..16]),
+    });
+    format!("header.{}.signature", encoder.encode(claims.to_string()))
 }
 
 fn walk(start: &str, offset: &str, count: Value) -> Value {
@@ -167,23 +190,125 @@ fn daily_values_and_totals_ignore_zeros() {
 
 #[test]
 fn the_consent_link_asks_for_reading_only() {
-    let url = authorize_url(&client("http://127.0.0.1:1"), "abc", "xyz");
+    let url = authorize_url(&client("http://127.0.0.1:1"), "abc", "xyz", "nonce-test");
     assert!(url.contains("access_type=offline") && url.contains("prompt=consent") && url.contains("code_challenge=xyz"));
     assert!(url.contains("redirect_uri=https%3A%2F%2Fmemory.example%2Fsources%2Fgoogle-health%2Fcallback"));
     assert_eq!(url.matches(".readonly").count(), 3);
+    assert!(url.contains("scope=openid%20email%20") && url.contains("nonce=nonce-test"));
+    assert!(!url.contains("profile"));
     assert!(!url.contains("hush"));
 }
 
 #[test]
-fn a_code_gives_a_lasting_token_only_with_the_three_rights() {
+fn a_code_gives_a_lasting_token_only_with_verified_identity_and_three_rights() {
     let (address, seen) = google(|_, body| {
         let scope = if body.contains("code=partial") { SCOPES[0].to_owned() } else { SCOPES.join(" ") };
-        (200, json!({ "access_token": "a", "refresh_token": "lasting", "scope": scope }))
+        let audience = if body.contains("code=wrong-audience") { "elsewhere" } else { "client" };
+        let token = id_token("nonce-test", audience, "subject-a", "access");
+        (200, json!({ "access_token": "access", "refresh_token": "lasting", "scope": scope, "id_token": token }))
     });
     let c = client(&address);
-    assert_eq!(exchange(&c, "whole", "verif"), Ok("lasting".into()));
+    let linked = exchange(&c, "whole", "verif", "nonce-test").unwrap();
+    assert!(linked == grant("subject-a", "lasting"));
     assert!(seen.lock().unwrap()[0].contains("code_verifier=verif"));
-    assert!(matches!(exchange(&c, "partial", "verif"), Err(Failure::Other(_))));
+    for (code, nonce) in [("partial", "nonce-test"), ("wrong-audience", "nonce-test"), ("whole", "wrong-nonce")] {
+        assert!(exchange(&c, code, "verif", nonce).is_err());
+    }
+}
+
+#[test]
+fn the_same_google_account_can_reconnect_but_a_different_one_cannot() {
+    let (_dir, app) = instance();
+    let (address, seen) = google(|_, _| (200, Value::Null));
+    let c = client(&address);
+    link_account(&app, "subject-a", "initial-token").unwrap();
+    let before = load(&app).unwrap();
+    update(&app, &before.refresh, |link| {
+        link.last_complete = NOON;
+        link.last_success = NOON;
+    }).unwrap();
+    assert_eq!(link_account(&app, "subject-b", "other-token"), Err(Failure::WrongAccount));
+    assert_eq!(load(&app).unwrap().refresh, before.refresh);
+    let history = json!({"space":"docs","source":SOURCE,"records":[
+        {"kind":"vitals_day","id":"2026-01-06","data":{"steps":500}}
+    ]});
+    let auth = arcula_core::KeyAuth::local("alice");
+    crate::health::call(&app, &auth, "health_ingest", &history).unwrap();
+    assert_eq!(disconnect_link(&app, "alice", Some(&c)), Ok(true));
+    assert!(seen.lock().unwrap()[0].contains("token=initial-token"));
+    assert!(!state_of(&app, "alice", true)["revoke_unconfirmed"].as_bool().unwrap());
+    assert_eq!(link_account(&app, "subject-b", "other-token"), Err(Failure::WrongAccount));
+    assert!(connect(&app, "alice", &before.revision, grant("subject-a", "stale")).is_err());
+    assert!(load(&app).is_none());
+    link_account(&app, "subject-a", "new-token").unwrap();
+    let after = load(&app).unwrap();
+    assert_eq!(after.last_success, NOON);
+    assert_eq!(after.last_complete, NOON);
+    let day = crate::health::statuses::call(&app, &auth, "health_day", &json!({"space":"docs","date":"2026-01-06"})).unwrap();
+    assert!(day.to_string().contains("500") && day.to_string().contains(SOURCE));
+}
+
+#[test]
+fn a_legacy_link_without_identity_is_not_silently_rebound() {
+    let (_dir, app) = instance();
+    let link = Link { account: "alice".into(), refresh: "legacy".into(), ..Link::default() };
+    write_link(&app.store.lock().unwrap(), &link).unwrap();
+    assert!(!due(&link, NOON));
+    assert_eq!(link_account(&app, "subject-a", "new-token"), Err(Failure::UnboundHistory));
+    assert_eq!(load(&app).unwrap().refresh, "legacy");
+}
+
+#[test]
+fn refresh_rotation_is_durable_before_the_next_request() {
+    let (_dir, app) = instance();
+    link_account(&app, "subject-a", "old").unwrap();
+    let (address, seen) = google(|_, body| {
+        if body.contains("refresh_token=old") {
+            (200, json!({"access_token":"access", "refresh_token":"rotated"}))
+        } else {
+            (200, json!({"access_token":"access"}))
+        }
+    });
+    let c = client(&address);
+    let mut link = load(&app).unwrap();
+    access_token(&app, &c, &mut link).unwrap();
+    let mut reloaded = load(&app).unwrap();
+    assert_eq!(reloaded.refresh, link.refresh);
+    assert!(!reloaded.refresh.contains("rotated"));
+    access_token(&app, &c, &mut reloaded).unwrap();
+    assert!(seen.lock().unwrap()[1].contains("refresh_token=rotated"));
+}
+
+#[test]
+fn failed_rotation_write_leaves_the_replacement_available_for_retry() {
+    let (_dir, app) = instance();
+    link_account(&app, "subject-a", "old").unwrap();
+    let mut link = load(&app).unwrap();
+    let written = serde_json::to_string(&link).unwrap();
+    let mut rotation = Some(Rotation { previous: link.refresh.clone(), next: "sealed-replacement".into() });
+    app.store.lock().unwrap().set_setting(SETTING, "{").unwrap();
+    assert!(persist_rotation(&app, &mut link, &mut rotation).is_err());
+    assert!(rotation.is_some());
+    app.store.lock().unwrap().set_setting(SETTING, &written).unwrap();
+    persist_rotation(&app, &mut link, &mut rotation).unwrap();
+    assert_eq!(load(&app).unwrap().refresh, "sealed-replacement");
+    assert!(rotation.is_none());
+}
+
+#[test]
+fn a_failed_revocation_is_distinct_from_local_disconnection() {
+    let (_dir, app) = instance();
+    link_account(&app, "subject-a", "lasting").unwrap();
+    let (address, seen) = google(|_, _| (503, json!({"error":"private_detail"})));
+    let c = client(&address);
+    assert_eq!(disconnect_link(&app, "alice", Some(&c)), Ok(false));
+    assert_eq!(disconnect_link(&app, "alice", Some(&c)), Ok(false));
+    assert_eq!(seen.lock().unwrap().len(), 1);
+    let status = state_of(&app, "alice", true);
+    assert_eq!(status["connected"], false);
+    assert_eq!(status["revoke_unconfirmed"], true);
+    assert_eq!(status["last_error"], "Retrait de l’autorisation chez Google non confirmé");
+    assert!(!status.to_string().contains("private_detail"));
 }
 
 /// Two pages of steps, one night, one daily value; the SpO2 is refused.
@@ -207,7 +332,7 @@ fn a_run_stores_a_separate_source_and_keeps_the_token_secret() {
     let apple = json!({ "space": "docs", "source": "apple-sante", "records": [
         { "kind": "vitals_day", "id": "2026-01-06", "data": { "steps": 900 } }] });
     crate::health::call(&app, &arcula_core::KeyAuth::local("alice"), "health_ingest", &apple).unwrap();
-    connect(&app, "alice", "lasting").unwrap();
+    link_account(&app, "subject-a", "lasting").unwrap();
     let stored = app.store.read().setting(SETTING).unwrap().unwrap();
     assert!(!stored.contains("lasting"), "the token is stored encrypted");
 
@@ -241,7 +366,7 @@ fn a_run_stores_a_separate_source_and_keeps_the_token_secret() {
 #[test]
 fn an_ended_authorization_stops_the_reading_and_asks_to_reconnect() {
     let (_dir, app) = instance();
-    connect(&app, "alice", "lasting").unwrap();
+    link_account(&app, "subject-a", "lasting").unwrap();
     let (address, seen) = google(|_, _| (400, json!({ "error": "invalid_grant" })));
     let c = client(&address);
     sync(&app, &c, NOON);
@@ -249,14 +374,14 @@ fn an_ended_authorization_stops_the_reading_and_asks_to_reconnect() {
     assert_eq!(seen.lock().unwrap().len(), 1, "no new try before a new consent");
     let state = state_of(&app, "alice", true);
     assert_eq!((&state["connected"], &state["reconnect"], &state["last_success"]), (&json!(false), &json!(true), &Value::Null));
-    connect(&app, "alice", "new").unwrap();
+    link_account(&app, "subject-a", "new").unwrap();
     assert_eq!(state_of(&app, "alice", true)["connected"], true);
 }
 
 #[test]
 fn a_failure_of_google_is_not_an_ended_authorization() {
     let (_dir, app) = instance();
-    connect(&app, "alice", "lasting").unwrap();
+    link_account(&app, "subject-a", "lasting").unwrap();
     let (address, _) = google(|line, _| {
         if line.contains("/token") { (200, json!({ "access_token": "short" })) } else { (503, json!({})) }
     });
@@ -269,11 +394,11 @@ fn a_failure_of_google_is_not_an_ended_authorization() {
 #[test]
 fn a_run_never_brings_back_a_removed_connection() {
     let (_dir, app) = instance();
-    connect(&app, "alice", "lasting").unwrap();
+    link_account(&app, "subject-a", "lasting").unwrap();
     let link = load(&app).unwrap();
-    save(&app, None).unwrap();
+    clear_test_link(&app);
     assert!(connection_unchanged(&app, &link).is_err());
-    update(&app, &link.refresh, |link| link.last_success = NOON);
+    assert!(update(&app, &link.refresh, |link| link.last_success = NOON).is_err());
     assert!(load(&app).is_none());
     assert_eq!(state_of(&app, "alice", false)["connected"], false);
 }
@@ -281,7 +406,7 @@ fn a_run_never_brings_back_a_removed_connection() {
 #[test]
 fn an_answer_is_accepted_once_for_the_same_browser_and_account() {
     let put = |state: &str, expires: i64| {
-        let entry = Pending { account: "alice".into(), verifier: "v".into(), expires };
+        let entry = Pending { account: "alice".into(), verifier: "v".into(), nonce: "n".into(), revision: String::new(), expires };
         pending().lock().unwrap().insert(state.into(), entry);
     };
     let cookie = |state: &str| {
@@ -359,12 +484,12 @@ async fn sources_requires_loculus_and_actions_require_csrf() {
     assert_eq!(start_with_config(&app, &headers, "wrong", Some(&config)).status(), StatusCode::FORBIDDEN);
     assert_eq!(start_with_config(&app, &headers, "csrf-test", None).status(), StatusCode::NOT_FOUND);
 
-    connect(&app, "alice", "simulated").unwrap();
+    link_account(&app, "subject-a", "simulated").unwrap();
     let refresh = load(&app).unwrap().refresh;
     update(&app, &refresh, |link| {
         link.last_success = NOON;
         link.last_error = "private-error-text".into();
-    });
+    }).unwrap();
     let google_input = json!({"space":"docs","source":"google-health","records":[
         {"kind":"vitals_day","id":"2026-01-06","data":{"sleep_total_h":7}}
     ]});
