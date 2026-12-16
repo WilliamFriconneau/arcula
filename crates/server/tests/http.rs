@@ -2399,6 +2399,87 @@ async fn health_ingest_counts_overlapping_workouts_once() {
 }
 
 #[tokio::test]
+async fn a_health_key_deposits_workouts_only_with_the_added_right() {
+    const SESSIONS_VIEW: &str = "Activit\u{e9}s (priorit\u{e9})";
+    let h = health_setup().await;
+    let meta = arcula_core::Store::open(h.dir.join("arcula.db")).unwrap();
+    let make = |name: &str, scope: &str| meta.create_key_full("alice", name, scope, None, Some("health")).unwrap();
+    let (bridge, bridge_id) = make("pont", "health");
+    let (plain, _) = make("client-sante", "health");
+    let (memory, memory_id) = make("assistant", "memory");
+    let session = |id: &str, start: &str, end: &str| {
+        json!({ "kind": "workout", "id": id, "data": {
+            "start": format!("2026-01-06T{start}:00+01:00"), "end": format!("2026-01-06T{end}:00+01:00"), "type": "Marche" } })
+    };
+    let send = async |key: &str, records: Value| {
+        tool(&h.app, key, "health_ingest", json!({ "space": "health", "source": "open-wearables", "records": records })).await
+    };
+
+    // The watch session, and a day, are already stored.
+    h.ingest("apple-sante", json!([session("a1", "12:00", "12:45"), vitals("2026-01-06", json!(4000))])).await;
+    let stored = h.rows(ACTIVITIES_BASE);
+    let days = h.rows(DAILY_BASE);
+    let events = h.events();
+
+    // Refused by default, for every key, and nothing of the batch goes in.
+    for key in [&bridge, &plain] {
+        let (error, reply) = send(key, json!([vitals("2026-01-07", json!(1)), session("b1", "12:05", "12:50")])).await;
+        assert!(error, "{reply}");
+        assert_eq!(reply["error"]["code"], "invalid_argument");
+    }
+    assert_eq!(h.events(), events);
+
+    // The right goes to one health key, never to a key of another scope or another account.
+    assert!(!meta.set_key_workouts("alice", &memory_id, true).unwrap());
+    assert!(!meta.set_key_workouts("bob", &bridge_id, true).unwrap());
+    assert!(meta.set_key_workouts("alice", &bridge_id, true).unwrap());
+    assert!(!meta.account_for_key(&memory).unwrap().unwrap().workouts);
+    for (key, expected) in [
+        (&bridge, json!(["vitals_day", "symptom", "status_period", "workout"])),
+        (&plain, json!(["vitals_day", "symptom", "status_period"])),
+    ] {
+        for name in ["health_targets", "whoami"] {
+            let (error, reply) = tool(&h.app, key, name, json!({})).await;
+            assert!(!error, "{reply}");
+            assert_eq!(reply["kinds"], expected, "{name}");
+        }
+    }
+    let (_, listed) = tool(&h.app, &h.admin, "keys_list", json!({})).await;
+    let with: Vec<&Value> = listed["keys"].as_array().unwrap().iter().filter(|key| key["workouts"] == true).collect();
+    assert_eq!(with.len(), 1);
+    assert_eq!(with[0]["name"], "pont");
+
+    // Accepted from the bridge: the session of the two sources counts once, the rows already
+    // stored do not move, and the reply tells nothing about them.
+    let batch = json!([session("b1", "12:05", "12:50"), session("b2", "18:00", "18:30")]);
+    let (error, reply) = send(&bridge, batch.clone()).await;
+    assert!(!error, "{reply}");
+    assert_eq!((&reply["records_ok"], &reply["stored"]), (&json!(2), &json!(2)));
+    for hidden in ["view", "workouts_view", "created", "duplicates"] {
+        assert!(reply.get(hidden).is_none(), "{hidden}: {reply}");
+    }
+    let all = h.rows(ACTIVITIES_BASE);
+    assert_eq!(all.len(), 3);
+    assert!(stored.iter().all(|row| all.contains(row)));
+    assert_eq!(h.rows(DAILY_BASE), days);
+    let view = h.rows(SESSIONS_VIEW);
+    let mut ids: Vec<&str> = view.iter().map(|row| row["id_seance"].as_str()).collect();
+    ids.sort_unstable();
+    assert_eq!(ids, ["a1", "b2"]);
+    let events = h.events();
+    assert!(!send(&bridge, batch.clone()).await.0);
+    assert_eq!(h.events(), events, "a replay journals nothing");
+
+    // The other key is still refused, the other kinds stay closed, and the right can be taken back.
+    assert!(send(&plain, batch.clone()).await.0);
+    let body = json!([{ "kind": "body", "id": "2026-01-06", "data": { "date": "2026-01-06", "weight_kg": 70 } }]);
+    assert!(send(&bridge, body).await.0);
+    assert!(meta.set_key_workouts("alice", &bridge_id, false).unwrap());
+    assert!(send(&bridge, batch).await.0);
+    assert_eq!(h.events(), events);
+}
+
+#[tokio::test]
 async fn health_ingest_refuses_bad_records_one_by_one() {
     let h = health_setup().await;
     let reply = h

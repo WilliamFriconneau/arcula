@@ -215,12 +215,24 @@ enum KeyCmd {
         /// Comma-separated space grants: `space` (lecture + écriture), `space:deposit` (écriture sans lecture), `space:read` (lecture seule).
         #[arg(long)]
         spaces: Option<String>,
-        /// `memory` (mémoire seulement), `admin` ou `health` (dépôt de relevés `vitals_day` et `symptom` seulement, exige --spaces). Par défaut : `memory` avec --spaces, `admin` sinon.
+        /// `memory` (mémoire seulement), `admin` ou `health` (dépôt de relevés `vitals_day`, `symptom` et `status_period` seulement, exige --spaces). Par défaut : `memory` avec --spaces, `admin` sinon.
         #[arg(long)]
         scope: Option<String>,
         /// Durée de validité en jours (sans valeur : la clé n'expire pas).
         #[arg(long)]
         expires_days: Option<u32>,
+        /// La clé `health` peut aussi déposer des séances de sport (kind `workout`). Refusé sans cette option.
+        #[arg(long)]
+        workouts: bool,
+    },
+    /// Give an existing health key the right to deposit workouts. The key itself does not change.
+    Workouts {
+        account: String,
+        /// Label of the key, or its identifier when several active keys share the label.
+        key: String,
+        /// Take the right back.
+        #[arg(long)]
+        remove: bool,
     },
 }
 
@@ -271,7 +283,7 @@ async fn run(cli: Cli) -> Result<(), Box<dyn std::error::Error>> {
         Command::Key { cmd } => {
             let store = Store::open(&path)?;
             match cmd {
-                KeyCmd::Create { account, label, spaces, scope, expires_days } => {
+                KeyCmd::Create { account, label, spaces, scope, expires_days, workouts } => {
                     let spaces = match spaces.as_deref() {
                         Some(list) => arcula_core::normalize_space_grants(list)?,
                         None => None,
@@ -291,16 +303,41 @@ async fn run(cli: Cli) -> Result<(), Box<dyn std::error::Error>> {
                         None if spaces.is_some() => "memory",
                         None => "admin",
                     };
+                    if workouts && scope != "health" {
+                        return Err("--workouts exige --scope health".into());
+                    }
                     let expires_at =
                         expires_days.map(|days| arcula_core::now() + i64::from(days) * 86400);
-                    let (key, _) = store.create_key_full(
+                    let (key, key_id) = store.create_key_full(
                         &account,
                         label.as_deref().unwrap_or("clé"),
                         scope,
                         expires_at,
                         spaces.as_deref(),
                     )?;
+                    if workouts {
+                        store.set_key_workouts(&account, &key_id, true)?;
+                    }
                     println!("{key}");
+                }
+                KeyCmd::Workouts { account, key, remove } => {
+                    let found: Vec<_> = store
+                        .list_keys(&account)?
+                        .into_iter()
+                        .filter(|info| info.revoked_at.is_none() && (info.name == key || info.key_id == key))
+                        .collect();
+                    let info = match found.as_slice() {
+                        [info] => info,
+                        [] => return Err(format!("aucune clé active « {key} »").into()),
+                        several => {
+                            let ids: Vec<&str> = several.iter().map(|info| info.key_id.as_str()).collect();
+                            return Err(format!("plusieurs clés « {key} », donner l'identifiant : {}", ids.join(", ")).into());
+                        }
+                    };
+                    if !store.set_key_workouts(&account, &info.key_id, !remove)? {
+                        return Err(format!("la clé « {} » n'a pas la portée health", info.name).into());
+                    }
+                    println!("{} : séances {}", info.name, if remove { "refusées" } else { "acceptées" });
                 }
             }
         }

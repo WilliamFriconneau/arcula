@@ -2389,7 +2389,7 @@ fn active_key(key: &arcula_core::store::KeyInfo) -> (String, String) {
     use crate::assistants::{day, window};
     let id = escape(&key.key_id);
     let name = escape(if key.name.is_empty() { "clé" } else { &key.name });
-    let access = escape(&key_access_label(&key.scope, key.spaces.as_deref()));
+    let access = escape(&key_access_label(&key.scope, key.spaces.as_deref(), key.workouts));
     let used = key.last_used_at.map_or_else(|| "jamais utilisée".to_string(), |at| format!("utilisée {}", day(at)));
     let end = key.expires_at.map_or_else(|| "sans date de fin".to_string(), |at| format!("fin {}", date_label(at)));
     let shown_end = key.expires_at.map(|_| format!(" · {end}")).unwrap_or_default();
@@ -2456,7 +2456,7 @@ pub(crate) fn keys_section(app: &App, account: &str) -> String {
         let row = format!(
             "<tr><td data-label=\"Nom\">{name}</td><td data-label=\"Accès\">{access}</td><td data-label=\"Dates\"><div class=\"dates\"><span><b>Créée</b> {created}</span><span><b>Utilisée</b> {used}</span><span><b>Fin</b> {expires}</span></div></td><td data-label=\"État\">{state}</td><td data-label=\"Actions\">{actions}</td></tr>",
             name = escape(if key.name.is_empty() { "clé" } else { &key.name }),
-            access = escape(&key_access_label(&key.scope, key.spaces.as_deref())),
+            access = escape(&key_access_label(&key.scope, key.spaces.as_deref(), key.workouts)),
             created = format(Some(key.created_at)),
             used = format(key.last_used_at),
             expires = format(key.expires_at),
@@ -2525,12 +2525,13 @@ pub(crate) fn grant_scopes_label(scopes: &str) -> String {
     if parts.is_empty() { "—".to_string() } else { parts.join(", ") }
 }
 
-fn key_access_label(scope: &str, spaces: Option<&str>) -> String {
+fn key_access_label(scope: &str, spaces: Option<&str>, workouts: bool) -> String {
     if scope == "admin" {
         return "Administration".to_string();
     }
     if scope == "health" {
-        return "Dépôt de relevés de bien-être".to_string();
+        let added = if workouts { " et de séances" } else { "" };
+        return format!("Dépôt de relevés de bien-être{added}");
     }
     match spaces {
         None => "Toute la mémoire".to_string(),

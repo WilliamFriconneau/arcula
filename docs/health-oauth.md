@@ -16,6 +16,11 @@ carries `health:<space>` and gives access to these tools only: `health_ingest`, 
 
 1. `POST /register` with `redirect_uris`, then `/authorize` with `scope=health`, PKCE S256.
 2. The person picks the space. `/token` returns an access token (1 h) and a refresh token (30 days).
+   Each renewal replaces both. Keep the old refresh token until the new pair is saved: when the reply is
+   lost, sending the old one again within an hour gives another pair, as long as no token of the lost
+   pair was used. Later, or after such a use, the old token ends the whole grant (RFC 9700 section
+   4.14.2) and the person signs in again. Only `invalid_grant` is final; on a 5xx, send the same token
+   again.
 3. `whoami` / `spaces_list` return the space of the token (`spaces`) and the accepted `kinds`.
 
 ## Resuming without duplicates: `health_status`

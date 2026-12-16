@@ -203,7 +203,8 @@ async fn admin_key_lists_admin_tools_and_never_a_secret() {
                 "name",
                 "revoked_at",
                 "scope",
-                "state"
+                "state",
+                "workouts"
             ]
         );
     }

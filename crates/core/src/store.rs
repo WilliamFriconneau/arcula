@@ -35,7 +35,8 @@ CREATE TABLE IF NOT EXISTS api_keys (
     scope TEXT NOT NULL DEFAULT 'memory',
     expires_at INTEGER,
     last_used_at INTEGER,
-    spaces TEXT
+    spaces TEXT,
+    workouts INTEGER NOT NULL DEFAULT 0
 );
 CREATE TABLE IF NOT EXISTS proposals (
     id TEXT PRIMARY KEY,
@@ -116,7 +117,9 @@ CREATE TABLE IF NOT EXISTS oauth_tokens (
     created_at INTEGER NOT NULL,
     expires_at INTEGER,
     revoked_at INTEGER,
-    last_used_at INTEGER
+    last_used_at INTEGER,
+    replaced_at INTEGER,
+    replaces TEXT
 );
 CREATE TABLE IF NOT EXISTS events (
     seq INTEGER PRIMARY KEY AUTOINCREMENT,
@@ -287,6 +290,64 @@ fn note_use(kind: UseKind, hash: &str) {
     }
 }
 
+/// How long a replaced refresh token may be sent again when its reply was lost: the lifetime of
+/// the access token that was lost with it.
+pub const REFRESH_RETRY_SECONDS: i64 = 3600;
+
+/// The two tokens of a renewal, in clear, returned once.
+pub struct OAuthPair {
+    pub access: String,
+    pub refresh: String,
+    pub scopes: String,
+}
+
+/// Only the hash of the token is stored. `replaces` is the hash of the refresh token it came from.
+fn insert_oauth_token(
+    conn: &Connection,
+    client_id: &str,
+    account: &str,
+    scopes: &str,
+    kind: &str,
+    ttl_seconds: i64,
+    replaces: Option<&str>,
+) -> Result<String> {
+    let prefix = if kind == "refresh" { "arr_" } else { "aro_" };
+    let token = format!("{prefix}{}", uuid::Uuid::new_v4().simple());
+    let at = now();
+    conn.execute(
+        "INSERT INTO oauth_tokens
+         (token_hash, kind, client_id, account, scopes, created_at, expires_at, replaces)
+         VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8)",
+        params![hash_key(&token), kind, client_id, account, scopes, at, at + ttl_seconds, replaces],
+    )?;
+    Ok(token)
+}
+
+/// True when the pair issued in exchange for this refresh token is still live and neither of its
+/// tokens was ever used. A pair ended by the person, or already renewed, is not live.
+fn successor_never_served(conn: &Connection, hash: &str) -> Result<bool> {
+    let mut statement = conn.prepare(
+        "SELECT token_hash, kind, revoked_at, last_used_at FROM oauth_tokens WHERE replaces = ?1",
+    )?;
+    let rows = statement
+        .query_map(params![hash], |row| {
+            Ok((
+                row.get::<_, String>(0)?,
+                row.get::<_, String>(1)?,
+                row.get::<_, Option<i64>>(2)?,
+                row.get::<_, Option<i64>>(3)?,
+            ))
+        })?
+        .collect::<rusqlite::Result<Vec<_>>>()?;
+    // The last uses are written in batches: those still in memory count too.
+    let pending = pending_uses().lock().unwrap_or_else(|e| e.into_inner());
+    let served = rows.iter().any(|(token, _, _, used)| {
+        used.is_some() || pending.contains_key(&(UseKind::Token, token.clone()))
+    });
+    let live = rows.iter().any(|(_, kind, revoked, _)| kind == "refresh" && revoked.is_none());
+    Ok(live && !served)
+}
+
 impl Store {
     pub(crate) fn conn(&self) -> &Connection {
         &self.conn
@@ -410,6 +471,8 @@ pub struct KeyAuth {
     /// (`read write deposit`). `None` for an API key, whose rights come from
     /// its scope and its space grants.
     pub rights: Option<String>,
+    /// A health key that may also deposit workouts. Off unless granted to that very key.
+    pub workouts: bool,
 }
 
 impl KeyAuth {
@@ -423,6 +486,7 @@ impl KeyAuth {
             expires_at: None,
             spaces: None,
             rights: None,
+            workouts: false,
         }
     }
 
@@ -512,6 +576,8 @@ pub struct KeyInfo {
     pub expires_at: Option<i64>,
     pub revoked_at: Option<i64>,
     pub spaces: Option<String>,
+    /// The added right of a health key to deposit workouts.
+    pub workouts: bool,
 }
 
 /// One event to insert in a bulk import.
@@ -685,8 +751,15 @@ impl Store {
             ("expires_at", "ALTER TABLE api_keys ADD COLUMN expires_at INTEGER"),
             ("last_used_at", "ALTER TABLE api_keys ADD COLUMN last_used_at INTEGER"),
             ("spaces", "ALTER TABLE api_keys ADD COLUMN spaces TEXT"),
+            ("workouts", "ALTER TABLE api_keys ADD COLUMN workouts INTEGER NOT NULL DEFAULT 0"),
         ] {
             ensure_column(&conn, "api_keys", column, ddl)?;
+        }
+        for (column, ddl) in [
+            ("replaced_at", "ALTER TABLE oauth_tokens ADD COLUMN replaced_at INTEGER"),
+            ("replaces", "ALTER TABLE oauth_tokens ADD COLUMN replaces TEXT"),
+        ] {
+            ensure_column(&conn, "oauth_tokens", column, ddl)?;
         }
         for (column, ddl) in [
             ("password_hash", "ALTER TABLE accounts ADD COLUMN password_hash TEXT"),
@@ -1291,10 +1364,10 @@ impl Store {
             return Ok(None);
         }
         let hash = hash_key(key);
-        let row: Option<(String, String, Option<String>, Option<String>, Option<String>, Option<i64>)> = self
+        let row: Option<(String, String, Option<String>, Option<String>, Option<String>, Option<i64>, bool)> = self
             .conn
             .query_row(
-                "SELECT account, scope, name, key_id, spaces, expires_at FROM api_keys
+                "SELECT account, scope, name, key_id, spaces, expires_at, workouts FROM api_keys
                  WHERE key_hash = ?1 AND revoked_at IS NULL
                    AND (expires_at IS NULL OR expires_at > ?2)",
                 params![hash, now()],
@@ -1306,19 +1379,21 @@ impl Store {
                         row.get(3)?,
                         row.get(4)?,
                         row.get(5)?,
+                        row.get(6)?,
                     ))
                 },
             )
             .optional()?;
-        let Some((account, scope, name, key_id, spaces, expires_at)) = row else {
+        let Some((account, scope, name, key_id, spaces, expires_at, workouts)) = row else {
             return Ok(None);
         };
         note_use(UseKind::Key, &hash);
+        let scope = KeyScope::parse(scope.as_str());
         Ok(Some(KeyAuth {
             account,
             key_id: key_id.unwrap_or_default(),
             name: name.unwrap_or_else(|| "clé".to_string()),
-            scope: KeyScope::parse(scope.as_str()),
+            scope,
             expires_at,
             spaces: spaces.and_then(|list| {
                 let parsed: Vec<SpaceGrant> = list
@@ -1332,12 +1407,13 @@ impl Store {
                 }
             }),
             rights: None,
+            workouts: workouts && scope == KeyScope::Health,
         }))
     }
 
     pub fn list_keys(&self, account: &str) -> Result<Vec<KeyInfo>> {
         let mut statement = self.conn.prepare(
-            "SELECT key_id, name, scope, created_at, last_used_at, expires_at, revoked_at, spaces
+            "SELECT key_id, name, scope, created_at, last_used_at, expires_at, revoked_at, spaces, workouts
              FROM api_keys WHERE account = ?1 ORDER BY created_at ASC",
         )?;
         let rows = statement.query_map(params![account], |row| {
@@ -1350,6 +1426,7 @@ impl Store {
                 expires_at: row.get(5)?,
                 revoked_at: row.get(6)?,
                 spaces: row.get(7)?,
+                workouts: row.get(8)?,
             })
         })?;
         rows.collect::<rusqlite::Result<Vec<_>>>().map_err(Error::from)
@@ -1383,6 +1460,17 @@ impl Store {
         let changed = self.conn.execute(
             "UPDATE api_keys SET expires_at = ?3 WHERE account = ?1 AND key_id = ?2",
             params![account, key_id, expires_at],
+        )?;
+        Ok(changed > 0)
+    }
+
+    /// Give one active health key the right to deposit workouts, or take it back. Nothing changes,
+    /// and `false` comes back, for a key of another scope or a revoked key.
+    pub fn set_key_workouts(&self, account: &str, key_id: &str, allowed: bool) -> Result<bool> {
+        let changed = self.conn.execute(
+            "UPDATE api_keys SET workouts = ?3
+             WHERE account = ?1 AND key_id = ?2 AND scope = 'health' AND revoked_at IS NULL",
+            params![account, key_id, allowed],
         )?;
         Ok(changed > 0)
     }
@@ -1542,23 +1630,7 @@ impl Store {
         kind: &str,
         ttl_seconds: i64,
     ) -> Result<String> {
-        let prefix = if kind == "refresh" { "arr_" } else { "aro_" };
-        let token = format!("{prefix}{}", uuid::Uuid::new_v4().simple());
-        self.conn.execute(
-            "INSERT INTO oauth_tokens
-             (token_hash, kind, client_id, account, scopes, created_at, expires_at)
-             VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7)",
-            params![
-                hash_key(&token),
-                kind,
-                client_id,
-                account,
-                scopes,
-                now(),
-                now() + ttl_seconds
-            ],
-        )?;
-        Ok(token)
+        insert_oauth_token(&self.conn, client_id, account, scopes, kind, ttl_seconds, None)
     }
 
     /// Resolve an OAuth access token to the rights it carries.
@@ -1603,6 +1675,7 @@ impl Store {
             expires_at: Some(expires_at),
             spaces,
             rights,
+            workouts: false,
         }))
     }
 
@@ -1622,53 +1695,73 @@ impl Store {
         }
     }
 
-    /// Redeem a refresh token: it is revoked and its client, account and scopes
-    /// are returned so the caller can issue a fresh pair.
-    pub fn oauth_take_refresh(
+    /// Exchange a refresh token for a new pair, in one transaction: either the old token is
+    /// replaced and the pair exists, or nothing changed and the same token can be sent again.
+    ///
+    /// A token presented a second time is a sign of theft (RFC 9700 section 4.14.2) and ends the
+    /// whole grant, except in one case: the reply that carried the new pair was lost. The server
+    /// sees it when neither token of that pair ever served. Within `REFRESH_RETRY_SECONDS` the
+    /// same client then gets another pair and the unused one is cancelled. Accepted risk: a stolen
+    /// token replayed before the new pair first serves also gets a pair. Theft then shows at the
+    /// next renewal instead of at once: whoever holds the cancelled pair ends the grant by
+    /// presenting it.
+    pub fn oauth_rotate_refresh(
         &self,
         token: &str,
         client_id: &str,
-    ) -> Result<Option<(String, String, String)>> {
+        access_ttl: i64,
+        refresh_ttl: i64,
+    ) -> Result<Option<OAuthPair>> {
         if !token.starts_with("arr_") {
             return Ok(None);
         }
         let hash = hash_key(token);
-        let row: Option<(String, String, String, Option<i64>)> = self
-            .conn
+        let at = now();
+        let tx = rusqlite::Transaction::new_unchecked(
+            &self.conn,
+            rusqlite::TransactionBehavior::Immediate,
+        )?;
+        // The client is checked before the token is consumed.
+        let row: Option<(String, String, Option<i64>, Option<i64>)> = tx
             .query_row(
-                "SELECT client_id, account, scopes, revoked_at FROM oauth_tokens
-                 WHERE token_hash = ?1 AND kind = 'refresh'
-                   AND (expires_at IS NULL OR expires_at > ?2)",
-                params![hash, now()],
+                "SELECT account, scopes, revoked_at, replaced_at FROM oauth_tokens
+                 WHERE token_hash = ?1 AND client_id = ?2 AND kind = 'refresh'
+                   AND (expires_at IS NULL OR expires_at > ?3)",
+                params![hash, client_id, at],
                 |row| Ok((row.get(0)?, row.get(1)?, row.get(2)?, row.get(3)?)),
             )
             .optional()?;
-        let Some((owner_client, account, scopes, revoked)) = row else {
+        let Some((account, scopes, revoked, replaced)) = row else {
             return Ok(None);
         };
-        // Le client est verifie avant de consommer le jeton.
-        if owner_client != client_id {
-            return Ok(None);
-        }
         if revoked.is_some() {
-            // Jeton deja utilise ou revoque presente a nouveau : on suspecte un vol
-            // et on revoque toute la famille (meme client, meme compte).
-            self.conn.execute(
-                "UPDATE oauth_tokens SET revoked_at = ?3
-                 WHERE client_id = ?1 AND account = ?2 AND revoked_at IS NULL",
-                params![client_id, account, now()],
+            let retry = replaced.is_some_and(|since| at - since <= REFRESH_RETRY_SECONDS)
+                && successor_never_served(&tx, &hash)?;
+            if !retry {
+                tx.execute(
+                    "UPDATE oauth_tokens SET revoked_at = ?3
+                     WHERE client_id = ?1 AND account = ?2 AND revoked_at IS NULL",
+                    params![client_id, account, at],
+                )?;
+                tx.commit()?;
+                eprintln!("oauth: jeton de rafraichissement reutilise, famille revoquee (client {client_id})");
+                return Ok(None);
+            }
+            tx.execute(
+                "UPDATE oauth_tokens SET revoked_at = ?2 WHERE replaces = ?1 AND revoked_at IS NULL",
+                params![hash, at],
             )?;
-            eprintln!("oauth: jeton de rafraichissement reutilise, famille revoquee (client {client_id})");
-            return Ok(None);
+            eprintln!("oauth: reponse de renouvellement perdue, nouvelle paire emise (client {client_id})");
+        } else {
+            tx.execute(
+                "UPDATE oauth_tokens SET revoked_at = ?2, replaced_at = ?2 WHERE token_hash = ?1",
+                params![hash, at],
+            )?;
         }
-        let changed = self.conn.execute(
-            "UPDATE oauth_tokens SET revoked_at = ?2 WHERE token_hash = ?1 AND revoked_at IS NULL",
-            params![hash, now()],
-        )?;
-        if changed == 0 {
-            return Ok(None);
-        }
-        Ok(Some((owner_client, account, scopes)))
+        let access = insert_oauth_token(&tx, client_id, &account, &scopes, "access", access_ttl, Some(&hash))?;
+        let refresh = insert_oauth_token(&tx, client_id, &account, &scopes, "refresh", refresh_ttl, Some(&hash))?;
+        tx.commit()?;
+        Ok(Some(OAuthPair { access, refresh, scopes }))
     }
 
     pub fn oauth_client_count(&self) -> Result<i64> {
