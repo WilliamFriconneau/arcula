@@ -146,3 +146,31 @@ fn a_loculus_identity_is_linked_to_one_account_and_one_account_to_one_identity()
     assert!(store.account_identity("bob").unwrap().is_none());
     assert!(store.identity_account("sub-2").unwrap().is_none());
 }
+
+#[test]
+fn the_workouts_right_is_off_on_keys_of_an_older_database() {
+    let dir = std::env::temp_dir().join(format!("arcula-workouts-{}", uuid::Uuid::new_v4().simple()));
+    std::fs::create_dir_all(&dir).unwrap();
+    let path = dir.join("arcula.db");
+    let store = Store::open(&path).unwrap();
+    store.create_account("alice", None).unwrap();
+    let (key, key_id) = store
+        .create_key_full("alice", "pont", "health", None, Some("health"))
+        .unwrap();
+    drop(store);
+    // The database as the previous version left it.
+    rusqlite::Connection::open(&path)
+        .unwrap()
+        .execute("ALTER TABLE api_keys DROP COLUMN workouts", [])
+        .unwrap();
+
+    let store = Store::open(&path).unwrap();
+    let auth = store.account_for_key(&key).unwrap().unwrap();
+    assert_eq!(auth.key_id, key_id);
+    assert!(!auth.workouts);
+    assert!(store.set_key_workouts("alice", &key_id, true).unwrap());
+    assert!(store.account_for_key(&key).unwrap().unwrap().workouts);
+    store.revoke_key_id("alice", &key_id).unwrap();
+    assert!(!store.set_key_workouts("alice", &key_id, true).unwrap());
+    let _ = std::fs::remove_dir_all(&dir);
+}

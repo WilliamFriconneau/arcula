@@ -140,25 +140,6 @@ async fn cors_allows_claude_ai_only_and_never_a_wildcard() {
 }
 
 #[test]
-fn refresh_reuse_revokes_the_family_and_a_wrong_client_does_not_consume() {
-    let dir = tempfile::tempdir().unwrap();
-    let store = arcula_core::Store::open(&dir.path().join("a.db")).unwrap();
-    store.create_account("alice", None).unwrap();
-    let client = store.oauth_add_client("c1", &["https://a.example/cb".into()], None).unwrap();
-    let other = store.oauth_add_client("c2", &["https://b.example/cb".into()], None).unwrap();
-    let r1 = store.oauth_issue_token(&client, "alice", "read", "refresh", 3600).unwrap();
-    // Another client presenting it: refused, not consumed.
-    assert!(store.oauth_take_refresh(&r1, &other).unwrap().is_none());
-    assert!(store.oauth_take_refresh(&r1, &client).unwrap().is_some());
-    // The next token of the family, then a replay of the first one.
-    let r2 = store.oauth_issue_token(&client, "alice", "read", "refresh", 3600).unwrap();
-    let a2 = store.oauth_issue_token(&client, "alice", "read", "access", 3600).unwrap();
-    assert!(store.oauth_take_refresh(&r1, &client).unwrap().is_none());
-    assert!(store.oauth_take_refresh(&r2, &client).unwrap().is_none(), "family revoked");
-    let _ = a2;
-}
-
-#[test]
 fn unused_clients_are_purged_and_counted() {
     let dir = tempfile::tempdir().unwrap();
     let store = arcula_core::Store::open(&dir.path().join("a.db")).unwrap();

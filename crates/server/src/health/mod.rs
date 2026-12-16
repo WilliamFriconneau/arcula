@@ -244,6 +244,12 @@ fn written(error: WriteError) -> Fail {
 /// What a deposit key (not a signed-in sender) may deposit.
 const DEPOSIT_KINDS: [&str; 3] = ["vitals_day", "symptom", statuses::KIND];
 
+/// The kinds of one deposit key: workouts only when that right was added to it.
+fn deposit_kinds(auth: &KeyAuth) -> Vec<&'static str> {
+    let workouts = auth.workouts.then_some("workout");
+    DEPOSIT_KINDS.into_iter().chain(workouts).collect()
+}
+
 /// Default destination of a health export, named like the folder Apple Health exports.
 const DEFAULT_SPACE: &str = "apple-health-export";
 
@@ -281,7 +287,7 @@ pub fn targets(app: &App, auth: &KeyAuth, args: &Value) -> Result<Value, Fail> {
     let kinds: Vec<&str> = if auth.key_id.starts_with("oauth:") {
         normalize::KINDS.iter().copied().chain([statuses::KIND]).collect()
     } else {
-        DEPOSIT_KINDS.to_vec()
+        deposit_kinds(auth)
     };
     Ok(json!({ "spaces": spaces, "default": default, "kinds": kinds }))
 }
@@ -566,16 +572,15 @@ pub fn token_spaces(app: &App, auth: &KeyAuth, whoami: bool) -> Value {
         })
         .unwrap_or_default();
     if whoami {
-        let all: Vec<&str> = normalize::KINDS
-            .iter()
-            .chain(journal::KINDS.iter())
-            .copied()
-            .chain([statuses::KIND])
-            .collect();
-        let kinds: &[&str] = if auth.key_id.starts_with("oauth:") {
-            &all
+        let kinds: Vec<&str> = if auth.key_id.starts_with("oauth:") {
+            normalize::KINDS
+                .iter()
+                .chain(journal::KINDS.iter())
+                .copied()
+                .chain([statuses::KIND])
+                .collect()
         } else {
-            &DEPOSIT_KINDS
+            deposit_kinds(auth)
         };
         json!({
             "scope": auth.scope,
@@ -632,17 +637,19 @@ pub fn call(app: &App, auth: &KeyAuth, name: &str, args: &Value) -> Result<Value
     let (space, source, dry_run, records) = if name == "health_ingest" {
         let input: Ingest = parse(args)?;
         check_source(&input.source)?;
-        // A signed-in sender consented to every health kind; a deposit key keeps its two.
-        if auth.scope == arcula_core::KeyScope::Health
-            && !auth.key_id.starts_with("oauth:")
-            && input
+        // A signed-in sender consented to every health kind; a deposit key keeps its own list.
+        if auth.scope == arcula_core::KeyScope::Health && !auth.key_id.starts_with("oauth:") {
+            let kinds = deposit_kinds(auth);
+            if input
                 .records
                 .iter()
-                .any(|record| !DEPOSIT_KINDS.contains(&record.kind.as_str()))
-        {
-            return Err(invalid(
-                "cette clé ne dépose que des relevés vitals_day, symptom et status_period",
-            ));
+                .any(|record| !kinds.contains(&record.kind.as_str()))
+            {
+                return Err(invalid(&format!(
+                    "cette clé ne dépose que des relevés de kind {}",
+                    kinds.join(", ")
+                )));
+            }
         }
         if auth.scope == arcula_core::KeyScope::Health
             && input
@@ -722,6 +729,7 @@ pub fn call(app: &App, auth: &KeyAuth, name: &str, args: &Value) -> Result<Value
                         "updated",
                         "unchanged",
                         "view",
+                        "workouts_view",
                     ] {
                         map.remove(field);
                     }

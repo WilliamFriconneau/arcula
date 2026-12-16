@@ -87,6 +87,7 @@ pub fn keys_list(app: &App, auth: &KeyAuth) -> Result<Value, String> {
             json!({
                 "name": key.name,
                 "scope": key.scope,
+                "workouts": key.workouts,
                 "created_at": key.created_at,
                 "last_used_at": key.last_used_at,
                 "expires_at": key.expires_at,

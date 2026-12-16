@@ -371,6 +371,37 @@ async fn refresh_rotates_and_a_code_is_single_use() {
     assert_eq!(response.status(), StatusCode::BAD_REQUEST);
 }
 
+/// The reply to a renewal never reached the client, which sends the same token again.
+#[tokio::test]
+async fn a_lost_renewal_reply_does_not_end_the_connection() {
+    let (app, _, _dir) = app_with_user();
+    let (_, refresh, client_id) = full_flow(&app).await;
+    let renew = async |token: &str| {
+        let pairs = [("grant_type", "refresh_token"), ("refresh_token", token), ("client_id", &client_id)];
+        let response = post_form(&app, "/token", "", &pairs).await;
+        let status = response.status();
+        let reply: Value = serde_json::from_str(&read_body(response).await.1).unwrap();
+        (status, reply)
+    };
+    let list = async |access: &str| {
+        rpc(&app, access, json!({ "jsonrpc": "2.0", "id": 1, "method": "tools/list" })).await.0
+    };
+    let (status, lost) = renew(&refresh).await;
+    assert_eq!(status, StatusCode::OK);
+
+    let (status, again) = renew(&refresh).await;
+    assert_eq!(status, StatusCode::OK, "{again}");
+    assert_eq!(list(lost["access_token"].as_str().unwrap()).await, StatusCode::UNAUTHORIZED);
+    assert_eq!(list(again["access_token"].as_str().unwrap()).await, StatusCode::OK);
+    let (status, next) = renew(again["refresh_token"].as_str().unwrap()).await;
+    assert_eq!(status, StatusCode::OK, "{next}");
+
+    // The new pair served: the old token is now a replay, and the whole grant ends.
+    let (status, reply) = renew(&refresh).await;
+    assert_eq!((status, &reply["error"]), (StatusCode::BAD_REQUEST, &json!("invalid_grant")));
+    assert_eq!(list(next["access_token"].as_str().unwrap()).await, StatusCode::UNAUTHORIZED);
+}
+
 #[tokio::test]
 async fn a_wrong_verifier_is_refused() {
     let (app, _, _dir) = app_with_user();

@@ -786,6 +786,10 @@ fn issue_pair(
     let refresh = store
         .oauth_issue_token(client_id, account, scopes, "refresh", REFRESH_TTL)
         .map_err(|_| json_error(StatusCode::INTERNAL_SERVER_ERROR, "server_error", "Jeton impossible."))?;
+    Ok(pair_reply(&access, &refresh, scopes))
+}
+
+fn pair_reply(access: &str, refresh: &str, scopes: &str) -> Value {
     let mut reply = json!({
         "access_token": access,
         "token_type": "Bearer",
@@ -796,7 +800,11 @@ fn issue_pair(
     if let Some(space) = scopes.strip_prefix("health:") {
         reply["space"] = json!(space);
     }
-    Ok(reply)
+    reply
+}
+
+fn token_unavailable() -> Response {
+    json_error(StatusCode::SERVICE_UNAVAILABLE, "temporarily_unavailable", "Base indisponible, réessayer.")
 }
 
 /// Token revocation (RFC 7009): the client gives one of its tokens and its whole grant ends.
@@ -904,14 +912,14 @@ async fn token_inner(
                 )
             }
         };
+        // A database error says nothing about the client: it must not read as a refusal.
         match store.oauth_client(&client_id) {
-            Ok(Some(client)) => {
-                let ok = store
-                    .oauth_client_secret_ok(&client_id, &client_password)
-                    .unwrap_or(false);
-                (Some(client), ok)
-            }
-            _ => (None, false),
+            Ok(Some(client)) => match store.oauth_client_secret_ok(&client_id, &client_password) {
+                Ok(ok) => (Some(client), ok),
+                Err(_) => return token_unavailable(),
+            },
+            Ok(None) => (None, false),
+            Err(_) => return token_unavailable(),
         }
     };
     if known.is_none() {
@@ -1000,36 +1008,17 @@ async fn token_inner(
                     "refresh_token manquant.",
                 );
             };
-            let taken = {
-                let store = match app.store.lock() {
-                    Ok(store) => store,
-                    Err(_) => {
-                        return json_error(
-                            StatusCode::INTERNAL_SERVER_ERROR,
-                            "server_error",
-                            "Base indisponible.",
-                        )
-                    }
-                };
-                store.oauth_take_refresh(token, &client_id).ok().flatten()
-            };
-            let Some((token_client, account, scopes)) = taken else {
-                return json_error(
+            let Ok(store) = app.store.lock() else { return token_unavailable() };
+            match store.oauth_rotate_refresh(token, &client_id, ACCESS_TTL, REFRESH_TTL) {
+                Ok(Some(pair)) => Json(pair_reply(&pair.access, &pair.refresh, &pair.scopes)).into_response(),
+                Ok(None) => json_error(
                     StatusCode::BAD_REQUEST,
                     "invalid_grant",
                     "Jeton de rafraîchissement inconnu ou expiré.",
-                );
-            };
-            if token_client != client_id {
-                return json_error(
-                    StatusCode::BAD_REQUEST,
-                    "invalid_grant",
-                    "Ce jeton appartient à un autre client.",
-                );
-            }
-            match issue_pair(&app, &client_id, &account, &scopes) {
-                Ok(value) => Json(value).into_response(),
-                Err(response) => response,
+                ),
+                // Nothing was consumed: the client may send the same token again. An `invalid_grant`
+                // here would make it drop a valid connection.
+                Err(_) => token_unavailable(),
             }
         }
         other => json_error(
