@@ -1529,7 +1529,7 @@ function bankResults(){
 }
 function creditsScreen(){
   const rows=creditedRows().sort((a,b)=>a.values.exercice.localeCompare(b.values.exercice,'fr'));
-  return `<div class="card" style="overflow-wrap:anywhere"><button data-act="credits-close">Retour au dossier</button><h2 tabindex="-1">Crédits</h2>${rows.length?`<ul>${rows.slice(0,creditLimit).map(({values:v})=>`<li><strong>${esc(v.exercice)}</strong><br>${esc(creditText(v))}</li>`).join('')}</ul>`:'<p>Aucun exercice importé avec des crédits.</p>'}${creditLimit<rows.length?'<button data-act="credits-more">Afficher plus de crédits</button>':''}</div>`;
+  return `<div class="card" style="overflow-wrap:anywhere"><button data-act="credits-close">Retour au dossier</button><h2 tabindex="-1">Crédits</h2>${rows.length?`<ul>${rows.slice(0,creditLimit).map(({values:v})=>`<li tabindex="-1"><strong>${esc(v.exercice)}</strong><br>${esc(creditText(v))}</li>`).join('')}</ul>`:'<p>Aucun exercice importé avec des crédits.</p>'}${creditLimit<rows.length?'<button data-act="credits-more">Afficher plus de crédits</button>':''}</div>`;
 }
 function sheet(){
   const v=form.row?.values||{};
@@ -1643,10 +1643,12 @@ document.addEventListener('click',e=>{
     return;
   }
   if(a==='credits-open'||a==='credits-close'||a==='credits-more'){
+    const previousLimit=creditLimit;
     showCredits=a!=='credits-close';
     creditLimit=a==='credits-more'?creditLimit+BANK_PAGE:BANK_PAGE;
     manage();
     if(a==='credits-open')$('#manage h2').focus();
+    if(a==='credits-more')$('#manage ul').children[previousLimit]?.focus();
     if(a==='credits-close')$('#manage [data-act="credits-open"]').focus();
     return;
   }
