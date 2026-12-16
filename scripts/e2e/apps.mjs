@@ -715,6 +715,16 @@ try {
     assert.equal(catalogue.rows.find(row => row.values.exercice === legacyNames[0]).values.source, "wger");
     assert.equal(catalogue.rows.find(row => row.values.exercice === legacyNames[1]).values.source, "free-exercise-db");
   }
+  if (!raw) {
+    // Une liste de crédits assez longue pour exercer deux chargements au clavier.
+    const credited = catalogue.rows.find(row => row.values.source === "free-exercise-db").values;
+    await tool("base_add", {
+      base: newBank.id,
+      rows: Array.from({ length: 82 }, (_, i) => ({
+        values: { ...credited, exercice: `Crédit fictif ${String(i + 1).padStart(2, "0")}` },
+      })),
+    });
+  }
   await base("w2-plan", "sport", "Programme", [
     col("seance", "text", true), col("exercice", "text", true), col("regle_arret"),
     col("series", "integer"), col("reps_min", "integer"), col("reps_max", "integer"),
@@ -743,6 +753,25 @@ try {
   await app.getByRole("heading", { name: "Crédits" }).waitFor();
   await noOverflow(page.frames()[1]);
   if (shots) await page.screenshot({ path: join(shots, "robustus-credits-390x844.png"), scale: "css" });
+  if (!raw) {
+    const credits = app.locator("#manage ul > li");
+    const moreCredits = app.getByRole("button", { name: "Afficher plus de crédits" });
+    assert.equal(await credits.count(), 40);
+
+    await moreCredits.press("Enter");
+    assert.equal(await credits.count(), 80);
+    assert.ok(await credits.nth(40).evaluate(item => item === item.ownerDocument.activeElement),
+      "Le focus rejoint le premier nouveau crédit.");
+    await page.keyboard.press("Tab");
+    assert.ok(await moreCredits.evaluate(button => button === button.ownerDocument.activeElement),
+      "Tab atteint le bouton de chargement suivant.");
+
+    await page.keyboard.press("Enter");
+    assert.ok(await credits.count() > 80);
+    assert.ok(await credits.nth(80).evaluate(item => item === item.ownerDocument.activeElement),
+      "Le focus rejoint le premier crédit du dernier lot.");
+    assert.equal(await moreCredits.count(), 0);
+  }
   await app.getByRole("button", { name: "Retour au dossier" }).click();
   await app.locator("#dplan summary").click();
   await app.getByRole("button", { name: "Nouveau programme" }).click();
