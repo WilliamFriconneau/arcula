@@ -515,7 +515,8 @@ async function loadOnline(){
   const bases=await call('bases');
   const list=Array.isArray(bases)?bases:bases.bases||bases.items||[];
   B.log=list.find(b=>has(b,'date','exercice','serie','charge_prevue','statut'));
-  B.bank=list.find(b=>has(b,'exercice','repos_s','variantes','actif'));
+  const banks=list.filter(b=>has(b,'exercice','repos_s','variantes','actif'));
+  B.bank=banks.find(b=>["Banque d'exercices","Banque d'exercices (avec crédits)"].includes(b.name)&&has(b,'source','licence','auteur'))||banks[0];
   B.plan=list.find(b=>has(b,'seance','exercice','regle_arret'));
   B.goals=list.find(b=>has(b,'groupe','objectif_series'));
   if(!B.log) throw new Error("Le carnet d'entraînement est introuvable dans cet espace.");
@@ -1503,19 +1504,53 @@ function sync(){
 // Les champs d'une fiche : colonne, libellé, nombre ou non.
 const FIELDS=[['groupe','Groupe'],['materiel','Matériel'],['increment_kg','Cran de charge (kg)',1],['repos_s','Repos (secondes)',1],['reps_min','Répétitions minimum',1],['reps_max','Répétitions maximum',1],['variantes','Variantes (séparées par /)'],['consigne','Consigne'],['precaution','Précaution']];
 
+const bankFilter={query:'',muscle:'',equipment:''};
+const BANK_PAGE=40;
+let bankLimit=BANK_PAGE,creditLimit=BANK_PAGE,showCredits=false;
+const bankTerms=(value)=>String(value??'').split(/\s*[,;/]\s*/).filter(Boolean);
+const muscleTerms=v=>bankTerms([v.groupe,v.groupe_secondaire].filter(Boolean).join(','));
+const equipmentTerms=v=>bankTerms(v.materiel);
+const creditText=v=>[v.source,v.licence,v.auteur].filter(Boolean).join(' · ');
+const creditedRows=()=>bankRows.filter(r=>r.values.source&&r.values.licence&&r.values.auteur);
+function bankOptions(rows,terms){
+  return [...new Set(rows.flatMap(r=>terms(r.values)))].sort((a,b)=>a.localeCompare(b,'fr'));
+}
+function bankSelect(key,label,all,options){
+  return `<label class="field">${label}<select data-bank-filter="${key}"><option value="">${all}</option>${options.map(x=>`<option value="${esc(x)}" ${x===bankFilter[key]?'selected':''}>${esc(x)}</option>`).join('')}</select></label>`;
+}
+function bankResults(){
+  const query=pgNorm(bankFilter.query);
+  const rows=bankRows.filter(({values:v})=>pgNorm(v.exercice).includes(query)
+    &&(!bankFilter.muscle||muscleTerms(v).includes(bankFilter.muscle))
+    &&(!bankFilter.equipment||equipmentTerms(v).includes(bankFilter.equipment)))
+    .sort((a,b)=>a.values.exercice.localeCompare(b.values.exercice,'fr'));
+  if(!rows.length)return '<p role="status">Aucun exercice ne correspond.</p>';
+  return `<p class="muted" role="status">${Math.min(bankLimit,rows.length)} sur ${rows.length}</p>${rows.slice(0,bankLimit).map(r=>`<div class="line"><span>${esc(r.values.exercice)} <span class="muted">${esc(r.values.groupe||'')}${r.values.actif===false?' · désactivé':''}</span></span><button data-act="card" data-id="${r.id}" aria-label="Fiche : ${esc(r.values.exercice)}">Fiche</button></div>`).join('')}${bankLimit<rows.length?'<button data-act="bank-more">Afficher plus d’exercices</button>':''}`;
+}
+function creditsScreen(){
+  const rows=creditedRows().sort((a,b)=>a.values.exercice.localeCompare(b.values.exercice,'fr'));
+  return `<div class="card" style="overflow-wrap:anywhere"><button data-act="credits-close">Retour au dossier</button><h2 tabindex="-1">Crédits</h2>${rows.length?`<ul>${rows.slice(0,creditLimit).map(({values:v})=>`<li><strong>${esc(v.exercice)}</strong><br>${esc(creditText(v))}</li>`).join('')}</ul>`:'<p>Aucun exercice importé avec des crédits.</p>'}${creditLimit<rows.length?'<button data-act="credits-more">Afficher plus de crédits</button>':''}</div>`;
+}
 function sheet(){
   const v=form.row?.values||{};
   return `<div class="card"><h2>${form.row?esc(v.exercice):'Nouvel exercice'}</h2>${form.row?'':'<label class="field">Nom<input type="text" data-f="exercice"></label>'}${FIELDS.filter(([k])=>has(B.bank,k)).map(([k,t,n])=>`<label class="field">${t}<input type="${n?'number':'text'}" ${n?'inputmode="decimal" step="any"':''} data-f="${k}" value="${esc(v[k])}"></label>`).join('')}
+${creditText(v)?`<p class="muted">Source : ${esc(creditText(v))}</p>`:''}
+${v.description?`<p style="white-space:pre-line">${esc(v.description)}</p>`:''}
 <div class="row"><button class="primary" data-act="savecard">Enregistrer la fiche</button><button data-act="closecard">Annuler</button></div>
 ${form.row?`<p></p><button class="big" data-act="toggle">${v.actif===false?'Réactiver':'Désactiver'} l'exercice</button>`:''}</div>`;
 }
 function manage(){
   // Une fiche en cours de saisie n'est jamais redessinée sous les doigts.
   if(form&&$('#manage [data-f]')) return;
-  const list=[...bankRows].sort((a,b)=>a.values.exercice.localeCompare(b.values.exercice,'fr'));
+  if(showCredits){$('#manage').innerHTML=creditsScreen();return}
   const seances=pgSeances();
   const exercises=(s)=>planRows.filter(r=>r.values.seance===s&&r.values.actif!==false).sort((a,b)=>(a.values.ordre??0)-(b.values.ordre??0));
-  const bankBox=B.bank?`<details id="dbank" ${openBank?'open':''}><summary>Banque d'exercices (${bank.length})</summary>${form?sheet():'<button class="big" data-act="newcard">Créer un exercice</button>'}${list.map(r=>`<div class="line"><span>${esc(r.values.exercice)} <span class="muted">${esc(r.values.groupe||'')}${r.values.actif===false?' · désactivé':''}</span></span><button data-act="card" data-id="${r.id}" aria-label="Fiche : ${esc(r.values.exercice)}">Fiche</button></div>`).join('')}</details>`:'';
+  const bankBox=B.bank?`<details id="dbank" ${openBank?'open':''}><summary>Banque d'exercices (${bank.length})</summary>${form?sheet():`
+<button class="big" data-act="newcard">Créer un exercice</button>
+<label class="field">Rechercher un exercice<input type="search" data-bank-filter="query" value="${esc(bankFilter.query)}"></label>
+${bankSelect('muscle','Muscle','Tous les muscles',bankOptions(bankRows,muscleTerms))}
+${bankSelect('equipment','Matériel','Tout le matériel',bankOptions(bankRows,equipmentTerms))}
+<div id="bank-results" style="overflow-wrap:anywhere">${bankResults()}</div>`}</details><p><button data-act="credits-open">Crédits</button></p>`:'';
   const planBox=B.plan?`<details id="dplan" ${openPlan?'open':''}><summary>Programme</summary>${pgTools()}${seances.map(s=>`<h2>Séance ${esc(s)}</h2>${exercises(s).map((r,i,all)=>`<div class="line"><span>${esc(r.values.exercice)}</span><span class="pg-dose">${pgDose(r.values)}</span><button data-act="up" data-id="${r.id}" aria-label="Monter : ${esc(r.values.exercice)}" ${i?'':'disabled'}>↑</button><button data-act="down" data-id="${r.id}" aria-label="Descendre : ${esc(r.values.exercice)}" ${i<all.length-1?'':'disabled'}>↓</button><button data-act="drop" data-id="${r.id}" aria-label="Retirer : ${esc(r.values.exercice)}">✕</button></div>`).join('')}<select data-plan="${esc(s)}" aria-label="Ajouter à la séance ${esc(s)}"><option value="">+ Ajouter un exercice…</option>${bank.map(b=>`<option>${esc(b.exercice)}</option>`).join('')}</select>`).join('')}</details>`:'';
   $('#manage').innerHTML=bankBox||planBox?`<div class="card">${bankBox}${planBox}</div>`:'';
 }
@@ -1551,6 +1586,13 @@ async function include(seance,name){
   planRows.push(out[0].row);sync();
 }
 document.addEventListener('toggle',e=>{if(e.target.id==='dbank')openBank=e.target.open;if(e.target.id==='dplan')openPlan=e.target.open},true);
+$('#manage').addEventListener('input',e=>{
+  const key=e.target.dataset.bankFilter;
+  if(!key)return;
+  bankFilter[key]=e.target.value;
+  bankLimit=BANK_PAGE;
+  $('#bank-results').innerHTML=bankResults();
+});
 document.addEventListener('change',e=>{
   const s=e.target.dataset.plan;
   if(s!==undefined&&e.target.value){const name=e.target.value;run(()=>include(s,name))}
@@ -1593,6 +1635,21 @@ document.addEventListener('click',e=>{
   const a=t.dataset.act;
   if(a.startsWith('pg-'))return pgAct(a,t,e);
   if(a==='older'){shown+=12;return journal()}
+  if(a==='bank-more'){
+    const previousLimit=bankLimit;
+    bankLimit+=BANK_PAGE;
+    $('#bank-results').innerHTML=bankResults();
+    $('#bank-results').querySelectorAll('[data-act="card"]')[previousLimit]?.focus();
+    return;
+  }
+  if(a==='credits-open'||a==='credits-close'||a==='credits-more'){
+    showCredits=a!=='credits-close';
+    creditLimit=a==='credits-more'?creditLimit+BANK_PAGE:BANK_PAGE;
+    manage();
+    if(a==='credits-open')$('#manage h2').focus();
+    if(a==='credits-close')$('#manage [data-act="credits-open"]').focus();
+    return;
+  }
   if(a==='newcard'||a==='card'){form={row:bankRows.find(r=>r.id===t.dataset.id)};openBank=true;$('#manage').innerHTML='';manage();return $('#manage h2').scrollIntoView()}
   if(a==='closecard'){form=null;return manage()}
   if(a==='skip') return stop();
@@ -1657,7 +1714,7 @@ const KIND_FALLBACK={seance:'text',ordre:'integer',exercice:'text',series:'integ
 const HINT_PLAN={seance:'nom de la séance, identique pour tous les exercices de cette séance',ordre:"position de l'exercice dans la séance, à partir de 1",exercice:"nom de l'exercice",series:'nombre de séries de travail',reps_min:'répétitions minimum par série (secondes pour un exercice tenu)',reps_max:'répétitions maximum par série (secondes pour un exercice tenu)',rpe_prevu:'effort visé de 5 à 10 (10 = échec)',increment_kg:'plus petit ajout de charge, en kg',echauffement:"true si une série d'échauffement est prévue",regle_arret:'règle pour arrêter ou alléger',variante_1:"exercice de remplacement",variante_2:'second exercice de remplacement',consigne:"consigne d'exécution",actif:'true par défaut'};
 const HINT_BANK={exercice:"nom de l'exercice",groupe:'groupe musculaire principal',groupe_secondaire:'groupe musculaire secondaire',materiel:'matériel nécessaire',type:"type d'exercice",increment_kg:'plus petit ajout de charge, en kg',repos_s:'repos entre séries, en secondes',reps_min:'répétitions minimum (secondes pour un exercice tenu)',reps_max:'répétitions maximum (secondes pour un exercice tenu)',echauffement:"true si une série d'échauffement est prévue",variantes:'variantes séparées par /',consigne:"consigne d'exécution",precaution:'précaution',actif:'true par défaut'};
 // Libellés français des colonnes : le nom technique reste entre parenthèses pour pouvoir le redonner à l'IA.
-const LABEL={seance:'séance',ordre:'ordre',exercice:'exercice',series:'séries',reps_min:'répétitions minimum',reps_max:'répétitions maximum',rpe_prevu:'RPE prévu',increment_kg:'incrément (kg)',echauffement:'échauffement',regle_arret:"règle d'arrêt",variante_1:'variante 1',variante_2:'variante 2',consigne:'consigne',actif:'actif',groupe:'groupe',groupe_secondaire:'groupe secondaire',materiel:'matériel',type:'type',repos_s:'repos (secondes)',variantes:'variantes',precaution:'précaution',format:'format',version:'version',programme:'programme',banque:'banque'};
+const LABEL={seance:'séance',ordre:'ordre',exercice:'exercice',series:'séries',reps_min:'répétitions minimum',reps_max:'répétitions maximum',rpe_prevu:'RPE prévu',increment_kg:'incrément (kg)',echauffement:'échauffement',regle_arret:"règle d'arrêt",variante_1:'variante 1',variante_2:'variante 2',consigne:'consigne',actif:'actif',groupe:'groupe',groupe_secondaire:'groupe secondaire',materiel:'matériel',type:'type',repos_s:'repos (secondes)',variantes:'variantes',precaution:'précaution',source:'source du référentiel',licence:'licence',auteur:'crédit auteur',reference:'référence source',url_source:'lien source',url_licence:'lien de la licence',description:'description',categorie:'catégorie',niveau:'niveau',mecanique:'mécanique',force:'type de force',format:'format',version:'version',programme:'programme',banque:'banque'};
 const pgLab=n=>LABEL[n]&&LABEL[n]!==n?LABEL[n]+' ('+n+')':n;
 const RANGE={series:[1,20],reps_min:[1,600],reps_max:[1,600],rpe_prevu:[5,10],increment_kg:[0,20],ordre:[1,99],repos_s:[0,900]};
 const EXV={seance:'Haut du corps',exercice:'Squat gobelet',series:3,reps_min:8,reps_max:12,rpe_prevu:7,increment_kg:2.5,ordre:1,repos_s:90};
@@ -1675,7 +1732,7 @@ function propsOf(base,hints){
     const t=kindOf(c),o={type:t};
     if(hints[c.name])o.description=hints[c.name];
     if(RANGE[c.name]&&(t==='integer'||t==='number')){o.minimum=RANGE[c.name][0];o.maximum=RANGE[c.name][1]}
-    if(t==='string')o.maxLength=500;
+    if(t==='string')o.maxLength=c.name==='description'?10000:500;
     p[c.name]=o;
   }
   return p;
@@ -1697,10 +1754,24 @@ function schemaFor(){
 }
 
 // ---- Prompt ------------------------------------------------------------------------------
-// Isolé pour pouvoir être filtré plus tard (matériel, muscles) : reçoit les lignes de la banque.
+// Le texte à copier garde un choix limité, compatible avec le matériel indiqué.
 function bankForPrompt(rows){
-  const act=rows.filter(isAct);
-  if(!act.length)return "Aucun exercice dans la banque pour le moment : ajoutez chaque exercice utilisé dans « banque ».";
+  const active=rows.filter(isAct);
+  const gearKey=value=>pgNorm(value).replace(/s$/,'');
+  const available=PG.mat.flatMap(item=>pgNorm(item).split(/\s+et\s+|\s+seulement/).filter(Boolean).map(gearKey));
+  const gym=available.some(term=>term.includes('salle de sport'));
+  const targets=goals.map(goal=>pgNorm(goal.groupe)).filter(Boolean);
+  const act=active.filter(({values:v})=>{
+    if(gym||!available.length)return true;
+    const required=equipmentTerms(v).map(gearKey);
+    return required.length>0&&required.every(item=>item==='poids du corp'||available.includes(item)
+      ||(item==='banc incline'&&available.includes('banc')));
+  })
+    .map(row=>({row,score:muscleTerms(row.values).filter(term=>targets.includes(pgNorm(term))).length}))
+    .sort((a,b)=>b.score-a.score).slice(0,60).map(x=>x.row);
+  if(!act.length)return active.length
+    ? "Aucun exercice de la banque ne correspond au matériel indiqué."
+    : "Aucun exercice dans la banque pour le moment : ajoutez chaque exercice utilisé dans « banque ».";
   return act.map(r=>{const v=r.values,d=['groupe','materiel','type'].map(k=>v[k]).filter(Boolean);return '- '+v.exercice+(d.length?' ('+d.join(', ')+')':'')}).join('\n');
 }
 function pgExample(){
