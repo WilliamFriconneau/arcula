@@ -512,7 +512,7 @@ pub async fn callback(State(app): State<App>, headers: HeaderMap, Query(q): Quer
             Resolved::Account(account) => {
                 let token = {
                     let store = app2.store.lock().map_err(|_| "base indisponible".to_string())?;
-                    store.create_session(&account, SESSION_TTL).map_err(|e| e.to_string())?
+                    store.create_loculus_session(&account, SESSION_TTL).map_err(|e| e.to_string())?
                 };
                 Ok(Done::Session { token, next: p.next })
             }
@@ -641,7 +641,7 @@ pub async fn create(State(app): State<App>, headers: HeaderMap, axum::extract::F
             }
         };
         let store = app2.store.lock().map_err(|_| "base indisponible".to_string())?;
-        store.create_session(&account, SESSION_TTL).map_err(|e| e.to_string())
+        store.create_loculus_session(&account, SESSION_TTL).map_err(|e| e.to_string())
     })
     .await;
     let token = match result {
