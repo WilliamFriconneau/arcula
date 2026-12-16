@@ -398,17 +398,19 @@ async fn the_training_signes_manifest_renders_its_vega_cards_with_server_data() 
             humeur.clone()
         });
     }
+    let today = arcula_server::civil::paris_today(arcula_core::now());
+    let days_ago = |days| arcula_server::civil::format_date(today - days);
     tool(&f, "base_add", json!({"base": sante, "rows": [
-        {"values": {"date": "2026-12-01", "sommeil_total_h": 6.9, "vfc_ms": 63.8, "fc_repos": 55.0}},
-        {"values": {"date": "2026-12-08", "sommeil_total_h": 4.5, "vfc_ms": 51.8, "fc_repos": 61.0}},
-        {"values": {"date": "2026-12-14", "sommeil_total_h": 6.75, "vfc_ms": 76.8, "fc_repos": 69.0}}
+        {"values": {"date": days_ago(12), "sommeil_total_h": 6.9, "vfc_ms": 63.8, "fc_repos": 55.0}},
+        {"values": {"date": days_ago(8), "sommeil_total_h": 4.5, "vfc_ms": 51.8, "fc_repos": 61.0}},
+        {"values": {"date": days_ago(2), "sommeil_total_h": 6.75, "vfc_ms": 76.8, "fc_repos": 69.0}}
     ]})).await;
     tool(&f, "base_add", json!({"base": symptomes, "rows": [
-        {"values": {"date": "2026-12-09", "libelle": "Fatigue", "intensite": "modere"}},
-        {"values": {"date": "2026-12-12", "libelle": "Douleur", "intensite": "leger"}}
+        {"values": {"date": days_ago(6), "libelle": "Fatigue", "intensite": "modere"}},
+        {"values": {"date": days_ago(3), "libelle": "Douleur", "intensite": "leger"}}
     ]})).await;
     tool(&f, "base_add", json!({"base": humeur, "rows": [
-        {"values": {"date": "2026-12-11", "heure": "07:30", "valence_libelle": "Agréable", "emotions": "plaisir"}}
+        {"values": {"date": days_ago(4), "heure": "07:30", "valence_libelle": "Agréable", "emotions": "plaisir"}}
     ]})).await;
     let id = put_manifest(&f, "sport", "entrainement-signes.dashboard.json", &manifest).await;
     let (status, html) = get(&f, &format!("/app/dashboard/sport/{id}")).await;
