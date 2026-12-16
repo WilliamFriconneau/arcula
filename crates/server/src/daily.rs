@@ -50,10 +50,10 @@ pub fn tools(auth: &KeyAuth) -> Vec<Value> {
     let mut list = vec![
         tool(
             "daily_append",
-            "Append text to the end of the daily page (journal space). Each paragraph or bullet becomes a note, routed by its #space or #alias; an unknown # is a tag and the note goes to the inbox. The text is kept word for word; sending the same text again creates no duplicate, so a retry is safe. The journal page shows each entry as its first sentence, with the time and the key name: start each entry with one short plain-language sentence a person understands at a glance (what changed, for whom), and put technical detail (commits, paths, hashes) after a colon or on the next lines, where it stays folded.",
+            "Append text to the daily page (journal). Each paragraph or bullet becomes a note, routed by its #space or #alias (an unknown # is a tag, the note goes to the inbox). Sending the same text again creates no duplicate. Start each entry with one short plain sentence a person understands at a glance; put technical detail after a colon or on the next lines.",
             json!({
                 "date": date, "text": { "type": "string", "description": "Texte à ajouter." },
-                "row": { "type": "object", "description": "A base row to write with a new block, all or nothing: {base, values, origin}. Required for a block whose destination space has a write rule that matches its tags (see regles_lire); one row per such block." },
+                "row": { "type": "object", "description": "Base row written with a block, all or nothing: {base, values, origin}. One per block that a write rule requires (see regles_lire)." },
                 "rows": { "type": "array", "items": { "type": "object" }, "description": "Several rows, same shape as row." }
             }),
             &["text"],

@@ -67,35 +67,18 @@ const fn param(
 /// Tools whose schema is strict (no unknown field) and carries no per-field text.
 pub const STRICT_TOOLS: &[&str] = &["anomalies", "health_ingest", "health_ingest_notes"];
 
-const HEALTH_INGEST_SUMMARY: &str = "Store raw health records in the bases \"Sant\u{e9} quotidienne\" (one row per source and \
-date), \"Sant\u{e9} quotidienne (priorit\u{e9})\" (one row per date, apple-sante before \
-kalios) and \"Activit\u{e9}s\", created when missing. records holds 1 to 500 of \
-{kind, id, data}; kinds: vitals_day, sleep_night, body, workout, symptom (base \"Sympt\u{f4}mes\", one row per id: data {at (ISO 8601 with offset), category [a-z0-9_]{1,40}, intensity absent|leger|modere|severe, label?, note?}, no null, no other field), status_period (base \"Statuts\", one row per period and per id, id = a UUID: data {type malade, debut (ISO 8601 with offset, or a date = start of that day in Paris), fin? (ISO 8601 with offset, absent while it lasts), retire? (true cancels), modifie_le (ISO 8601 with offset)}, no null; source of the call must be app, agent or arcula; the latest modifie_le of an id wins, an older write is ignored and the state kept comes back in statuses), sign_v2 (into the existing base \"Journal des signes v2\", one row per id: the columns of the base as data, signe holds one concept with no comma and no strength word, code_snomed with statut_code verifie|a_confirmer), mood (into the existing base \"Humeur (\u{e9}tat d'esprit)\", one row per date, heure, type and source: the columns of the base as data); these two are never created. Replays are \
-idempotent; a changed record supersedes its row. Unknown keys go to the extra column. \
-A decimal in a whole-number field (steps) is rounded to the nearest integer and \
-counted in rounded; text, a negative or a non-finite number is an error. Returns \
-{created, updated, unchanged, view, records_ok, duplicates, identical, overwritten, \
-overwrites, rounded, repaired, errors_total, errors_by_kind, errors, unknown_keys, \
-unknown_types, statuses}. duplicates counts records whose kind and row key (date, or workout \
-id) are already stored for the source or earlier in the batch; identical are the \
-duplicates changing no value, overwritten the records replacing a different value \
-(the last record wins); overwrites samples 50 of them as {type, key, field, old, \
-new, note|index}. errors_by_kind is {reason: count} over all \
-errors; errors lists at most 50 of them. unknown_keys is [{key, count}] and \
-unknown_types [{type, count}], most frequent first, at most 50.";
+// The fields of the answers are described in docs/health-ingest.md.
+const HEALTH_INGEST_SUMMARY: &str = "For import programs: store raw health records (1 to 500 of {kind, id, data}) in the health \
+bases of a space. kinds: vitals_day, sleep_night, body, workout; symptom (data {at (ISO 8601 with offset), category \
+[a-z0-9_]{1,40}, intensity absent|leger|modere|severe, label?, note?}); status_period (id = UUID, data {type malade, debut, \
+fin?, retire?, modifie_le}, ISO 8601 with offset, source app, agent or arcula, the latest modifie_le wins); sign_v2 and mood \
+(data = the columns of the bases \"Journal des signes v2\" and \"Humeur (\u{e9}tat d'esprit)\", which must exist). No null in \
+data. Replays are safe; a changed record supersedes its row. The answer counts created, updated, unchanged and \
+errors_total, and lists the first errors.";
 
-const HEALTH_INGEST_NOTES_SUMMARY: &str = "Read the notes of a space shaped \"[import-sante] <kind> <id>: <json>\" (the label is configurable; the former \"[Kalios]\" label is still read) and ingest them like \
-health_ingest. dry_run (default true) writes nothing and creates no base. Returns \
-{dry_run, notes, ingest}: notes holds notes_scanned, ignored, by_kind and the summary \
-of health_ingest (records_ok, duplicates, identical, overwritten, overwrites, rounded, \
-repaired, errors_total, errors_by_kind, errors with the note id (at most 50), unknown_keys, unknown_types), \
-the same for a dry run and a write, over parse and validation errors alike; ingest \
-({created, updated, unchanged, view}) only when written. A note whose JSON object is \
-followed by stray characters (no letter, digit, brace, bracket or quote) is accepted \
-and counted in repaired; truncated or otherwise invalid JSON stays an error. Notes \
-are never changed or retired. Rows are written by slices of 500 at most, not in one \
-transaction: an error in the middle leaves the earlier slices written; replays are \
-idempotent.";
+const HEALTH_INGEST_NOTES_SUMMARY: &str = "For imports: read the notes of a space shaped \"[import-sante] <kind> <id>: <json>\" and \
+ingest them like health_ingest. dry_run (default true) writes nothing and reports what a write would do. Notes are never \
+changed. Rows are written by slices of 500: after an error, run it again, replays are safe.";
 
 pub const COMMANDS: &[CommandSpec] = &[
     CommandSpec {

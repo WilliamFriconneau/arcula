@@ -58,10 +58,8 @@ async fn every_base_tool_works_end_to_end() {
     .unwrap();
     assert_eq!(added.as_array().unwrap().len(), 2);
     assert_eq!(added[0]["outcome"], "created");
-    assert!(added[0]["row"]["author"].is_string());
-    assert_eq!(added[0]["row"]["source"], "mcp");
-    assert_eq!(added[0]["row"]["status"], "active");
-    assert!(added[0]["row"]["origin"].is_null());
+    // The caller has the values: a created row is answered by its id.
+    assert!(added[0]["row"].get("values").is_none());
     let fougere = added[0]["row"]["id"].as_str().unwrap().to_owned();
     let cactus = added[1]["row"]["id"].as_str().unwrap().to_owned();
     assert_eq!(fougere.len(), 32);
@@ -69,12 +67,16 @@ async fn every_base_tool_works_end_to_end() {
     let listed = tool(&f, "base_list", json!({})).await.unwrap();
     assert_eq!(listed[0]["name"], "Arrosage");
     assert_eq!(listed[0]["rows"], 2);
-    assert_eq!(listed[0]["columns"].as_array().unwrap().len(), 2);
+    assert_eq!(listed[0]["columns"], json!(["plante*", "litres:number"]));
+    let detailed = tool(&f, "base_list", json!({ "full": true })).await.unwrap();
+    assert_eq!(detailed[0]["columns"][1], json!({ "name": "litres", "kind": "number", "required": false }));
     assert_eq!(tool(&f, "base_list", json!({ "space": "autre" })).await.unwrap(), json!([]));
 
     // Newest first by at; oldest_first reverses; the cursor continues the same listing.
     let rows = tool(&f, "base_rows", json!({ "base": id })).await.unwrap();
     assert_eq!(rows["items"][0]["values"]["plante"], "Cactus");
+    assert!(rows["items"][0]["author"].is_string());
+    assert!(rows["items"][0].get("status").is_none(), "only an unusual status is said");
     assert!(rows["next_cursor"].is_null());
     let oldest = tool(&f, "base_rows", json!({ "base": id, "oldest_first": true, "limit": 1 })).await.unwrap();
     assert_eq!(oldest["items"][0]["values"]["plante"], "Fougere");
@@ -92,7 +94,9 @@ async fn every_base_tool_works_end_to_end() {
     let updated = tool(&f, "base_update", json!({ "row": fougere, "values": { "plante": "Fougere", "litres": 0.7 }, "reason": "Mesure corrigee" })).await.unwrap();
     assert_eq!(updated["replaces"], fougere);
     assert_eq!(updated["at"], 1000);
-    assert_eq!(updated["values"]["litres"], 0.7);
+    let current = tool(&f, "base_rows", json!({ "base": id, "oldest_first": true })).await.unwrap();
+    assert_eq!(current["items"][0]["id"], updated["id"]);
+    assert_eq!(current["items"][0]["values"]["litres"], 0.7);
     let old = tool(&f, "base_rows", json!({ "base": id, "status": "superseded" })).await.unwrap();
     assert_eq!(old["items"][0]["id"], fougere);
     assert_eq!(old["items"][0]["reason"], "Mesure corrigee");
@@ -118,7 +122,7 @@ async fn a_replayed_origin_writes_once_even_inside_a_batch() {
     assert_eq!(first[0]["outcome"], "created");
     assert_eq!(second[0]["outcome"], "replayed");
     assert_eq!(first[0]["row"]["id"], second[0]["row"]["id"]);
-    assert_eq!(first[0]["row"]["origin"], json!(["journal", "entree-1"]));
+    assert_eq!(second[0]["row"]["origin"], json!(["journal", "entree-1"]));
     let twice = json!([
         { "values": { "plante": "Cactus" }, "origin": ["journal", "entree-2"] },
         { "values": { "plante": "Cactus" }, "origin": ["journal", "entree-2"] }
@@ -382,7 +386,6 @@ async fn an_old_journal_replays_with_stable_ids_and_takes_the_new_tools() {
     let items = rows["items"].as_array().unwrap();
     assert_eq!(items.len(), 3);
     assert_eq!(items[0]["values"], json!({ "jour": "2026-01-01", "kg": 70.5 }));
-    assert_eq!(items[0]["status"], "active");
     assert_eq!(items[0]["source"], "import");
     let ids: Vec<String> = items.iter().map(|row| row["id"].as_str().unwrap().to_owned()).collect();
     assert!(ids.iter().all(|id| id.len() == 32 && id.bytes().all(|b| b.is_ascii_hexdigit())));

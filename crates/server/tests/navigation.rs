@@ -334,8 +334,10 @@ async fn the_connections_page_explains_both_ways_in() {
     let (status, html) = get(&f, "/connexions", &f.member).await;
     assert_eq!(status, StatusCode::OK);
     assert!(html.contains("/mcp"));
-    assert!(html.contains("Connexion par autorisation"));
-    assert!(html.contains("Connexion par clé"));
+    assert!(html.contains("https://claude.ai/customize/connectors?modal=add-custom-connector&amp;connectorName=Arcula&amp;connectorUrl=http"));
+    assert!(html.contains("href=\"vscode:mcp/install?%7B"));
+    assert!(html.contains("<pre data-copy>") && html.contains("createElement(\"button\")"), "every address has its copy button");
+    assert!(html.contains("Clés pour vos assistants"));
     let anonymous = f.app.clone().oneshot(Request::get("/connexions").body(Body::empty()).unwrap()).await.unwrap();
     assert!(anonymous.status().is_redirection());
 }
@@ -596,7 +598,8 @@ async fn key_end_dates_use_the_french_format_and_stay_visible() {
     assert!(!before.contains("class=\"key-edit\""), "rien à modifier sans clé");
     assert_eq!(post(&f, "/account/keys", &f.admin, "csrf=c&name=k&access=all&rights=rw&expiry=never").await, StatusCode::OK);
     let (_, html) = page(&f, "/connexions", &f.admin).await;
-    assert!(html.contains("class=\"key-edit\"") && !main_of(&html).contains("<details"));
+    let keys = main_of(&html).split_once("class=\"key-edit\"").expect("the key can be edited").1.to_owned();
+    assert!(!keys.contains("<details"), "the end date is never folded away");
     assert!(html.contains("placeholder=\"jj/mm/aaaa\""));
     assert!(!html.contains("type=\"date\""));
     let key_id = arcula_core::Store::open(&f.path).unwrap().list_keys("alice").unwrap().last().unwrap().key_id.clone();

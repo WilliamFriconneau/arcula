@@ -446,7 +446,7 @@ pub fn handles_tool(name: &str) -> bool {
 pub fn read_tool() -> Value {
     json!({
         "name": "health_statuses",
-        "description": "Lit les statuts de la personne (base \"Statuts\" ; type malade pour l'instant) : id, type, debut, fin (absente tant que le statut dure), source (app | agent | arcula), modifie_le (instant UTC de la dernière modification), retire (période annulée), actif. Sans argument : les statuts actifs maintenant. at : actifs à un instant (ISO 8601, ou une date AAAA-MM-JJ = début de ce jour à Paris). from et to : toutes les périodes qui touchent l'intervalle (une date seule vaut son début pour from et sa fin pour to) ; at exclut from et to. type filtre ; include_retired true ajoute les périodes annulées (utile pour synchroniser) ; limit 1 à 200 (50 par défaut). Plus récent d'abord. Lecture seule ; space est facultatif quand un seul espace convient.",
+        "description": "Lit les statuts de santé de la personne (par exemple malade), plus récents d'abord. Sans argument : ceux actifs maintenant. at : actifs à un instant (ISO 8601 ou date) ; from et to : les périodes qui touchent l'intervalle (pas avec at). include_retired true ajoute les périodes annulées. fin est absente tant que le statut dure. limit 50 par défaut.",
         "inputSchema": {
             "type": "object",
             "properties": {
@@ -463,7 +463,7 @@ pub fn read_tool() -> Value {
 fn set_tool() -> Value {
     json!({
         "name": "health_status_set",
-        "description": "Pose ou met à jour un statut : id (UUID ; généré si absent) désigne la période, type (malade par défaut), debut (instant ISO 8601, ou date AAAA-MM-JJ = début du jour à Paris ; maintenant par défaut), fin (instant ; absente = en cours), retire true annule la période sans la supprimer. Pour un id déjà connu, les champs omis gardent la valeur retenue. modifie_le (instant ISO 8601) date le changement chez celui qui le décide, maintenant par défaut. Le dernier modifie_le d'un id l'emporte : une écriture plus ancienne est ignorée (outcome ignored, applied false) et state donne l'état retenu ; à égalité, la valeur retenue reste. La source écrite est agent. Réponse : {space, id, outcome created|updated|unchanged|ignored, applied, state}.",
+        "description": "Pose ou met à jour un statut de santé : id (UUID de la période, généré si absent), type (malade par défaut), debut (instant ISO 8601 ou date ; maintenant par défaut), fin (absente = en cours), retire true annule la période. Les champs omis gardent leur valeur. Le modifie_le le plus récent l'emporte (maintenant par défaut) ; une écriture plus ancienne est ignorée et state donne l'état retenu.",
         "inputSchema": {
             "type": "object",
             "properties": {
@@ -480,7 +480,7 @@ fn set_tool() -> Value {
 fn end_tool() -> Value {
     json!({
         "name": "health_status_end",
-        "description": "Termine un statut en cours : id (obligatoire, doit exister), fin (instant ISO 8601, maintenant par défaut, pas avant debut), modifie_le (maintenant par défaut). Même règle de conflit que health_status_set. Réponse : {space, id, outcome, applied, state}.",
+        "description": "Termine un statut en cours : id, fin (instant ISO 8601, maintenant par défaut). Même règle de conflit que health_status_set.",
         "inputSchema": {
             "type": "object",
             "properties": {
@@ -496,7 +496,7 @@ fn end_tool() -> Value {
 fn day_tool() -> Value {
     json!({
         "name": "health_day",
-        "description": "La journée santé d'une date locale (aujourd'hui à Paris par défaut) en une lecture : statuts actifs ce jour-là, ligne de la vue santé quotidienne (priorité), signes du jour, vue_compacte (texte court) et composition (FHIR R4 Composition de la journée, construite à la lecture, avec les statuts en Condition). Lecture seule ; space est facultatif quand un seul espace convient.",
+        "description": "La journée santé d'une date (aujourd'hui par défaut) : statuts actifs, mesures du jour, signes, vue_compacte (texte court) et composition (FHIR R4).",
         "inputSchema": {
             "type": "object",
             "properties": { "space": { "type": "string" }, "date": { "type": "string" } },

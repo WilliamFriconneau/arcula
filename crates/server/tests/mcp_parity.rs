@@ -80,7 +80,9 @@ async fn memory_surface_end_to_end() {
     assert_eq!(listed["items"].as_array().unwrap().len(), 1);
     assert_eq!(listed["items"][0]["id"], new_id);
     let (_, hits) = tool(&app, &key, "recall", json!({ "query": "version", "tags": ["todo"] })).await;
-    assert!(hits.as_array().unwrap().iter().all(|n| n["fact"]["status"] == "active"));
+    // An active note is the normal case: only another status would be said.
+    assert!(hits.as_array().unwrap().iter().all(|n| n["fact"].get("status").is_none() && n["fact"]["id"] != id));
+    assert!(hits.as_array().unwrap().iter().any(|n| n["fact"]["id"] == new_id));
     let (_, hist) = tool(&app, &key, "history", json!({ "id": new_id })).await;
     assert_eq!(hist["versions"].as_array().unwrap().len(), 2);
 
@@ -119,11 +121,27 @@ async fn memory_surface_end_to_end() {
         })).await;
         assert!(!err);
     }
-    let (_, compact) = tool(&app, &key, "recall", json!({ "query": "lot test" })).await;
+    let (_, first) = tool(&app, &key, "recall", json!({ "query": "lot test" })).await;
+    assert_eq!(first["items"].as_array().unwrap().len(), 10, "ten by default");
+    assert_eq!(first["total"], 12);
+    assert!(first["items"].as_array().unwrap().iter().all(|n| n["fact"]["text"].is_string() && n.get("snippet").is_none()));
+    let (_, rest) = tool(&app, &key, "recall", json!({ "query": "lot test", "cursor": first["next_cursor"] })).await;
+    assert_eq!(rest["items"].as_array().unwrap().len(), 2);
+    // a long note is an excerpt with the passage that matches, and whole when it is the only hit
+    let long = format!("Note longue\n\n{}motrare {}", "blabla ".repeat(150), "suite ".repeat(50));
+    for text in [long.as_str(), "Autre motrare courte"] {
+        tool(&app, &key, "remember", json!({ "space": "proj", "text": text })).await;
+    }
+    let (_, two) = tool(&app, &key, "recall", json!({ "query": "motrare" })).await;
+    let cut = two.as_array().unwrap().iter().find(|n| n["fact"]["truncated"] == true).unwrap();
+    assert!(cut["snippet"].as_str().unwrap().contains("motrare") && cut["fact"].get("text").is_none());
+    let (_, one) = tool(&app, &key, "recall", json!({ "query": "motrare blabla" })).await;
+    assert_eq!(one[0]["fact"]["text"].as_str().unwrap().trim(), long.trim());
+    let (_, compact) = tool(&app, &key, "recall", json!({ "query": "lot test", "limit": 50 })).await;
     let items = compact.as_array().unwrap();
     assert_eq!(items.len(), 12);
     assert!(items.iter().all(|n| n["fact"]["excerpt"].is_string()));
-    let (_, full) = tool(&app, &key, "recall", json!({ "query": "lot test", "full": true })).await;
+    let (_, full) = tool(&app, &key, "recall", json!({ "query": "lot test", "limit": 50, "full": true })).await;
     assert!(full.as_array().unwrap().iter().all(|n| n["fact"]["text"].is_string()));
     let (_, page1) = tool(&app, &key, "list", json!({ "space": "proj", "limit": 5 })).await;
     assert_eq!(page1["items"].as_array().unwrap().len(), 5);

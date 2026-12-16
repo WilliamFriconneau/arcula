@@ -850,14 +850,14 @@ pub(crate) fn inject_views(app: &App, account: &str, state: &mut std::sync::Arc<
 pub fn tools(auth: &KeyAuth) -> Vec<Value> {
     let mut list = vec![json!({
         "name": "regles_lire",
-        "description": "Règles d'administration: show the rules in force, on two levels. The general rules (every space: duplicates, similar notes, force, tags) and, for each space this connection can read, its own rules (enforcement mode refuse or warn, trigger tags, target base, required columns, an example remember call with its row, who chose each rule). history true adds the dated, attributed history of changes with their reasons. Read only. Call it before writing in a space that has rules; start and aide show them too.",
+        "description": "Show the write rules in force: the general ones, then those of each space (mode, trigger tags, base, required columns, example call). history true adds the dated changes. Call it before writing in a space that has rules.",
         "inputSchema": { "type": "object", "properties": { "space": { "type": "string", "description": "Only this space." }, "history": { "type": "boolean", "description": "Add the history of changes (newest first)." } }, "required": [] },
         "annotations": { "admin_only": false }
     })];
     if auth.has_write_right() {
         list.push(json!({
             "name": "regles_modifier",
-            "description": "Règles d'administration: change the rules of a space you can write to (give space), or the general rules of every space (omit space; needs write access to all spaces). A REASON IS REQUIRED: the change is dated, attributed to the key and kept in the history, and can be undone with regles_annuler. A rule is never bypassed by a write: to do otherwise, change the rule here first, visibly, then write. Space level: mode refuse (default) rejects a matching note that has no row, mode warn writes it and warns; rules replaces the rule list (empty list removes them); similar refuse hardens the general similarity rule (a space cannot be weaker than the general rule: change the general rule first). General level: similar warn|refuse, force traced|forbidden. A rule is {id, label, triggers[], keywords[], base, required[], example{column: value}}. origin user (default, chosen by the user) or template (proposed by a template: it can only add new rule ids, never rewrite an existing rule).",
+            "description": "Change the write rules of a space (give space), or the general rules (omit space; needs write access everywhere). reason is required; the change is dated, kept in history and undone with regles_annuler. Space: mode refuse (default) rejects a matching note without its row, warn writes it and warns; rules replaces the whole list (empty removes it) of {id, label, triggers[], keywords[], base, required[], example{column: value}}; similar refuse hardens the general rule, never weakens it. General: similar warn|refuse, force traced|forbidden. origin template may only add new rule ids.",
             "inputSchema": {
                 "type": "object",
                 "properties": {
@@ -883,7 +883,7 @@ pub fn tools(auth: &KeyAuth) -> Vec<Value> {
     if auth.is_admin() {
         list.push(json!({
             "name": "view_set",
-            "description": "Admin only. Define (or remove) a computed view: a read-only base computed from the active rows of a source base every time it is read (never stored, never stale). The rows are the groups of one column with metrics count, first, last, last_30d, per_week. The view appears in base_list (derived true) and works in base_rows and dashboard cards by its id.",
+            "description": "Admin only. Define (or remove) a computed view: a read-only base that groups the active rows of a source base by one column. It appears in base_list (derived true) and works in base_rows and dashboards.",
             "inputSchema": {
                 "type": "object",
                 "properties": {

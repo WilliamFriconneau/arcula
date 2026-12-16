@@ -61,8 +61,9 @@ async fn write_read_and_search_through_mcp() {
         .iter()
         .map(|tool| tool["name"].as_str().unwrap())
         .collect();
-    assert!(names.contains(&"memory_write"));
-    assert!(names.contains(&"memory_search"));
+    assert!(names.contains(&"remember") && names.contains(&"recall"));
+    // The older names still answer, as below, but are no longer offered.
+    assert!(!names.iter().any(|name| name.starts_with("memory_")));
 
     let (_, written) = call(
         app.clone(),
@@ -480,6 +481,33 @@ async fn password_login_and_recovery_codes() {
     assert!(!reopened
         .consume_recovery_code("alice", &codes[0])
         .unwrap());
+}
+
+#[tokio::test]
+async fn static_files_are_kept_by_the_browser_and_text_is_compressed() {
+    let store = arcula_core::Store::in_memory().unwrap();
+    store.create_account("alice", None).unwrap();
+    let app = arcula_server::router_with(store, true);
+    let get = |path: &'static str| {
+        let app = app.clone();
+        async move {
+            app.oneshot(Request::get(path).header("accept-encoding", "gzip").body(Body::empty()).unwrap()).await.unwrap()
+        }
+    };
+    let script = get("/dash/vendor/vega.min.js").await;
+    assert_eq!(script.status(), StatusCode::OK);
+    assert!(script.headers()["cache-control"].to_str().unwrap().starts_with("public, max-age="));
+    assert!(script.headers().get("set-cookie").is_none(), "a cached file carries nobody's cookie");
+    assert_eq!(script.headers()["content-encoding"], "gzip");
+
+    let page = get("/brancher").await;
+    assert_eq!(page.headers()["content-encoding"], "gzip");
+    assert_eq!(page.headers()["cache-control"], "no-store");
+
+    // An unknown file is an answer of the moment, not a file to keep.
+    let missing = get("/dash/vendor/nope.js").await;
+    assert_eq!(missing.status(), StatusCode::NOT_FOUND);
+    assert_eq!(missing.headers()["cache-control"], "no-store");
 }
 
 #[tokio::test]

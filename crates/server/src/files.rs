@@ -59,7 +59,7 @@ pub fn tools() -> Vec<Value> {
     vec![
         tool(
             "file_put",
-            "Store a file in a space. A file of the same name already there stays beside the new one. With replace true, the new file becomes a new version of the latest file of that name: the old one becomes superseded (the response carries replaces: <id>), its record stays in history and its content is kept for the last 5 replaced versions of the name, then freed. Use replace to update a file, never a second copy. if_absent true returns the already stored file of the same name and content instead of storing it again, so a retry is safe. Maximum stored size 200 MB; file_get only returns files of 8 MB or less.",
+            "Store a file in a space (200 MB maximum). To update a file use replace true, never a second copy: the old version is superseded and the last 5 are kept. if_absent true returns the stored file when name and content are the same, so a retry is safe.",
             json!({
                 "space": { "type": "string" }, "name": { "type": "string" }, "base64": { "type": "string" },
                 "mime": { "type": "string" }, "note": { "type": "string" },
@@ -69,14 +69,14 @@ pub fn tools() -> Vec<Value> {
         ),
         tool(
             "file_get",
-            "Read a file by id, as base64. Read only. Files over 8 MB (8,000,000 bytes) are refused with their size, although file_put can store larger ones. On not_found, find the id again with file_list.",
+            "Read a file by id, as base64, up to 8 MB.",
             json!({ "id": id_schema() }),
             &["id"],
         ),
         tool(
             "file_list",
-            "List active files, newest first. Read only. Use space to narrow, limit and cursor to page.",
-            json!({ "space": { "type": "string" }, "cursor": { "type": "string" }, "limit": { "type": "integer", "minimum": 1, "maximum": 200 } }),
+            "List active files, newest first. Narrow with query (part of the name) and space; limit and cursor page. full true adds the checksums.",
+            json!({ "query": { "type": "string" }, "full": { "type": "boolean" }, "space": { "type": "string" }, "cursor": { "type": "string" }, "limit": { "type": "integer", "minimum": 1, "maximum": 200 } }),
             &[],
         ),
         tool(
@@ -351,7 +351,8 @@ fn run(app: &App, auth: &KeyAuth, name: &str, args: &Value) -> Result<Value, Fai
             if !(1..=200).contains(&limit) {
                 return fail("invalid_argument", "limit de 1 à 200");
             }
-            let scope = json!({ "space": wanted });
+            let query = text("query").map(crate::dedup::fold).unwrap_or_default();
+            let scope = if query.is_empty() { json!({ "space": wanted }) } else { json!({ "space": wanted, "query": query }) };
             let offset = match text("cursor") {
                 Some(cursor) => cursor_read(cursor, &scope).ok_or(("invalid_cursor", "curseur invalide".to_string()))?,
                 None => 0,
@@ -365,6 +366,7 @@ fn run(app: &App, auth: &KeyAuth, name: &str, args: &Value) -> Result<Value, Fai
                         && auth.allows_space(&f.space)
                         && !state.is_retired(&account, &f.space)
                         && wanted.is_none_or(|s| s == f.space)
+                        && (query.is_empty() || crate::dedup::fold(&f.name).contains(&query))
                 })
                 .collect();
             files.sort_by_key(|f| std::cmp::Reverse((f.created_at, f.seq)));

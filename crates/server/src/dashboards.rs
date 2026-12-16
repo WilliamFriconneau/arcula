@@ -47,7 +47,7 @@ pub fn tools() -> Vec<Value> {
     vec![
         json!({
             "name": "dashboards",
-            "description": "List the active *.dashboard.json manifests the connection can read, as [{id, space, name, updated_at}], without computing snapshots. Pass an id to dashboard_snapshot.",
+            "description": "List the dashboards. Pass an id to dashboard_snapshot.",
             "inputSchema": { "type": "object", "properties": {}, "required": [], "additionalProperties": false },
             "annotations": { "admin_only": false }
         }),

@@ -2,10 +2,10 @@
 //! Fichiers vendoriés du framework de tableaux (Vega-Lite) : servis par le
 //! serveur, jamais par un CDN. Les trois bibliothèques sont embarquées dans le
 //! binaire (include_str!) depuis `vendor/vega/`, versions figées listées dans
-//! `VERSIONS.md` avec leurs empreintes sha256. La page de tableau de bord
-//! injecte leur contenu inline (aucun <script src>, aucune requête réseau à
-//! l'exécution) ; la route locale sert surtout à exposer et vérifier les
-//! fichiers, et à servir l'attestation des versions.
+//! `VERSIONS.md` avec leurs empreintes sha256. Une page de tableau de bord les
+//! charge par la route locale (`script_tags`) : le navigateur les garde, au lieu
+//! de retélécharger 845 Ko à chaque page. La route sert aussi l'attestation des
+//! versions.
 
 use axum::http::{header, StatusCode};
 use axum::response::{IntoResponse, Response};
@@ -20,6 +20,18 @@ pub const VERSIONS: &str = include_str!("../vendor/vega/VERSIONS.md");
 pub const VEGA_LICENSE: &str = include_str!("../vendor/vega/vega-LICENSE.txt");
 pub const VEGA_LITE_LICENSE: &str = include_str!("../vendor/vega/vega-lite-LICENSE.txt");
 pub const VEGA_EMBED_LICENSE: &str = include_str!("../vendor/vega/vega-embed-LICENSE.txt");
+
+/// Début exact des balises de `script_tags`, auxquelles la politique de sécurité ajoute son nonce.
+pub const SCRIPT_OPEN: &str = "<script src=\"/dash/vendor/";
+
+/// Les trois balises de chargement. Le numéro de version d'Arcula est dans l'adresse :
+/// une mise à jour change l'adresse, donc jamais de vieille copie.
+pub fn script_tags() -> String {
+    ["vega.min.js", "vega-lite.min.js", "vega-embed.min.js"]
+        .iter()
+        .map(|name| format!("{SCRIPT_OPEN}{name}?v={}\"></script>", env!("CARGO_PKG_VERSION")))
+        .collect()
+}
 
 /// Nom du fichier demandé → (contenu, type MIME).
 fn asset(name: &str) -> Option<(&'static str, &'static str)> {

@@ -227,21 +227,18 @@ fn key_block(account: &str, key: &str, address: &str, kind: &str, language: Lang
             "Arcula: {kind}\nAccount: {account}\nInstance: {address}\nCreated: {now}\n\nThis key grants access to your memory. Arcula displays it once. Keep it in a password manager.\n"
         ),
     };
-    let key_js = serde_json::to_string(key).unwrap_or_else(|_| "\"\"".into());
     let file_js = serde_json::to_string(&file_body).unwrap_or_else(|_| "\"\"".into());
     let name_js = serde_json::to_string(&file_name).unwrap_or_else(|_| "\"cle.txt\"".into());
     format!(
         r#"<div class="card">
   <h2>{onboarding_key_heading}</h2>
   <p>{onboarding_key_download}</p>
-  <pre>{key}</pre>
-  <p><button type="button" id="download-again">{download_again}</button>
-     <button type="button" id="copy-key">{onboarding_copy}</button></p>
+  <pre data-copy>{key}</pre>
+  <p><button type="button" id="download-again">{download_again}</button></p>
   <p><a href="/account">{my_account}</a></p>
 </div>
 <script>
 (function () {{
-  var key = {key_js};
   var file = {file_js};
   var name = {name_js};
   function save() {{
@@ -255,14 +252,10 @@ fn key_block(account: &str, key: &str, address: &str, kind: &str, language: Lang
   }}
   window.addEventListener("load", save);
   document.getElementById("download-again").addEventListener("click", save);
-  document.getElementById("copy-key").addEventListener("click", function () {{
-    if (navigator.clipboard) {{ navigator.clipboard.writeText(key); }}
-  }});
 }})();
 </script>"#,
         onboarding_key_heading = language.text(i18n::ONBOARDING_KEY_HEADING),
         onboarding_key_download = language.text(i18n::ONBOARDING_KEY_DOWNLOAD),
-        onboarding_copy = language.text(i18n::ONBOARDING_COPY),
         download_again = language.text(i18n::RECOVERY_DOWNLOAD_AGAIN),
         my_account = language.text(i18n::NAV_MY_ACCOUNT),
     )
@@ -337,6 +330,16 @@ const SHELL_CSS: &str = r#"
   code { background: var(--soft); border-radius: 6px; padding: .1em .35em; overflow-wrap: anywhere; }
   pre { background: var(--soft); padding: .9rem 1rem; border-radius: 12px; overflow-x: auto; }
   pre code { background: none; padding: 0; }
+  .connect details { border-top: 1px solid var(--line); }
+  .connect details > summary { cursor: pointer; font-weight: 600; min-height: 48px; display: flex; align-items: center; justify-content: space-between; }
+  .connect details > summary::-webkit-details-marker { display: none; }
+  .connect details > summary::after { content: "+"; color: var(--muted); font-size: 1.3rem; font-weight: 400; }
+  .connect details[open] > summary::after { content: "−"; }
+  .connect details .btn { margin-top: 0; }
+  .copy-row { display: flex; gap: .6rem; align-items: stretch; margin: .8rem 0; }
+  .copy-row pre { flex: 1; min-width: 0; margin: 0; }
+  .copy-row button { margin: 0; flex: none; min-height: 44px; min-width: 6.5rem; padding: .4rem 1rem; align-self: center; }
+  @media (max-width: 560px) { .copy-row { flex-direction: column; } .copy-row button { align-self: stretch; } }
   .warn { border-left: 4px solid var(--warn); padding: .2rem 0 .2rem .9rem; }
   ul { padding-left: 1.2rem; }
   :focus-visible { outline: 3px solid var(--accent); outline-offset: 2px; border-radius: 6px; }
@@ -764,6 +767,28 @@ document.querySelectorAll("form").forEach(function (form) {
   var box = nav.getBoundingClientRect(), tab = current.getBoundingClientRect();
   nav.scrollLeft += tab.left - box.left - (box.width - tab.width) / 2;
 })();
+document.querySelectorAll("pre[data-copy]").forEach(function (block) {
+  var english = document.documentElement.lang === "en";
+  var row = document.createElement("div"), button = document.createElement("button"), timer;
+  row.className = "copy-row";
+  button.type = "button"; button.className = "secondary"; button.textContent = english ? "Copy" : "Copier";
+  button.setAttribute("aria-live", "polite");
+  block.parentNode.insertBefore(row, block); row.appendChild(block); row.appendChild(button);
+  function select() {
+    var range = document.createRange(), selection = window.getSelection();
+    range.selectNodeContents(block); selection.removeAllRanges(); selection.addRange(range);
+  }
+  function say(done) {
+    button.textContent = done ? (english ? "Copied" : "Copié") : (english ? "Selected" : "Sélectionné");
+    clearTimeout(timer);
+    timer = setTimeout(function () { button.textContent = english ? "Copy" : "Copier"; }, 2000);
+  }
+  function older() { select(); var done = false; try { done = document.execCommand("copy"); } catch (error) {} say(done); }
+  button.addEventListener("click", function () {
+    if (!navigator.clipboard) { older(); return; }
+    navigator.clipboard.writeText(block.textContent).then(function () { say(true); }, older);
+  });
+});
 document.querySelectorAll("[data-secret-toggle]").forEach(function (button) {
   var field = document.getElementById(button.getAttribute("data-secret-toggle"));
   if (!field) { return; }
@@ -855,7 +880,7 @@ pub async fn index(
   <div class="card">
     <h2>{memory}</h2>
     <label for="account">{account}</label>
-    <input type="text" id="account" name="account" required pattern="[a-z0-9][a-z0-9._-]{{1,40}}" placeholder="alice">
+    <input type="text" id="account" name="account" required pattern="[a-z0-9][a-z0-9._&#92;-]{{1,40}}" placeholder="alice">
     <label for="email">{email}</label>
     <input type="email" id="email" name="email" placeholder="alice@example.com">
     <p><label><input type="checkbox" name="accept" value="yes" required> {accept}</label></p>
@@ -2393,7 +2418,7 @@ pub(crate) fn assistant_cards(app: &App, account: &str) -> String {
         ));
     }
     let grants_table = if oauth_rows.is_empty() {
-        "<p class=\"muted\">Aucune application connectée pour l'instant. Pour en ajouter une, suivez l'étape 1 plus haut.</p>".to_string()
+        "<p class=\"muted\">Aucune application connectée pour l'instant. Pour en ajouter une, ouvrez « Ajouter un assistant », plus haut.</p>".to_string()
     } else {
         format!(
             r#"<div class="table-wrap" tabindex="0" role="region" aria-label="Applications OAuth"><table class="cards-table">
@@ -2427,7 +2452,7 @@ pub(crate) fn assistant_cards(app: &App, account: &str) -> String {
     format!(
         r#"<div class="card" id="cles-api">
   <h2>Clés pour vos assistants</h2>
-  <p>Une clé est un mot de passe long, réservé aux applications : assistants (Claude, ChatGPT…), applications de bureau, scripts. Elle donne accès à votre mémoire sans passer par cette page, et elle n'est affichée qu'une fois, à sa création. Pour la plupart des assistants, la connexion par autorisation (étape 1 ci-dessus) est plus simple.</p>
+  <p>Une clé est un mot de passe long, réservé aux applications : assistants (Claude, ChatGPT…), applications de bureau, scripts. Elle donne accès à votre mémoire sans passer par cette page, et elle n'est affichée qu'une fois, à sa création. Pour la plupart des assistants, la connexion par autorisation (« Ajouter un assistant », ci-dessus) est plus simple.</p>
   {active_table}
   {history}
   {new_key_form}
@@ -3277,7 +3302,7 @@ fn recovery_panel(
     format!(
         r#"<h1>{recovery_heading}</h1>
 <p class="warn"><strong>{recovery_warning}</strong></p>
-<pre>{display}</pre>
+<pre data-copy>{display}</pre>
 <p>{recovery_downloaded}</p>
 <p><a id="download-again" href="/storage">{recovery_download_again}</a></p>
 {error_line}
@@ -4705,7 +4730,7 @@ pub async fn users_loculus_invite(
         Ok(Ok(url)) => page(
             "Invitation",
             &format!(
-                "<h1>Invitation créée</h1><p>Lien à transmettre à la personne (valable 7 jours, une seule fois) :</p><pre>{}</pre><p><a href=\"/users\">Utilisateurs</a></p>",
+                "<h1>Invitation créée</h1><p>Lien à transmettre à la personne (valable 7 jours, une seule fois) :</p><pre data-copy>{}</pre><p><a href=\"/users\">Utilisateurs</a></p>",
                 escape(&url)
             ),
         )
@@ -4746,7 +4771,7 @@ pub async fn users_invite(
         }
     };
     let body = format!(
-        "<h1>Invitation créée</h1><p>Lien à transmettre :</p><pre>{}/join?token={}</pre><p><a href=\"/users\">Utilisateurs</a></p>",
+        "<h1>Invitation créée</h1><p>Lien à transmettre :</p><pre data-copy>{}/join?token={}</pre><p><a href=\"/users\">Utilisateurs</a></p>",
         escape(&external_base(&app, &headers)),
         escape(&token)
     );
@@ -4776,7 +4801,7 @@ pub async fn join_page(
   <input type="hidden" name="token" value="{token}">
   <div class="card">
     <label for="account">Identifiant</label>
-    <input type="text" id="account" name="account" required pattern="[a-z0-9][a-z0-9._-]{{1,40}}">
+    <input type="text" id="account" name="account" required pattern="[a-z0-9][a-z0-9._&#92;-]{{1,40}}">
     <label for="password">Mot de passe (10 caractères minimum)</label>
     <input type="password" id="password" name="password" required minlength="10">
     <label for="confirm">Confirmer</label>
@@ -5818,7 +5843,7 @@ pub async fn settings_page(State(app): State<App>, headers: HeaderMap) -> Respon
 <div class="card">
   <h2>{access}</h2>
   <p>{public_address} <code>{address}</code></p>
-  <p>MCP : <code>{address}/mcp</code></p>
+  <p>Adresse MCP, à donner à un assistant :</p><pre data-copy>{address}/mcp</pre>
   <p>{local_access} <code>http://127.0.0.1:8791</code> {local_help}</p>
 </div>
 

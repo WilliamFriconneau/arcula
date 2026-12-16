@@ -34,6 +34,7 @@ pub mod service;
 pub mod setup;
 pub mod stats;
 pub mod site;
+mod slim;
 pub mod stdio;
 pub mod tpm;
 pub mod vaults;
@@ -42,6 +43,7 @@ pub mod watchdog;
 pub mod ui;
 pub mod vendor;
 
+use tower_http::compression::predicate::{DefaultPredicate, Predicate, SizeAbove};
 use std::collections::HashMap;
 use std::path::PathBuf;
 use std::sync::{Arc, Mutex};
@@ -374,6 +376,11 @@ pub fn router_with_app(app: App) -> Router {
         ))
         .layer(axum::middleware::from_fn_with_state(app.clone(), replay::dedupe))
         .layer(axum::middleware::from_fn(watchdog::track))
+        // Outermost: the replay ledger and the page rewriting see plain bodies.
+        .layer(
+            tower_http::compression::CompressionLayer::new()
+                .compress_when(DefaultPredicate::new().and(SizeAbove::new(1024)).and(text_like)),
+        )
         .with_state(app)
 }
 
@@ -447,6 +454,10 @@ async fn ensure_csrf_cookie(State(app): State<App>, request: Request, next: Next
         .to_string();
     let has_csrf = cookies.contains("arcula_csrf=");
     let mut response = next.run(request).await;
+    // A static file is the same for everyone: no personal cookie on a response caches may keep.
+    if is_public_asset(&response) {
+        return response;
+    }
     let response_sets_csrf = response
         .headers()
         .get_all(header::SET_COOKIE)
@@ -467,8 +478,35 @@ async fn ensure_csrf_cookie(State(app): State<App>, request: Request, next: Next
     response
 }
 
+/// True for the embedded files (font, logo, chart libraries), which ask for a public cache.
+/// Everything else may carry personal data and is never stored.
+fn is_public_asset(response: &Response) -> bool {
+    response.status() == StatusCode::OK
+        && response
+            .headers()
+            .get(header::CACHE_CONTROL)
+            .and_then(|value| value.to_str().ok())
+            .is_some_and(|value| value.starts_with("public"))
+}
+
+/// Only text gains from compression; fonts, images, archives and documents are already compressed.
+fn text_like(_: StatusCode, _: axum::http::Version, headers: &HeaderMap, _: &axum::http::Extensions) -> bool {
+    headers
+        .get(header::CONTENT_TYPE)
+        .and_then(|value| value.to_str().ok())
+        .is_some_and(|kind| {
+            kind.starts_with("text/")
+                || kind.starts_with("application/json")
+                || kind.starts_with("application/javascript")
+                || kind.starts_with("image/svg+xml")
+        })
+}
+
 async fn no_store(request: axum::extract::Request, next: Next) -> Response {
     let mut response = next.run(request).await;
+    if is_public_asset(&response) {
+        return response;
+    }
     response.headers_mut().insert(
         header::CACHE_CONTROL,
         header::HeaderValue::from_static("no-store"),
@@ -563,7 +601,8 @@ async fn security_headers(request: Request, next: Next) -> Response {
         let (parts, body) = response.into_parts();
         let rewritten = match axum::body::to_bytes(body, 16 * 1024 * 1024).await {
             Ok(raw) => String::from_utf8_lossy(&raw)
-                .replace("<script>", &format!("<script nonce=\"{nonce}\">")),
+                .replace("<script>", &format!("<script nonce=\"{nonce}\">"))
+                .replace(vendor::SCRIPT_OPEN, &format!("<script nonce=\"{nonce}\" src=\"/dash/vendor/")),
             // The pages are far smaller than the limit; this cannot happen.
             Err(_) => String::from("<html lang=\"fr\"><body></body></html>"),
         };

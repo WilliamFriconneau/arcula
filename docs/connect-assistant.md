@@ -54,4 +54,20 @@ seconde base.
 
 ## Outils exposés
 
-`memory_write`, `memory_read`, `memory_search`, `spaces_list`, `memory_retract`.
+Les principaux : `start` (au début d'une conversation), `recall` et `list` (chercher, parcourir),
+`read` (lire une note entière), `remember` (écrire), `supersede` (corriger), `retire` (retirer),
+`spaces`, `tags`, `todo`, `base_rows` et `base_add` (tables), `file_list` et `file_get` (fichiers).
+`tools/list` donne la liste complète, avec leurs paramètres.
+
+`memory_write`, `memory_read`, `memory_search`, `memory_retract` et `spaces_list` sont d'anciens
+noms : ils répondent toujours, mais ne sont plus proposés.
+
+Pour économiser les tokens, les réponses sont courtes :
+
+- les champs vides ne sont pas envoyés ;
+- `recall` rend les 10 meilleures notes, `list` les 30 plus récentes (`limit` va jusqu'à 200, puis
+  `cursor` donne la suite, et `total` le nombre de notes trouvées par `recall`) ;
+- une note longue arrive en extrait, avec `truncated: true` : `read` la donne entière, `full: true`
+  les donne toutes entières ;
+- une écriture renvoie le début du texte, une ligne créée seulement son identifiant ;
+- `base_list` écrit les colonnes `nom:type` (`*` : obligatoire) ; `full: true` les détaille.

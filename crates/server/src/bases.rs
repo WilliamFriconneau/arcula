@@ -73,7 +73,7 @@ fn tool(name: &str, description: &str, properties: Value, required: &[&str]) -> 
     })
 }
 
-pub(crate) const ID_DESCRIPTION: &str = "Full id, or a hexadecimal prefix of at least 8 characters that designates a single object visible to the connection (an ambiguous prefix is refused and lists up to 5 candidates). For a note, @name designates the latest version of the note an alias (see alias_set) points to.";
+pub(crate) const ID_DESCRIPTION: &str = "Id, or prefix of 8+ characters.";
 
 fn id_schema() -> Value {
     json!({ "type": "string", "description": ID_DESCRIPTION })
@@ -105,13 +105,13 @@ pub fn tools() -> Vec<Value> {
         ),
         tool(
             "base_list",
-            "List readable bases with their columns and active row count.",
-            json!({ "space": { "type": "string" } }),
+            "List bases with their columns (written name:kind, no kind for text, * when required) and active row count. Give space when you know it. full true details the columns.",
+            json!({ "space": { "type": "string" }, "full": { "type": "boolean" } }),
             &[],
         ),
         tool(
             "base_rows",
-            "List rows of a base, newest first by at. filters match column values exactly. since and until bound at (Unix seconds). Use next_cursor for more.",
+            "List rows of a base, newest first by at. filters {column: exact value}; since and until bound at (unix seconds); next_cursor for more. status is shown when not active, created_at when it differs from at.",
             json!({
                 "base": id_schema(),
                 "cursor": { "type": "string" },
@@ -126,7 +126,7 @@ pub fn tools() -> Vec<Value> {
         ),
         tool(
             "base_add",
-            "Add 1 to 500 rows, all or nothing. values is keyed by column name. A repeated origin returns the existing row. Each result has the row and its outcome.",
+            "Add 1 to 500 rows, all or nothing; values is keyed by column name. Returns the id of each row; a repeated origin returns the existing row (replayed).",
             json!({
                 "base": { "type": "string" },
                 "rows": {
@@ -147,7 +147,7 @@ pub fn tools() -> Vec<Value> {
         ),
         tool(
             "base_update",
-            "Replace a row with new values in the same base. values must hold every value of the row, not only the changes. The old version stays in history.",
+            "Replace a row: values must hold every value of the row, not only the changes. Returns the new id; the old version stays in history.",
             json!({ "reason": { "type": "string" }, "row": id_schema(), "values": { "type": "object" } }),
             &["row", "values", "reason"],
         ),
@@ -159,7 +159,7 @@ pub fn tools() -> Vec<Value> {
         ),
         tool(
             "base_drop",
-            "Retire a whole base that has no active row, with the reason. A base with active rows is refused and the answer gives their number. The base is hidden from base_list, not erased: base_create with the same name and columns brings it back.",
+            "Retire (hide, not erase) a base that has no active row, with the reason. base_create with the same name and columns brings it back.",
             json!({ "base": { "type": "string" }, "reason": { "type": "string" } }),
             &["base", "reason"],
         ),

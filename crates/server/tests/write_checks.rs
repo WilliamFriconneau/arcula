@@ -186,7 +186,7 @@ async fn the_tags_tool_counts_by_space_and_shows_the_registry() {
     assert!(err, "{missing}");
     let (_, tools) = tool_list(&app, &key).await;
     let entry = tools.iter().find(|t| t["name"] == "tags").unwrap();
-    assert!(entry["description"].as_str().unwrap().contains("Read only"));
+    assert_eq!(entry["annotations"]["readOnlyHint"], true);
 }
 
 async fn tool_list(app: &axum::Router, key: &str) -> (bool, Vec<Value>) {

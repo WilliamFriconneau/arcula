@@ -847,7 +847,6 @@ pub(crate) const ACCOUNT_PASSWORD_TOO_SHORT: Label = Label(
 );
 pub(crate) const ONBOARDING_KEY_HEADING: Label = Label("Votre clé d'accès", "Your access key");
 pub(crate) const ONBOARDING_KEY_DOWNLOAD: Label = Label("Le fichier a été téléchargé automatiquement. Elle ne sera plus jamais affichée : gardez ce fichier dans votre gestionnaire de mots de passe.", "Arcula downloaded the file and will only display this key once. Keep the file in your password manager.");
-pub(crate) const ONBOARDING_COPY: Label = Label("Copier", "Copy");
 pub(crate) const ONBOARDING_INVALID_ACCOUNT: Label = Label(
     "Nom de compte invalide : lettres minuscules, chiffres, point, tiret, 2 à 41 caractères.",
     "Enter an account name of 2 to 41 characters using lowercase letters, digits, dots or hyphens.",

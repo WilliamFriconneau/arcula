@@ -10,7 +10,7 @@
 <div class="card">
   <h3>On your own server</h3>
   <p>Arcula is free and open-source software. You need a Linux computer that stays on, with Git and Rust installed.</p>
-  <pre>git clone &lt;Arcula repository URL&gt;
+  <pre data-copy>git clone &lt;Arcula repository URL&gt;
 cd arcula
 cargo build --release
 sudo ARCULA_BIN=./target/release/arcula sh scripts/install-linux.sh</pre>
@@ -30,7 +30,7 @@ sudo ARCULA_BIN=./target/release/arcula sh scripts/install-linux.sh</pre>
 
 <h2 id="assistant">3. Connect your assistant</h2>
 <p>Give your assistant this address for its MCP server connection:</p>
-<pre>@@URL@@</pre>
+<pre data-copy>@@URL@@</pre>
 <p>The first time you connect, Arcula opens a page. Sign in, check the application's name, select the permissions you want to grant, then choose <strong lang="fr">Autoriser</strong> (Authorize).</p>
 <p><img src="/brancher/autorisation.png" alt="Arcula's Authorize access screen with checkboxes for reading, writing and submitting notes" style="max-width:100%;border:1px solid var(--line);border-radius:12px"></p>
 <p class="muted">The screenshots show the French interface on a test server with a fictional account. Claude Code and Codex were tested end to end with Arcula. The other steps come from each vendor's official documentation, consulted on 10 December 2026. Adapt the example questions to your needs.</p>
@@ -38,11 +38,11 @@ sudo ARCULA_BIN=./target/release/arcula sh scripts/install-linux.sh</pre>
 <div class="card">
   <h3>Claude (web and desktop)</h3>
   <ol>
-    <li>Open <code>claude.ai/customize/connectors</code>.</li>
-    <li>Choose <strong>Add</strong>, then <strong>Add custom connector</strong>.</li>
-    <li>Paste the address, then choose <strong>Continue</strong>. Keep the detected settings.</li>
+    <li><a class="btn" href="@@CLAUDE@@" target="_blank" rel="noopener">Add to Claude</a></li>
+    <li>Claude opens its form already filled in. Check the address, then choose <strong>Continue</strong>. Keep the detected settings.</li>
     <li>Choose <strong>Add</strong>, then <strong>Connect</strong> and grant access on the Arcula page.</li>
   </ol>
+  <p class="muted">If the form does not open: <code>claude.ai/customize/connectors</code>, <strong>Add</strong>, <strong>Add custom connector</strong>, then paste the address.</p>
   <p class="muted">The free plan allows one custom connector. On Team and Enterprise plans, an owner adds it for the organization first.</p>
   <p><strong>Try asking:</strong> “What is on my to-do list in Arcula?”</p>
   <p class="muted"><a href="https://claude.com/docs/connectors/custom/add-unlisted">Official documentation</a></p>
@@ -50,7 +50,7 @@ sudo ARCULA_BIN=./target/release/arcula sh scripts/install-linux.sh</pre>
 
 <div class="card">
   <h3>Claude Code (tested)</h3>
-  <pre>claude mcp add --transport http arcula @@URL@@
+  <pre data-copy>claude mcp add --transport http arcula @@URL@@
 claude mcp login arcula
 claude mcp get arcula</pre>
   <p>Output from the test server:</p>
@@ -78,7 +78,7 @@ arcula:
 
 <div class="card">
   <h3>Codex CLI (tested)</h3>
-  <pre>codex mcp add arcula --url @@URL@@
+  <pre data-copy>codex mcp add arcula --url @@URL@@
 codex mcp list</pre>
   <p>Adding Arcula automatically opens the authorization page. Output from the test server:</p>
   <pre>Successfully logged in.
@@ -102,9 +102,9 @@ arcula  @@URL@@  -  enabled  OAuth</pre>
 
 <div class="card">
   <h3>Gemini CLI</h3>
-  <pre>gemini mcp add --transport http arcula @@URL@@</pre>
+  <pre data-copy>gemini mcp add --transport http arcula @@URL@@</pre>
   <p>Then, in Gemini CLI:</p>
-  <pre>/mcp auth arcula</pre>
+  <pre data-copy>/mcp auth arcula</pre>
   <p><strong>Try asking:</strong> “List the spaces in my Arcula memory.”</p>
   <p class="muted"><a href="https://github.com/google-gemini/gemini-cli/blob/main/docs/tools/mcp-server.md">Official documentation</a></p>
 </div>
@@ -123,7 +123,7 @@ arcula  @@URL@@  -  enabled  OAuth</pre>
 
 <div class="card">
   <h3>Mistral Vibe CLI</h3>
-  <pre>vibe mcp add arcula --url @@URL@@</pre>
+  <pre data-copy>vibe mcp add arcula --url @@URL@@</pre>
   <p><strong>Try asking:</strong> “What decisions have I recorded in Arcula for this project?”</p>
   <p class="muted"><a href="https://docs.mistral.ai/vibe/code/cli/mcp-servers">Official documentation</a></p>
 </div>
@@ -141,7 +141,7 @@ arcula  @@URL@@  -  enabled  OAuth</pre>
 
 <div class="card">
   <h3>OpenCode</h3>
-  <pre>opencode mcp add arcula --url @@URL@@
+  <pre data-copy>opencode mcp add arcula --url @@URL@@
 opencode mcp auth arcula
 opencode mcp list</pre>
   <p><strong>Try asking:</strong> “Read my Arcula to-do list.”</p>

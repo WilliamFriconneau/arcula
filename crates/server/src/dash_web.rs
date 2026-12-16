@@ -693,13 +693,8 @@ fn render_page(
     }
     body.push_str("</div>");
     if cards.iter().any(|c| c["type"] == "vega" || c["kind"] == "vega") {
-        // Libraries inlined (vendored in the binary, no CDN, no <script src>):
-        // each bare <script> receives the page nonce from the CSP middleware.
-        for lib in [vendor::VEGA, vendor::VEGA_LITE, vendor::VEGA_EMBED] {
-            body.push_str("<script>");
-            body.push_str(lib);
-            body.push_str("</script>");
-        }
+        // Libraries vendored in the binary, no CDN: local cached files, with the page nonce.
+        body.push_str(&vendor::script_tags());
         body.push_str(VEGA_RENDER);
     }
     let mut response = page(&title, &body).into_response();

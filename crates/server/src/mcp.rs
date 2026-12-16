@@ -168,7 +168,12 @@ pub fn dispatch(app: &App, auth: &KeyAuth, request: &Value) -> Option<Value> {
         })),
         "ping" => Ok(json!({})),
         "tools/list" => Ok(json!({ "tools": tools_for(auth) })),
-        "tools/call" => Ok(call_tool(app, auth, &params)),
+        "tools/call" => {
+            let mut result = call_tool(app, auth, &params);
+            let name = params.get("name").and_then(Value::as_str).unwrap_or("");
+            crate::slim::response(name, &params["arguments"], &mut result);
+            Ok(result)
+        }
         other => Err((-32601, format!("method not found: {other}"))),
     };
 
@@ -210,6 +215,11 @@ pub fn tools_for(auth: &KeyAuth) -> Vec<Value> {
     }
     tools
 }
+
+/// Older names of recall, read, remember, retire and spaces. Still answered, for the
+/// programs and the command line that use them, but no longer offered: two tools for one
+/// action cost tokens in every conversation and make the choice harder.
+const SUPERSEDED: &[&str] = &["spaces_list", "memory_search", "memory_read", "memory_write", "memory_retract"];
 
 pub const READ_ONLY: &[&str] = &[
     "aide", "status", "whoami", "stats", "spaces_list", "memory_search", "memory_read", "todo",
@@ -266,7 +276,7 @@ fn tools_unannotated(auth: &KeyAuth) -> Vec<Value> {
     }
     commands::COMMANDS
         .iter()
-        .filter(|spec| !spec.admin_only || auth.is_admin())
+        .filter(|spec| (!spec.admin_only || auth.is_admin()) && !SUPERSEDED.contains(&spec.name))
         .map(commands::tool_json)
         .chain(crate::compat::tools())
         .chain(crate::daily::tools(auth))

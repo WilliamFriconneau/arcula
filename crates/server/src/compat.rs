@@ -3,7 +3,7 @@
 //! list, recall, read, remember, supersede, pin, ...), so that an assistant can be pointed at
 //! this server by changing only its address. They run on the same journal as the other tools.
 
-use std::collections::BTreeSet;
+use std::collections::{BTreeSet, HashMap};
 
 use arcula_core::{
     EventKind, KeyAuth, NewEvent, Note, NotePayload, NoteStatus, RestoreConflict, State, SupersedeConflict, UpdateConflict,
@@ -57,22 +57,22 @@ fn tool(name: &str, description: &str, properties: Value, required: &[&str]) -> 
 }
 
 fn id_schema() -> Value {
-    json!({ "type": "string", "description": "Identifiant complet, préfixe hexadécimal d'au moins 8 caractères, ou @alias." })
+    json!({ "type": "string", "description": "Id, prefix of 8+ characters, or @alias." })
 }
 
 pub fn tools() -> Vec<Value> {
     let tags = json!({ "type": "array", "items": { "type": "string" } });
     vec![
-        tool("access", "Show what this connection may do: account, scope, and the spaces it can see or write. Read only. Call it when a write fails with forbidden, to see which spaces are allowed.", json!({}), &[]),
+        tool("access", "What this connection may do: account, scope, spaces it can see or write. Call it when a write is forbidden.", json!({}), &[]),
         tool(
             "start",
-            "Call once at the start of a conversation. Returns the rights of the connection, the todo list, standing instructions, the journal, notes addressed to the agent and state notes to verify. Read only.",
+            "Call once at the start of a conversation: rights, todo, standing instructions, journal, notes for the agent, state notes to verify.",
             json!({ "agent": { "type": "string" } }),
             &[],
         ),
         tool(
             "spaces",
-            "List the spaces this key can see, with their counts of active notes, pinned notes, tables and todos. Read only. Call it to pick the right space before writing, instead of inventing a space name.",
+            "List the visible spaces with their counts of notes, pinned notes and tables, and their todo. Call it to pick a space before writing; never invent a name. short true gives names only.",
             json!({
                 "parent": { "type": "string" }, "writable": { "type": "boolean" },
                 "short": { "type": "boolean" }, "cursor": { "type": "string" }
@@ -81,13 +81,13 @@ pub fn tools() -> Vec<Value> {
         ),
         tool(
             "tags",
-            "List the tags in use with the number of notes that carry each one, most used first. Call it before tagging a note, to reuse an existing tag instead of inventing a variant. space counts one space only; query keeps tags containing the text (case and accents ignored); limit caps the list (default 100, maximum 500): the response says total, returned and truncated, so a cut list is never silent. aliases maps each alias to the canonical tag that replaces it at write time. Read only.",
+            "List the tags in use with their number of notes, most used first. Call it before tagging, to reuse a tag. query keeps tags containing the text (case and accents ignored); limit default 100, maximum 500. aliases maps each alias to the tag that replaces it at write time.",
             json!({ "space": { "type": "string" }, "query": { "type": "string" }, "limit": { "type": "integer" } }),
             &[],
         ),
         tool(
             "list",
-            "List notes of one space (with its sub-spaces) or of all readable spaces, newest first. Filter with pinned, tags (tags_mode all, the default, needs every tag; any needs at least one), since (unix seconds: created or updated at or after), until (unix seconds: created at or before) or status. Use since and until together for a period. Use limit and cursor to page; full true returns whole texts instead of excerpts. Read only. To find a note by its words, use recall.",
+            "List notes of one space (with its sub-spaces) or of all spaces, newest first; to search words, use recall. Filters: pinned, tags (tags_mode all by default, or any), since (unix seconds, created or updated), until (created), status. 30 notes by default (limit up to 200, then cursor). Long notes come as an excerpt with truncated true: read gives one whole, full true gives them all.",
             json!({
                 "space": { "type": "string" }, "pinned": { "type": "boolean" },
                 "tags": tags, "since": { "type": "integer" }, "until": { "type": "integer" }, "tags_mode": { "type": "string", "enum": ["all", "any"] },
@@ -98,7 +98,7 @@ pub fn tools() -> Vec<Value> {
         ),
         tool(
             "recall",
-            "Search notes: every word of the query must appear in the note. Narrow with space, tags (tags_mode all or any), since, until (unix seconds, creation date at or before) or pinned. Read only. If nothing comes back, try fewer or shorter words, drop the filters, or call tags to see the vocabulary in use.",
+            "Search notes: every word of query must appear in the note. Filters: space, tags (tags_mode all or any), since, until (unix seconds), pinned. Best 10 by default (limit up to 200, then cursor). Short notes come whole; long ones as an excerpt plus the snippet around the match, with truncated true: read gives one whole, full true gives them all. Nothing found: use fewer or shorter words, or drop filters.",
             json!({
                 "query": { "type": "string" }, "space": { "type": "string" }, "pinned": { "type": "boolean" },
                 "tags": tags, "since": { "type": "integer" }, "until": { "type": "integer" }, "tags_mode": { "type": "string", "enum": ["all", "any"] }, "limit": { "type": "integer" },
@@ -106,58 +106,58 @@ pub fn tools() -> Vec<Value> {
             }),
             &["query"],
         ),
-        tool("read", "Read one note in full by id, hexadecimal prefix of at least 8 characters, or @alias. Read only. On not_found, find the id again with recall or list.", json!({ "id": id_schema() }), &["id"]),
+        tool("read", "Read one note in full, by id or @alias.", json!({ "id": id_schema() }), &["id"]),
         tool(
             "remember",
-            "Write ONE fact per note, with a clear first line as title, in the right space (see spaces). Before writing, recall to check the fact is not already there; to correct or update a known note, use supersede, never a second note. Outcomes: created; duplicate (an identical note exists, nothing written, existing_id says which: read it, do not retry); similar (written, but matches lists close notes with scores: if it restates one, supersede that note and retire the new one); replayed (same origin already written). force true writes anyway. origin [app, id] makes the call safe to retry; also_in writes linked copies in other spaces. row {base, values, origin} writes a base row in the same call, all or nothing: some spaces carry write rules (start and regles_lire list them) that REFUSE a note of a given kind (for example tagged signe/*) unless its row is sent with it; the refusal names the base, the columns and an example call. Tags go through the account tag registry: aliases are replaced (tags_normalized) and look-alike new tags are reported in warnings (reuse the suggested tag). If a warning mentions personal data, rewrite without it or set allow_personal only when it is intended.",
+            "Write ONE fact per note, with a clear first line as title, in the right space (see spaces). recall first: to correct or update a known note use supersede, never a second note. Outcomes: created; duplicate (nothing written, see existing_id, do not retry); similar (written, matches lists close notes: if it restates one, supersede that one and retire the new one); replayed (same origin). force true writes a duplicate anyway. origin [app, id] makes a retry safe; also_in writes linked copies in other spaces. Some spaces have write rules (see start, regles_lire) that refuse some notes unless a base row is sent in row; the refusal gives an example call. warnings report a look-alike tag (reuse the suggested one) or personal data (rewrite, or allow_personal when intended).",
             json!({
                 "space": { "type": "string" }, "text": { "type": "string" }, "tags": tags,
                 "also_in": { "type": "array", "items": { "type": "string" } },
                 "origin": { "type": "array", "items": { "type": "string" } }, "at": { "type": "integer" },
                 "allow_personal": { "type": "boolean" }, "force": { "type": "boolean" },
-                "row": { "type": "object", "description": "A row to write in a base together with the note, all or nothing: {base (name or id), values {column: value}, origin [app, id] (optional, makes a retry safe), at (optional)}. Required when a write rule of the space matches the tags of the note (see start or regles_lire)." },
-                "rows": { "type": "array", "items": { "type": "object" }, "description": "Several rows, same shape as row." }
+                "row": { "type": "object", "description": "Base row written with the note, all or nothing: {base, values {column: value}, origin?, at?}." },
+                "rows": { "type": "array", "items": { "type": "object" }, "description": "Several rows like row." }
             }),
             &["space", "text"],
         ),
         tool(
             "remember_many",
-            "Write several notes in one space in one call, one fact per note. Each note gets its own outcome and messages (created, duplicate, similar or replayed), exactly as with remember, and a duplicate does not stop the others. force true writes them all anyway. Use remember for a single note.",
+            "Write several notes in one space, one fact per note. Each gets its own outcome, as with remember; a duplicate does not stop the others.",
             json!({ "space": { "type": "string" }, "notes": { "type": "array", "items": { "type": "object" } }, "allow_personal": { "type": "boolean" }, "force": { "type": "boolean" } }),
             &["space", "notes"],
         ),
         tool(
             "supersede",
-            "Correct or update a note: replaces it with a new version in the same space. Use it whenever a fact changes, instead of writing a second note. The old version stays in history (see history); pin and tags follow unless tags are given, and given tags go through the tag registry like in remember. reason says why it changed. expected_version (the version field of the note as you read it) makes the update safe against concurrent edits: if the note changed or was already replaced, nothing is written and outcome conflict returns the current version to merge with, then retry on it. On not_found, find the id again with recall; the note must still be active.",
-            json!({ "id": id_schema(), "text": { "type": "string" }, "reason": { "type": "string" }, "tags": tags, "allow_personal": { "type": "boolean" }, "expected_version": { "type": "integer", "description": "Version of the note as last read; on mismatch nothing is written and the current version is returned." } }),
+            "Correct or update an active note with a new version (whole text), whenever a fact changes. The old one stays in history; pin and tags follow unless tags are given. reason says why. With expected_version, if the note changed meanwhile nothing is written and outcome conflict returns the current version: merge, then retry on it.",
+            json!({ "id": id_schema(), "text": { "type": "string" }, "reason": { "type": "string" }, "tags": tags, "allow_personal": { "type": "boolean" }, "expected_version": { "type": "integer", "description": "version of the note as last read." } }),
             &["id", "text", "reason"],
         ),
-        tool("retire", "Retire a note that is wrong or no longer relevant, with the reason. The note disappears from list and recall but stays in history and can be brought back with restore. To correct a note rather than drop it, use supersede.", json!({ "id": id_schema(), "reason": { "type": "string" } }), &["id", "reason"]),
-        tool("restore", "Bring back a retired note so it is active again. Safe to repeat.", json!({ "id": id_schema() }), &["id"]),
+        tool("retire", "Retire a wrong or outdated note, with the reason. It leaves list and recall, stays in history; restore brings it back. To correct it, use supersede.", json!({ "id": id_schema(), "reason": { "type": "string" } }), &["id", "reason"]),
+        tool("restore", "Bring back a retired note, active again.", json!({ "id": id_schema() }), &["id"]),
         tool(
             "pin",
-            "Pin an active note so it comes first and is shown at the start of conversations; pinned false unpins it. Safe to repeat. Pin only what must always be known.",
+            "Pin a note so it shows at the start of conversations; pinned false unpins it. Pin only what must always be known.",
             json!({ "id": id_schema(), "pinned": { "type": "boolean" } }),
             &["id"],
         ),
-        tool("tags_set", "Replace the whole tag list of a note (send the complete final list, not just the new tag). Call tags first to reuse existing tags. A tag that is an alias in the account's tag registry is replaced by its canonical tag (reported in tags_normalized); a new tag close to an existing one is kept and reported in warnings.", json!({ "id": id_schema(), "tags": tags }), &["id", "tags"]),
+        tool("tags_set", "Replace the whole tag list of a note (send the complete final list). Call tags first to reuse existing tags. Aliases are replaced (tags_normalized); look-alike tags are reported in warnings.", json!({ "id": id_schema(), "tags": tags }), &["id", "tags"]),
         tool(
             "move",
-            "Move notes to another space when they were written in the wrong one. Give the ids and to_space; the notes keep their history.",
+            "Move notes to another space; they keep their history.",
             json!({ "ids": { "type": "array", "items": { "type": "string" } }, "to_space": { "type": "string" }, "allow_personal": { "type": "boolean" } }),
             &["ids", "to_space"],
         ),
-        tool("history", "List the versions of a note, oldest first, with reasons. Read only. Use it to see what a supersede changed.", json!({ "id": id_schema() }), &["id"]),
-        tool("confirm", "Confirm that a state note (tag etat) is still true, without rewriting it. Safe to repeat. If it is no longer true, use supersede instead.", json!({ "id": id_schema() }), &["id"]),
+        tool("history", "List the versions of a note, oldest first, with reasons.", json!({ "id": id_schema() }), &["id"]),
+        tool("confirm", "Confirm that a state note (tag etat) is still true. If it is not, use supersede.", json!({ "id": id_schema() }), &["id"]),
         tool(
             "review",
-            "List state notes (tag etat) neither written nor confirmed for a number of days (30 by default), oldest first. Read only. For each one, confirm it if still true or supersede it.",
+            "List state notes (tag etat) neither written nor confirmed for days (30 by default), oldest first. Then confirm or supersede each.",
             json!({ "space": { "type": "string" }, "days": { "type": "integer" } }),
             &[],
         ),
         tool(
             "space_create",
-            "Create a space with a short name, a human label and an optional parent space. Check spaces first: do not create a space that already exists.",
+            "Create a space: short name, human label, optional parent. Check spaces first.",
             json!({ "name": { "type": "string" }, "label": { "type": "string" }, "parent": { "type": "string" } }),
             &["name", "label"],
         ),
@@ -169,13 +169,13 @@ pub fn tools() -> Vec<Value> {
         ),
         tool(
             "space_retire",
-            "Retire a space that no longer holds active notes (except todos), tables or active sub-spaces; it is hidden, not erased. If it refuses, move or retire what it still holds first.",
+            "Retire (hide, not erase) a space with no active notes (except todos), tables or sub-spaces left.",
             json!({ "space": { "type": "string" } }),
             &["space"],
         ),
         tool(
             "alias_set",
-            "Give a note a stable name (@name) usable in place of its id. Safe to repeat with the same target.",
+            "Give a note a stable name (@name) usable in place of its id.",
             json!({ "name": { "type": "string" }, "id": id_schema() }),
             &["name", "id"],
         ),
@@ -338,8 +338,13 @@ fn excerpt(text: &str, chars: usize) -> (&str, bool) {
     }
 }
 
-/// More than this many hits are shown compact unless `full` is asked.
+/// More than this many hits are all shown compact unless `full` is asked.
 const COMPACT_ABOVE: usize = 10;
+/// On a shorter page, a note up to this length is shown whole; a longer one is an excerpt.
+const WHOLE_CHARS: usize = 800;
+/// Notes per page when the caller gives no limit.
+const RECALL_DEFAULT: u64 = 10;
+const LIST_DEFAULT: u64 = 30;
 const EXCERPT_CHARS: usize = 200;
 /// Maximum characters of a rendered MCP response.
 const RESPONSE_CAP: usize = 24_000;
@@ -921,6 +926,30 @@ fn run(app: &App, auth: &KeyAuth, name: &str, args: &Value) -> Result<Value, Fai
                 None => 0,
             };
             let paged = args.get("cursor").and_then(Value::as_str).is_some();
+            // One pass over the notes, instead of one per space.
+            let mut counts: HashMap<&str, (usize, usize, Option<&str>)> = HashMap::new();
+            let mut bases: HashMap<&str, usize> = HashMap::new();
+            if !short {
+                for note in state.notes.values() {
+                    if note.account != account || !matches!(note.status, NoteStatus::Active | NoteStatus::Confirmed) {
+                        continue;
+                    }
+                    let (notes, pinned, todo) = counts.entry(note.space.as_str()).or_default();
+                    *notes += 1;
+                    if note.pinned {
+                        *pinned += 1;
+                        if note.tags.iter().any(|t| t == "todo") {
+                            // Always the same one when a space has several.
+                            if todo.is_none_or(|known| note.id.as_str() < known) {
+                                *todo = Some(note.id.as_str());
+                            }
+                        }
+                    }
+                }
+                for base in state.live_bases(&account) {
+                    *bases.entry(base.space.as_str()).or_default() += 1;
+                }
+            }
             let mut entries: Vec<(Value, Value)> = Vec::new();
             for ((owner, space), info) in &state.spaces {
                 if owner != &account || !auth.allows_space(space) {
@@ -939,21 +968,11 @@ fn run(app: &App, auth: &KeyAuth, name: &str, args: &Value) -> Result<Value, Fai
                 let value = if short {
                     json!({ "name": space, "label": info.label, "parent": info.parent })
                 } else {
-                    let notes: Vec<&Note> = state
-                        .notes_in(&account, space)
-                        .into_iter()
-                        .filter(|n| matches!(n.status, NoteStatus::Active | NoteStatus::Confirmed))
-                        .collect();
-                    let pinned = notes.iter().filter(|n| n.pinned).count();
-                    let todo = notes
-                        .iter()
-                        .filter(|n| n.pinned && n.tags.iter().any(|t| t == "todo"))
-                        .map(|n| n.id.clone())
-                        .next();
-                    let bases = state.live_bases(&account).filter(|b| b.space == *space).count();
+                    let (notes, pinned, todo) = counts.get(space.as_str()).copied().unwrap_or_default();
+                    let bases = bases.get(space.as_str()).copied().unwrap_or(0);
                     json!({
                         "name": space, "label": info.label, "parent": info.parent,
-                        "notes": notes.len(), "files": 0, "bases": bases, "pinned": pinned, "todo": todo, "writable": writable
+                        "notes": notes, "files": 0, "bases": bases, "pinned": pinned, "todo": todo, "writable": writable
                     })
                 };
                 entries.push((value.clone(), shrink(&value)));
@@ -1028,7 +1047,7 @@ fn run(app: &App, auth: &KeyAuth, name: &str, args: &Value) -> Result<Value, Fai
             };
             let tags = tags_arg(args, "tags").unwrap_or_default();
             let full = args.get("full").and_then(Value::as_bool).unwrap_or(false);
-            let limit = args.get("limit").and_then(Value::as_u64).unwrap_or(if name == "list" { 200 } else { 50 }).clamp(1, 200) as usize;
+            let limit = args.get("limit").and_then(Value::as_u64).unwrap_or(if name == "list" { LIST_DEFAULT } else { RECALL_DEFAULT }).clamp(1, 200) as usize;
             let query = args
                 .get("query")
                 .and_then(Value::as_str)
@@ -1046,7 +1065,7 @@ fn run(app: &App, auth: &KeyAuth, name: &str, args: &Value) -> Result<Value, Fai
                 None => 0,
             };
             let paged = args.get("cursor").and_then(Value::as_str).is_some();
-            let mut found: Vec<&Note> = state
+            let matched: Vec<(usize, &Note)> = state
                 .notes
                 .values()
                 .filter(|n| n.account == account && auth.allows_space(&n.space))
@@ -1062,42 +1081,42 @@ fn run(app: &App, auth: &KeyAuth, name: &str, args: &Value) -> Result<Value, Fai
                     tags.is_empty()
                         || if tags_any { tags.iter().any(|t| n.tags.contains(t)) } else { tags.iter().all(|t| n.tags.contains(t)) }
                 })
-                .filter(|n| {
-                    words.is_empty() || {
-                        let hay = format!("{} {} {} {}", n.title, n.body, n.tags.join(" "), n.space).to_lowercase();
-                        words.iter().all(|w| hay.contains(w))
+                .filter_map(|n| {
+                    if words.is_empty() {
+                        return Some((0, n));
                     }
+                    // The text is folded once: to filter and, for recall, to rank.
+                    let hay = format!("{} {} {} {}", n.title, n.body, n.tags.join(" "), n.space).to_lowercase();
+                    if !words.iter().all(|w| hay.contains(w)) {
+                        return None;
+                    }
+                    let occurrences: usize = if name == "recall" { words.iter().map(|w| hay.matches(w).count()).sum() } else { 0 };
+                    Some((occurrences, n))
                 })
                 .collect();
-            if name == "recall" {
+            let found: Vec<&Note> = if name == "recall" {
                 // An exact title can be the intended note even when a long journal repeats
                 // the search terms. For all other matches, keep the existing relevance order.
-                let relevance = |note: &&Note| {
-                    if words.is_empty() {
-                        return (false, 0);
-                    }
-                    let exact_title = note.title
-                        .to_lowercase()
-                        .split_whitespace()
-                        .eq(words.iter().map(String::as_str));
-                    let hay =
-                        format!("{} {} {} {}", note.title, note.body, note.tags.join(" "), note.space)
-                            .to_lowercase();
-                    let occurrences: usize = words.iter().map(|w| hay.matches(w).count()).sum();
-                    (exact_title, occurrences)
+                let exact_title = |note: &Note| {
+                    !words.is_empty()
+                        && note.title.to_lowercase().split_whitespace().eq(words.iter().map(String::as_str))
                 };
-                let mut scored: Vec<_> = found.iter().map(|n| (relevance(n), *n)).collect();
+                let mut scored: Vec<_> = matched.into_iter().map(|(occurrences, n)| ((exact_title(n), occurrences), n)).collect();
                 scored.sort_by(|a, b| {
                     b.0.cmp(&a.0)
                         .then(b.1.pinned.cmp(&a.1.pinned))
                         .then(b.1.updated_at.cmp(&a.1.updated_at))
                 });
-                found = scored.into_iter().map(|(_, n)| n).collect();
-            } else if pinned == Some(true) {
-                found.sort_by(|a, b| b.updated_at.cmp(&a.updated_at));
+                scored.into_iter().map(|(_, n)| n).collect()
             } else {
-                found.sort_by(|a, b| b.created_at.cmp(&a.created_at).then(a.id.cmp(&b.id)));
-            }
+                let mut found: Vec<&Note> = matched.into_iter().map(|(_, n)| n).collect();
+                if pinned == Some(true) {
+                    found.sort_by(|a, b| b.updated_at.cmp(&a.updated_at));
+                } else {
+                    found.sort_by(|a, b| b.created_at.cmp(&a.created_at).then(a.id.cmp(&b.id)));
+                }
+                found
+            };
             // A note is "newer" when an active version replaces it (anywhere in the account).
             let mut newer: std::collections::HashMap<&str, &str> = std::collections::HashMap::new();
             for n in state.notes.values() {
@@ -1110,16 +1129,26 @@ fn run(app: &App, auth: &KeyAuth, name: &str, args: &Value) -> Result<Value, Fai
             }
             let total = found.len();
             let page: Vec<&Note> = found.iter().skip(offset).take(limit).copied().collect();
-            let compact = !full && page.len() > COMPACT_ABOVE;
+            // A single hit is whole: it would be read next anyway.
+            let compact = |note: &Note| {
+                !full
+                    && (page.len() > COMPACT_ABOVE
+                        || (page.len() > 1 && note.body.chars().nth(WHOLE_CHARS).is_some()))
+            };
             let entries: Vec<(Value, Value)> = page
                 .iter()
                 .map(|n| {
                     let newer_id = newer.get(n.id.as_str()).copied();
+                    let compact = compact(n);
                     if name == "recall" {
-                        let shown = json!({
-                            "fact": annotated(n, compact, now, newer_id),
-                            "snippet": snippet_of(&n.body, &words),
-                        });
+                        let mut shown = json!({ "fact": annotated(n, compact, now, newer_id) });
+                        // Only a passage that the text or the excerpt does not already show.
+                        if shown["fact"]["truncated"] == json!(true) {
+                            let snippet = snippet_of(&n.body, &words);
+                            if shown["fact"]["excerpt"] != json!(snippet) {
+                                shown["snippet"] = json!(snippet);
+                            }
+                        }
                         let fallback = json!({
                             "fact": fact_compact(n, now),
                             "snippet": snippet_of(&n.body, &words),
@@ -1147,6 +1176,9 @@ fn run(app: &App, auth: &KeyAuth, name: &str, args: &Value) -> Result<Value, Fai
                 (offset + kept < total).then(|| cursor_make(&scope, offset + kept))
             }, &assemble);
             if name == "recall" {
+                if out["next_cursor"].is_string() {
+                    out["total"] = json!(total);
+                }
                 let mut probe = json!({});
                 crate::rules::attach_debt(app, &state, auth, args.get("space").and_then(Value::as_str), &mut probe);
                 if probe.get("write_debt").is_some() {

@@ -59,8 +59,11 @@ fn registry_matches_both_surfaces() {
         .into_iter()
         .filter(|name| !compat.contains(name))
         .collect();
+    // Answered but not offered: recall, read, remember, retire and spaces do the same.
+    let older = ["memory_read", "memory_retract", "memory_search", "memory_write", "spaces_list"];
+    let offered: BTreeSet<&str> = registry.iter().copied().filter(|name| !older.contains(name)).collect();
     assert_eq!(
-        registry,
+        offered,
         mcp.iter().map(String::as_str).collect::<BTreeSet<_>>(),
         "MCP tools differ from the registry"
     );
@@ -120,7 +123,7 @@ async fn memory_key_neither_lists_nor_calls_admin_tools() {
     )
     .await;
     let names = tool_names(&listed);
-    assert!(names.contains(&"memory_search".to_string()));
+    assert!(names.contains(&"recall".to_string()));
     assert!(names.contains(&"aide".to_string()));
     for hidden in [
         "status",

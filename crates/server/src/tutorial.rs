@@ -29,7 +29,7 @@ const FRENCH_BODY: &str = r##"<h1>Brancher Arcula à votre IA</h1>
 <div class="card">
   <h3>Sur votre propre serveur</h3>
   <p>Arcula est un logiciel libre. Il vous faut un ordinateur sous Linux qui reste allumé, avec Git et Rust.</p>
-  <pre>git clone &lt;adresse du dépôt Arcula&gt;
+  <pre data-copy>git clone &lt;adresse du dépôt Arcula&gt;
 cd arcula
 cargo build --release
 sudo ARCULA_BIN=./target/release/arcula sh scripts/install-linux.sh</pre>
@@ -49,7 +49,7 @@ sudo ARCULA_BIN=./target/release/arcula sh scripts/install-linux.sh</pre>
 
 <h2 id="assistant">3. Brancher votre assistant</h2>
 <p>L'adresse à donner à chaque assistant (le « serveur MCP », c'est-à-dire la prise sur laquelle il se branche) :</p>
-<pre>@@URL@@</pre>
+<pre data-copy>@@URL@@</pre>
 <p>La première fois, une page Arcula s'ouvre. Connectez-vous, vérifiez le nom de l'application, cochez les droits voulus, puis <strong>Autoriser</strong>.</p>
 <p><img src="/brancher/autorisation.png" alt="Écran Arcula « Autoriser l'accès » avec les cases lire, écrire et déposer" style="max-width:100%;border:1px solid var(--line);border-radius:12px"></p>
 <p class="muted">Capture d'une instance d'essai avec un compte inventé. Seuls Claude Code et Codex ont été essayés de bout en bout avec Arcula. Pour les autres, les étapes viennent de la documentation officielle de chaque éditeur, consultée le 10 décembre 2026, sans capture de leurs écrans. Les questions sont des exemples à adapter.</p>
@@ -57,11 +57,11 @@ sudo ARCULA_BIN=./target/release/arcula sh scripts/install-linux.sh</pre>
 <div class="card">
   <h3>Claude (web et application de bureau)</h3>
   <ol>
-    <li>Ouvrez <code>claude.ai/customize/connectors</code>.</li>
-    <li>Choisissez <strong>Add</strong>, puis <strong>Add custom connector</strong>.</li>
-    <li>Collez l'adresse, puis <strong>Continue</strong>. Gardez les réglages détectés.</li>
+    <li><a class="btn" href="@@CLAUDE@@" target="_blank" rel="noopener">Ajouter à Claude</a></li>
+    <li>Claude ouvre son formulaire déjà rempli. Vérifiez l'adresse, puis <strong>Continue</strong>. Gardez les réglages détectés.</li>
     <li>Choisissez <strong>Add</strong>, puis <strong>Connect</strong> et autorisez sur la page Arcula.</li>
   </ol>
+  <p class="muted">Si le formulaire ne s'ouvre pas : <code>claude.ai/customize/connectors</code>, <strong>Add</strong>, <strong>Add custom connector</strong>, puis collez l'adresse.</p>
   <p class="muted">L'offre gratuite permet un seul connecteur personnalisé. En Team et Enterprise, un propriétaire l'ajoute d'abord pour l'organisation.</p>
   <p><strong>À demander :</strong> « Que dit ma todo dans Arcula ? »</p>
   <p class="muted"><a href="https://claude.com/docs/connectors/custom/add-unlisted">Documentation officielle</a></p>
@@ -69,7 +69,7 @@ sudo ARCULA_BIN=./target/release/arcula sh scripts/install-linux.sh</pre>
 
 <div class="card">
   <h3>Claude Code (essayé)</h3>
-  <pre>claude mcp add --transport http arcula @@URL@@
+  <pre data-copy>claude mcp add --transport http arcula @@URL@@
 claude mcp login arcula
 claude mcp get arcula</pre>
   <p>Résultat obtenu sur l'instance d'essai :</p>
@@ -97,7 +97,7 @@ arcula:
 
 <div class="card">
   <h3>Codex, en ligne de commande (essayé)</h3>
-  <pre>codex mcp add arcula --url @@URL@@
+  <pre data-copy>codex mcp add arcula --url @@URL@@
 codex mcp list</pre>
   <p>L'ajout ouvre de lui-même la page d'autorisation. Résultat obtenu sur l'instance d'essai :</p>
   <pre>Successfully logged in.
@@ -121,9 +121,9 @@ arcula  @@URL@@  -  enabled  OAuth</pre>
 
 <div class="card">
   <h3>Gemini CLI</h3>
-  <pre>gemini mcp add --transport http arcula @@URL@@</pre>
+  <pre data-copy>gemini mcp add --transport http arcula @@URL@@</pre>
   <p>Puis, dans Gemini CLI :</p>
-  <pre>/mcp auth arcula</pre>
+  <pre data-copy>/mcp auth arcula</pre>
   <p><strong>À demander :</strong> « Liste les espaces de ma mémoire Arcula. »</p>
   <p class="muted"><a href="https://github.com/google-gemini/gemini-cli/blob/main/docs/tools/mcp-server.md">Documentation officielle</a></p>
 </div>
@@ -142,7 +142,7 @@ arcula  @@URL@@  -  enabled  OAuth</pre>
 
 <div class="card">
   <h3>Mistral Vibe, en ligne de commande</h3>
-  <pre>vibe mcp add arcula --url @@URL@@</pre>
+  <pre data-copy>vibe mcp add arcula --url @@URL@@</pre>
   <p><strong>À demander :</strong> « Quelles décisions sont notées dans Arcula pour ce projet ? »</p>
   <p class="muted"><a href="https://docs.mistral.ai/vibe/code/cli/mcp-servers">Documentation officielle</a></p>
 </div>
@@ -160,7 +160,7 @@ arcula  @@URL@@  -  enabled  OAuth</pre>
 
 <div class="card">
   <h3>OpenCode</h3>
-  <pre>opencode mcp add arcula --url @@URL@@
+  <pre data-copy>opencode mcp add arcula --url @@URL@@
 opencode mcp auth arcula
 opencode mcp list</pre>
   <p><strong>À demander :</strong> « Lis ma todo dans Arcula. »</p>
@@ -189,6 +189,21 @@ opencode mcp list</pre>
 </div>
 <p><a href="/">Retour à l'accueil</a> · <a href="/account">Mon compte</a></p>"##;
 
+/// Opens the "add custom connector" form of Claude with the name and the address filled in; the
+/// person checks and confirms there (claude.com/docs/connectors/building/directory-vs-custom).
+pub(crate) fn claude_link(address: &str) -> String {
+    format!(
+        "https://claude.ai/customize/connectors?modal=add-custom-connector&connectorName=Arcula&connectorUrl={}",
+        crate::ui::enc(address)
+    )
+}
+
+/// Opens VS Code on the installation of the server (code.visualstudio.com/api/extension-guides/ai/mcp).
+pub(crate) fn vscode_link(address: &str) -> String {
+    let server = serde_json::json!({ "name": "arcula", "type": "http", "url": address }).to_string();
+    format!("vscode:mcp/install?{}", crate::ui::enc(&server))
+}
+
 pub async fn page(State(app): State<App>, headers: HeaderMap) -> Response {
     let language = Language::negotiate(&headers);
     let (title, body) = match language {
@@ -199,7 +214,7 @@ pub async fn page(State(app): State<App>, headers: HeaderMap) -> Response {
     localized_page(
         language,
         title,
-        &body.replace("@@URL@@", &escape(&address)),
+        &body.replace("@@URL@@", &escape(&address)).replace("@@CLAUDE@@", &escape(&claude_link(&address))),
         false,
     )
 }
