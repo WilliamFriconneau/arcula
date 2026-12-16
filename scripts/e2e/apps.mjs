@@ -648,7 +648,7 @@ try {
   const raw = process.env.ROBUSTUS_CATALOGUE_SNAPSHOTS;
   const legacyNames = raw ? ["2 Handed Kettlebell Swing", "Ab Roller"] : ["Flexion repère"];
   const legacyRows = Array.from({ length: 20 }, (_, i) => ({
-    exercice: legacyNames[i] ?? `Atelier fictif ${i}`,
+    exercice: legacyNames[i] ?? `Mouvement fictif ${i}`,
     repos_s: 45 + i,
     consigne: `Consigne fictive ${i}`,
     actif: i !== 19,
@@ -668,7 +668,7 @@ try {
     }],
   }));
   const fakeFree = [{
-    id: "demonstration", name: "Tirage d’atelier", primaryMuscles: ["lats"],
+    id: "demonstration", name: "Tirage fictif à la poulie", primaryMuscles: ["lats"],
     secondaryMuscles: ["biceps"], equipment: "cable", category: "strength",
     instructions: ["Description de recette."], level: "beginner",
   }, {
@@ -701,7 +701,9 @@ try {
   assert.ok(catalogue.rows.some(row => row.values.source === "wger" && row.values.auteur));
   assert.ok(catalogue.rows.some(row => row.values.source === "free-exercise-db" && row.values.licence === "Unlicense"));
   for (const before of legacyRows) {
-    const after = catalogue.rows.find(row => row.values.exercice === before.exercice).values;
+    const saved = await tool("base_rows", { base: newBank.id, filters: { exercice: before.exercice } });
+    assert.equal(saved.items.length, 1);
+    const after = saved.items[0].values;
     for (const [field, value] of Object.entries(before)) assert.equal(after[field], value);
   }
   if (!raw) {
@@ -752,7 +754,7 @@ try {
   assert.ok(suggestions.split("\n").length <= 60);
   if (!raw) {
     assert.match(suggestions, /Élévation fictive/);
-    assert.doesNotMatch(suggestions, /Tirage d’atelier/);
+    assert.doesNotMatch(suggestions, /Tirage fictif à la poulie/);
   }
   console.log(`ok : catalogue (${newBank.rows} lignes), rechargement idempotent, 20 lignes préservées, filtres, crédits, texte IA`);
   await browser.close();
