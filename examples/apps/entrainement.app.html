@@ -139,7 +139,7 @@ nav.tabs{position:fixed;left:0;right:0;bottom:0;top:auto;z-index:20;background:v
 main{padding-top:.55rem;padding-bottom:calc(6.5rem + env(safe-area-inset-bottom))}
 .tabs button{min-height:50px;font-size:.78rem;font-weight:600;padding-left:.1rem;padding-right:.1rem;overflow:visible;text-overflow:clip}
 .tabs button.on{background:transparent;border-color:transparent;color:var(--p-blue);font-weight:700}
-/* Barre d'onglets façon iOS : 5 onglets égaux, sans cadre, rien ne déborde (12/12). */
+/* Barre d'onglets façon iOS : 5 onglets égaux, sans cadre, rien ne déborde. */
 nav.tabs button{flex:1 1 0;min-width:0;border:0;background:transparent;border-radius:10px;white-space:nowrap}
 .go2{font-size:17px;white-space:normal;line-height:1.15;flex-wrap:wrap;row-gap:1px}
 .go2 b,.go2 .num,.go2 .at{white-space:nowrap}
@@ -152,7 +152,7 @@ nav.tabs button{flex:1 1 0;min-width:0;border:0;background:transparent;border-ra
 /* Fin de séance : la liste prend toute la hauteur, le bouton passe juste en dessous, plus de blanc. */
 .ex-wrap.done .ex-tbl{max-height:none}
 .ex-wrap.done .act2{position:static}
-/* Exercices en cartes (12/12) : seule la carte en cours est ouverte ; une carte repliée est un seul bouton. */
+/* Exercices en cartes : seule la carte en cours est ouverte ; une carte repliée est un seul bouton. */
 .ex-tbl{flex:none;max-height:none;min-height:0;overflow:visible;padding:2px .25rem 6px}
 .exc{display:block;width:100%;text-align:left;background:var(--card);border:1px solid var(--line);border-radius:16px;padding:8px 14px;margin:0 0 7px;scroll-margin-top:70px;color:var(--p-t2);font:inherit;min-height:0}
 .exc.shut{cursor:pointer}
@@ -176,7 +176,7 @@ nav.tabs button{flex:1 1 0;min-width:0;border:0;background:transparent;border-ra
 .exc .sst{display:inline-block;font-size:11px;font-weight:700;letter-spacing:.04em;text-transform:uppercase;color:var(--p-blue);margin:4px 0 2px}
 .exc.shut.ss{border-left:4px solid var(--p-blue)}
 .exc.open.ss{border-color:var(--p-blue)}
-/* Calendrier des séances (12/12). */
+/* Calendrier des séances. */
 .cal h1{margin:.2rem .25rem .6rem;font-size:1.6rem}
 .cal-h{font-size:13px;font-weight:600;text-transform:uppercase;letter-spacing:.05em;color:var(--p-t2);margin:16px .35rem 6px}
 .cal-card{display:flex;flex-direction:column;gap:2px;width:100%;text-align:left;background:var(--card);border:1px solid var(--line);border-radius:16px;padding:12px 14px;margin:0 0 8px;color:var(--p-t1);font:inherit;min-height:0}
@@ -295,7 +295,7 @@ nav.tabs button.on{background:transparent;color:var(--p-blue);font-weight:500}
 .ash,.ash-cancel{background:rgba(44,44,46,.97)}
 .ash button{min-height:56px;font-size:19px}
 .ash-cancel{min-height:56px;font-size:19px}
-/* <programme-ia> Programme : accueil, questions, aperçu, résultat, export (W1). Variables existantes de la page uniquement. */
+/* <programme-ia> Programme : accueil, questions, aperçu, résultat, export. Variables existantes de la page uniquement. */
 .pg-home{padding-bottom:24px}
 .pg-title{display:flex;align-items:center;gap:12px;margin:2px 0 0}
 .pg-title h1{margin:0}
@@ -448,7 +448,7 @@ const has=(b,...c)=>c.every(n=>b.columns.some(x=>x.name===n));
 const fit=(base,values)=>Object.fromEntries(Object.entries(values).filter(([k,v])=>v!==''&&v!=null&&has(base,k)));
 
 const on=d=>log.filter(r=>r.values.date===d&&r.values.statut!=='annulé');
-// <repos> Un jour de repos confirmé est une ligne du carnet de type « Repos » (écrite par Santé ou par l'app).
+// <repos> Un jour de repos confirmé est une ligne du carnet de type « Repos ».
 // Un jour de repos confirmé ne génère aucune séance, et une séance « Du jour »
 // générée par l'app devient caduque (annulée) si le repos a été décidé avant ou après sa génération.
 // Un repos annulé avant la génération ne compte pas. Les lignes déjà faites ne sont jamais touchées.
@@ -485,7 +485,7 @@ async function load(){
   rows=setsOf(date);
   if(!rows.length){const next=log.filter(r=>r.values.statut===TODO&&r.values.type!=='Repos'&&r.values.date>date).map(r=>r.values.date).sort()[0];if(next){date=next;rows=setsOf(date)}}
   if(rows.length&&rows.every(r=>r.values.statut===DONE)) view='end';
-  // Accueil sur le calendrier, sauf si la séance du jour est commencée (12/12).
+  // Accueil sur le calendrier, sauf si la séance du jour est commencée.
   const started=date===today()&&rows.some(r=>r.values.statut===DONE)&&rows.some(r=>r.values.statut===TODO);
   if(!started) view=pgStart()||'cal';
   const first=groups().findIndex(g=>g.sets.some(r=>r.values.statut===TODO));
@@ -532,7 +532,7 @@ async function loadOnline(){
 }
 
 // <sante-quotidienne>
-// Nuit, symptômes et humeur, lus dans les bases de l'espace (12/12). Santé quotidienne (priorité)
+// Nuit, symptômes et humeur, lus dans les bases de l'espace. Santé quotidienne (priorité)
 // d'abord, Santé quotidienne en repli, jour par jour. Une ligne par date, celle du réveil.
 async function loadHealth(list){
   const daily=list.filter(b=>has(b,'date','sommeil_total_h','vfc_ms')).sort((a,b)=>/priorit/i.test(b.name||'')-/priorit/i.test(a.name||''));
@@ -788,9 +788,9 @@ function durStep(v0,k){
   return v;
 }
 function isSec(name){return /gainage|planche|suspension|tenue|course/i.test(name||'')}
-// Série lisible : « 8 × 20 kg » avec charge, « 8 reps » ou « 30 s » sans charge (12/12).
+// Série lisible : « 8 × 20 kg » avec charge, « 8 reps » ou « 30 s » sans charge.
 function setTxt(y,name){return y.charge!=null&&y.charge!==''?`${num(y.reps)} × ${num(y.charge)} kg`:`${num(y.reps)} ${isSec(name)?'s':'reps'}`}
-// « Machine prise » n'a de sens que pour un exercice à charge sur matériel, pas au poids du corps ni en durée (12/12).
+// « Machine prise » n'a de sens que pour un exercice à charge sur matériel, pas au poids du corps ni en durée.
 function needsGear(x,b){if(isSec(x.name))return false;if(/poids du corps|aucun|sans mat/i.test(String(b.materiel||b.type||'')))return false;return x.sets.some(r=>(r.values.charge??r.values.charge_prevue)!=null)}
 function setIndex(){const g=groups()[idx];return g?g.sets.findIndex(r=>r.id===cur):-1}
 function setOf(id){return rows.find(r=>r.id===id)}
@@ -891,7 +891,7 @@ function cardHtml(c,list){
   if(!open) return shut(c);
   return `<div class="exc open${c.ss?' ss':''}" id="opencard">${c.ss?`<span class="sst">Superset · enchaîner sans repos</span>`:''}${c.items.map(({x,i})=>exRow(x,i,list)).join('')}</div>`;
 }
-// <calendrier> Séances de la semaine en cours et à venir, tirées des dates du carnet (12/12).
+// <calendrier> Séances de la semaine en cours et à venir, tirées des dates du carnet.
 const cap=t=>t.charAt(0).toUpperCase()+t.slice(1);
 const dayShort=s=>cap(new Date(s+'T12:00').toLocaleDateString('fr-FR',{weekday:'long'}))+' '+short(s);
 function plus(s,n){const d=new Date(s+'T12:00');d.setDate(d.getDate()+n);return iso(d)}
@@ -1186,7 +1186,7 @@ async function flush(){
         let next;
         try{next=await call('update',{row:q.id,values:q.values})}
         catch(e){
-          // La ligne a pu être remplacée ailleurs (autre écran, Santé) : on retrouve la version active de la même série.
+          // La ligne a pu être remplacée ailleurs (autre écran) : on retrouve la version active de la même série.
           const v=q.values, found=(await call('rows',{base:B.log.id,filters:Object.assign({date:v.date,exercice:v.exercice,serie:v.serie},v.seance!=null?{seance:v.seance}:{}),limit:20})).items;
           const same=found.find(r=>!!r.values.echauffement===!!v.echauffement&&r.values.statut!=='annulé');
           if(!same) throw e;
@@ -1636,7 +1636,7 @@ document.addEventListener('input',e=>{
 });
 
 // <programme-ia>
-// Programme : créer, modifier ou convertir avec une IA, importer et exporter (tranche W1).
+// Programme : créer, modifier ou convertir avec une IA, importer et exporter.
 // Format « robustus », version 1. Les colonnes sont lues dans les bases au moment du parcours :
 // aucune liste de colonnes n'est figée ici, sauf de simples aides de rédaction (libellés, exemples).
 const FMT='robustus', FMT_VER=1, PGK='entr-prog-remplacement-v1', FENCE='```';
