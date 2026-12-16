@@ -224,7 +224,7 @@ button.primary{background:#0060df;color:#fff}
 .card input,.card select,.card textarea,.card button:not(.primary):not(.on){background:var(--p-card2)}
 button.on{background:#fff;color:#000}
 select,input[type=text],input[type=search],input[type=number]{border:0;background:var(--card);color:#fff}
-/* Boutons secondaires du prototype (« Ajouter un exercice », « Terminer ») : texte bleu, 56 px. */
+/* Boutons secondaires (« Ajouter un exercice », « Terminer ») : texte bleu, 56 px. */
 #today .row{padding:0!important;gap:10px}
 #today .row>button{min-height:56px;font-size:17px;font-weight:600;color:var(--p-blue);background:var(--card);border-radius:14px}
 #today .row>button[data-act=finish]{color:#fff}
@@ -239,7 +239,7 @@ select,input[type=text],input[type=search],input[type=number]{border:0;backgroun
 .prog .sync{margin:0 0 4px;font-size:12px;color:var(--p-orange);text-align:center;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
 .prog .bar{height:3px;border-radius:2px;background:var(--p-card2);margin:4px 0 8px}
 .prog .bar i{background:var(--p-green);border-radius:2px;transition:width .3s}
-/* Exercices : la carte ouverte reprend la ligne active du prototype. */
+/* Exercices : la carte ouverte reprend la ligne active. */
 .exc{background:transparent;border-radius:0;border-bottom:.5px solid var(--p-sep);padding:10px 0 12px;margin:0}
 .exc.shut .ln{color:var(--p-t2)}
 .exc.shut .ln .nm{font-weight:400}
@@ -286,7 +286,7 @@ select,input[type=text],input[type=search],input[type=number]{border:0;backgroun
 .cal-card.rest{background:transparent;box-shadow:inset 0 0 0 1px var(--p-card2)}
 .cal-card.rest.now{box-shadow:inset 0 0 0 2px var(--p-green)}
 .cal-note{margin:10px 0 0}
-/* Barre d'onglets à icônes du prototype. */
+/* Barre d'onglets à icônes. */
 nav.tabs{display:flex;gap:0;background:#161616;border-top:.5px solid var(--p-sep);padding:6px 0 calc(6px + env(safe-area-inset-bottom))}
 nav.tabs button{flex:1 1 0;display:flex;flex-direction:column;align-items:center;justify-content:center;gap:2px;min-height:48px;padding:0;background:transparent;border:0;border-radius:0;font-size:10px;font-weight:500;color:var(--p-t2)}
 nav.tabs button svg{width:26px;height:26px;flex:none}
@@ -813,7 +813,7 @@ function suggest(name,warm){
   return warm?{...s,kg:rd(s.kg*.5),warm:true}:s;
 }
 const chargeOf=(name,v)=>v.charge??v.charge_prevue??(loadedEx(name)?suggest(name,v.echauffement).kg:null);
-// Courbe du prototype : max estimé de chaque séance passée (gris), aujourd'hui (point blanc),
+// Courbe : max estimé de chaque séance passée (gris), aujourd'hui (point blanc),
 // puis 4 semaines prévues (bleu, tirets) selon la pente des séances, bornée entre −2 % et +2,5 % par semaine.
 function predict(pts,days){
   const n=pts.length,mx=pts.reduce((a,p)=>a+p[0],0)/n,my=pts.reduce((a,p)=>a+p[1],0)/n;let a=0,b=0;
@@ -1411,7 +1411,7 @@ function signes(){
   const none=!nightCard&&!symCard&&!moodCard;
   el.innerHTML=`<div class="card"><h2>Signes</h2><p class="muted">Ce que la nuit et le journal ont transmis, avec leur date. Aucune interprétation.</p>${none?'<p class="muted">Aucune donnée dans les bases Santé quotidienne, Symptômes et Humeur sur les 7 derniers jours.</p>':''}</div>${nightCard}${symCard}${moodCard}`;
 }
-// Records : meilleure série de chaque exercice (charge la plus lourde, puis le plus de répétitions), en liste comme le prototype.
+// Records : meilleure série de chaque exercice (charge la plus lourde, puis le plus de répétitions), en liste.
 function recordsCard(){
   const best=new Map();
   for(const v of doneSets()){
