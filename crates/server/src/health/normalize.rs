@@ -325,7 +325,7 @@ fn typed(kind: ColumnKind, key: &str, value: &Value) -> Result<(Value, bool), Re
 }
 
 /// `2026-01-06T12:14:09+01:00` gives its local date and its Unix time.
-fn parse_instant(text: &str) -> Result<(String, i64), String> {
+pub(super) fn parse_instant(text: &str) -> Result<(String, i64), String> {
     let bad = || format!("\"{text}\" is not a timestamp YYYY-MM-DDTHH:MM:SS[+HH:MM]");
     let bytes = text.as_bytes();
     if !text.is_ascii() || bytes.len() < 19 || bytes[10] != b'T' {

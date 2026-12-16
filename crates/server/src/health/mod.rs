@@ -11,6 +11,7 @@ mod normalize;
 mod notes;
 pub mod statuses;
 mod table;
+mod view;
 
 use arcula_core::{KeyAuth, State};
 use ingest::{run, Context, Record};

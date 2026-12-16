@@ -5,6 +5,8 @@ use arcula_core::BaseColumn;
 pub(super) const DAILY: &str = "Sant\u{e9} quotidienne";
 pub(super) const DAILY_VIEW: &str = "Sant\u{e9} quotidienne (priorit\u{e9})";
 pub(super) const ACTIVITIES: &str = "Activit\u{e9}s";
+/// The distinct workouts, derived from [`ACTIVITIES`].
+pub(super) const ACTIVITIES_VIEW: &str = "Activit\u{e9}s (priorit\u{e9})";
 pub(super) const STATUSES: &str = "Statuts";
 pub(super) const SYMPTOMS: &str = "Sympt\u{f4}mes";
 /// The two journals kept by hand: they exist before any deposit and are never created here.
@@ -131,14 +133,4 @@ pub(super) fn daily_kind(column: &str) -> Option<ColumnKind> {
         .iter()
         .find(|(name, _, _)| *name == column)
         .map(|(_, kind, _)| *kind)
-}
-
-/// Lower is stronger. Unknown sources rank last, then alphabetically.
-pub(super) fn rank(source: &str) -> (u8, String) {
-    let rank = match source {
-        "apple-sante" => 0,
-        "kalios" => 1,
-        _ => 2,
-    };
-    (rank, source.to_owned())
 }
