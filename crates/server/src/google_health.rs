@@ -24,7 +24,7 @@ use sha2::{Digest, Sha256};
 
 use crate::civil;
 use crate::loculus::encode;
-use crate::site::{csrf_ok, current_account, escape, is_owner, page};
+use crate::site::{csrf_ok, escape, page};
 use crate::App;
 
 pub const SOURCE: &str = "google-health";
@@ -105,9 +105,13 @@ struct Link {
     reconnect: bool,
 }
 
-fn load(app: &App) -> Option<Link> {
+fn stored_link(app: &App) -> Option<Link> {
     let text = app.store.read().setting(SETTING).ok().flatten()?;
-    serde_json::from_str::<Link>(&text).ok().filter(|link| !link.refresh.is_empty())
+    serde_json::from_str(&text).ok()
+}
+
+fn load(app: &App) -> Option<Link> {
+    stored_link(app).filter(|link| !link.refresh.is_empty())
 }
 
 fn save(app: &App, link: Option<&Link>) -> Result<(), String> {
@@ -117,6 +121,17 @@ fn save(app: &App, link: Option<&Link>) -> Result<(), String> {
     };
     let store = app.store.lock().map_err(|_| "base indisponible")?;
     store.set_setting(SETTING, &text).map_err(|error| error.to_string())
+}
+
+// Order connection changes and deposits without holding a lock during Google requests.
+static LINK_CHANGE: Mutex<()> = Mutex::new(());
+
+fn connection_unchanged(app: &App, link: &Link) -> Result<(), Failure> {
+    if load(app).is_some_and(|stored| stored.refresh == link.refresh) {
+        Ok(())
+    } else {
+        Err(Failure::Other("connexion modifiée pendant la lecture".into()))
+    }
 }
 
 /// Change the stored connection, unless it was removed or replaced since `refresh` was read.
@@ -173,8 +188,13 @@ fn read_answer(answer: Answer) -> Result<Value, Failure> {
     if code == "invalid_grant" {
         return Err(Failure::Reconnect);
     }
-    let code: String = code.chars().filter(|c| c.is_ascii_alphanumeric() || *c == '_').take(60).collect();
-    Err(Failure::Other(format!("HTTP {status} {code}").trim_end().to_owned()))
+    let detail = match code {
+        "PERMISSION_DENIED" => " PERMISSION_DENIED",
+        "RESOURCE_EXHAUSTED" => " RESOURCE_EXHAUSTED",
+        "UNAUTHENTICATED" => " UNAUTHENTICATED",
+        _ => "",
+    };
+    Err(Failure::Other(format!("HTTP {status}{detail}")))
 }
 
 fn authorize_url(c: &Cfg, state: &str, challenge: &str) -> String {
@@ -498,6 +518,7 @@ fn run(app: &App, c: &Cfg, link: &mut Link, now: i64) -> Result<(usize, Vec<Stri
     let mut from = first_day(link, end - 1);
     let (mut stored, mut errors) = (0, Vec::new());
     while from < end {
+        connection_unchanged(app, link)?;
         let to = (from + CHUNK_DAYS).min(end);
         let (days, failed) = read_days(&reader, from, to)?;
         errors.extend(failed);
@@ -506,6 +527,8 @@ fn run(app: &App, c: &Cfg, link: &mut Link, now: i64) -> Result<(usize, Vec<Stri
                 days.into_iter().map(|(day, data)| json!({ "kind": "vitals_day", "id": day, "data": data })).collect();
             stored += records.len();
             let args = json!({ "space": c.space, "source": SOURCE, "records": records });
+            let _guard = LINK_CHANGE.lock().unwrap_or_else(|error| error.into_inner());
+            connection_unchanged(app, link)?;
             let answer = crate::health::call(app, &auth, "health_ingest", &args)
                 .map_err(|(code, _)| Failure::Other(format!("dépôt refusé ({code})")))?;
             if answer["errors_total"].as_u64().unwrap_or(0) > 0 {
@@ -580,28 +603,28 @@ fn random() -> String {
 }
 
 fn message(status: StatusCode, text: &str) -> Response {
-    let body = format!("<h1>Google Health</h1><p>{}</p><p><a href=\"/app\">Retour</a></p>", escape(text));
+    let body = format!("<h1>Google Health</h1><p>{}</p><p><a href=\"/sources\">Retour aux sources</a></p>", escape(text));
     (status, page("Google Health", &body)).into_response()
-}
-
-/// The signed-in owner, or the answer to give instead.
-fn owner(app: &App, headers: &HeaderMap) -> Result<String, Response> {
-    let account = current_account(app, headers).ok_or_else(|| Redirect::to("/").into_response())?;
-    if is_owner(app, &account) {
-        Ok(account)
-    } else {
-        Err(StatusCode::FORBIDDEN.into_response())
-    }
 }
 
 fn enabled() -> Result<&'static Cfg, Response> {
     cfg().ok_or_else(|| message(StatusCode::NOT_FOUND, "Google Health n'est pas configuré sur ce serveur."))
 }
 
-pub async fn start(State(app): State<App>, headers: HeaderMap) -> Response {
-    let (account, c) = match owner(&app, &headers).and_then(|account| Ok((account, enabled()?))) {
-        Ok(ready) => ready,
+pub async fn start(State(app): State<App>, headers: HeaderMap, Form(form): Form<SourceForm>) -> Response {
+    start_with_config(&app, &headers, &form.csrf, cfg())
+}
+
+fn start_with_config(app: &App, headers: &HeaderMap, csrf: &str, config: Option<&Cfg>) -> Response {
+    let account = match crate::sources::owner(app, headers) {
+        Ok(account) => account,
         Err(response) => return response,
+    };
+    if !csrf_ok(headers, csrf) {
+        return message(StatusCode::FORBIDDEN, "Session expirée. Rechargez la page Sources.");
+    }
+    let Some(c) = config else {
+        return message(StatusCode::NOT_FOUND, "Google Health n'est pas configuré sur ce serveur.");
     };
     let (state, verifier) = (random(), random());
     let challenge = base64::engine::general_purpose::URL_SAFE_NO_PAD.encode(Sha256::digest(verifier.as_bytes()));
@@ -639,7 +662,7 @@ pub async fn callback(
     headers: HeaderMap,
     Query(query): Query<HashMap<String, String>>,
 ) -> Response {
-    let (account, c) = match owner(&app, &headers).and_then(|account| Ok((account, enabled()?))) {
+    let (account, c) = match crate::sources::owner(&app, &headers).and_then(|account| Ok((account, enabled()?))) {
         Ok(ready) => ready,
         Err(response) => return response,
     };
@@ -661,9 +684,9 @@ pub async fn callback(
             tokio::task::spawn_blocking(move || sync(&app, c, arcula_core::now()));
             message(StatusCode::OK, "Compte Google connecté. La première lecture est en cours.")
         }
-        Ok(Err(error)) => {
-            eprintln!("google-health: connexion refusée : {error}");
-            message(StatusCode::BAD_GATEWAY, &format!("Connexion impossible : {error}."))
+        Ok(Err(_)) => {
+            eprintln!("google-health: connexion refusée");
+            message(StatusCode::BAD_GATEWAY, "Connexion Google impossible. Retournez aux sources pour réessayer.")
         }
         Err(_) => message(StatusCode::INTERNAL_SERVER_ERROR, "Connexion impossible : erreur interne."),
     }
@@ -671,6 +694,7 @@ pub async fn callback(
 
 fn connect(app: &App, account: &str, refresh: &str) -> Result<(), String> {
     let sealed = crate::providers::encrypt_checked(&crate::providers::base_dir(&app.db_path), refresh)?;
+    let _guard = LINK_CHANGE.lock().unwrap_or_else(|error| error.into_inner());
     // A new consent of the same person goes on from the last reading.
     let before = load(app).filter(|link| link.account == account).unwrap_or_default();
     let link = Link {
@@ -685,23 +709,37 @@ fn connect(app: &App, account: &str, refresh: &str) -> Result<(), String> {
 }
 
 #[derive(Deserialize)]
-pub struct DisconnectForm {
+pub struct SourceForm {
     #[serde(default)]
     csrf: String,
 }
 
 /// Forget the authorization here and at Google. The days already read stay.
-pub async fn disconnect(State(app): State<App>, headers: HeaderMap, Form(form): Form<DisconnectForm>) -> Response {
+pub async fn disconnect(State(app): State<App>, headers: HeaderMap, Form(form): Form<SourceForm>) -> Response {
+    let account = match crate::sources::owner(&app, &headers) {
+        Ok(account) => account,
+        Err(response) => return response,
+    };
     if !csrf_ok(&headers, &form.csrf) {
-        return message(StatusCode::FORBIDDEN, "Session expirée. Reconnectez-vous, puis réessayez.");
-    }
-    if let Err(response) = owner(&app, &headers) {
-        return response;
+        return message(StatusCode::FORBIDDEN, "Session expirée. Rechargez la page Sources.");
     }
     let done = tokio::task::spawn_blocking(move || {
-        let link = load(&app);
-        save(&app, None)?;
-        let refresh = link.and_then(|link| crate::providers::decrypt(&crate::providers::base_dir(&app.db_path), &link.refresh));
+        let refresh = {
+            let _guard = LINK_CHANGE.lock().unwrap_or_else(|error| error.into_inner());
+            let store = app.store.lock().map_err(|_| "base indisponible".to_string())?;
+            let text = store.setting(SETTING).map_err(|error| error.to_string())?;
+            let Some(mut link) = text.and_then(|text| serde_json::from_str::<Link>(&text).ok())
+                .filter(|link| link.account == account && !link.refresh.is_empty()) else {
+                return Ok(());
+            };
+            let refresh = std::mem::take(&mut link.refresh);
+            link.reconnect = false;
+            link.last_complete = 0;
+            let text = serde_json::to_string(&link).map_err(|error| error.to_string())?;
+            store.set_setting(SETTING, &text).map_err(|error| error.to_string())?;
+            refresh
+        };
+        let refresh = crate::providers::decrypt(&crate::providers::base_dir(&app.db_path), &refresh);
         if let (Some(c), Some(refresh)) = (cfg(), refresh) {
             if let Err(error) = read_answer(agent().post(&c.revoke_url).send_form([("token", refresh.as_str())])) {
                 eprintln!("google-health: retrait chez Google non confirmé ({})", error.text());
@@ -718,26 +756,56 @@ pub async fn disconnect(State(app): State<App>, headers: HeaderMap, Form(form): 
 
 /// State of the source, without any secret.
 pub async fn status(State(app): State<App>, headers: HeaderMap) -> Response {
-    if let Err(response) = owner(&app, &headers) {
-        return response;
-    }
-    Json(state_of(&app, cfg().is_some())).into_response()
+    let account = match crate::sources::owner(&app, &headers) {
+        Ok(account) => account,
+        Err(response) => return response,
+    };
+    Json(state_of(&app, &account, cfg().is_some())).into_response()
 }
 
-fn state_of(app: &App, configured: bool) -> Value {
-    let link = load(app);
+fn state_of(app: &App, account: &str, configured: bool) -> Value {
+    let shown = stored_link(app).filter(|link| link.account == account).unwrap_or_default();
+    let linked = !shown.refresh.is_empty();
     let at = |time: i64| if time > 0 { json!(time) } else { Value::Null };
-    let shown = link.clone().unwrap_or_default();
     json!({
         "source": SOURCE,
         "configured": configured,
-        "connected": link.is_some() && !shown.reconnect,
+        "connected": linked && !shown.reconnect,
         "reconnect": shown.reconnect,
         "connected_at": at(shown.connected_at),
         "last_try": at(shown.last_try),
         "last_success": at(shown.last_success),
-        "last_error": shown.last_error,
+        "last_error": safe_error(&shown),
     })
+}
+
+fn safe_error(link: &Link) -> &'static str {
+    if link.reconnect {
+        "Autorisation Google expirée ou retirée"
+    } else if link.last_error.is_empty() {
+        ""
+    } else {
+        "La dernière lecture Google a échoué ou est incomplète"
+    }
+}
+
+pub(crate) struct SourceState {
+    pub configured: bool,
+    pub linked: bool,
+    pub reconnect: bool,
+    pub last_success: i64,
+    pub last_error: &'static str,
+}
+
+pub(crate) fn source_state(app: &App, account: &str) -> SourceState {
+    let link = stored_link(app).filter(|link| link.account == account).unwrap_or_default();
+    SourceState {
+        configured: cfg().is_some(),
+        linked: !link.refresh.is_empty(),
+        reconnect: link.reconnect,
+        last_success: link.last_success,
+        last_error: safe_error(&link),
+    }
 }
 
 #[cfg(test)]

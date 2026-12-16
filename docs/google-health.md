@@ -18,13 +18,15 @@ An « External » project left in « Testing » gives an authorization that ends
 
 ## Use
 
+Open **Sources** from **Connexions**. The page shows the server’s actual priority order and the latest known result per source. For incoming Apple Health and Kalios deposits, receipt status is collected from new writes because older data does not record receipt status.
+
 | Address | Effect |
 |---|---|
-| `GET /sources/google-health/start` | asks Google for the consent |
+| `POST /sources/google-health/start` | asks Google for the consent |
 | `GET /sources/google-health/status` | `configured`, `connected`, `reconnect`, `last_try`, `last_success`, `last_error` |
 | `POST /sources/google-health/disconnect` | forgets the authorization, here and at Google; the measures already read stay |
 
-All three need the session of the owner. The refresh token is encrypted like the provider keys.
+All three need the owner’s Loculus session. Both POST actions require a CSRF token. The refresh token is encrypted like the provider keys.
 
 ## What is read
 

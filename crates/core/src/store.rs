@@ -89,7 +89,8 @@ CREATE TABLE IF NOT EXISTS sessions (
     token TEXT PRIMARY KEY,
     account TEXT NOT NULL REFERENCES accounts(id),
     created_at INTEGER NOT NULL,
-    expires_at INTEGER NOT NULL
+    expires_at INTEGER NOT NULL,
+    loculus INTEGER NOT NULL DEFAULT 0
 );
 CREATE TABLE IF NOT EXISTS oauth_clients (
     client_id TEXT PRIMARY KEY,
@@ -769,6 +770,7 @@ impl Store {
         ] {
             ensure_column(&conn, "accounts", column, ddl)?;
         }
+        ensure_column(&conn, "sessions", "loculus", "ALTER TABLE sessions ADD COLUMN loculus INTEGER NOT NULL DEFAULT 0")?;
         // Migration backfills: only take a write lock when there is actually
         // something to backfill, so a fresh database opens without locking.
         let needs_key_id: i64 = conn
@@ -1228,11 +1230,19 @@ impl Store {
     }
 
     pub fn create_session(&self, account: &str, ttl_seconds: i64) -> Result<String> {
+        self.create_web_session(account, ttl_seconds, false)
+    }
+
+    pub fn create_loculus_session(&self, account: &str, ttl_seconds: i64) -> Result<String> {
+        self.create_web_session(account, ttl_seconds, true)
+    }
+
+    fn create_web_session(&self, account: &str, ttl_seconds: i64, loculus: bool) -> Result<String> {
         let token = uuid::Uuid::new_v4().simple().to_string();
         let now = now();
         self.conn.execute(
-            "INSERT INTO sessions (token, account, created_at, expires_at) VALUES (?1, ?2, ?3, ?4)",
-            params![token, account, now, now + ttl_seconds],
+            "INSERT INTO sessions (token, account, created_at, expires_at, loculus) VALUES (?1, ?2, ?3, ?4, ?5)",
+            params![token, account, now, now + ttl_seconds, loculus],
         )?;
         Ok(token)
     }
@@ -1241,6 +1251,17 @@ impl Store {
         self.conn
             .query_row(
                 "SELECT account FROM sessions WHERE token = ?1 AND expires_at > ?2",
+                params![token, now()],
+                |row| row.get(0),
+            )
+            .optional()
+            .map_err(Error::from)
+    }
+
+    pub fn account_for_loculus_session(&self, token: &str) -> Result<Option<String>> {
+        self.conn
+            .query_row(
+                "SELECT account FROM sessions WHERE token = ?1 AND expires_at > ?2 AND loculus = 1",
                 params![token, now()],
                 |row| row.get(0),
             )

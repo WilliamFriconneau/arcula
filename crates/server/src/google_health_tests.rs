@@ -115,6 +115,20 @@ fn steps_are_counted_by_local_day_and_hour() {
 }
 
 #[test]
+fn the_clock_change_keeps_local_hours_and_preserves_the_total() {
+    let mut days = Days::new();
+    steps(&[
+        walk("2026-03-29T00:30:00Z", "3600s", json!(5)),
+        walk("2026-03-29T01:30:00Z", "7200s", json!(7)),
+        walk("2026-10-25T00:30:00Z", "7200s", json!(11)),
+        walk("2026-10-25T01:30:00Z", "3600s", json!(13)),
+    ], &mut days);
+    assert_eq!(days["2026-03-29"]["activity_steps_by_hour"], json!({"01": 5, "03": 7}));
+    assert_eq!(days["2026-10-25"]["activity_steps_by_hour"], json!({"02": 24}));
+    assert_eq!(days["2026-10-25"]["steps"], 24);
+}
+
+#[test]
 fn the_main_sleep_is_kept_and_naps_are_not() {
     let mut days = Days::new();
     let points = [
@@ -200,9 +214,10 @@ fn a_run_stores_a_separate_source_and_keeps_the_token_secret() {
     let (address, seen) = google(|line, _| day_of_data(line));
     let c = client(&address);
     sync(&app, &c, NOON);
-    let state = state_of(&app, true);
+    let state = state_of(&app, "alice", true);
     assert_eq!((&state["connected"], &state["last_success"]), (&json!(true), &json!(NOON)));
-    assert_eq!(state["last_error"], "daily-oxygen-saturation : HTTP 403 PERMISSION_DENIED");
+    assert_eq!(load(&app).unwrap().last_error, "daily-oxygen-saturation : HTTP 403 PERMISSION_DENIED");
+    assert_eq!(state["last_error"], "La dernière lecture Google a échoué ou est incomplète");
     assert!(state.get("refresh").is_none() && !state.to_string().contains("lasting"));
     let requests = seen.lock().unwrap().clone();
     assert!(requests.iter().filter(|line| line.contains(":reconcile")).all(|line| line.contains("google-wearables")));
@@ -213,6 +228,10 @@ fn a_run_stores_a_separate_source_and_keeps_the_token_secret() {
     // The steps of the watch stay, never added to the 500 of the other source; the night is new.
     assert!(text.contains("900") && !text.contains("1400"), "{text}");
     assert!(text.contains("google-health"), "{text}");
+
+    sync(&app, &c, NOON + SYNC_EVERY);
+    let replay = crate::health::statuses::call(&app, &auth, "health_day", &json!({ "space": "docs", "date": "2026-01-06" })).unwrap();
+    assert_eq!(replay, day, "replaying both pages leaves the same composed day");
 
     let link = load(&app).unwrap();
     assert_eq!(link.last_complete, 0, "a refused type is asked again from the same day");
@@ -228,10 +247,10 @@ fn an_ended_authorization_stops_the_reading_and_asks_to_reconnect() {
     sync(&app, &c, NOON);
     sync(&app, &c, NOON + SYNC_EVERY);
     assert_eq!(seen.lock().unwrap().len(), 1, "no new try before a new consent");
-    let state = state_of(&app, true);
+    let state = state_of(&app, "alice", true);
     assert_eq!((&state["connected"], &state["reconnect"], &state["last_success"]), (&json!(false), &json!(true), &Value::Null));
     connect(&app, "alice", "new").unwrap();
-    assert_eq!(state_of(&app, true)["connected"], true);
+    assert_eq!(state_of(&app, "alice", true)["connected"], true);
 }
 
 #[test]
@@ -242,20 +261,21 @@ fn a_failure_of_google_is_not_an_ended_authorization() {
         if line.contains("/token") { (200, json!({ "access_token": "short" })) } else { (503, json!({})) }
     });
     sync(&app, &client(&address), NOON);
-    let state = state_of(&app, true);
+    let state = state_of(&app, "alice", true);
     assert_eq!((&state["connected"], &state["last_success"]), (&json!(true), &Value::Null));
-    assert_eq!(state["last_error"], "pas : HTTP 503");
+    assert_eq!(load(&app).unwrap().last_error, "pas : HTTP 503");
 }
 
 #[test]
 fn a_run_never_brings_back_a_removed_connection() {
     let (_dir, app) = instance();
     connect(&app, "alice", "lasting").unwrap();
-    let refresh = load(&app).unwrap().refresh;
+    let link = load(&app).unwrap();
     save(&app, None).unwrap();
-    update(&app, &refresh, |link| link.last_success = NOON);
+    assert!(connection_unchanged(&app, &link).is_err());
+    update(&app, &link.refresh, |link| link.last_success = NOON);
     assert!(load(&app).is_none());
-    assert_eq!(state_of(&app, false)["connected"], false);
+    assert_eq!(state_of(&app, "alice", false)["connected"], false);
 }
 
 #[test]
@@ -283,21 +303,85 @@ fn an_answer_is_accepted_once_for_the_same_browser_and_account() {
 }
 
 #[tokio::test]
-async fn the_pages_are_for_the_owner_and_stay_off_without_a_client() {
+async fn sources_requires_loculus_and_actions_require_csrf() {
     use tower::ServiceExt;
+    use http_body_util::BodyExt;
+
     let (_dir, app) = instance();
-    let session = app.store.lock().unwrap().create_session("alice", 600).unwrap();
-    let router = crate::router_with_app(app.clone());
-    let ask = |path: &str, cookie: String| {
-        let request = axum::http::Request::get(format!("/sources/google-health/{path}"));
-        router.clone().oneshot(request.header("cookie", cookie).body(axum::body::Body::empty()).unwrap())
+    let (local, loculus, other) = {
+        let store = app.store.lock().unwrap();
+        store.create_account("bob", None).unwrap();
+        (
+            store.create_session("alice", 600).unwrap(),
+            store.create_loculus_session("alice", 600).unwrap(),
+            store.create_loculus_session("bob", 600).unwrap(),
+        )
     };
-    for path in ["start", "callback", "status"] {
-        assert_eq!(ask(path, String::new()).await.unwrap().status(), StatusCode::SEE_OTHER, "{path}");
+    let router = crate::router_with_app(app.clone());
+    let ask = |method: &str, path: &str, session: &str, data: &'static str| {
+        let request = axum::http::Request::builder()
+            .method(method)
+            .uri(path)
+            .header("cookie", format!("arcula_session={session}; arcula_csrf=csrf-test"))
+            .header("content-type", "application/x-www-form-urlencoded");
+        router.clone().oneshot(request.body(axum::body::Body::from(data)).unwrap())
+    };
+    for session in ["", &local, &other] {
+        assert!(!ask("GET", "/sources", session, "").await.unwrap().status().is_success());
+        assert!(!ask("GET", "/sources/google-health/status", session, "").await.unwrap().status().is_success());
+        for path in ["start", "disconnect"] {
+            assert!(!ask("POST", &format!("/sources/google-health/{path}"), session, "csrf=csrf-test")
+                .await.unwrap().status().is_success());
+        }
     }
-    let signed = format!("arcula_session={session}");
-    assert_eq!(ask("status", signed.clone()).await.unwrap().status(), StatusCode::OK);
-    assert_eq!(ask("start", signed).await.unwrap().status(), StatusCode::NOT_FOUND);
-    tick(&app);
-    assert_eq!(state_of(&app, false)["last_try"], Value::Null);
+    let linked = ask("GET", "/connexions", &loculus, "").await.unwrap().into_body().collect().await.unwrap().to_bytes();
+    assert!(String::from_utf8_lossy(&linked).contains("href=\"/sources\""));
+
+    let inputs = json!({"space":"docs","source":"apple-sante","records":[
+        {"kind":"vitals_day","id":"2026-01-06","data":{"steps":900}}
+    ]});
+    let auth = arcula_core::KeyAuth::local("alice");
+    crate::health::call(&app, &auth, "health_ingest", &inputs).unwrap();
+    let response = ask("GET", "/sources", &loculus, "").await.unwrap();
+    assert_eq!(response.status(), StatusCode::OK);
+    let html = response.into_body().collect().await.unwrap().to_bytes();
+    let html = String::from_utf8_lossy(&html);
+    assert!(html.contains("Apple Santé") && html.contains("Envoi reçu") && html.contains("Kalios"));
+    assert!(html.contains("État inconnu") && !html.contains("Open Wearables"));
+
+    let mut headers = HeaderMap::new();
+    headers.insert(header::COOKIE, format!("arcula_session={loculus}; arcula_csrf=csrf-test").parse().unwrap());
+    let (address, _) = google(|_, _| (200, json!({"refresh_token": "simulated", "scope": SCOPES.join(" ")})));
+    let config = client(&address);
+    let response = start_with_config(&app, &headers, "csrf-test", Some(&config));
+    assert_eq!(response.status(), StatusCode::SEE_OTHER);
+    assert!(response.headers()[header::LOCATION].to_str().unwrap().contains("code_challenge_method=S256"));
+    assert_eq!(start_with_config(&app, &headers, "wrong", Some(&config)).status(), StatusCode::FORBIDDEN);
+    assert_eq!(start_with_config(&app, &headers, "csrf-test", None).status(), StatusCode::NOT_FOUND);
+
+    connect(&app, "alice", "simulated").unwrap();
+    let refresh = load(&app).unwrap().refresh;
+    update(&app, &refresh, |link| {
+        link.last_success = NOON;
+        link.last_error = "private-error-text".into();
+    });
+    let google_input = json!({"space":"docs","source":"google-health","records":[
+        {"kind":"vitals_day","id":"2026-01-06","data":{"sleep_total_h":7}}
+    ]});
+    crate::health::call(&app, &auth, "health_ingest", &google_input).unwrap();
+    let page = ask("GET", "/sources", &loculus, "").await.unwrap().into_body().collect().await.unwrap().to_bytes();
+    let page = String::from_utf8_lossy(&page);
+    assert!(page.contains("La dernière lecture Google a échoué ou est incomplète"));
+    assert!(!page.contains("private-error-text") && !page.contains("simulated"));
+
+    let denied = ask("POST", "/sources/google-health/disconnect", &loculus, "csrf=wrong").await.unwrap();
+    assert_eq!(denied.status(), StatusCode::FORBIDDEN);
+    assert!(load(&app).is_some());
+    let removed = ask("POST", "/sources/google-health/disconnect", &loculus, "csrf=csrf-test").await.unwrap();
+    assert_eq!(removed.status(), StatusCode::OK);
+    assert!(load(&app).is_none());
+    assert_eq!(state_of(&app, "alice", false)["last_success"], NOON);
+    let day = crate::health::statuses::call(&app, &auth, "health_day", &json!({"space":"docs", "date":"2026-01-06"})).unwrap();
+    assert!(day.to_string().contains("google-health"));
+    assert!(day.to_string().contains("900"));
 }

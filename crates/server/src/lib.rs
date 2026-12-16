@@ -36,6 +36,7 @@ pub mod service;
 pub mod setup;
 pub mod stats;
 pub mod site;
+mod sources;
 mod slim;
 pub mod stdio;
 pub mod tpm;
@@ -248,7 +249,8 @@ pub fn router_with_app(app: App) -> Router {
         .route("/auth/loculus/start", get(loculus::start))
         .route("/auth/loculus/callback", get(loculus::callback))
         .route("/auth/loculus/create", post(loculus::create))
-        .route("/sources/google-health/start", get(google_health::start))
+        .route("/sources", get(sources::show))
+        .route("/sources/google-health/start", post(google_health::start))
         .route("/sources/google-health/callback", get(google_health::callback))
         .route("/sources/google-health/disconnect", post(google_health::disconnect))
         .route("/sources/google-health/status", get(google_health::status))

@@ -195,6 +195,10 @@ fn parse<T: serde::de::DeserializeOwned>(args: &Value) -> Result<T, Fail> {
 }
 
 /// A source is a short lowercase label such as `kalios` or `apple-sante`.
+pub(crate) fn source_priority(source: &str) -> (Option<usize>, usize) {
+    view::Rules::configured().source_priority(source)
+}
+
 fn check_source(source: &str) -> Result<(), Fail> {
     let valid = (1..=40).contains(&source.len())
         && source.bytes().all(|byte| {
@@ -696,9 +700,9 @@ pub fn call(app: &App, auth: &KeyAuth, name: &str, args: &Value) -> Result<Value
     };
     match records {
         Some(records) => {
-            let mut value = out(serde_json::to_value(
-                run(&mut ctx, &records).map_err(written)?,
-            ))?;
+            let result = run(&mut ctx, &records).map_err(written);
+            observe_receipt(app, &auth.account, &source, result.as_ref());
+            let mut value = out(serde_json::to_value(result?))?;
             // The end of a batch arms the janitor (see `janitor_ingest_tick`); no right needed.
             if value["records_ok"].as_u64().unwrap_or(0) > 0 {
                 if let Ok(meta) = app.store.lock() {
@@ -739,7 +743,14 @@ pub fn call(app: &App, auth: &KeyAuth, name: &str, args: &Value) -> Result<Value
             Ok(value)
         }
         None => {
-            let found = notes::run_notes(&mut ctx, dry_run).map_err(written)?;
+            let found = notes::run_notes(&mut ctx, dry_run).map_err(written);
+            if !dry_run {
+                let outcome = found.as_ref().map(|found| {
+                    (found.scan.summary.records_ok > 0, found.scan.summary.errors_total > 0)
+                }).unwrap_or((false, true));
+                crate::sources::record_receipt(app, &auth.account, &source, outcome);
+            }
+            let found = found?;
             let mut result =
                 json!({"dry_run": dry_run, "notes": out(serde_json::to_value(found.scan))?});
             if let Some(done) = found.written {
@@ -748,6 +759,13 @@ pub fn call(app: &App, auth: &KeyAuth, name: &str, args: &Value) -> Result<Value
             Ok(result)
         }
     }
+}
+
+fn observe_receipt(app: &App, account: &str, source: &str, report: Result<&ingest::Report, &Fail>) {
+    let outcome = report
+        .map(|report| (report.summary.records_ok > 0, report.summary.errors_total > 0))
+        .unwrap_or((false, true));
+    crate::sources::record_receipt(app, account, source, outcome);
 }
 
 #[derive(Deserialize, Default)]

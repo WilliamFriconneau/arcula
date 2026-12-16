@@ -393,10 +393,16 @@ pub async fn connections_page(State(app): State<App>, headers: HeaderMap) -> Res
     } else {
         ""
     };
+    let sources = if crate::site::is_owner(&app, &account) {
+        r#"<p><a href="/sources">Sources de données de santé</a></p>"#
+    } else {
+        ""
+    };
     let body = format!(
         r#"<h1>Connexions</h1>
 <p class="muted">Connectez un assistant pour qu'il lise et écrive dans votre mémoire, en votre nom. <a href="/brancher">Guides&nbsp;pas&nbsp;à&nbsp;pas</a></p>
 {saved_line}
+{sources}
 {assistants}
 {keys}
 {script}"#,
