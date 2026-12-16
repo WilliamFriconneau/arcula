@@ -118,48 +118,66 @@ try {
   await page.locator("a.dtile", { hasText: "Entraînement" }).click();
   const app = page.frameLocator("iframe.page-app");
   const shoot = async (name) => { if (shots) await page.screenshot({ path: join(shots, `${name}.png`) }); };
-  await app.getByRole("heading", { name: "Presse d'exemple" }).waitFor();
+  const openToday = () => app.locator(`button[data-act="open"][data-d="${today}"]`).first().click();
+  const activeExercise = (name) => app.locator(".ex-row.on .nm").getByText(name, { exact: true });
+  const dragValue = async (dx, dy) => {
+    const control = app.locator("#big");
+    await control.scrollIntoViewIfNeeded();
+    const { x, y, width, height } = await control.boundingBox();
+    const startX = x + width / 2 - Math.max(dx, 0) / 2;
+    const startY = y + height / 2 - Math.min(dy, 0) / 2;
+    await page.mouse.move(startX, startY);
+    await page.mouse.down();
+    await page.waitForTimeout(300);
+    await page.mouse.move(startX + dx, startY + dy);
+    await page.mouse.up();
+  };
+  await activeExercise("Presse d'exemple").or(app.locator("button.go2.today")).waitFor();
+  if (await app.locator("button.go2.today").isVisible()) await openToday();
+  await activeExercise("Presse d'exemple").waitFor();
   await app.getByText("La dernière fois").waitFor();
   await noOverflow(page.frames()[1]);
   await shoot("seance-1-exercice");
 
   // Série 1 : une répétition de plus, un cran de charge, effort 8, signalement.
-  await app.getByRole("button", { name: "Plus : répétitions" }).click();
-  await app.getByRole("button", { name: "Plus : kg" }).click();
-  await app.getByRole("button", { name: "8", exact: true }).click();
-  await app.getByRole("checkbox").check();
+  await dragValue(0, -18);
+  await dragValue(110, 0);
+  await app.locator('button[data-act="rpe"][data-n="7"]').click();
+  await app.locator('button[data-act="rpe"][data-n="8"]').click();
+  await app.getByRole("button", { name: /Douleur/ }).click();
   await app.getByPlaceholder("Où ? (zone)").fill("zone d'essai");
-  await app.getByRole("button", { name: "Série faite" }).click();
-  await app.getByRole("button", { name: "Série 1 ✓" }).waitFor();
-  await app.getByText(/Repos 1:/).waitFor();
+  await app.locator('button[data-act="done"]').click();
+  await app.getByRole("button", { name: "Ouvrir : Presse d'exemple" }).getByText("S1 ✓", { exact: true }).waitFor();
+  await app.locator('button[data-act="skip"]').getByText(/Repos 1:/).waitFor();
   await shoot("seance-2-repos");
-  await app.getByRole("button", { name: "Passer" }).click();
-  await app.locator("#rest").waitFor({ state: "hidden" });
+  await app.getByRole("button", { name: /Passer/ }).click();
+  await app.locator('button[data-act="skip"]').waitFor({ state: "hidden" });
   let done = (await rowsOf("carnet")).find((v) => v.date === today && v.statut === "fait" && v.exercice === "Presse d'exemple");
-  assert.deepEqual([done.reps, done.charge, done.rpe, done.douleur, done.douleur_zone, done.charge_prevue], [11, 45, 8, 1, "zone d'essai", 40]);
+  assert.deepEqual([done.reps, done.charge, done.rpe, done.douleur, done.douleur_zone, done.charge_prevue], [11, 45, 8, 5, "zone d'essai", 40]);
   assert.ok(done.heure_debut);
 
   // Machine prise : la série restante passe sur la variante, sans charge inventée.
-  await app.getByRole("button", { name: "Machine prise" }).click();
+  await app.getByRole("button", { name: "Ouvrir : Presse d'exemple" }).click();
+  await app.locator(".ex-row.on").getByRole("button", { name: "Machine prise" }).click();
   await shoot("seance-3-variante");
   await app.getByRole("button", { name: "Fente d'exemple" }).click();
-  await app.getByRole("heading", { name: "Fente d'exemple" }).waitFor();
+  await activeExercise("Fente d'exemple").waitFor();
   const swapped = (await rowsOf("carnet")).filter((v) => v.exercice === "Fente d'exemple");
   assert.equal(swapped.length, 1);
   assert.equal(swapped[0].charge, undefined);
   assert.match(swapped[0].remarque, /Machine prise : à la place de Presse/);
 
-  await app.getByRole("button", { name: "+ Série" }).click();
-  await app.getByRole("button", { name: "Série 3" }).waitFor();
+  await app.getByRole("button", { name: "Ajouter une série" }).click();
+  await app.getByRole("button", { name: "Fente d'exemple série 3" }).waitFor();
 
   await app.getByRole("button", { name: "Ajouter un exercice" }).click();
   await app.getByRole("combobox", { name: "Groupe" }).selectOption("Bras");
   await shoot("seance-4-ajout");
   await app.getByRole("button", { name: "Curl d'exemple" }).click();
-  await app.getByRole("heading", { name: "Curl d'exemple" }).waitFor();
-  await app.getByRole("button", { name: "Série faite" }).click();
-  // « Fini » tout de suite : l'appui attend la fin de l'envoi de la série au lieu d'être perdu.
-  await app.getByRole("button", { name: "Fini" }).click();
+  await activeExercise("Curl d'exemple").waitFor();
+  await app.locator('button[data-act="done"]').click();
+  // « Terminer » tout de suite : l'appui attend la fin de l'envoi de la série au lieu d'être perdu.
+  await app.getByRole("button", { name: "Terminer", exact: true }).click();
   await app.getByRole("heading", { name: "Séance terminée" }).waitFor();
   await shoot("seance-5-fin");
   const all = await rowsOf("carnet");
@@ -168,7 +186,47 @@ try {
 
   // Au rechargement, tout est retrouvé.
   await page.reload();
-  await app.getByRole("heading", { name: "Fente d'exemple" }).waitFor();
+  await activeExercise("Fente d'exemple").or(app.locator("button.go2.today")).waitFor();
+  if (await app.locator("button.go2.today").isVisible()) await openToday();
+  await activeExercise("Fente d'exemple").waitFor();
+
+  // Repos : un repos confirmé rend caduque la séance générée du jour, son annulation la rétablit.
+  const tomorrow = daysAgo(-1);
+  const sessionValues = {
+    date: tomorrow, seance: "Du jour", ordre: 1, exercice: "Presse d'exemple", serie: 1,
+    statut: "prévu", source: "application", type: "Musculation",
+  };
+  await tool("base_add", { base: ids.carnet, rows: [{ values: sessionValues }] });
+  const restRow = (await tool("base_add", { base: ids.carnet, rows: [{ values: { date: tomorrow, type: "Repos", statut: "fait", exercice: "Repos" } }] }))[0].row.id;
+  // Une ligne modifiée change d'identifiant : on la retrouve par son contenu.
+  const daySession = async () => (await tool("base_rows", { base: ids.carnet, limit: 200 })).items
+    .map((r) => r.values)
+    .find((v) => v.date === tomorrow && v.seance === "Du jour" && v.exercice === "Presse d'exemple");
+  const waitStatus = async (wanted) => {
+    const end = Date.now() + 15000;
+    while (Date.now() < end) {
+      if ((await daySession())?.statut === wanted) return;
+      await new Promise((r) => setTimeout(r, 250));
+    }
+    assert.fail(`séance du ${tomorrow} : statut ${(await daySession())?.statut}, attendu ${wanted}`);
+  };
+  await page.reload();
+  await waitStatus("annulé");
+  await tool("base_update", { row: restRow, values: { date: tomorrow, type: "Repos", statut: "annulé", exercice: "Repos" }, reason: "essai : repos annulé" });
+  await page.reload();
+  await waitStatus("prévu");
+
+  // Un repos annulé avant la génération de la séance ne l’annule pas : la séance reste valable.
+  const cancelledRestDay = daysAgo(-2);
+  await tool("base_add", { base: ids.carnet, rows: [{ values: { date: cancelledRestDay, type: "Repos", statut: "annulé", exercice: "Repos" } }] });
+  await tool("base_add", { base: ids.carnet, rows: [{ values: {
+    date: cancelledRestDay, seance: "Du jour", ordre: 1, exercice: "Rameur d'exemple", serie: 1, statut: "prévu", source: "application", type: "Musculation",
+  } }] });
+  await page.reload();
+  await app.locator("button.go2.today").or(activeExercise("Fente d'exemple")).waitFor();
+  await new Promise((r) => setTimeout(r, 1500));
+  const cancelledRestSession = (await rowsOf("carnet")).find((v) => v.date === cancelledRestDay && v.seance === "Du jour" && v.exercice === "Rameur d'exemple");
+  assert.equal(cancelledRestSession?.statut, "prévu", "un repos annulé avant la génération ne doit pas annuler la séance");
 
   // Les signes : rien de saisi en permanence ; une feuille, des curseurs, une ligne par signe.
   await page.goto(url + "/app/dashboards");
@@ -209,7 +267,7 @@ try {
   await page.goto(url + "/app/dashboards");
   await shoot("accueil-ordinateur");
   await page.locator("a.dtile", { hasText: "Entraînement" }).click();
-  await app.getByRole("button", { name: "Progrès", exact: true }).click();
+  await app.getByRole("button", { name: "Records", exact: true }).click();
   await app.getByRole("heading", { name: "Charge par exercice" }).waitFor();
   await app.getByText(/\d+ \/ 6 séries/).first().waitFor();
   // Non-régression : un exercice saisi sous un nom voisin de la banque compte pour son groupe (3 séries saisies + 1 de la séance du jour) ; un exercice inconnu est signalé.
@@ -224,16 +282,19 @@ try {
   await noOverflow(page.frames()[1]);
   await shoot("entrainement-ordinateur");
   await page.setViewportSize({ width: 390, height: 844 });
+  await app.locator('nav button[data-go="today"]').click();
+  await app.getByRole("button", { name: "Retour au calendrier" }).click();
   await app.getByRole("button", { name: "Journal", exact: true }).click();
   await app.getByRole("combobox", { name: "Filtrer par exercice" }).selectOption("Presse d'exemple");
   await page.waitForTimeout(600);
   await shoot("entrainement-journal-telephone");
 
   // Sur téléphone, un onglet à la fois : on revient à Progrès avant de lire la courbe.
-  await app.getByRole("button", { name: "Progrès", exact: true }).click();
+  await app.getByRole("button", { name: "Records", exact: true }).click();
   await app.getByRole("heading", { name: "Dernières séries" }).waitFor();
   // Banque et programme : créer, désactiver, ajouter à une séance, réordonner, retirer.
-  await app.getByRole("button", { name: "Banque", exact: true }).click();
+  await app.locator('nav button[data-go="today"]').click();
+  await app.getByRole("button", { name: "Dossier", exact: true }).click();
   await app.getByText("Banque d'exercices (3)").click();
   await app.getByRole("button", { name: "Créer un exercice" }).click();
   await app.getByRole("textbox", { name: "Nom" }).fill("Gainage d'exemple");
@@ -285,7 +346,7 @@ try {
   const session = (await context.cookies()).find((c) => c.name === "arcula_session");
   assert.ok(session, "cookie de session du compte");
   for (const [nom, cible, attendu] of [
-    // Page applicative plein écran (/apps/{slug}) : le titre de séance s'affiche.
+    // Page applicative plein écran (/apps/{slug}) : le bouton de reprise de la séance s’affiche.
     ["application", `${url}/apps/entrainement/`, null],
     // Table via le pont de la vue tableur (host()).
     ["table", `${url}/app/base/health/${ids.carnet}`, null],
@@ -300,7 +361,7 @@ try {
     p.on("response", (r) => { if (r.url().endsWith("/api")) apiStatus.push(r.status()); });
     await p.goto(cible, { waitUntil: "networkidle" });
     const cadre = p.frameLocator("iframe.page-app");
-    if (nom === "application") await cadre.getByRole("heading", { level: 1 }).first().waitFor({ timeout: 15000 });
+    if (nom === "application") await cadre.locator('button[data-act="done"]').waitFor({ timeout: 15000 });
     else if (attendu) await cadre.getByText(attendu).first().waitFor({ timeout: 15000 });
     else await cadre.locator("tbody").waitFor({ timeout: 15000 });
     assert.ok(apiStatus.length >= 1, `${nom} : au moins un appel api`);
