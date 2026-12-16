@@ -3931,16 +3931,13 @@ pub async fn space_page(
 
     let base = format!("/app/space/{}", crate::ui::enc(&space));
     let filters = [
-        ("", format!("{} {}", language.text(i18n::ALL), counts.all)),
-        ("note", format!("{} {}", language.text(i18n::NOTES), counts.notes)),
-        ("todo", format!("{} {}", language.text(i18n::TODO), counts.todo)),
-        (
-            "instructions",
-            format!("{} {}", language.text(i18n::INSTRUCTIONS), counts.instructions),
-        ),
-        ("etat", format!("{} {}", language.text(i18n::STATES), counts.etat)),
-        ("reve", format!("{} {}", language.text(i18n::DREAMS), counts.reve)),
-        ("sante", format!("{} {}", language.text(i18n::HEALTH_DATA), counts.sante)),
+        ("", i18n::ALL, counts.all),
+        ("note", i18n::NOTES, counts.notes),
+        ("todo", i18n::TODO, counts.todo),
+        ("instructions", i18n::INSTRUCTIONS, counts.instructions),
+        ("etat", i18n::STATES, counts.etat),
+        ("reve", i18n::DREAMS, counts.reve),
+        ("sante", i18n::HEALTH_DATA, counts.sante),
     ];
     if !pinned.is_empty() {
         content.push_str(&format!(
@@ -3962,10 +3959,14 @@ pub async fn space_page(
         "<h2>{}</h2><div class=\"chips row filters\">",
         language.text(i18n::NOTES)
     ));
-    for (kind, label) in filters {
+    for (kind, label, count) in filters {
+        if count == 0 && !kind.is_empty() {
+            continue;
+        }
         let href = if kind.is_empty() { base.clone() } else { format!("{base}?type={kind}") };
         let current = if kind == wanted { " aria-current=\"true\"" } else { "" };
-        content.push_str(&format!("<a class=\"chip\" href=\"{href}\"{current}>{label}</a>"));
+        let label = language.text(label);
+        content.push_str(&format!("<a class=\"chip\" href=\"{href}\"{current}>{label} {count}</a>"));
     }
     content.push_str("</div>");
     if notes.is_empty() && !pinned.is_empty() && wanted.is_empty() {

@@ -132,7 +132,7 @@ try {
     assert.equal(c.header, live, `${where} : en-tête ${JSON.stringify(c)}`);
     assert.deepEqual(c.tabs[0], ["Tout", live], `${where} : onglet Tout ${JSON.stringify(c)}`);
     assert.equal(c.tabs.slice(1).reduce((sum, [, n]) => sum + n, 0), live, `${where} : les onglets font le total ${JSON.stringify(c)}`);
-    assert.deepEqual(c.tabs.slice(1, 4), [["Notes", 7], ["À faire", 1], ["Instructions", 1]], `${where} : ${JSON.stringify(c)}`);
+    assert.deepEqual(c.tabs.slice(1), [["Notes", 7], ["À faire", 1], ["Instructions", 1]], `${where} : ${JSON.stringify(c)}`);
     report.counters.push({ where, ...c });
     await shoot(p, `espace-${device}-${scheme}`);
 
