@@ -77,6 +77,58 @@ pub(crate) fn record_receipt(
     }
 }
 
+/// Older batches did not track receipts separately. Only a journal write by the normalized
+/// health importer attests a receipt. A bounded suffix is enough to recover recent ones.
+fn historical_receipt(app: &App, account: &str, source: &str) -> i64 {
+    const WINDOW: u32 = 256;
+    let events = if app.accounts_dir.join(account).join("arcula.db").is_file() {
+        app.memory(account)
+            .and_then(|store| store.recent_events(WINDOW).ok())
+    } else {
+        app.store.read().recent_events(WINDOW).ok()
+    };
+    let Some(events) = events else { return 0 };
+    last_normalized_write(&events, account, source)
+}
+
+fn last_normalized_write(events: &[arcula_core::Event], account: &str, source: &str) -> i64 {
+    use arcula_core::EventKind;
+
+    let raw: std::collections::HashSet<_> = events
+        .iter()
+        .filter(|event| {
+            event.account == account
+                && event.kind == EventKind::BaseCreated
+                && event.payload["name"]
+                    .as_str()
+                    .is_some_and(health::is_raw_health_table)
+        })
+        .filter_map(|event| Some((event.space.as_str(), event.payload["id"].as_str()?)))
+        .collect();
+    let matches_row = |row: &serde_json::Value| {
+        row["source"].as_str() == Some("health_ingest")
+            && row["values"]["source"].as_str() == Some(source)
+    };
+    events
+        .iter()
+        .filter(|event| {
+            event.account == account
+                && event.payload["base"]
+                    .as_str()
+                    .is_some_and(|id| raw.contains(&(event.space.as_str(), id)))
+                && match event.kind {
+                    EventKind::RowsAdded => event.payload["rows"]
+                        .as_array()
+                        .is_some_and(|rows| rows.iter().any(matches_row)),
+                    EventKind::RowSuperseded => matches_row(&event.payload["new"]),
+                    _ => false,
+                }
+        })
+        .map(|event| event.at)
+        .max()
+        .unwrap_or_default()
+}
+
 struct Card {
     source: &'static str,
     name: &'static str,
@@ -101,7 +153,10 @@ fn inbound(
         .setting(&receipt_key(account, source))
         .ok()
         .flatten();
-    let receipt = decode_receipt(stored);
+    let mut receipt = decode_receipt(stored);
+    if receipt.last_success == 0 && source == "apple-sante" {
+        receipt.last_success = historical_receipt(app, account, source);
+    }
     let (state, tone) = if receipt.last_error {
         ("Envoi en erreur", "warn")
     } else if receipt.last_success > 0 {
@@ -270,6 +325,62 @@ pub(crate) async fn show(State(app): State<App>, headers: HeaderMap) -> Response
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn history_uses_normalized_raw_writes_for_the_right_account_and_source() {
+        use arcula_core::EventKind;
+        use serde_json::json;
+
+        let event = |account, kind, at, payload| {
+            arcula_core::Event::new(account, "health", kind, "fixture", payload, at, "")
+        };
+        let apple = json!({"source":"health_ingest","values":{"source":"apple-sante"}});
+        let other = json!({"source":"health_ingest","values":{"source":"kalios"}});
+        let raw_table = "Santé quotidienne";
+        let events = [
+            event(
+                "owner",
+                EventKind::BaseCreated,
+                1,
+                json!({"id":"raw", "name":raw_table}),
+            ),
+            event(
+                "owner",
+                EventKind::RowsAdded,
+                11,
+                json!({"base":"raw", "rows":[apple]}),
+            ),
+            event(
+                "owner",
+                EventKind::RowSuperseded,
+                12,
+                json!({"base":"raw", "new":apple}),
+            ),
+            event(
+                "owner",
+                EventKind::RowsAdded,
+                13,
+                json!({"base":"view", "rows":[apple]}),
+            ),
+            event(
+                "owner",
+                EventKind::RowsAdded,
+                14,
+                json!({"base":"raw", "rows":[other]}),
+            ),
+            event(
+                "guest",
+                EventKind::RowsAdded,
+                15,
+                json!({"base":"raw", "rows":[apple]}),
+            ),
+        ];
+        assert_eq!(last_normalized_write(&events, "owner", "apple-sante"), 12);
+        assert_eq!(
+            last_normalized_write(&events[1..], "owner", "apple-sante"),
+            0
+        );
+    }
 
     #[test]
     fn google_actions_follow_the_connection_and_require_a_form_token() {

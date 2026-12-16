@@ -195,6 +195,10 @@ fn parse<T: serde::de::DeserializeOwned>(args: &Value) -> Result<T, Fail> {
 }
 
 /// A source is a short lowercase label such as `kalios` or `apple-sante`.
+pub(crate) fn is_raw_health_table(name: &str) -> bool {
+    matches!(name, model::DAILY | model::ACTIVITIES | model::SYMPTOMS)
+}
+
 pub(crate) fn source_priority(source: &str) -> (Option<usize>, usize) {
     view::Rules::configured().source_priority(source)
 }

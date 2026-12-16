@@ -20,7 +20,7 @@ An « External » project left in « Testing » gives an authorization that ends
 
 ## Use
 
-Open **Sources** from **Connexions**. The page shows the server’s actual priority order and the latest known result per source. For incoming Apple Health and Kalios deposits, receipt status is collected from new writes because older data does not record receipt status.
+Open **Sources** from **Connexions**. The page shows the server’s actual priority order and the latest known result per source. Incoming receipts are tracked from accepted batches. For Apple Health, the last write by the normalized importer can also attest a receipt within the 256 newest journal entries when the origin table can be identified in that window. An older or unavailable receipt is shown as unknown. Earlier Kalios receipts remain unknown until a batch is observed.
 
 | Address | Effect |
 |---|---|
@@ -36,7 +36,7 @@ Every hour, the last days again (30 days the first time, up to 90 after an inter
 
 | Measure | Stored as |
 |---|---|
-| Steps of the day, distance | `steps`, `distance_walking_running` |
+| Steps of the day (Google daily rollup), distance | `steps`, `distance_walking_running` |
 | Steps of each local hour | `activity_steps_by_hour` in `extra`: `{"08": 412, "09": 0}`; an hour without any reading is absent |
 | Main sleep that ended that day, its phases, awake time, start and end | `sleep_*`; naps are left out |
 | Mean, minimum and maximum heart rate, resting heart rate | `heart_rate*`, `resting_heart_rate_bpm` |
@@ -44,3 +44,5 @@ Every hour, the last days again (30 days the first time, up to 90 after an inter
 | Night variability (RMSSD) | `heart_rate_variability_rmssd_avg` in `extra`, never the SDNN |
 
 The source keeps its own rows. [The priority rule](health-ingest.md#several-sources) chooses between sources and never adds two.
+
+Step totals use Google’s [calendar-day rollup](https://developers.google.com/health/data-types/steps#daily_overview), which accounts for travel and clock changes. The hourly map uses the original reconciled minute buckets, and the two occurrences of an hour on a clock-change day share one local-hour key. A malformed page or a conflict between repeated points blocks the complete-sync cursor while other types can still be imported.

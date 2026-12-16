@@ -2028,6 +2028,11 @@ impl Store {
         events_after_on(&self.conn, strict, after)
     }
 
+    /// Reads the newest sequence window, oldest first, without replaying the whole journal.
+    pub fn recent_events(&self, limit: u32) -> Result<Vec<Event>> {
+        read_event_range(&self.conn, false, i64::from(limit), true)
+    }
+
     /// The writes of one note, oldest first: time, actor and body of each
     /// creation or update event that carries this note id.
     pub fn note_writes(&self, account: &str, space: &str, note_id: &str) -> Result<Vec<(i64, String, String)>> {
@@ -2059,11 +2064,17 @@ impl Store {
 /// longer parses is replaced by a marker instead of failing the whole read, so
 /// one broken dashboard cannot hide the rest.
 fn events_after_on(conn: &Connection, strict: bool, after: i64) -> Result<Vec<Event>> {
+    read_event_range(conn, strict, after, false)
+}
+
+fn read_event_range(conn: &Connection, strict: bool, bound: i64, recent: bool) -> Result<Vec<Event>> {
     let mut statement = conn.prepare(
             "SELECT seq, id, account, space, kind, at, actor, payload, prev_hash, hash
-             FROM events WHERE seq > ?1 ORDER BY seq ASC",
+             FROM events
+             WHERE seq > CASE WHEN ?2 THEN (SELECT max(seq) FROM events) - ?1 ELSE ?1 END
+             ORDER BY seq ASC",
         )?;
-        let rows = statement.query_map([after], |row| {
+        let rows = statement.query_map(params![bound, recent], |row| {
             let kind: String = row.get(4)?;
             let payload: String = row.get(7)?;
             Ok((
