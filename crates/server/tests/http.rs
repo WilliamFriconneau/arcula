@@ -2294,13 +2294,108 @@ async fn health_ingest_a_changed_value_supersedes_the_row() {
 async fn health_ingest_view_keeps_the_strongest_source_per_date() {
     let h = health_setup().await;
     h.ingest("kalios", json!([vitals("2026-01-05", json!(100))])).await;
-    h.ingest("apple-sante", json!([vitals("2026-01-05", json!(200))])).await;
+    h.ingest("apple-sante", json!([vitals("2026-01-05", json!(290))])).await;
     h.ingest("autre-source", json!([vitals("2026-01-05", json!(300))])).await;
     assert_eq!(h.rows(DAILY_BASE).len(), 3, "one row per source and date");
     let view = h.rows(VIEW_BASE);
     assert_eq!(view.len(), 1);
     assert_eq!(view[0]["source"], "apple-sante");
-    assert_eq!(view[0]["pas"], "200");
+    assert_eq!(view[0]["pas"], "290", "nearly the most steps: the strongest source, whole");
+}
+
+/// A fictitious day of one device.
+fn device_day(date: &str, values: Value) -> Value {
+    let mut data = values;
+    data["date"] = json!(date);
+    json!({ "kind": "vitals_day", "id": date, "data": data })
+}
+
+#[tokio::test]
+async fn health_ingest_view_takes_each_group_from_one_source() {
+    let h = health_setup().await;
+    let days = ["2026-01-05", "2026-01-06", "2026-01-07", "2026-01-08"];
+    let watch = json!([
+        // Complete; without phases; not worn at night; steps only.
+        device_day(days[0], json!({ "steps": 8000, "sleep_total_h": 7.0, "sleep_deep_h": 1.0, "hrv_sdnn_ms": 45 })),
+        device_day(days[1], json!({ "steps": 8000, "sleep_total_h": 8.0, "sleep_deep_h": 0, "sleep_rem_h": 0, "sleep_core_h": 0 })),
+        device_day(days[2], json!({ "steps": 8000, "resting_heart_rate_bpm": 52 })),
+        device_day(days[3], json!({ "steps": 8000 })),
+    ]);
+    let band = |date: &str| {
+        device_day(date, json!({ "steps": 7900, "distance_walking_running": 5.0, "sleep_total_h": 7.5, "sleep_deep_h": 1.4,
+            "resting_heart_rate_bpm": 55, "heart_rate_variability_rmssd_avg": 31.5 }))
+    };
+    let band = Value::from(days.map(band).to_vec());
+    h.ingest("apple-sante", watch.clone()).await;
+    let alone = h.rows(DAILY_BASE);
+    let second = h.ingest("open-wearables", band.clone()).await;
+    assert_eq!(second["view"], json!({ "created": 0, "updated": 4, "unchanged": 0 }));
+    assert!(second.get("workouts_view").is_none());
+
+    let mut view = h.rows(VIEW_BASE);
+    view.sort_by_key(|row| row["date"].clone());
+    assert_eq!(view.len(), 4);
+    let nights: Vec<&str> = view.iter().map(|row| row["sommeil_total_h"].as_str()).collect();
+    assert_eq!(nights[1..], ["7.5", "7.5", "7.5"]);
+    assert_eq!(view[0]["sommeil_total_h"].parse::<f64>().unwrap(), 7.0);
+    for row in &view {
+        assert_eq!((row["pas"].as_str(), row["distance_km"].as_str()), ("8000", ""));
+        assert_eq!(row["source"], "apple-sante+open-wearables");
+        let extra: Value = serde_json::from_str(&row["extra"]).unwrap();
+        assert_eq!(extra["heart_rate_variability_rmssd_avg"], 31.5);
+        assert_eq!(extra["vue_sources"]["activite"], "apple-sante");
+    }
+    assert_eq!(view[0]["vfc_ms"].parse::<f64>().unwrap(), 45.0);
+    assert_eq!(view[3]["vfc_ms"], "", "the RMSSD never fills the SDNN");
+    assert_eq!(view[2]["fc_repos"].parse::<f64>().unwrap(), 52.0);
+
+    // The rows of the sources are untouched, and a replay in any order writes nothing.
+    let daily = h.rows(DAILY_BASE);
+    assert_eq!(daily.len(), 8);
+    assert!(alone.iter().all(|row| daily.contains(row)));
+    let events = h.events();
+    h.ingest("open-wearables", band).await;
+    h.ingest("apple-sante", watch).await;
+    assert_eq!(h.events(), events);
+}
+
+#[tokio::test]
+async fn health_ingest_counts_overlapping_workouts_once() {
+    const SESSIONS_VIEW: &str = "Activit\u{e9}s (priorit\u{e9})";
+    let h = health_setup().await;
+    let session = |id: &str, start: &str, end: &str| {
+        json!({ "kind": "workout", "id": id, "data": {
+            "start": format!("2026-01-06T{start}:00+01:00"), "end": format!("2026-01-06T{end}:00+01:00"), "type": "Marche" } })
+    };
+    let first = h
+        .ingest("open-wearables", json!([session("b1", "12:05", "12:50"), session("b2", "18:00", "18:30")]))
+        .await;
+    assert_eq!(first["workouts_view"], json!({ "created": 2, "updated": 0, "unchanged": 0, "retired": 0 }));
+    let source_rows = h.rows(ACTIVITIES_BASE);
+
+    // The watch arrives later: its session replaces the one of the bracelet in the view only.
+    let walk = json!([session("a1", "12:00", "12:45")]);
+    let second = h.ingest("apple-sante", walk.clone()).await;
+    assert_eq!(second["workouts_view"], json!({ "created": 1, "updated": 0, "unchanged": 1, "retired": 1 }));
+    let view = h.rows(SESSIONS_VIEW);
+    let mut ids: Vec<&str> = view.iter().map(|row| row["id_seance"].as_str()).collect();
+    ids.sort_unstable();
+    assert_eq!(ids, ["a1", "b2"]);
+    let kept = view.iter().find(|row| row["id_seance"] == "a1").unwrap();
+    assert_eq!(kept["extra"], r#"{"doublons":[{"id_seance":"b1","source":"open-wearables"}]}"#);
+    let all = h.rows(ACTIVITIES_BASE);
+    assert_eq!(all.len(), 3);
+    assert!(source_rows.iter().all(|row| all.contains(row)), "the source rows are untouched");
+
+    let events = h.events();
+    let replay = h.ingest("apple-sante", walk).await;
+    assert_eq!(replay["workouts_view"], json!({ "created": 0, "updated": 0, "unchanged": 2, "retired": 0 }));
+    assert_eq!(h.events(), events, "a replay journals nothing");
+
+    // Moved to another hour, the watch session no longer hides the other one.
+    h.ingest("apple-sante", json!([session("a1", "15:00", "15:45")])).await;
+    assert_eq!(h.rows(SESSIONS_VIEW).len(), 3);
+    assert!(h.rows(SESSIONS_VIEW).iter().all(|row| row["extra"].is_empty()));
 }
 
 #[tokio::test]

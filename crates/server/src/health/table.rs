@@ -3,6 +3,7 @@
 
 use arcula_core::{cell_text, typed_values, Base, BaseColumn, EventKind, NewEvent};
 use serde_json::{json, Map, Value};
+use std::collections::HashMap;
 
 #[derive(Clone, Copy)]
 pub(super) enum Change {
@@ -25,6 +26,7 @@ enum Op {
         origin: Option<(String, String)>,
     },
     Supersede { old: String, id: String, values: Map<String, Value> },
+    Retire { id: String },
 }
 
 pub(super) struct Table {
@@ -134,8 +136,47 @@ impl Table {
         Change::Updated
     }
 
+    /// Makes the rows equal to `desired`, matched by `key`, and journals only the differences:
+    /// for a base derived from another one. `tally` hears of each desired row; the answer is the
+    /// number of rows retired.
+    pub(super) fn replace_all<K: Eq + std::hash::Hash>(
+        &mut self,
+        desired: Vec<Map<String, Value>>,
+        key: impl Fn(&Map<String, Value>) -> K,
+        mut tally: impl FnMut(Change),
+    ) -> u64 {
+        let mut held: HashMap<K, (String, Vec<String>)> = HashMap::new();
+        let mut gone: Vec<String> = Vec::new();
+        for (id, cells) in std::mem::take(&mut self.rows) {
+            if let Some((double, _)) = held.insert(key(&self.typed(&cells)), (id, cells)) {
+                gone.push(double);
+            }
+        }
+        for values in desired {
+            let cells = self.cells(&values);
+            let Some((old, before)) = held.remove(&key(&values)) else {
+                self.insert(values, None);
+                tally(Change::Created);
+                continue;
+            };
+            if before == cells {
+                self.rows.push((old, before));
+                tally(Change::Unchanged);
+                continue;
+            }
+            let id = new_id();
+            self.pending.push(Op::Supersede { old, id: id.clone(), values: self.typed(&cells) });
+            self.rows.push((id, cells));
+            tally(Change::Updated);
+        }
+        gone.extend(held.into_values().map(|(id, _)| id));
+        let retired = gone.len() as u64;
+        self.pending.extend(gone.into_iter().map(|id| Op::Retire { id }));
+        retired
+    }
+
     /// The events that write what changed since the last call, in order: the base when it
-    /// is new, then the rows added and the rows superseded. Empty when nothing changed.
+    /// is new, then the rows added, superseded and retired. Empty when nothing changed.
     pub(super) fn take_events(&mut self, account: &str, space: &str, author: &str) -> Vec<NewEvent> {
         let pending = std::mem::take(&mut self.pending);
         if pending.is_empty() {
@@ -181,6 +222,13 @@ impl Table {
                     events.push(event(
                         EventKind::RowSuperseded,
                         json!({"base": self.id, "row": old, "reason": "Changed by health_ingest", "new": row(&id, &values)}),
+                    ));
+                }
+                Op::Retire { id } => {
+                    flush_added(&mut added, &mut events, &self.id);
+                    events.push(event(
+                        EventKind::RowRetired,
+                        json!({"base": self.id, "row": id, "reason": "Changed by health_ingest"}),
                     ));
                 }
             }

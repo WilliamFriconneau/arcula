@@ -2,10 +2,11 @@
 
 use super::journal;
 use super::model::{
-    self, ACTIVITIES, ACTIVITY_COLUMNS, DAILY, DAILY_COLUMNS, DAILY_VIEW, SYMPTOMS, SYMPTOM_COLUMNS,
+    self, ACTIVITIES, ACTIVITIES_VIEW, ACTIVITY_COLUMNS, DAILY, DAILY_COLUMNS, DAILY_VIEW, SYMPTOMS, SYMPTOM_COLUMNS,
 };
 use super::normalize::{normalize, Delta, Reject, Target, KINDS};
 use super::table::{same, Change, Table, WriteError};
+use super::view::{compose_day, distinct_sessions, session_key, Rules};
 use arcula_core::{Base, State, Store};
 use serde::ser::{SerializeSeq, Serializer};
 use serde::{Deserialize, Serialize};
@@ -53,6 +54,17 @@ pub(super) struct Written {
     pub rows: Counts,
     /// The priority view of the daily base.
     pub view: Counts,
+    /// The priority view of the workouts, when the call brought some.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub workouts_view: Option<SessionCounts>,
+}
+
+#[derive(Default, Serialize)]
+pub(super) struct SessionCounts {
+    #[serde(flatten)]
+    pub rows: Counts,
+    /// Sessions that left the view, now counted under another one.
+    pub retired: u64,
 }
 
 /// Most error entries and most unknown keys or types a summary lists.
@@ -311,6 +323,15 @@ fn run_model(
             flush(ctx, view.as_mut())?;
         }
     }
+    if let Some(activities) = &activities {
+        let mut view = ensure_table(ctx, ACTIVITIES_VIEW, ACTIVITY_COLUMNS)?;
+        let mut counts = SessionCounts::default();
+        // One session may match others of the day before or after: the view is compared whole.
+        let sessions = distinct_sessions(Rules::configured(), activities.rows());
+        counts.retired = view.replace_all(sessions, session_key, |change| counts.rows.tally(change));
+        flush(ctx, Some(&mut view))?;
+        written.workouts_view = Some(counts);
+    }
     Ok(written)
 }
 
@@ -553,7 +574,7 @@ pub(super) fn ensure_table(
     Ok(Table::from_base(&base))
 }
 
-/// One row per date in the view: the row of the strongest source (apple-sante, then kalios).
+/// One row per date in the view, composed from the rows of the sources (see [`compose_day`]).
 fn refresh_view(
     ctx: &Context<'_>,
     daily: &Table,
@@ -570,13 +591,10 @@ fn refresh_view(
             .rows()
             .filter(|row| row.get("date").and_then(Value::as_str) == Some(date.as_str()))
             .collect();
-        let winner = rows
-            .iter()
-            .min_by_key(|row| model::rank(row.get("source").and_then(Value::as_str).unwrap_or("")));
-        let Some(winner) = winner else { continue };
+        let Some(composed) = compose_day(Rules::configured(), &rows) else { continue };
         let change = view.upsert(
             |row| row.get("date").and_then(Value::as_str) == Some(date.as_str()),
-            |_| winner.clone(),
+            |_| composed.clone(),
         );
         view_counts.tally(change);
     }
