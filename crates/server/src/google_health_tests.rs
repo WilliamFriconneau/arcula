@@ -104,7 +104,14 @@ fn id_token(nonce: &str, audience: &str, subject: &str, access: &str) -> String 
 }
 
 fn walk(start: &str, offset: &str, count: Value) -> Value {
-    json!({ "steps": { "interval": { "startTime": start, "startUtcOffset": offset }, "count": count } })
+    let end = chrono::DateTime::parse_from_rfc3339(start).map_or_else(
+        |_| "invalid".to_owned(),
+        |date| (date + chrono::TimeDelta::minutes(1)).to_rfc3339(),
+    );
+    json!({ "steps": {
+        "interval": {"startTime":start,"endTime":end,"startUtcOffset":offset,"endUtcOffset":offset},
+        "count": count,
+    } })
 }
 
 fn night(end: &str, asleep: &str, meta: Value) -> Value {
@@ -316,8 +323,14 @@ fn day_of_data(line: &str) -> (u16, Value) {
     let kind = line.split("/v4/").nth(1).and_then(|rest| rest.split('/').next()).unwrap_or("token");
     match kind {
         "token" => (200, json!({ "access_token": "short" })),
+        "steps" if line.contains(":dailyRollUp") => {
+            (200, json!({"rollupDataPoints":[{"civilStartTime":{"date":{"year":2026,"month":1,"day":6}}, "steps":{"countSum":"505"}}]}))
+        }
         "steps" if line.contains("pageToken=p2") => {
-            (200, json!({ "dataPoints": [walk("2026-01-06T08:00:00Z", "3600s", json!("300"))] }))
+            (200, json!({"dataPoints": [
+                walk("2026-01-06T07:00:00Z", "3600s", json!("200")),
+                walk("2026-01-06T08:00:00Z", "3600s", json!("300"))
+            ]}))
         }
         "steps" => (200, json!({ "dataPoints": [walk("2026-01-06T07:00:00Z", "3600s", json!("200"))], "nextPageToken": "p2" })),
         "sleep" => (200, json!({ "dataPoints": [night("2026-01-06T06:00:00Z", "420", json!({ "mainSleep": true }))] })),
@@ -352,6 +365,13 @@ fn a_run_stores_a_separate_source_and_keeps_the_token_secret() {
     let text = day.to_string();
     // The steps of the watch stay, never added to the 500 of the other source; the night is new.
     assert!(text.contains("900") && !text.contains("1400"), "{text}");
+    let mut measurements = Days::new();
+    let reader = Reader { c: &c, agent: agent(), bearer: "Bearer simulated".into() };
+    steps(&reader.points("steps", "steps", "", 25).unwrap(), &mut measurements);
+    assert_eq!(measurements["2026-01-06"]["steps"], 500);
+    step_totals(&reader.days("steps", &STEP_TOTAL, 20_459, 20_460).unwrap(), &mut measurements);
+    assert_eq!(measurements["2026-01-06"]["steps"], 505);
+    assert_eq!(measurements["2026-01-06"]["activity_steps_by_hour"], json!({"08":200,"09":300}));
     assert!(text.contains("google-health"), "{text}");
 
     sync(&app, &c, NOON + SYNC_EVERY);
@@ -361,6 +381,49 @@ fn a_run_stores_a_separate_source_and_keeps_the_token_secret() {
     let link = load(&app).unwrap();
     assert_eq!(link.last_complete, 0, "a refused type is asked again from the same day");
     assert_eq!(first_day(&link, 1_000), 1_000 - FIRST_DAYS);
+}
+
+#[test]
+fn a_malformed_success_cannot_advance_the_catch_up_cursor() {
+    let (_dir, app) = instance();
+    link_account(&app, "subject-a", "lasting").unwrap();
+    let (address, _) = google(|line, _| {
+        if line.contains("/token") {
+            (200, json!({"access_token":"short"}))
+        } else if line.contains("/steps/") && line.contains(":reconcile") {
+            (200, json!({"dataPoints": {"unexpected": true}}))
+        } else {
+            (200, json!({}))
+        }
+    });
+    sync(&app, &client(&address), NOON);
+    let link = load(&app).unwrap();
+    assert_eq!(link.last_complete, 0);
+    assert_eq!(link.last_error, "pas : page de résultats Google inexploitable");
+}
+
+#[test]
+fn named_points_are_unique_and_conflicting_repeats_are_refused() {
+    for second_count in [200, 201] {
+        let (address, _) = google(move |line, _| {
+            let next = line.contains("pageToken=p2");
+            let mut point = walk("2026-01-06T07:00:00Z", "3600s", json!(if next { second_count } else { 200 }));
+            point["dataPointName"] = json!("users/me/dataTypes/steps/dataPoints/example");
+            let mut page = json!({"dataPoints":[point]});
+            if !next {
+                page["nextPageToken"] = json!("p2");
+            }
+            (200, page)
+        });
+        let config = client(&address);
+        let reader = Reader {c: &config, agent: agent(), bearer: "Bearer simulated".into()};
+        let result = reader.points("steps", "steps", "", 25);
+        if second_count == 200 {
+            assert_eq!(result.unwrap().len(), 1);
+        } else {
+            assert_eq!(result, Err(Failure::Other("points Google contradictoires".into())));
+        }
+    }
 }
 
 #[test]

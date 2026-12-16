@@ -7,7 +7,7 @@
 //! and stored through `health_ingest` under the source `google-health`: its own rows, never
 //! added to those of another source.
 
-use std::collections::{BTreeMap, HashMap};
+use std::collections::{BTreeMap, HashMap, HashSet};
 use std::sync::{Mutex, OnceLock};
 use std::time::Duration;
 
@@ -343,27 +343,27 @@ struct Reader<'a> {
 }
 
 impl Reader<'_> {
-    fn points(&self, kind: &str, filter: &str, size: usize) -> Result<Vec<Value>, Failure> {
+    fn points(&self, kind: &str, field: &str, filter: &str, size: usize) -> Result<Vec<Value>, Failure> {
         let base = format!(
             "{}/{kind}/dataPoints:reconcile?pageSize={size}&dataSourceFamily={}&filter={}",
             self.c.api,
             encode(FAMILY),
             encode(filter),
         );
-        self.pages("dataPoints", |token| {
+        self.pages("dataPoints", |point| reconciled_key(point, field), |token| {
             let url = if token.is_empty() { base.clone() } else { format!("{base}&pageToken={}", encode(token)) };
             self.agent.get(&url).header("Authorization", &self.bearer).call()
         })
     }
 
     /// One total per civil day of `from..to` (day numbers, `to` excluded).
-    fn days(&self, kind: &str, from: i64, to: i64) -> Result<Vec<Value>, Failure> {
+    fn days(&self, kind: &str, fields: &[Total], from: i64, to: i64) -> Result<Vec<Value>, Failure> {
         let date = |days: i64| {
             let (year, month, day) = civil::civil_from_days(days);
             json!({ "date": { "year": year, "month": month, "day": day } })
         };
         let url = format!("{}/{kind}/dataPoints:dailyRollUp", self.c.api);
-        self.pages("rollupDataPoints", |token| {
+        self.pages("rollupDataPoints", |point| rollup_key(point, fields), |token| {
             let mut body = json!({
                 "range": { "start": date(from), "end": date(to) },
                 "windowSizeDays": 1,
@@ -376,26 +376,111 @@ impl Reader<'_> {
         })
     }
 
-    fn pages(&self, list: &str, fetch: impl Fn(&str) -> Answer) -> Result<Vec<Value>, Failure> {
-        let mut all = Vec::new();
+    fn pages(
+        &self,
+        list: &str,
+        key: impl Fn(&Value) -> Option<String>,
+        fetch: impl Fn(&str) -> Answer,
+    ) -> Result<Vec<Value>, Failure> {
+        let mut points = Vec::new();
+        let mut indexes: HashMap<String, usize> = HashMap::new();
+        let mut tokens = HashSet::new();
         let mut token = String::new();
         for _ in 0..MAX_PAGES {
             std::thread::sleep(self.c.pace);
-            let mut body = read_answer(fetch(&token))?;
-            if let Value::Array(points) = body[list].take() {
-                all.extend(points);
+            let mut answer = read_answer(fetch(&token))?;
+            let body = answer.as_object_mut().ok_or_else(malformed_page)?;
+            if body.contains_key("error") {
+                return Err(malformed_page());
             }
-            let next = body["nextPageToken"].as_str().unwrap_or("").to_owned();
+            // Protobuf JSON may omit empty lists and the final page token.
+            let next = match body.remove("nextPageToken") {
+                Some(Value::String(next)) => next,
+                None => String::new(),
+                _ => return Err(malformed_page()),
+            };
+            let page = match body.remove(list) {
+                Some(Value::Array(page)) => page,
+                None if body.is_empty() => Vec::new(),
+                _ => return Err(malformed_page()),
+            };
+            for point in page {
+                let key = key(&point).ok_or_else(malformed_page)?;
+                if let Some(&index) = indexes.get(&key) {
+                    if points[index] != point {
+                        return Err(Failure::Other("points Google contradictoires".into()));
+                    }
+                } else {
+                    indexes.insert(key, points.len());
+                    points.push(point);
+                }
+            }
             if next.is_empty() {
-                return Ok(all);
+                return Ok(points);
             }
-            if next == token {
-                break;
+            if !tokens.insert(next.clone()) {
+                return Err(Failure::Other("curseur de pagination Google répété".into()));
             }
             token = next;
         }
         Err(Failure::Other("trop de pages".into()))
     }
+}
+
+fn malformed_page() -> Failure {
+    Failure::Other("page de résultats Google inexploitable".into())
+}
+
+fn reconciled_key(point: &Value, field: &str) -> Option<String> {
+    let metric = point.get(field)?;
+    metric.as_object()?;
+    let time_key = match field {
+        "steps" | "sleep" => {
+            let interval = &metric["interval"];
+            let instant = |field: &str| chrono::DateTime::parse_from_rfc3339(interval[field].as_str()?).ok();
+            let start = instant("startTime")?;
+            let end = instant("endTime")?;
+            if end < start || local(interval, "startTime", "startUtcOffset").is_none()
+                || local(interval, "endTime", "endUtcOffset").is_none()
+            {
+                return None;
+            }
+            if field == "steps" && !metric["count"].is_null() && number(&metric["count"]).is_none() {
+                return None;
+            }
+            if field == "sleep" && !metric["summary"]["minutesAsleep"].is_null()
+                && number(&metric["summary"]["minutesAsleep"]).is_none()
+            {
+                return None;
+            }
+            format!("interval:{start}:{end}")
+        }
+        _ => {
+            let (_, _, value, _) = DAILY.iter().find(|(_, object, _, _)| *object == field)?;
+            if !metric[*value].is_null() && number(&metric[*value]).is_none() {
+                return None;
+            }
+            format!("day:{}", civil_day(&metric["date"])?)
+        }
+    };
+    match point.get("dataPointName") {
+        Some(Value::String(name)) if !name.is_empty() => Some(format!("name:{name}")),
+        None | Some(Value::String(_)) => Some(time_key),
+        _ => None,
+    }
+}
+
+fn rollup_key(point: &Value, fields: &[Total]) -> Option<String> {
+    let day = civil_day(&point["civilStartTime"]["date"])?;
+    for (object, field, _, _) in fields {
+        if let Some(value) = point.get(*object) {
+            value.as_object()?;
+            if !value[*field].is_null() {
+                number(&value[*field])?;
+            }
+        }
+    }
+    Some(day)
 }
 
 // --- Mapping, pure ----------------------------------------------------------------------------
@@ -414,7 +499,7 @@ fn rounded(value: f64) -> Value {
 
 fn seconds(value: &Value) -> Option<i64> {
     let text = value.as_str()?.strip_suffix('s')?;
-    text.split('.').next()?.parse().ok()
+    text.split('.').next()?.parse::<i64>().ok().filter(|offset| (-OFFSET_MARGIN..=OFFSET_MARGIN).contains(offset))
 }
 
 /// The local time of an instant, in seconds since 1970 on the wall clock of the person.
@@ -531,6 +616,15 @@ const HEART_RATE: [Total; 3] = [
     ("heartRate", "beatsPerMinuteMax", "heart_rate_max", 1.0),
 ];
 const DISTANCE: [Total; 1] = [("distance", "millimetersSum", "distance_walking_running", 1_000_000.0)];
+const STEP_TOTAL: [Total; 1] = [("steps", "countSum", "steps", 1.0)];
+
+fn step_totals(points: &[Value], days: &mut Days) {
+    for point in points {
+        let Some(day) = civil_day(&point["civilStartTime"]["date"]) else { continue };
+        let Some(count) = number(&point["steps"]["countSum"]).filter(|count| *count >= 0.0) else { continue };
+        days.entry(day).or_default().insert("steps".into(), json!(count.round() as i64));
+    }
+}
 
 fn totals(points: &[Value], wanted: &[Total], days: &mut Days) {
     for point in points {
@@ -565,22 +659,24 @@ fn read_days(reader: &Reader, from: i64, to: i64) -> Result<(Days, Vec<String>),
     let (low, high) = (instant(from * 86_400 - OFFSET_MARGIN), instant(to * 86_400 + OFFSET_MARGIN));
     let between = |member: &str, low: &str, high: &str| format!("{member} >= \"{low}\" AND {member} < \"{high}\"");
 
-    let points = keep("pas", reader.points("steps", &between("steps.interval.start_time", &low, &high), 10_000))?;
+    let points = keep("pas", reader.points("steps", "steps", &between("steps.interval.start_time", &low, &high), 10_000))?;
     steps(&points, &mut days);
-    let points = keep("sommeil", reader.points("sleep", &between("sleep.interval.end_time", &low, &high), 25))?;
+    let points = keep("total des pas", reader.days("steps", &STEP_TOTAL, from, to))?;
+    step_totals(&points, &mut days);
+    let points = keep("sommeil", reader.points("sleep", "sleep", &between("sleep.interval.end_time", &low, &high), 25))?;
     sleep(&points, &mut days);
     let (first, last) = (civil::format_date(from), civil::format_date(to));
     for (kind, object, field, key) in DAILY {
         let filter = between(&format!("{}.date", kind.replace('-', "_")), &first, &last);
-        let points = keep(kind, reader.points(kind, &filter, 1_000))?;
+        let points = keep(kind, reader.points(kind, object, &filter, 1_000))?;
         daily(&points, object, field, key, &mut days);
     }
-    let points = keep("heart-rate", reader.days("heart-rate", from, to))?;
+    let points = keep("heart-rate", reader.days("heart-rate", &HEART_RATE, from, to))?;
     totals(&points, &HEART_RATE, &mut days);
-    let points = keep("distance", reader.days("distance", from, to))?;
+    let points = keep("distance", reader.days("distance", &DISTANCE, from, to))?;
     totals(&points, &DISTANCE, &mut days);
 
-    if errors.len() == DAILY.len() + 4 {
+    if errors.len() == DAILY.len() + 5 {
         return Err(Failure::Other(errors.swap_remove(0)));
     }
     // The margin reads parts of the days around the range: a partial total is never stored.
@@ -604,8 +700,9 @@ fn run(app: &App, c: &Cfg, link: &mut Link, now: i64) -> Result<(usize, Vec<Stri
     let reader = Reader { c, agent: agent(), bearer: format!("Bearer {access}") };
     let mut auth = arcula_core::KeyAuth::local(&link.account);
     auth.name = SOURCE.into();
-    let end = civil::paris_today(now) + 1;
-    let mut from = first_day(link, end - 1);
+    let today = civil::paris_today(now);
+    let end = (now + OFFSET_MARGIN).div_euclid(86_400) + 1;
+    let mut from = first_day(link, today);
     let (mut stored, mut errors) = (0, Vec::new());
     while from < end {
         connection_unchanged(app, link)?;
