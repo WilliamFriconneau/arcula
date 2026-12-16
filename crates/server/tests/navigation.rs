@@ -331,15 +331,73 @@ async fn an_admin_gets_the_administration_section_and_its_sub_menu() {
 #[tokio::test]
 async fn the_connections_page_explains_both_ways_in() {
     let f = fixture();
-    let (status, html) = get(&f, "/connexions", &f.member).await;
-    assert_eq!(status, StatusCode::OK);
-    assert!(html.contains("/mcp"));
-    assert!(html.contains("https://claude.ai/customize/connectors?modal=add-custom-connector&amp;connectorName=Arcula&amp;connectorUrl=http"));
+    let request = Request::get("/connexions").header("cookie", &f.member).header("host", "memoire.example.org");
+    let response = f.app.clone().oneshot(request.body(Body::empty()).unwrap()).await.unwrap();
+    assert_eq!(response.status(), StatusCode::OK);
+    let html = String::from_utf8(response.into_body().collect().await.unwrap().to_bytes().to_vec()).unwrap();
+    assert!(html.contains("https://memoire.example.org/mcp"));
+    for assistant in ["claude", "chatgpt", "claude-code", "codex", "vscode", "autre"] {
+        assert!(html.contains(&format!("data-open=\"connecter-{assistant}\"")), "line of {assistant}");
+        assert!(html.contains(&format!("<dialog class=\"sheet\" id=\"connecter-{assistant}\"")), "window of {assistant}");
+    }
+    assert!(!html.contains("Connecté</span>"), "nothing is connected yet");
+    assert!(html.contains("https://claude.ai/customize/connectors?modal=add-custom-connector&amp;connectorName=Arcula&amp;connectorUrl=https%3A%2F%2Fmemoire.example.org%2Fmcp"));
     assert!(html.contains("href=\"vscode:mcp/install?%7B"));
     assert!(html.contains("<pre data-copy>") && html.contains("createElement(\"button\")"), "every address has its copy button");
     assert!(html.contains("Clés pour vos assistants"));
+    // Claude and ChatGPT cannot call a private address: the page says so instead of sending there.
+    let (_, local) = get(&f, "/connexions", &f.member).await;
+    assert!(local.contains("Claude se connecte depuis internet et ne peut pas joindre") && !local.contains("claude.ai/customize"));
     let anonymous = f.app.clone().oneshot(Request::get("/connexions").body(Body::empty()).unwrap()).await.unwrap();
     assert!(anonymous.status().is_redirection());
+}
+
+#[tokio::test]
+async fn connected_assistants_are_shown_on_their_line_and_can_be_disconnected() {
+    let f = account_fixture();
+    let store = arcula_core::Store::open(&f.path).unwrap();
+    let mut clients = Vec::new();
+    for (name, redirect) in [
+        ("Claude", "https://claude.ai/api/mcp/auth_callback"),
+        ("Claude", "https://example.test/callback"),
+        ("Carnet <b>", "http://127.0.0.1:4000/callback"),
+    ] {
+        let client = store.oauth_add_client(name, &[redirect.to_string()], None).unwrap();
+        store.oauth_issue_token(&client, "bob", "read write", "access", 3600).unwrap();
+        clients.push(client);
+    }
+    let (_, html) = page(&f, "/connexions", &f.member).await;
+    assert!(html.contains("data-assistant=\"claude\" data-count=\"1\""), "the look-alike is not counted as Claude");
+    assert!(html.contains("data-assistant=\"chatgpt\" data-count=\"0\""));
+    assert!(html.contains("data-assistant=\"autre\" data-count=\"2\""));
+    assert!(html.contains("<span class=\"badge on\">Connecté</span>") && html.contains("2 connectées"));
+    assert!(html.contains("Carnet &lt;b&gt;") && !html.contains("Carnet <b>"));
+    assert!(html.contains("Droits : lire, écrire"));
+    // Someone else's connections stay theirs.
+    let (_, other) = page(&f, "/connexions", &f.admin).await;
+    assert!(!other.contains("Connecté</span>") && !other.contains("Carnet"));
+    let status = post(&f, "/account/oauth/revoke", &f.member, &format!("csrf=c&client_id={}", clients[0])).await;
+    assert!(status.is_redirection());
+    let (_, html) = page(&f, "/connexions", &f.member).await;
+    assert!(html.contains("data-assistant=\"claude\" data-count=\"0\""));
+}
+
+#[tokio::test]
+async fn the_last_use_survives_the_one_hour_access_token() {
+    let f = account_fixture();
+    let store = arcula_core::Store::open(&f.path).unwrap();
+    let client = store.oauth_add_client("Claude", &["https://claude.ai/cb".to_string()], None).unwrap();
+    store.oauth_issue_token(&client, "bob", "read", "access", 3600).unwrap();
+    store.oauth_issue_token(&client, "bob", "read", "refresh", 86_400).unwrap();
+    let db = rusqlite::Connection::open(&f.path).unwrap();
+    db.execute(
+        "UPDATE oauth_tokens SET last_used_at = unixepoch() - 86400, created_at = created_at - 432000, expires_at = 1 WHERE kind = 'access'",
+        [],
+    )
+    .unwrap();
+    let (_, html) = page(&f, "/connexions", &f.member).await;
+    assert!(html.contains("Connecté il y a 5 jours"), "first authorization, not last renewal");
+    assert!(html.contains("Utilisé hier") && !html.contains("Pas encore utilisé"), "{html}");
 }
 
 #[tokio::test]
@@ -442,8 +500,7 @@ async fn texts_are_plain_and_admin_guides_stay_with_admins() {
     assert!(compte.contains("href=\"/connexions\""), "renvoi vers Connexions");
     let (_, connexions) = get(&f, "/connexions", &f.member).await;
     assert!(connexions.contains("Clés pour vos assistants"));
-    assert!(connexions.contains("suivez l'étape 1 plus haut") || connexions.contains("Aucune application connectée"));
-    assert!(connexions.contains("class=\"danger small\"") || connexions.contains("Aucune clé"), "boutons de retrait");
+    assert!(connexions.contains("id=\"applications\"") && connexions.contains("Aucune clé active"));
     let (_, tableaux) = get(&f, "/app/dashboards", &f.member).await;
     assert!(tableaux.contains("Aucun tableau de bord pour l'instant"));
     let (_, janitor) = get(&f, "/janitor", &f.admin).await;

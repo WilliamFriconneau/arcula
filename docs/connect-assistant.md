@@ -6,8 +6,8 @@
 2. L'application ouvre la page de connexion d'Arcula : identifiant, mot de passe,
    puis le code à deux facteurs si vous l'avez activé.
 3. Choisissez les droits accordés (lire, écrire, déposer), puis **Autoriser**.
-4. L'application apparaît dans **Compte → Applications connectées**, où vous
-   pouvez retirer son accès.
+4. L'assistant apparaît « Connecté » dans **Connexions**, où **Gérer** permet de
+   retirer son accès.
 
 Le serveur expose les métadonnées OAuth standard
 (`/.well-known/oauth-protected-resource`, `/.well-known/oauth-authorization-server`)

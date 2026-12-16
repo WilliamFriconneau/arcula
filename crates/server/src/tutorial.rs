@@ -58,8 +58,8 @@ sudo ARCULA_BIN=./target/release/arcula sh scripts/install-linux.sh</pre>
   <h3>Claude (web et application de bureau)</h3>
   <ol>
     <li><a class="btn" href="@@CLAUDE@@" target="_blank" rel="noopener">Ajouter à Claude</a></li>
-    <li>Claude ouvre son formulaire déjà rempli. Vérifiez l'adresse, puis <strong>Continue</strong>. Gardez les réglages détectés.</li>
-    <li>Choisissez <strong>Add</strong>, puis <strong>Connect</strong> et autorisez sur la page Arcula.</li>
+    <li>Claude ouvre son formulaire déjà rempli. Vérifiez l'adresse, puis <strong>Continuer</strong>. Gardez les réglages détectés.</li>
+    <li>Cliquez sur <strong>Ajouter</strong>, connectez-vous si Claude le propose, puis autorisez sur la page Arcula.</li>
   </ol>
   <p class="muted">Si le formulaire ne s'ouvre pas : <code>claude.ai/customize/connectors</code>, <strong>Add</strong>, <strong>Add custom connector</strong>, puis collez l'adresse.</p>
   <p class="muted">L'offre gratuite permet un seul connecteur personnalisé. En Team et Enterprise, un propriétaire l'ajoute d'abord pour l'organisation.</p>
@@ -184,8 +184,8 @@ opencode mcp list</pre>
 </div>
 <div class="card">
   <h3>Retirer un accès</h3>
-  <p>Ouvrez <a href="/connexions">Connexions</a>, section <strong>Applications connectées</strong>, puis <strong>Retirer l'accès</strong> sur la ligne de l'application. Pour une clé API, révoquez-la dans la section Clés pour vos assistants.</p>
-  <p><img src="/brancher/acces.png" alt="Section Applications connectées avec le bouton Retirer l'accès" style="max-width:100%;border:1px solid var(--line);border-radius:12px"></p>
+  <p>Ouvrez <a href="/connexions">Connexions</a>, choisissez <strong>Gérer</strong> sur la ligne de l'assistant, puis <strong>Retirer l'accès</strong>. Pour une clé API, révoquez-la dans la section Clés pour vos assistants.</p>
+  <p><img src="/brancher/acces.png" alt="Fenêtre d'un assistant connecté avec le bouton Retirer l'accès" style="max-width:100%;border:1px solid var(--line);border-radius:12px"></p>
 </div>
 <p><a href="/">Retour à l'accueil</a> · <a href="/account">Mon compte</a></p>"##;
 

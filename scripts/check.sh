@@ -17,6 +17,7 @@ cargo build --locked
 node scripts/e2e/dashboards.mjs "${CARGO_TARGET_DIR:-target}/debug/arcula"
 node scripts/e2e/apps.mjs "${CARGO_TARGET_DIR:-target}/debug/arcula"
 node scripts/e2e/brancher.mjs "${CARGO_TARGET_DIR:-target}/debug/arcula"
+node scripts/e2e/assistants.mjs "${CARGO_TARGET_DIR:-target}/debug/arcula"
 node scripts/e2e/oauth.mjs "${CARGO_TARGET_DIR:-target}/debug/arcula"
 node scripts/e2e/ellipsis.mjs "${CARGO_TARGET_DIR:-target}/debug/arcula"
 node scripts/e2e/lecture.mjs "${CARGO_TARGET_DIR:-target}/debug/arcula"
