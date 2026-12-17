@@ -403,6 +403,8 @@ const SHELL_CSS: &str = r#"
   .chips { display: flex; flex-wrap: wrap; gap: .4rem; margin: .6rem 0; }
   .chip { display: inline-flex; align-items: center; min-height: 34px; padding: .1rem .8rem; border: 1px solid var(--line); border-radius: 999px; text-decoration: none; background: var(--surface); color: inherit; }
   a.chip:hover { background: var(--soft); }
+  .feed-views { margin: .3rem 0 1rem; }
+  .chip-count { margin-left: .4rem; opacity: .65; font-size: .85em; font-variant-numeric: tabular-nums; }
   a.chip[aria-current="true"] { background: var(--hl); color: var(--hl-ink); border-color: transparent; font-weight: 600; }
   ul.notes { list-style: none; padding: 0; margin: .5rem 0; background: var(--surface); border: 1px solid var(--line); border-radius: var(--radius); box-shadow: var(--shadow); overflow: hidden; }
   ul.notes li { padding: .85rem 1.1rem; border-bottom: 1px solid var(--line); }
@@ -1973,6 +1975,126 @@ const NOTE_FEED_BATCH: usize = 15;
 
 type FeedPosition = (i64, i64);
 
+/// Which part of the memory a note belongs to, for the feed filter. The first matching rule wins:
+/// configured work roots are « Travail »; configured agent roots and notes tagged as journals,
+/// todos or automatic reports are « Agents »; everything else is « Mes notes ».
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum FeedGroup { Mine, Agents, Work }
+
+/// Which root spaces count as work or as agents' ground is a deployment choice: it comes from
+/// `ARCULA_FEED_WORK_ROOTS` and `ARCULA_FEED_AGENT_ROOTS` (comma separated space names).
+fn feed_roots(cell: &'static std::sync::OnceLock<Vec<String>>, variable: &str) -> &'static [String] {
+    cell.get_or_init(|| {
+        std::env::var(variable).unwrap_or_default().split(',')
+            .map(|name| name.trim().to_string()).filter(|name| !name.is_empty()).collect()
+    })
+}
+const AGENT_TAGS: [&str; 9] = ["dev", "journal", "todo", "nuit", "nuit-pro", "relais-nuit", "github-bref", "ecart", "instructions"];
+
+fn feed_group(tree: &crate::ui::TreeData, note: &arcula_core::Note) -> FeedGroup {
+    let root = tree.ancestors(&note.space).into_iter().next().unwrap_or_else(|| note.space.clone());
+    static WORK: std::sync::OnceLock<Vec<String>> = std::sync::OnceLock::new();
+    static AGENTS: std::sync::OnceLock<Vec<String>> = std::sync::OnceLock::new();
+    if feed_roots(&WORK, "ARCULA_FEED_WORK_ROOTS").contains(&root) {
+        FeedGroup::Work
+    } else if feed_roots(&AGENTS, "ARCULA_FEED_AGENT_ROOTS").contains(&root)
+        || note.tags.iter().any(|tag| { let tag = tag.to_lowercase(); AGENT_TAGS.contains(&tag.as_str()) || tag.starts_with("dev/") })
+    {
+        FeedGroup::Agents
+    } else {
+        FeedGroup::Mine
+    }
+}
+
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum FeedView { Mine, Agents, Work, All }
+
+impl FeedView {
+    fn parse(value: Option<&str>) -> Self {
+        match value {
+            Some("agents") => Self::Agents,
+            Some("travail") => Self::Work,
+            Some("tout") => Self::All,
+            _ => Self::Mine,
+        }
+    }
+    fn param(self) -> &'static str {
+        match self { Self::Mine => "", Self::Agents => "agents", Self::Work => "travail", Self::All => "tout" }
+    }
+    fn shows(self, group: FeedGroup) -> bool {
+        match self {
+            Self::All => true,
+            Self::Mine => group == FeedGroup::Mine,
+            Self::Agents => group == FeedGroup::Agents,
+            Self::Work => group == FeedGroup::Work,
+        }
+    }
+    /// Query string that keeps the view, to append after `?` (with a leading `&` when not empty).
+    fn query(self) -> String {
+        if self.param().is_empty() { String::new() } else { format!("&vue={}", self.param()) }
+    }
+}
+
+/// A title that says nothing by itself (« Todo », a bare date): the card shows the space and the
+/// first open item instead. The stored title never changes.
+fn is_generic_title(title: &str) -> bool {
+    let t = title.trim().trim_end_matches(|c: char| c == '.' || c == ':').trim().to_lowercase();
+    if t.chars().count() <= 2 {
+        return true;
+    }
+    if matches!(t.as_str(), "todo" | "to-do" | "to do" | "notes" | "note" | "plan" | "suivi" | "brouillon" | "journal" | "memo" | "mémo") {
+        return true;
+    }
+    let digits = |s: &str| !s.is_empty() && s.chars().all(|c| c.is_ascii_digit());
+    let parts: Vec<&str> = t.split(|c| c == '-' || c == '/').collect();
+    (parts.len() == 3 || parts.len() == 2) && parts.iter().all(|part| digits(part))
+}
+
+/// First open item of a note: the first list line that is not done, else the first plain line.
+fn first_open_item(title: &str, body: &str) -> String {
+    let lines = || body.lines().map(str::trim).filter(|line| !line.is_empty());
+    let marker = |line: &str| -> Option<String> {
+        let rest = line.strip_prefix("- ").or_else(|| line.strip_prefix("* "))
+            .or_else(|| {
+                let digits = line.chars().take_while(char::is_ascii_digit).count();
+                (digits > 0 && digits < 4).then(|| line[digits..].strip_prefix('.').or_else(|| line[digits..].strip_prefix(')'))).flatten()
+            })?;
+        Some(rest.trim().to_string())
+    };
+    let done = |item: &str| {
+        let lower = item.to_lowercase();
+        lower.starts_with("[x]") || lower.starts_with("~~") || item.starts_with('✅') || ["fait", "retiré", "terminé", "clos"].iter().any(|word| lower.starts_with(word))
+    };
+    let clean = |item: &str| crate::md::to_plain(item.trim_start_matches("[ ]").trim());
+    let pick = lines().filter_map(|line| marker(line)).find(|item| !done(item)).map(|item| clean(&item))
+        .or_else(|| lines().find(|line| !line.starts_with('#')).map(|line| clean(line)))
+        .unwrap_or_default();
+    // A leading date (« 2026-12-17 : », « 17/12 : ») says when, not what.
+    let pick = {
+        let trimmed = pick.trim();
+        let end = trimmed.find(|c: char| !(c.is_ascii_digit() || c == '-' || c == '/')).unwrap_or(trimmed.len());
+        let (date, rest) = trimmed.split_at(end);
+        let dated = date.len() >= 5 && date.chars().filter(|c| *c == '-' || *c == '/').count() >= 1;
+        match rest.trim_start().strip_prefix(|c: char| c == ':' || c == ',' || c == '—' || c == '-') {
+            Some(rest) if dated && !rest.trim().is_empty() => rest.trim().to_string(),
+            _ => trimmed.to_string(),
+        }
+    };
+    let pick = pick.as_str();
+    if pick.is_empty() || pick.eq_ignore_ascii_case(title.trim()) {
+        return String::new();
+    }
+    let mut short: String = pick.chars().take(70).collect();
+    if pick.chars().count() > 70 {
+        if let Some(at) = short.rfind(char::is_whitespace) {
+            if at >= 40 { short.truncate(at); }
+        }
+        let trimmed = short.trim_end_matches(|c: char| c.is_whitespace() || ",;:—–-(«".contains(c)).to_string();
+        return format!("{trimmed}…");
+    }
+    short
+}
+
 fn feed_position(note: &arcula_core::Note) -> FeedPosition {
     (note.updated_at, note.last_seq)
 }
@@ -1992,6 +2114,7 @@ fn note_feed_batch(
     tree: &crate::ui::TreeData,
     notes: &[&arcula_core::Note],
     before: Option<FeedPosition>,
+    view: FeedView,
     language: Language,
 ) -> String {
     use crate::civil::{format_date, paris_clock, paris_today};
@@ -2004,7 +2127,15 @@ fn note_feed_batch(
     }
     let card_title = |note: &arcula_core::Note| {
         let title = note_title(note);
-        if title.is_empty() { language.text(i18n::UNTITLED_NOTE).to_owned() } else { title }
+        if title.is_empty() {
+            language.text(i18n::UNTITLED_NOTE).to_owned()
+        } else if is_generic_title(&title) {
+            let item = first_open_item(&title, &note.body);
+            let head = format!("{} {}", title.trim().trim_end_matches(|c: char| c == '.' || c == ':'), tree.label(&note.space));
+            if item.is_empty() { head } else { format!("{head} : {item}") }
+        } else {
+            title
+        }
     };
     let titles: std::collections::HashSet<_> = notes[start..end].iter()
         .map(|note| card_title(note))
@@ -2089,8 +2220,9 @@ fn note_feed_batch(
     if end < notes.len() {
         let (at, seq) = feed_position(notes[end - 1]);
         html.push_str(&format!(
-            r#"<a class="btn quiet" data-feed-more href="/app?before={at}:{seq}#notes-feed">{}</a>"#,
+            r#"<a class="btn quiet" data-feed-more href="/app?before={at}:{seq}{view}#notes-feed">{}</a>"#,
             language.text(i18n::OLDER_NOTES),
+            view = view.query(),
         ));
     }
     html
@@ -2100,6 +2232,7 @@ fn note_feed_batch(
 pub struct NoteFeedQuery {
     before: Option<String>,
     fragment: Option<String>,
+    vue: Option<String>,
 }
 
 pub async fn app_home(
@@ -2132,15 +2265,23 @@ pub async fn app_home(
         Some((at.parse().ok()?, seq.parse().ok()?))
     });
     let tree = crate::ui::TreeData::build(&state, &account);
-    let mut notes: Vec<&arcula_core::Note> = state
+    let view = FeedView::parse(query.vue.as_deref());
+    let mut everything: Vec<&arcula_core::Note> = state
         .notes
         .values()
         .filter(|note| note.account == account && is_live(note))
         .collect();
-    notes.sort_by_key(|note| std::cmp::Reverse(feed_position(note)));
+    everything.sort_by_key(|note| std::cmp::Reverse(feed_position(note)));
+    let mut counts = [0usize; 3];
+    for note in &everything {
+        counts[feed_group(&tree, note) as usize] += 1;
+    }
+    let notes: Vec<&arcula_core::Note> = everything.iter().copied()
+        .filter(|note| view.shows(feed_group(&tree, note)))
+        .collect();
 
     if query.fragment.as_deref() == Some("1") {
-        let batch = note_feed_batch(&tree, &notes, before, language);
+        let batch = note_feed_batch(&tree, &notes, before, view, language);
         let mut response = Html(format!(r#"<div data-feed-batch>{batch}</div>"#)).into_response();
         language.set_headers(response.headers_mut());
         return response;
@@ -2149,7 +2290,7 @@ pub async fn app_home(
     let stats = crate::stats::compute(&state, &account, None);
     let title = language.text(i18n::MY_MEMORY);
     let mut content = format!(r#"<div class="note-home-head"><h1>{title}</h1></div>"#);
-    if notes.is_empty() && tree.total() == 0 {
+    if everything.is_empty() && tree.total() == 0 {
         content.push_str(&format!(
             "<div class=\"empty\"><strong>{}</strong><p>{}</p><p><a class=\"btn\" href=\"/brancher\">{}</a></p></div>",
             language.text(i18n::MEMORY_EMPTY),
@@ -2162,9 +2303,23 @@ pub async fn app_home(
             language.text(i18n::NOTES_FEED),
             language.text(i18n::NOTE_FEED_DATES),
         ));
+        let chip = |target: FeedView, label: &str, count: usize| {
+            let href = if target.param().is_empty() { "/app#notes-feed".to_string() } else { format!("/app?vue={}#notes-feed", target.param()) };
+            let current = if target == view { r#" aria-current="true""# } else { "" };
+            format!(r#"<a class="chip" href="{href}"{current}>{} <span class="chip-count">{count}</span></a>"#, escape(label))
+        };
+        content.push_str(&format!(
+            r#"<nav class="chips feed-views" aria-label="{}">{}{}{}{}</nav>"#,
+            escape(language.text(i18n::FEED_VIEWS)),
+            chip(FeedView::Mine, language.text(i18n::FEED_MINE), counts[FeedGroup::Mine as usize]),
+            chip(FeedView::Agents, language.text(i18n::FEED_AGENTS), counts[FeedGroup::Agents as usize]),
+            chip(FeedView::Work, language.text(i18n::FEED_WORK), counts[FeedGroup::Work as usize]),
+            chip(FeedView::All, language.text(i18n::FEED_ALL), everything.len()),
+        ));
         if before.is_some() {
+            let start = if view.param().is_empty() { "/app#notes-feed".to_string() } else { format!("/app?vue={}#notes-feed", view.param()) };
             content.push_str(&format!(
-                r#"<a href="/app#notes-feed">{}</a>"#,
+                r#"<a href="{start}">{}</a>"#,
                 language.text(i18n::NOTE_FEED_START),
             ));
         }
@@ -2176,7 +2331,7 @@ pub async fn app_home(
         } else {
             content.push_str(&format!(
                 r#"<div data-feed-batch>{}</div><p role="status" data-feed-status data-loaded="{}" data-skip="{}" data-end="{}" data-missing="{}" data-failed="{}"></p>"#,
-                note_feed_batch(&tree, &notes, before, language),
+                note_feed_batch(&tree, &notes, before, view, language),
                 escape(language.text(i18n::NOTE_FEED_LOADED)),
                 escape(language.text(i18n::NOTE_FEED_SKIPPED)),
                 escape(language.text(i18n::NO_OLDER_NOTES)),
@@ -2189,7 +2344,7 @@ pub async fn app_home(
         content.push_str(&format!(
             "<div class=\"stats\"><div class=\"stat\"><span class=\"stat-ico c-coral\">{}</span><strong>{}</strong><span class=\"stat-lbl\">{}</span></div><div class=\"stat\"><span class=\"stat-ico c-blue\">{}</span><strong>{}</strong><span class=\"stat-lbl\">{}</span></div><div class=\"stat\"><span class=\"stat-ico c-green\">{}</span><strong>{}</strong><span class=\"stat-lbl\">{}</span></div><div class=\"stat\"><span class=\"stat-ico c-purple\">{}</span><strong>{}</strong><span class=\"stat-lbl\">{}</span></div></div>",
             crate::ui::icon("pen"),
-            notes.len(), language.text(if notes.len() == 1 { i18n::NOTE } else { i18n::NOTE_COUNT }),
+            everything.len(), language.text(if everything.len() == 1 { i18n::NOTE } else { i18n::NOTE_COUNT }),
             crate::ui::icon("folder"),
             tree.total(), language.text(if tree.total() == 1 { i18n::SPACE } else { i18n::SPACE_COUNT }),
             crate::ui::icon("dash"),
@@ -6460,5 +6615,39 @@ mod body_without_title_tests {
         ] {
             assert_eq!(body_without_title(title, body), body, "{title:?} {body:?}");
         }
+    }
+}
+
+#[cfg(test)]
+mod feed_filter_tests {
+    use super::*;
+
+    #[test]
+    fn generic_titles_are_recognised() {
+        for title in ["Todo", "todo.", "To-do", "Notes", "2026-12-09", "15/12", "x"] {
+            assert!(is_generic_title(title), "{title}");
+        }
+        for title in ["Todo du projet", "Cibles trimestrielles", "Bilan du 09/12", "Réunion du lundi"] {
+            assert!(!is_generic_title(title), "{title}");
+        }
+    }
+
+    #[test]
+    fn first_open_item_skips_done_items_and_dates() {
+        let body = "# Todo\n\n- [x] déjà fait\n- Retiré le 17/12 : ancien point\n- 2026-12-17 : rapprocher les 23 lignes du journal\n- suivante";
+        assert_eq!(first_open_item("Todo", body), "rapprocher les 23 lignes du journal");
+        assert_eq!(first_open_item("Todo", "# Todo\n\nRègle de lecture courte."), "Règle de lecture courte.");
+        assert_eq!(first_open_item("Todo", "# Todo"), "");
+        let long = format!("- {}", "mot ".repeat(40));
+        assert!(first_open_item("Todo", &long).ends_with('…'));
+    }
+
+    #[test]
+    fn feed_view_keeps_its_name_in_links() {
+        assert_eq!(FeedView::parse(None).query(), "");
+        assert_eq!(FeedView::parse(Some("agents")).query(), "&vue=agents");
+        assert_eq!(FeedView::parse(Some("n'importe quoi")).query(), "");
+        assert!(FeedView::Mine.shows(FeedGroup::Mine) && !FeedView::Mine.shows(FeedGroup::Agents));
+        assert!(FeedView::All.shows(FeedGroup::Work));
     }
 }
