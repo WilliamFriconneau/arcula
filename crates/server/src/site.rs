@@ -1989,13 +1989,21 @@ fn feed_roots(cell: &'static std::sync::OnceLock<Vec<String>>, variable: &str) -
             .map(|name| name.trim().to_string()).filter(|name| !name.is_empty()).collect()
     })
 }
-const AGENT_TAGS: [&str; 9] = ["dev", "journal", "todo", "nuit", "nuit-pro", "relais-nuit", "github-bref", "ecart", "instructions"];
+const AGENT_TAGS: [&str; 10] = ["dev", "page-du-jour", "journal", "todo", "nuit", "nuit-pro", "relais-nuit", "github-bref", "ecart", "instructions"];
 
 fn feed_group(tree: &crate::ui::TreeData, note: &arcula_core::Note) -> FeedGroup {
     let root = tree.ancestors(&note.space).into_iter().next().unwrap_or_else(|| note.space.clone());
     static WORK: std::sync::OnceLock<Vec<String>> = std::sync::OnceLock::new();
     static AGENTS: std::sync::OnceLock<Vec<String>> = std::sync::OnceLock::new();
-    if feed_roots(&WORK, "ARCULA_FEED_WORK_ROOTS").contains(&root) {
+    static WORK_WORDS: std::sync::OnceLock<Vec<String>> = std::sync::OnceLock::new();
+    // Work words (`ARCULA_FEED_WORK_WORDS`, comma separated) are matched in tags and in the space names, wherever the note is filed.
+    let words = feed_roots(&WORK_WORDS, "ARCULA_FEED_WORK_WORDS");
+    let work_tagged = note.tags.iter().any(|tag| {
+        let tag = tag.to_lowercase();
+        tag == "depuis-travail" || words.iter().any(|word| tag.contains(word.as_str()))
+    }) || (!words.is_empty() && tree.ancestors(&note.space).iter().chain(std::iter::once(&note.space))
+        .any(|space| { let space = space.to_lowercase(); words.iter().any(|word| space.contains(word.as_str())) }));
+    if work_tagged || feed_roots(&WORK, "ARCULA_FEED_WORK_ROOTS").contains(&root) {
         FeedGroup::Work
     } else if feed_roots(&AGENTS, "ARCULA_FEED_AGENT_ROOTS").contains(&root)
         || note.tags.iter().any(|tag| { let tag = tag.to_lowercase(); AGENT_TAGS.contains(&tag.as_str()) || tag.starts_with("dev/") })
@@ -2096,7 +2104,7 @@ fn first_open_item(title: &str, body: &str) -> String {
 }
 
 fn feed_position(note: &arcula_core::Note) -> FeedPosition {
-    (note.updated_at, note.last_seq)
+    (note.created_at, note.last_seq)
 }
 
 fn feed_link(note: &arcula_core::Note, label: &str, description: &str, content: &str) -> String {
@@ -2150,7 +2158,7 @@ fn note_feed_batch(
     for note in notes {
         let title = card_title(note);
         if titles.contains(&title) {
-            let at = note.updated_at;
+            let at = note.created_at;
             homonyms.entry((title, space_path(note), paris_today(at), paris_clock(at)))
                 .or_default().push((note.created_at, note.space.as_str(), note.id.as_str()));
         }
@@ -2158,8 +2166,8 @@ fn note_feed_batch(
     for matches in homonyms.values_mut() {
         matches.sort_unstable();
     }
-    for group in notes[start..end].chunk_by(|a, b| paris_today(a.updated_at) == paris_today(b.updated_at)) {
-        let date = format_date(paris_today(group[0].updated_at));
+    for group in notes[start..end].chunk_by(|a, b| paris_today(a.created_at) == paris_today(b.created_at)) {
+        let date = format_date(paris_today(group[0].created_at));
         let date_label = crate::words::localized_date(&date, language, false);
         html.push_str(&format!(
             r#"<h3 class="note-day" id="feed-day-{date}"><time datetime="{date}">{label}</time></h3><ul class="bento note-edition" role="list" aria-labelledby="feed-day-{date}" data-note-day="{date}">"#,
@@ -2168,8 +2176,8 @@ fn note_feed_batch(
         for note in group {
             let title = card_title(note);
             let space = space_path(note);
-            let clock = paris_clock(note.updated_at);
-            let matches = &homonyms[&(title.clone(), space.clone(), paris_today(note.updated_at), clock.clone())];
+            let clock = paris_clock(note.created_at);
+            let matches = &homonyms[&(title.clone(), space.clone(), paris_today(note.created_at), clock.clone())];
             let title = if matches.len() > 1 {
                 let key = (note.created_at, note.space.as_str(), note.id.as_str());
                 let rank = matches.binary_search(&key).expect("note in its homonym group") + 1;
