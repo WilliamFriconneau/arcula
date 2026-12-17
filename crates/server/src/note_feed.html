@@ -14,7 +14,14 @@
     const id = location.hash.slice(1);
     if (id.startsWith("feed-note-")) {
       const row = document.getElementById(id);
-      if (row && stream.contains(row)) requestAnimationFrame(() => focusNote(row));
+      requestAnimationFrame(() => {
+        if (row && stream.contains(row)) {
+          focusNote(row);
+        } else {
+          status.textContent = status.dataset.missing;
+          focusNote(feed.querySelector("h2"));
+        }
+      });
     }
   });
 
@@ -64,7 +71,12 @@
       }
       const more = batch.querySelector("[data-feed-more]");
       if (more) stream.append(more);
-      status.textContent = first ? status.dataset.loaded : status.dataset.end;
+      if (first) {
+        const count = stream.querySelectorAll("li[id]").length;
+        status.textContent = status.dataset.loaded.replace("{count}", count);
+      } else {
+        status.textContent = more ? status.dataset.skip : status.dataset.end;
+      }
       const resume = first || more || feed.querySelector("h2");
       if (followsFocus) focusNote(resume);
     } catch {

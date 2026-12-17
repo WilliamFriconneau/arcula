@@ -186,7 +186,12 @@ pub(crate) const OLDER_NOTES: Label = Label("Afficher les notes précédentes", 
 pub(crate) const NO_OLDER_NOTES: Label = Label("Aucune autre note.", "No more notes.");
 pub(crate) const NOTE_FEED_DATES: Label = Label("Dates de dernière modification", "Last modified dates");
 pub(crate) const NOTE_FEED_START: Label = Label("Revenir au début du fil", "Back to the start of the feed");
-pub(crate) const NOTE_FEED_LOADED: Label = Label("Notes précédentes affichées.", "Older notes loaded.");
+pub(crate) const NOTE_FEED_LOADED: Label = Label("Notes précédentes affichées. Total : {count}.", "Older notes loaded. Total: {count}.");
+pub(crate) const NOTE_FEED_SKIPPED: Label = Label("Notes déjà affichées. Vous pouvez continuer.", "Notes already displayed. You can continue.");
+pub(crate) const NOTE_FEED_RESUME_MISSING: Label = Label(
+    "La note a changé de position ou n'est plus disponible sur cette page.",
+    "The note has moved or is no longer available on this page.",
+);
 pub(crate) const NOTE_FEED_HOMONYM: Label = Label("{title}, note {rank}", "{title}, note {rank}");
 pub(crate) const NO_RECENT_NOTES: Label = Label(
     "Aucune note pour l’instant. Sélectionnez Nouvelle note pour commencer.",

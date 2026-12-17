@@ -644,7 +644,7 @@ const SHELL_CSS: &str = r#"
   @media (min-width: 60.01rem) {
     .mem:has(.note-home-head) .tree-wrap { top: 4.5rem; }
   }
-  @media (min-width: 60.01rem) and (max-width: 64rem) {
+  @media (40rem < width <= 64rem) {
     .mem:has(.note-home-head) .tree-wrap { top: 6.5rem; }
     html:has(.note-home-head) { scroll-padding-block-start: 6.5rem; }
   }
@@ -1961,9 +1961,9 @@ fn feed_position(note: &arcula_core::Note) -> FeedPosition {
     (note.updated_at, note.last_seq)
 }
 
-fn feed_link(note: &arcula_core::Note, label: &str, content: &str) -> String {
+fn feed_link(note: &arcula_core::Note, label: &str, description: &str, content: &str) -> String {
     format!(
-        r#"<a href="/app/note/{}/{}" aria-label="{}">{content}</a>"#,
+        r#"<a href="/app/note/{}/{}" aria-label="{}"{description}>{content}</a>"#,
         crate::ui::enc(&note.space),
         crate::ui::enc(&note.id),
         escape(label),
@@ -2015,7 +2015,7 @@ fn note_feed_batch(
         let date = format_date(paris_today(group[0].updated_at));
         let date_label = crate::words::localized_date(&date, language, false);
         html.push_str(&format!(
-            r#"<h3 class="note-day"><time datetime="{date}">{label}</time></h3><ul class="bento note-edition" role="list" data-note-day="{date}">"#,
+            r#"<h3 class="note-day" id="feed-day-{date}"><time datetime="{date}">{label}</time></h3><ul class="bento note-edition" role="list" aria-labelledby="feed-day-{date}" data-note-day="{date}">"#,
             label = escape(&date_label)
         ));
         for note in group {
@@ -2036,15 +2036,19 @@ fn note_feed_batch(
             } else {
                 ""
             };
-            let preview = note_excerpt(note);
-            let preview = if preview.is_empty() {
-                String::new()
-            } else {
-                format!(r#"<p class="note-preview">{}</p>"#, escape(&preview))
-            };
             use base64::{engine::general_purpose::URL_SAFE_NO_PAD, Engine as _};
             let space_id = URL_SAFE_NO_PAD.encode(&note.space);
             let note_id = URL_SAFE_NO_PAD.encode(&note.id);
+            let preview = note_excerpt(note);
+            let (preview, description) = if preview.is_empty() {
+                (String::new(), String::new())
+            } else {
+                let id = format!("feed-excerpt-{space_id}.{note_id}");
+                (
+                    format!(r#"<p class="note-preview" id="{id}">{}</p>"#, escape(&preview)),
+                    format!(r#" aria-describedby="{id}""#),
+                )
+            };
             let tags = if note.tags.is_empty() {
                 String::new()
             } else {
@@ -2061,7 +2065,7 @@ fn note_feed_batch(
             );
             html.push_str(&format!(
                 r#"<li id="feed-note-{space_id}.{note_id}" tabindex="-1"{resume}>{}</li>"#,
-                feed_link(note, &label, &article),
+                feed_link(note, &label, &description, &article),
             ));
         }
         html.push_str("</ul>");
@@ -2155,10 +2159,12 @@ pub async fn app_home(
             ));
         } else {
             content.push_str(&format!(
-                r#"<div data-feed-batch>{}</div><p role="status" data-feed-status data-loaded="{}" data-end="{}"></p>"#,
+                r#"<div data-feed-batch>{}</div><p role="status" data-feed-status data-loaded="{}" data-skip="{}" data-end="{}" data-missing="{}"></p>"#,
                 note_feed_batch(&tree, &notes, before, language),
-                language.text(i18n::NOTE_FEED_LOADED),
-                language.text(i18n::NO_OLDER_NOTES),
+                escape(language.text(i18n::NOTE_FEED_LOADED)),
+                escape(language.text(i18n::NOTE_FEED_SKIPPED)),
+                escape(language.text(i18n::NO_OLDER_NOTES)),
+                escape(language.text(i18n::NOTE_FEED_RESUME_MISSING)),
             ));
             content.push_str(include_str!("note_feed.html"));
         }

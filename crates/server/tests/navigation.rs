@@ -130,7 +130,7 @@ async fn home_feed_groups_recent_live_notes_by_paris_day() {
     let (status, html) = get(&f, "/app", &f.admin).await;
     assert_eq!(status, StatusCode::OK);
     let feed = html.split_once(r#"<section class="note-feed""#).unwrap().1.split_once("</section>").unwrap().0;
-    assert_eq!(feed.matches(r#"<h3 class="note-day">"#).count(), 2);
+    assert_eq!(feed.matches(r#"<h3 class="note-day" id="feed-day-"#).count(), 2);
     let mut seen: std::collections::HashSet<_> = ids(feed).map(str::to_string).collect();
     assert_eq!(seen.len(), 15);
     let mut rest = feed;
