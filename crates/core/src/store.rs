@@ -195,8 +195,8 @@ struct CachedState {
     state: Arc<State>,
 }
 
-/// One per database file. The mutex only guards a pointer swap: it is never held while
-/// the database is read or the state computed.
+/// One per database file. The mutex guards memory work only (a pointer swap, or new events
+/// applied in place): it is never held while the database is read or a state is replayed.
 #[derive(Default)]
 struct Slot {
     entry: Mutex<Option<CachedState>>,
@@ -222,6 +222,41 @@ impl Slot {
         if current.as_ref().is_none_or(|known| known.seq <= entry.seq) {
             *current = Some(entry);
         }
+    }
+
+    fn current(&self) -> Option<Arc<State>> {
+        let guard = self.entry.lock().unwrap_or_else(|e| e.into_inner());
+        guard.as_ref().map(|known| known.state.clone())
+    }
+
+    /// Last journal row the cached copy covers, without cloning the state.
+    fn position(&self) -> Option<(i64, String)> {
+        let guard = self.entry.lock().unwrap_or_else(|e| e.into_inner());
+        guard.as_ref().map(|known| (known.seq, known.hash.clone()))
+    }
+
+    /// Applies `events` to the cached copy in place, when it still stops at `(seq, hash)`.
+    /// Nothing is copied unless a reader still holds the current state (`Arc::make_mut`);
+    /// the lock covers memory work only, the events were read from the database beforehand.
+    /// A failed event drops the cached copy: it may be half applied.
+    fn advance(&self, seq: i64, hash: &str, events: &[Event]) -> Option<Result<Arc<State>>> {
+        let mut guard = self.entry.lock().unwrap_or_else(|e| e.into_inner());
+        let known = guard.as_mut()?;
+        if known.seq != seq || known.hash != hash {
+            return None;
+        }
+        let state = Arc::make_mut(&mut known.state);
+        for event in events {
+            if let Err(error) = state.apply(event) {
+                *guard = None;
+                return Some(Err(error));
+            }
+        }
+        if let Some(last) = events.last() {
+            known.seq = last.seq;
+            known.hash = last.hash.clone();
+        }
+        Some(Ok(known.state.clone()))
     }
 
     fn try_build(&self) -> Option<Building<'_>> {
@@ -2431,6 +2466,20 @@ impl Store {
             entry.0 = tick();
             entry.1.clone()
         };
+        // Fast path: bring the cached copy up to date in place. Copying the whole state for
+        // each batch of new events made a long import allocate a full copy per batch.
+        if let Some((seq, hash)) = slot.position() {
+            if let Some(events) = self.events_since(seq, &hash) {
+                let events = events?;
+                if events.is_empty() {
+                    if let Some(shared) = slot.current() {
+                        return Ok(shared);
+                    }
+                } else if let Some(result) = slot.advance(seq, &hash, &events) {
+                    return result;
+                }
+            }
+        }
         let mut known = slot.get();
         let mut building = None;
         if known.is_none() {
@@ -2467,6 +2516,21 @@ impl Store {
         let state = State::replay(&events)?;
         let (seq, hash) = events.last().map(|e| (e.seq, e.hash.clone())).unwrap_or((0, String::new()));
         Ok(CachedState { seq, hash, state: Arc::new(state) })
+    }
+
+    /// The journal rows after `seq`, or None when `(seq, hash)` is no longer a row of this journal.
+    fn events_since(&self, seq: i64, hash: &str) -> Option<Result<Vec<Event>>> {
+        let at: Option<String> = self
+            .conn
+            .query_row("SELECT hash FROM events WHERE seq = ?1", [seq], |row| row.get(0))
+            .optional()
+            .ok()?;
+        match (seq, at) {
+            (0, None) => {}
+            (_, Some(found)) if found == hash => {}
+            _ => return None,
+        }
+        Some(self.events_after(false, seq))
     }
 
     /// Brings a cached state up to date (on a copy: states already handed out are never
@@ -2611,6 +2675,28 @@ mod tests {
             replayed.notes.values().map(|n| n.title.clone()).collect::<std::collections::BTreeSet<_>>(),
             after.notes.values().map(|n| n.title.clone()).collect::<std::collections::BTreeSet<_>>()
         );
+    }
+
+    #[test]
+    fn new_events_reach_the_cached_state_without_copying_it() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("arcula.db");
+        let mut writer = Store::open(&path).unwrap();
+        writer.append("alice", "inbox", EventKind::NoteCreated, "test", payload("a")).unwrap();
+        let first = writer.state().unwrap();
+        let address = Arc::as_ptr(&first);
+        drop(first);
+        writer.append("alice", "inbox", EventKind::NoteCreated, "test", payload("b")).unwrap();
+        // No reader holds the state: it is updated where it is, not copied.
+        let second = writer.state().unwrap();
+        assert_eq!(Arc::as_ptr(&second), address);
+        assert_eq!(second.notes.len(), 2);
+        // A reader that still holds it keeps its own, unchanged view.
+        writer.append("alice", "inbox", EventKind::NoteCreated, "test", payload("c")).unwrap();
+        let third = writer.state().unwrap();
+        assert_eq!(second.notes.len(), 2);
+        assert_eq!(third.notes.len(), 3);
+        assert_ne!(Arc::as_ptr(&third), Arc::as_ptr(&second));
     }
 
     #[test]
