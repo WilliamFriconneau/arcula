@@ -1239,8 +1239,12 @@ pub(crate) fn csrf_ok(headers: &HeaderMap, field: &str) -> bool {
     !cookie.is_empty() && !field.is_empty() && cookie == field
 }
 
-pub(crate) fn attach_session(app: &App, mut response: Response, token: &str) -> Response {
-    let csrf = uuid::Uuid::new_v4().simple().to_string();
+pub(crate) fn attach_session(app: &App, response: Response, token: &str) -> Response {
+    attach_session_with_csrf(app, response, token, &uuid::Uuid::new_v4().simple().to_string())
+}
+
+/// Same, with the CSRF value already written in the form that this response shows.
+pub(crate) fn attach_session_with_csrf(app: &App, mut response: Response, token: &str, csrf: &str) -> Response {
     let secure = if app.public { "; Secure" } else { "" };
     for cookie in [
         format!("{SESSION_COOKIE}={token}; HttpOnly; SameSite=Lax; Path=/; Max-Age={SESSION_TTL}{secure}"),
@@ -1249,6 +1253,16 @@ pub(crate) fn attach_session(app: &App, mut response: Response, token: &str) -> 
         if let Ok(value) = header::HeaderValue::from_str(&cookie) {
             response.headers_mut().append(header::SET_COOKIE, value);
         }
+    }
+    response
+}
+
+/// The login form of a first visit: its CSRF field and the cookie must hold the same value.
+pub(crate) fn attach_csrf(app: &App, mut response: Response, csrf: &str) -> Response {
+    let secure = if app.public { "; Secure" } else { "" };
+    let cookie = format!("{CSRF_COOKIE}={csrf}; SameSite=Lax; Path=/; Max-Age={SESSION_TTL}{secure}");
+    if let Ok(value) = header::HeaderValue::from_str(&cookie) {
+        response.headers_mut().append(header::SET_COOKIE, value);
     }
     response
 }
