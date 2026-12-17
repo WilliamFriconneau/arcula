@@ -667,11 +667,20 @@ const SHELL_CSS: &str = r#"
     .note-feed .note-edition { grid-template-columns: minmax(0, 1fr); }
   }
   @media (min-width: 68rem) {
-    .note-feed .note-edition { grid-template-columns: repeat(3, minmax(0, 1fr)); gap: .8rem; }
-    .note-feed .note-edition > li:first-child:not(:only-child) { grid-column: span 2; }
-    .note-feed .note-edition > li:nth-child(2) > a { padding: 1rem; }
-    .note-feed .note-edition > li:nth-child(2) .note-title { font-size: 1.25rem; }
-    .note-feed .note-edition > li:nth-child(2) .note-preview { -webkit-line-clamp: 3; }
+    /* Six colonnes, un motif de sept cartes qui se referme sans trou : 4+2, 2+2+2, 3+3.
+       La derniere carte d'un jour prend la place qui reste sur sa ligne. */
+    .note-feed .note-edition { grid-template-columns: repeat(6, minmax(0, 1fr)); grid-auto-flow: row dense; gap: .8rem; }
+    .note-feed .note-edition > li { grid-column: span 2; }
+    .note-feed .note-edition > li:nth-child(7n + 1) { grid-column: span 4; }
+    .note-feed .note-edition > li:nth-child(7n + 6), .note-feed .note-edition > li:nth-child(7n) { grid-column: span 3; }
+    .note-feed .note-edition > li:last-child:is(:nth-child(7n + 1), :nth-child(7n + 3), :nth-child(7n + 6)) { grid-column: 1 / -1; }
+    .note-feed .note-edition > li:last-child:nth-child(7n + 4) { grid-column: span 4; }
+    .note-feed .note-edition > li:is(:nth-child(7n + 1), :nth-child(7n + 6), :nth-child(7n), :last-child:nth-child(7n + 3), :last-child:nth-child(7n + 4)) > a { padding: 1rem; }
+    .note-feed .note-edition > li:is(:nth-child(7n + 1), :nth-child(7n + 6), :nth-child(7n), :last-child:nth-child(7n + 3), :last-child:nth-child(7n + 4)) .note-title { font-size: 1.25rem; }
+    .note-feed .note-edition > li:is(:nth-child(7n + 1), :nth-child(7n + 6), :nth-child(7n), :last-child:nth-child(7n + 3), :last-child:nth-child(7n + 4)) .note-preview { -webkit-line-clamp: 3; }
+    .note-feed .note-edition > li:first-child .note-title { font-size: clamp(1.375rem, 1rem + 1.4vw, 2rem); }
+    /* Texte en haut, etiquettes en bas : une carte plus haute que son texte garde un vide discret avant ses etiquettes. */
+    .note-feed .note-edition > li > a { justify-content: flex-start; }
   }
   ul.pins li > div { flex: 1 1 auto; }
   /* Pages de la mémoire : titres compacts et libellés lisibles sur mobile. */
