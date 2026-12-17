@@ -181,7 +181,8 @@ async fn home_feed_groups_recent_live_notes_by_paris_day() {
     let (_, after_edit) = get(&f, "/app", &f.admin).await;
     let new_day = after_edit.split_once(r#"datetime="2026-04-05""#).unwrap().1
         .split_once(r#"datetime="2026-04-04""#).unwrap().0;
-    assert!(new_day.find("Note de la veille modifiée").unwrap() < new_day.find("Note la plus récente").unwrap());
+    // The feed follows creation dates: editing an older note does not lift it to the newest day.
+    assert!(!new_day.contains("Note de la veille modifiée"));
     assert!(new_day.contains("Nouvelle note intercalée"));
 
     let (_, _, english) = get_language(&f, "/app", &f.admin, Some("en")).await;
