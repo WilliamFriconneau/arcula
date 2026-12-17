@@ -3174,7 +3174,7 @@ async fn new_note_form_creates_a_note() {
     };
     let (status, home) = page(app.clone(), "/app").await;
     assert_eq!(status, StatusCode::OK);
-    assert!(home.contains("hero-actions") && home.contains("Nouvelle note"), "{home}");
+    assert!(home.contains(r#"href="/app/new""#) && home.contains("Nouvelle note"), "{home}");
     assert!(home.contains("tree-drawer"), "{home}");
     assert!(home.contains("@font-face") && home.contains("/font/geist.woff2"), "{home}");
     assert!(home.contains("stat-lbl"), "{home}");

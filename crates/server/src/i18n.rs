@@ -106,6 +106,7 @@ pub(crate) struct Label(&'static str, &'static str);
 
 pub(crate) const MEMORY: Label = Label("Mémoire", "Memory");
 pub(crate) const JOURNAL: Label = Label("Journal", "Journal");
+pub(crate) const DAILY_NOTE: Label = Label("Note du jour", "Daily note");
 pub(crate) const TABLES: Label = Label("Tables", "Tables");
 pub(crate) const TABLE_EXPORT_CSV: Label = Label("Exporter en CSV", "Export CSV");
 pub(crate) const TABLE_SESSION_EXPIRED: Label = Label(
@@ -163,9 +164,6 @@ pub(crate) const SPACES: Label = Label("Espaces", "Spaces");
 pub(crate) const NO_SPACES: Label = Label("Aucun espace pour l'instant.", "No spaces yet.");
 
 pub(crate) const MY_MEMORY: Label = Label("Ma mémoire", "My memory");
-pub(crate) const MEMORY_TITLE_PREFIX: Label = Label("Ma ", "My ");
-pub(crate) const MEMORY_TITLE_WORD: Label = Label("mémoire", "memory");
-pub(crate) const ONLINE: Label = Label("En ligne", "Online");
 pub(crate) const NEW_NOTE: Label = Label("Nouvelle note", "New note");
 pub(crate) const NEW_NOTE_HELP: Label = Label(
     "Elle s'ajoute à l'espace choisi, comme une note écrite par l'assistant.",
@@ -182,10 +180,26 @@ pub(crate) const MEMORY_EMPTY_HELP: Label = Label(
     "Notes appear here when your assistant writes them. Start by connecting an assistant.",
 );
 pub(crate) const CONNECT_ASSISTANT: Label = Label("Brancher un assistant", "Connect an assistant");
-pub(crate) const RECENT_NOTES: Label = Label("Dernières notes", "Recent notes");
+pub(crate) const UNTITLED_NOTE: Label = Label("Note sans titre", "Untitled note");
+pub(crate) const NOTES_FEED: Label = Label("Fil des notes", "Notes feed");
+pub(crate) const OLDER_NOTES: Label = Label("Afficher les notes précédentes", "Show older notes");
+pub(crate) const NO_OLDER_NOTES: Label = Label("Aucune autre note.", "No more notes.");
+pub(crate) const NOTE_FEED_DATES: Label = Label("Dates de dernière modification", "Last modified dates");
+pub(crate) const NOTE_FEED_START: Label = Label("Revenir au début du fil", "Back to the start of the feed");
+pub(crate) const NOTE_FEED_LOADED: Label = Label("Notes précédentes affichées. Total : {count}.", "Older notes loaded. Total: {count}.");
+pub(crate) const NOTE_FEED_SKIPPED: Label = Label("Notes déjà affichées. Vous pouvez continuer.", "Notes already displayed. You can continue.");
+pub(crate) const NOTE_FEED_FAILED: Label = Label(
+    "Les notes précédentes n’ont pas pu être affichées. Vous pouvez réessayer.",
+    "Older notes could not be loaded. You can try again.",
+);
+pub(crate) const NOTE_FEED_RESUME_MISSING: Label = Label(
+    "La note a changé de position ou n'est plus disponible sur cette page.",
+    "The note has moved or is no longer available on this page.",
+);
+pub(crate) const NOTE_FEED_HOMONYM: Label = Label("{title}, note {rank}", "{title}, note {rank}");
 pub(crate) const NO_RECENT_NOTES: Label = Label(
-    "Aucune note pour l'instant. Choisissez un espace dans l'arbre pour voir son contenu.",
-    "No notes yet. Choose a space in the tree to see its contents.",
+    "Aucune note pour l’instant. Sélectionnez Nouvelle note pour commencer.",
+    "No notes yet. Select New note to get started.",
 );
 pub(crate) const NOTE: Label = Label("note", "note");
 pub(crate) const NOTE_COUNT: Label = Label("notes", "notes");

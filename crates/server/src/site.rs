@@ -565,12 +565,26 @@ const SHELL_CSS: &str = r#"
   }
   .crumbs { font-size: .9rem; color: var(--muted); margin: 0 0 .5rem; }
   .crumbs a { color: var(--muted); }
-  .hero-title { font-size: clamp(2.3rem, 1.7rem + 2.4vw, 3.5rem); line-height: 1.08; letter-spacing: -.03em; font-weight: 700; margin: 0 0 .2rem; }
+  .note-home-head { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: .4rem .8rem; }
+  .note-home-head h1 { font-size: clamp(1.45rem, 1.1rem + 1.5vw, 2.75rem); line-height: 1.15; letter-spacing: -.025em; margin: 0; }
   .grad { background: linear-gradient(94deg, var(--grad-a), var(--grad-b)); -webkit-background-clip: text; background-clip: text; color: transparent; }
-  .hero-status { display: flex; align-items: center; gap: .5rem; color: var(--muted); font-size: .95rem; margin: 0; }
-  .dot { width: .55rem; height: .55rem; border-radius: 50%; background: var(--ok); box-shadow: 0 0 0 4px var(--ok-soft); flex: none; }
-  .hero-actions { margin: 1rem 0 0; }
-  .hero-actions .btn { margin-top: 0; min-height: 44px; padding: .55rem 1.2rem; }
+  .note-fab, .note-feed {
+    --journal-primary: #50418a; --journal-primary-container: #e8ddff; --journal-on-primary-container: #22144b;
+    --journal-container-low: #f7f3fa; --journal-container: #efebf4; --journal-on-surface: #211e28;
+    --journal-on-variant: #504b5a; --journal-chip: #ebe4f4;
+  }
+  @media (prefers-color-scheme: dark) {
+    .note-fab, .note-feed {
+      --journal-primary: #d3bfff; --journal-primary-container: #44346f; --journal-on-primary-container: #eee3ff;
+      --journal-container-low: #211e28; --journal-container: #2b2634; --journal-on-surface: #eee8f5;
+      --journal-on-variant: #cdc3d5; --journal-chip: #383042;
+    }
+  }
+  .top .note-fab {
+    margin: 0; padding: 0 .7rem; min-width: 44px; min-height: 44px; flex: none; border: 0; border-radius: 14px;
+    background: var(--journal-primary-container); color: var(--journal-on-primary-container);
+    box-shadow: 0 2px 6px #0003; font-size: .875rem; line-height: 1.2;
+  }
   .stats { display: grid; grid-template-columns: repeat(auto-fit, minmax(9.5rem, 1fr)); gap: .75rem; margin: 1.5rem 0; }
   .stat { display: flex; flex-direction: column; background: var(--surface); border: 1px solid var(--line); border-radius: var(--radius); padding: 1rem 1.15rem; box-shadow: var(--shadow); color: var(--muted); }
   .stat strong { font-size: 1.9rem; line-height: 1.15; color: var(--ink); letter-spacing: -.02em; margin-top: .5rem; }
@@ -585,8 +599,91 @@ const SHELL_CSS: &str = r#"
   ul.notes .nt { display: block; flex: 1 1 auto; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
   ul.notes .excerpt { overflow: hidden; display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; overflow-wrap: anywhere; }
   ul.notes li:has(> a:hover) { background: var(--soft); }
+  .note-feed { margin-top: .5rem; }
+  .mem-main .note-feed h2 { margin: 0; font-size: 1.25rem; line-height: 1.4; }
+  .note-feed .note-date-hint { margin: 0; color: var(--journal-on-variant); font-size: .8125rem; }
+  .note-feed .note-day { margin: 1rem 0 .45rem; font-size: 1rem; line-height: 1.4; color: var(--journal-primary); }
+  .note-feed .note-edition {
+    list-style: none; margin: 0; padding: 0; gap: .65rem;
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+  .note-feed .note-edition > li { min-width: 0; border-radius: 16px; }
+  .note-feed .note-edition > li:first-child { grid-column: 1 / -1; }
+  .note-feed .note-edition > li > a {
+    display: flex; flex-direction: column; align-items: stretch; gap: .45rem;
+    height: 100%; min-height: 44px; padding: .8rem; border: 0; border-radius: inherit;
+    background: var(--journal-container-low); color: var(--journal-on-surface);
+    text-decoration: none; line-height: 1.4; overflow-wrap: anywhere;
+  }
+  .note-feed .note-edition > li:nth-child(3n + 2) > a { background: var(--journal-container); }
+  .note-feed .note-edition > li:first-child > a {
+    padding: 1rem; background: var(--journal-primary-container); color: var(--journal-on-primary-container);
+  }
+  .note-feed .note-edition > li > a:hover .note-title { text-decoration: underline; text-underline-offset: .15em; }
+  .note-feed .note-title { margin: 0; font-size: 1rem; line-height: 1.35; font-weight: 650; }
+  .note-feed li:first-child .note-title { font-size: clamp(1.375rem, 1rem + 1.4vw, 2rem); line-height: 1.15; }
+  .note-feed .note-meta { color: var(--journal-on-variant); font-size: .75rem; }
+  .note-feed li:first-child .note-meta { color: inherit; }
+  .note-feed .note-preview {
+    margin: 0; font-size: .875rem; overflow: hidden;
+    display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical;
+  }
+  .note-feed li:first-child .note-preview { -webkit-line-clamp: 3; }
+  .note-feed .note-tags { display: flex; flex-wrap: wrap; gap: .3rem; padding: 0; margin: auto 0 0; }
+  .note-feed .note-tag {
+    max-width: 100%; padding: .13rem .5rem; border-radius: 8px; background: var(--journal-chip);
+    color: var(--journal-on-variant); font-size: .75rem; line-height: 1.4;
+  }
+  html:has(.note-home-head) { scroll-padding-block-start: 4.5rem; }
+  @media (max-width: 23.4rem), (40rem < width <= 76rem) {
+    .top .note-fab span { display: none; }
+  }
+  @media (max-width: 40rem) {
+    html:has(.note-home-head) { scroll-padding-block-end: calc(4rem + env(safe-area-inset-bottom)); }
+  }
+  @media (min-width: 60.01rem) {
+    .mem:has(.note-home-head) .tree-wrap { top: 4.5rem; }
+  }
+  @media (40rem < width <= 64rem) {
+    .mem:has(.note-home-head) .tree-wrap { top: 6.5rem; }
+    html:has(.note-home-head) { scroll-padding-block-start: 6.5rem; }
+  }
+  .note-feed li:focus-visible, .note-feed .note-edition > li > a:focus-visible {
+    outline: 3px solid var(--journal-primary); outline-offset: -3px;
+  }
+  .note-feed .note-resume-date { display: none; }
+  .note-feed li[data-feed-resume] .note-resume-date, .note-feed li:focus .note-resume-date { display: inline; }
+  .note-feed [role="status"]:not([data-visible]) { position: absolute; clip-path: inset(50%); width: 1px; height: 1px; overflow: hidden; }
+  .note-feed [role="status"][data-visible] { padding: .6rem .8rem; background: var(--journal-container); color: var(--journal-on-surface); border-radius: 12px; }
+  .note-feed .btn { min-height: 44px; }
+  body:has(.note-home-head) .find input::placeholder { color: var(--ink); opacity: 1; }
+  .mem:has(.note-home-head) .tree-title .count { color: var(--ink); }
+  @media (max-width: 60rem) {
+    main:has(.note-home-head) { padding-top: .55rem; }
+    .mem:has(.note-home-head) { gap: .6rem; }
+    .mem:has(.note-home-head) .tree-box { padding-block: 0; }
+  }
+  @media (max-width: 22.5rem) {
+    .note-feed .note-edition { grid-template-columns: minmax(0, 1fr); }
+  }
+  @media (min-width: 68rem) {
+    /* Six colonnes, un motif de sept cartes qui se referme sans trou : 4+2, 2+2+2, 3+3.
+       La derniere carte d'un jour prend la place qui reste sur sa ligne. */
+    .note-feed .note-edition { grid-template-columns: repeat(6, minmax(0, 1fr)); grid-auto-flow: row dense; gap: .8rem; }
+    .note-feed .note-edition > li { grid-column: span 2; }
+    .note-feed .note-edition > li:nth-child(7n + 1) { grid-column: span 4; }
+    .note-feed .note-edition > li:nth-child(7n + 6), .note-feed .note-edition > li:nth-child(7n) { grid-column: span 3; }
+    .note-feed .note-edition > li:last-child:is(:nth-child(7n + 1), :nth-child(7n + 3), :nth-child(7n + 6)) { grid-column: 1 / -1; }
+    .note-feed .note-edition > li:last-child:nth-child(7n + 4) { grid-column: span 4; }
+    .note-feed .note-edition > li:is(:nth-child(7n + 1), :nth-child(7n + 6), :nth-child(7n), :last-child:nth-child(7n + 3), :last-child:nth-child(7n + 4)) > a { padding: 1rem; }
+    .note-feed .note-edition > li:is(:nth-child(7n + 1), :nth-child(7n + 6), :nth-child(7n), :last-child:nth-child(7n + 3), :last-child:nth-child(7n + 4)) .note-title { font-size: 1.25rem; }
+    .note-feed .note-edition > li:is(:nth-child(7n + 1), :nth-child(7n + 6), :nth-child(7n), :last-child:nth-child(7n + 3), :last-child:nth-child(7n + 4)) .note-preview { -webkit-line-clamp: 3; }
+    .note-feed .note-edition > li:first-child .note-title { font-size: clamp(1.375rem, 1rem + 1.4vw, 2rem); }
+    /* Texte en haut, etiquettes en bas : une carte plus haute que son texte garde un vide discret avant ses etiquettes. */
+    .note-feed .note-edition > li > a { justify-content: flex-start; }
+  }
   ul.pins li > div { flex: 1 1 auto; }
-  /* Pages de la mémoire : même en-tête que l'accueil (grand titre serré, ligne d'état en pilule). */
+  /* Pages de la mémoire : titres compacts et libellés lisibles sur mobile. */
   .mem-main > h1 { font-size: clamp(1.9rem, 1.45rem + 1.7vw, 2.75rem); line-height: 1.1; letter-spacing: -.03em; font-weight: 700; margin: 0 0 .5rem; overflow-wrap: anywhere; }
   .meta { display: inline-flex; flex-wrap: wrap; align-items: center; gap: .3rem; margin: .2rem 0 .4rem; padding: .25rem .85rem; border-radius: 999px; background: var(--soft); font-size: .88rem; line-height: 1.45; }
   .search-summary { display: inline-block; max-width: 100%; overflow-wrap: anywhere; }
@@ -780,6 +877,12 @@ const SHELL_CSS: &str = r#"
     .auth { margin-top: .5rem; }
   }
   @media (prefers-reduced-motion: no-preference) { a, button, .chip { transition: background-color .12s, border-color .12s, color .12s, opacity .12s; } }
+  .note-feed .note-edition > li > a, .top .note-fab { transition: none; }
+  @media (max-width: 40rem) {
+    body:has(.note-home-head) .find input { padding-inline: 1.65rem .35rem; background-position: .4rem center; font-size: .875rem; }
+    .top .note-fab { padding-inline: .5rem; gap: .35rem; }
+    body:has(.note-home-head) nav.tabs { background: var(--surface); }
+  }
 "#;
 
 fn shell(title: &str, body: &str, nav: bool, language: Language) -> Html<String> {
@@ -1854,11 +1957,8 @@ fn note_link(note: &arcula_core::Note) -> String {
     )
 }
 
-fn note_item(tree: &crate::ui::TreeData, note: &arcula_core::Note, with_space: bool) -> String {
+fn note_item(note: &arcula_core::Note) -> String {
     let mut line = when(note.updated_at);
-    if with_space {
-        line = format!("{} · {}", tree.label(&note.space), line);
-    }
     if !note.tags.is_empty() {
         line = format!("{} · {}", line, note.tags.join(" · "));
     }
@@ -1869,7 +1969,144 @@ fn note_item(tree: &crate::ui::TreeData, note: &arcula_core::Note, with_space: b
     )
 }
 
-pub async fn app_home(State(app): State<App>, headers: HeaderMap) -> Response {
+const NOTE_FEED_BATCH: usize = 15;
+
+type FeedPosition = (i64, i64);
+
+fn feed_position(note: &arcula_core::Note) -> FeedPosition {
+    (note.updated_at, note.last_seq)
+}
+
+fn feed_link(note: &arcula_core::Note, label: &str, description: &str, content: &str) -> String {
+    format!(
+        r#"<a href="/app/note/{}/{}" aria-label="{}"{description}>{content}</a>"#,
+        crate::ui::enc(&note.space),
+        crate::ui::enc(&note.id),
+        escape(label),
+    )
+}
+
+/// The continuation contains one batch. Its boundary is a value, so editing
+/// or deleting the last note of the previous batch cannot move that boundary.
+fn note_feed_batch(
+    tree: &crate::ui::TreeData,
+    notes: &[&arcula_core::Note],
+    before: Option<FeedPosition>,
+    language: Language,
+) -> String {
+    use crate::civil::{format_date, paris_clock, paris_today};
+
+    let start = before.map_or(0, |key| notes.partition_point(|note| feed_position(note) >= key));
+    let end = (start + NOTE_FEED_BATCH).min(notes.len());
+    let mut html = String::new();
+    if start == end {
+        return format!("<p>{}</p>", language.text(i18n::NO_OLDER_NOTES));
+    }
+    let card_title = |note: &arcula_core::Note| {
+        let title = note_title(note);
+        if title.is_empty() { language.text(i18n::UNTITLED_NOTE).to_owned() } else { title }
+    };
+    let titles: std::collections::HashSet<_> = notes[start..end].iter()
+        .map(|note| card_title(note))
+        .collect();
+    let space_path = |note: &arcula_core::Note| {
+        let path = tree.ancestors(&note.space);
+        path.iter().map(|name| tree.label(name))
+            .chain(std::iter::once(tree.label(&note.space)))
+            .collect::<Vec<_>>().join(" › ")
+    };
+    let mut homonyms = std::collections::HashMap::<_, Vec<_>>::new();
+    for note in notes {
+        let title = card_title(note);
+        if titles.contains(&title) {
+            let at = note.updated_at;
+            homonyms.entry((title, space_path(note), paris_today(at), paris_clock(at)))
+                .or_default().push((note.created_at, note.space.as_str(), note.id.as_str()));
+        }
+    }
+    for matches in homonyms.values_mut() {
+        matches.sort_unstable();
+    }
+    for group in notes[start..end].chunk_by(|a, b| paris_today(a.updated_at) == paris_today(b.updated_at)) {
+        let date = format_date(paris_today(group[0].updated_at));
+        let date_label = crate::words::localized_date(&date, language, false);
+        html.push_str(&format!(
+            r#"<h3 class="note-day" id="feed-day-{date}"><time datetime="{date}">{label}</time></h3><ul class="bento note-edition" role="list" aria-labelledby="feed-day-{date}" data-note-day="{date}">"#,
+            label = escape(&date_label)
+        ));
+        for note in group {
+            let title = card_title(note);
+            let space = space_path(note);
+            let clock = paris_clock(note.updated_at);
+            let matches = &homonyms[&(title.clone(), space.clone(), paris_today(note.updated_at), clock.clone())];
+            let title = if matches.len() > 1 {
+                let key = (note.created_at, note.space.as_str(), note.id.as_str());
+                let rank = matches.binary_search(&key).expect("note in its homonym group") + 1;
+                language.format(i18n::NOTE_FEED_HOMONYM, &[("title", &title), ("rank", &rank.to_string())])
+            } else {
+                title
+            };
+            let label = format!("{title}, {space}, {date_label}, {clock}");
+            let resume = if before.is_some() && std::ptr::eq(*note, notes[start]) {
+                " data-feed-resume"
+            } else {
+                ""
+            };
+            use base64::{engine::general_purpose::URL_SAFE_NO_PAD, Engine as _};
+            let space_id = URL_SAFE_NO_PAD.encode(&note.space);
+            let note_id = URL_SAFE_NO_PAD.encode(&note.id);
+            let preview = note_excerpt(note);
+            let (preview, description) = if preview.is_empty() {
+                (String::new(), String::new())
+            } else {
+                let id = format!("feed-excerpt-{space_id}.{note_id}");
+                (
+                    format!(r#"<p class="note-preview" id="{id}">{}</p>"#, escape(&preview)),
+                    format!(r#" aria-describedby="{id}""#),
+                )
+            };
+            let tags = if note.tags.is_empty() {
+                String::new()
+            } else {
+                let chips: String = note.tags.iter()
+                    .map(|tag| format!(r#"<span class="note-tag">{}</span>"#, escape(tag)))
+                    .collect();
+                format!(r#"<span class="note-tags">{chips}</span>"#)
+            };
+            let article = format!(
+                r#"<h4 class="note-title">{title}</h4><span class="note-meta"><span class="note-resume-date"><time datetime="{date}">{day}</time> · </span>{space} · {clock}</span>{preview}{tags}"#,
+                title = escape(&title),
+                day = escape(&date_label),
+                space = escape(&space),
+            );
+            html.push_str(&format!(
+                r#"<li id="feed-note-{space_id}.{note_id}" tabindex="-1"{resume}>{}</li>"#,
+                feed_link(note, &label, &description, &article),
+            ));
+        }
+        html.push_str("</ul>");
+    }
+    if end < notes.len() {
+        let (at, seq) = feed_position(notes[end - 1]);
+        html.push_str(&format!(
+            r#"<a class="btn quiet" data-feed-more href="/app?before={at}:{seq}#notes-feed">{}</a>"#,
+            language.text(i18n::OLDER_NOTES),
+        ));
+    }
+    html
+}
+
+#[derive(Deserialize)]
+pub struct NoteFeedQuery {
+    before: Option<String>,
+    fragment: Option<String>,
+}
+
+pub async fn app_home(
+    State(app): State<App>,
+    headers: HeaderMap,
+    axum::extract::Query(query): axum::extract::Query<NoteFeedQuery>,
+) -> Response {
     let language = Language::negotiate(&headers);
     let Some(account) = current_account(&app, &headers) else {
         return Redirect::to("/").into_response();
@@ -1890,30 +2127,28 @@ pub async fn app_home(State(app): State<App>, headers: HeaderMap) -> Response {
         Ok(state) => state,
         Err(_) => return localized_unavailable(language),
     };
+    let before = query.before.as_deref().and_then(|value| {
+        let (at, seq) = value.split_once(':')?;
+        Some((at.parse().ok()?, seq.parse().ok()?))
+    });
     let tree = crate::ui::TreeData::build(&state, &account);
-    let stats = crate::stats::compute(&state, &account, None);
     let mut notes: Vec<&arcula_core::Note> = state
         .notes
         .values()
         .filter(|note| note.account == account && is_live(note))
         .collect();
-    notes.sort_by(|a, b| b.updated_at.cmp(&a.updated_at));
+    notes.sort_by_key(|note| std::cmp::Reverse(feed_position(note)));
 
-    let title = language.text(i18n::MY_MEMORY);
-    let mut content = format!(
-        "<h1 class=\"hero-title\">{prefix}<span class=\"grad\">{word}</span></h1>\
-         <p class=\"hero-status\"><span class=\"dot\" aria-hidden=\"true\"></span>{online}</p>",
-        prefix = language.text(i18n::MEMORY_TITLE_PREFIX),
-        word = language.text(i18n::MEMORY_TITLE_WORD),
-        online = language.text(i18n::ONLINE),
-    );
-    if tree.total() > 0 {
-        content.push_str(&format!(
-            "<p class=\"hero-actions\"><a class=\"btn\" href=\"/app/new\">{icon}{label}</a></p>",
-            icon = crate::ui::icon("plus"),
-            label = language.text(i18n::NEW_NOTE),
-        ));
+    if query.fragment.as_deref() == Some("1") {
+        let batch = note_feed_batch(&tree, &notes, before, language);
+        let mut response = Html(format!(r#"<div data-feed-batch>{batch}</div>"#)).into_response();
+        language.set_headers(response.headers_mut());
+        return response;
     }
+
+    let stats = crate::stats::compute(&state, &account, None);
+    let title = language.text(i18n::MY_MEMORY);
+    let mut content = format!(r#"<div class="note-home-head"><h1>{title}</h1></div>"#);
     if notes.is_empty() && tree.total() == 0 {
         content.push_str(&format!(
             "<div class=\"empty\"><strong>{}</strong><p>{}</p><p><a class=\"btn\" href=\"/brancher\">{}</a></p></div>",
@@ -1922,6 +2157,35 @@ pub async fn app_home(State(app): State<App>, headers: HeaderMap) -> Response {
             language.text(i18n::CONNECT_ASSISTANT),
         ));
     } else {
+        content.push_str(&format!(
+            r#"<section class="note-feed" aria-labelledby="notes-feed"><h2 id="notes-feed" tabindex="-1">{}</h2><p class="note-date-hint">{}</p>"#,
+            language.text(i18n::NOTES_FEED),
+            language.text(i18n::NOTE_FEED_DATES),
+        ));
+        if before.is_some() {
+            content.push_str(&format!(
+                r#"<a href="/app#notes-feed">{}</a>"#,
+                language.text(i18n::NOTE_FEED_START),
+            ));
+        }
+        if notes.is_empty() && before.is_none() {
+            content.push_str(&format!(
+                "<div class=\"empty\">{}</div>",
+                language.text(i18n::NO_RECENT_NOTES)
+            ));
+        } else {
+            content.push_str(&format!(
+                r#"<div data-feed-batch>{}</div><p role="status" data-feed-status data-loaded="{}" data-skip="{}" data-end="{}" data-missing="{}" data-failed="{}"></p>"#,
+                note_feed_batch(&tree, &notes, before, language),
+                escape(language.text(i18n::NOTE_FEED_LOADED)),
+                escape(language.text(i18n::NOTE_FEED_SKIPPED)),
+                escape(language.text(i18n::NO_OLDER_NOTES)),
+                escape(language.text(i18n::NOTE_FEED_RESUME_MISSING)),
+                escape(language.text(i18n::NOTE_FEED_FAILED)),
+            ));
+            content.push_str(include_str!("note_feed.html"));
+        }
+        content.push_str("</section>");
         content.push_str(&format!(
             "<div class=\"stats\"><div class=\"stat\"><span class=\"stat-ico c-coral\">{}</span><strong>{}</strong><span class=\"stat-lbl\">{}</span></div><div class=\"stat\"><span class=\"stat-ico c-blue\">{}</span><strong>{}</strong><span class=\"stat-lbl\">{}</span></div><div class=\"stat\"><span class=\"stat-ico c-green\">{}</span><strong>{}</strong><span class=\"stat-lbl\">{}</span></div><div class=\"stat\"><span class=\"stat-ico c-purple\">{}</span><strong>{}</strong><span class=\"stat-lbl\">{}</span></div></div>",
             crate::ui::icon("pen"),
@@ -1933,25 +2197,16 @@ pub async fn app_home(State(app): State<App>, headers: HeaderMap) -> Response {
             crate::ui::icon("table"),
             stats.bases, language.text(if stats.bases == 1 { i18n::BASE } else { i18n::BASE_COUNT })
         ));
-        content.push_str(&format!("<h2>{}</h2>", language.text(i18n::RECENT_NOTES)));
-        if notes.is_empty() {
-            content.push_str(&format!(
-                "<div class=\"empty\">{}</div>",
-                language.text(i18n::NO_RECENT_NOTES)
-            ));
-        } else {
-            content.push_str("<ul class=\"notes\">");
-            for note in notes.iter().take(15) {
-                content.push_str(&note_item(&tree, note, true));
-            }
-            content.push_str("</ul>");
-        }
     }
-    memory_page(
+    let mut response = memory_page(
         language,
         title,
         &crate::ui::memory_layout_in_language(&tree, None, &content, language),
-    )
+    );
+    if tree.total() > 0 {
+        response.extensions_mut().insert(crate::ui::NoteCreationAvailable);
+    }
+    response
 }
 
 #[derive(Deserialize)]
@@ -4044,7 +4299,7 @@ pub async fn space_page(
     } else {
         content.push_str("<ul class=\"notes\">");
         for note in notes.iter().take(500) {
-            content.push_str(&note_item(&tree, note, false));
+            content.push_str(&note_item(note));
         }
         content.push_str("</ul>");
         if notes.len() > 500 {
