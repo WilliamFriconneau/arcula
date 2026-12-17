@@ -93,7 +93,7 @@ async fn home_feed_groups_recent_live_notes_by_paris_day() {
 
     let f = fixture();
     tool(&f, "space_create", json!({"name": "demo", "label": "Carnet fictif"})).await;
-    let mut store = Store::open(f._dir.path().join("arcula.db")).unwrap();
+    let mut store = Store::open(f._dir.path().join("accounts/alice/arcula.db")).unwrap();
     // Midnight in Paris is 22:00 UTC on this date (after the spring clock change).
     let midnight = 1_775_340_000;
     let note = |account: &str, id: &str, title: &str, at: i64, kind: EventKind| NewEvent {
@@ -126,12 +126,12 @@ async fn home_feed_groups_recent_live_notes_by_paris_day() {
     assert_eq!(feed.matches("<li>").count(), 15);
     let mut rest = feed;
     for marker in [
-        "5 avril 2026",
+        "5 avr. 2026",
         "Note la plus récente",
         "00:01",
         "Même instant A",
         "Même instant B",
-        "4 avril 2026",
+        "4 avr. 2026",
         "Dernière note de la veille",
         "23:59",
         "Note ancienne 10",
