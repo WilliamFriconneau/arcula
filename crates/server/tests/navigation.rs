@@ -123,7 +123,8 @@ async fn home_feed_groups_recent_live_notes_by_paris_day() {
     assert_eq!(status, StatusCode::OK);
     let feed = html.split_once(r#"<section class="note-feed""#).unwrap().1.split_once("</section>").unwrap().0;
     assert_eq!(feed.matches(r#"<h3 class="note-day">"#).count(), 2);
-    assert_eq!(feed.matches("<li>").count(), 15);
+    assert_eq!(feed.matches(r#"<li id="feed-note-"#).count(), 15);
+    assert!(feed.contains(r#"href="/app?notes=30#feed-note-16""#));
     let mut rest = feed;
     for marker in [
         "5 avr. 2026",
@@ -141,9 +142,31 @@ async fn home_feed_groups_recent_live_notes_by_paris_day() {
     for hidden in ["Note ancienne 11", "Note hors du compte", "Note retirée", "etiquette-interne"] {
         assert!(!feed.contains(hidden), "{hidden}");
     }
+    let (_, extended) = get(&f, "/app?notes=30", &f.admin).await;
+    let feed = extended.split_once(r#"<section class="note-feed""#).unwrap().1.split_once("</section>").unwrap().0;
+    assert_eq!(feed.matches(r#"<li id="feed-note-"#).count(), 16);
+    assert_eq!(feed.matches("<h3").count(), 2);
+    assert_eq!(feed.matches(r#"datetime="2026-04-04""#).count(), 1);
+    assert_eq!(feed.matches("Note ancienne 11").count(), 2); // One link, with its title attribute.
+    assert!(feed.contains(r#"id="feed-note-16" tabindex="-1""#));
+    assert!(!feed.contains("Afficher les notes précédentes"));
+    assert!(!feed.contains("Note hors du compte"));
+    let (_, other) = get(&f, "/app?notes=30", &f.member).await;
+    assert!(!other.contains("Note la plus récente"));
+
+    // Editing an older note moves it to the day of its latest modification.
+    store.append_batch(vec![note(
+        "alice", "previous", "Note de la veille modifiée", midnight + 240, EventKind::NoteUpdated,
+    )]).unwrap();
+    let (_, after_edit) = get(&f, "/app", &f.admin).await;
+    let new_day = after_edit.split_once(r#"datetime="2026-04-05""#).unwrap().1
+        .split_once(r#"datetime="2026-04-04""#).unwrap().0;
+    assert!(new_day.find("Note de la veille modifiée").unwrap() < new_day.find("Note la plus récente").unwrap());
+    assert!(!after_edit.contains("Dernière note de la veille"));
+
     let (_, _, english) = get_language(&f, "/app", &f.admin, Some("en")).await;
     assert!(english.contains(r#"<time datetime="2026-04-05">5 April 2026</time>"#));
-    assert_eq!(get(&f, "/app", "").await.0, StatusCode::SEE_OTHER);
+    assert_eq!(get(&f, "/app?notes=30", "").await.0, StatusCode::SEE_OTHER);
 }
 
 #[tokio::test]

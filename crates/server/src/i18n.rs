@@ -106,6 +106,7 @@ pub(crate) struct Label(&'static str, &'static str);
 
 pub(crate) const MEMORY: Label = Label("Mémoire", "Memory");
 pub(crate) const JOURNAL: Label = Label("Journal", "Journal");
+pub(crate) const DAILY_NOTE: Label = Label("Note du jour", "Daily note");
 pub(crate) const TABLES: Label = Label("Tables", "Tables");
 pub(crate) const TABLE_EXPORT_CSV: Label = Label("Exporter en CSV", "Export CSV");
 pub(crate) const TABLE_SESSION_EXPIRED: Label = Label(
@@ -181,7 +182,8 @@ pub(crate) const MEMORY_EMPTY_HELP: Label = Label(
     "Notes appear here when your assistant writes them. Start by connecting an assistant.",
 );
 pub(crate) const CONNECT_ASSISTANT: Label = Label("Brancher un assistant", "Connect an assistant");
-pub(crate) const RECENT_NOTES: Label = Label("Dernières notes", "Recent notes");
+pub(crate) const NOTES_FEED: Label = Label("Fil des notes", "Notes feed");
+pub(crate) const OLDER_NOTES: Label = Label("Afficher les notes précédentes", "Show older notes");
 pub(crate) const NO_RECENT_NOTES: Label = Label(
     "Aucune note pour l'instant. Choisissez un espace dans l'arbre pour voir son contenu.",
     "No notes yet. Choose a space in the tree to see its contents.",

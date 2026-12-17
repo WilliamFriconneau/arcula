@@ -124,7 +124,7 @@ fn nav_html(
     // Onglets du quotidien. Compte, Connexions et Administration vivent dans la bulle du compte.
     let tabs_list: [(&str, &str, &str); 5] = [
         ("/app", language.text(i18n::MEMORY), "home"),
-        ("/journal", language.text(i18n::JOURNAL), "pen"),
+        ("/journal", language.text(i18n::DAILY_NOTE), "pen"),
         ("/app/dashboards", language.text(i18n::DASHBOARDS), "dash"),
         ("/app/bases", language.text(i18n::TABLES), "table"),
         ("/app/files", language.text(i18n::FILES), "folder"),

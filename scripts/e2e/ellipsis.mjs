@@ -110,7 +110,7 @@ try {
 
   await tool("space_create", { name: "projets", label: "Projets" });
   await tool("space_create", { name: "outillage", label: LONG_LABEL, parent: "projets" });
-  for (let i = 1; i <= 12; i++) await tool("memory_write", { space: "outillage", title: `Note courte ${i}`, body: `contenu ${i}` });
+  for (let i = 1; i <= 17; i++) await tool("memory_write", { space: "outillage", title: `Note courte ${i}`, body: `contenu ${i}` });
   await tool("memory_write", { space: "outillage", title: AUTO_TITLE, body: `${FIRST_LINE}\nDétail inventé.` });
   const shoot = async (p, name) => { if (shots) await p.screenshot({ path: join(shots, `${name}.png`), scale: "css" }); };
 
@@ -160,12 +160,30 @@ try {
     assert.ok(width[0] <= width[1], `téléphone ${path} : pas de défilement horizontal (${width})`);
   }
   await mobile.goto(`${url}/app`);
-  const feed = mobile.getByRole("region", { name: "Dernières notes" });
+  const feed = mobile.getByRole("region", { name: "Fil des notes" });
   assert.match(await feed.locator(".note-day time").first().getAttribute("datetime"), /^\d{4}-\d{2}-\d{2}$/);
-  assert.equal(await feed.locator("ul.notes li").count(), 14);
+  const noteLinks = feed.locator("ul.notes li > a");
+  const hrefs = () => noteLinks.evaluateAll(links => links.map(link => link.getAttribute("href")));
+  const firstBatch = await hrefs();
+  assert.equal(firstBatch.length, 15);
   const firstLink = await feed.locator("ul.notes li > a").first().boundingBox();
   assert.ok(firstLink.height >= 44 && firstLink.y + firstLink.height <= 844, "première note visible et accessible au toucher");
   await shoot(mobile, "accueil-telephone");
+
+  // Un lien ordinaire fonctionne au clavier et place le focus au début de la suite.
+  const older = feed.getByRole("link", { name: "Afficher les notes précédentes" });
+  await older.focus();
+  await older.press("Enter");
+  await mobile.waitForURL("**/app?notes=30#feed-note-16");
+  const allLinks = await hrefs();
+  assert.equal(allLinks.length, 19);
+  assert.equal(new Set(allLinks).size, allLinks.length);
+  assert.deepEqual(allLinks.slice(0, firstBatch.length), firstBatch);
+  assert.equal(await mobile.evaluate(() => document.activeElement.id), "feed-note-16");
+  await mobile.keyboard.press("Tab");
+  assert.equal(await mobile.evaluate(() => document.activeElement.getAttribute("href")), allLinks[15]);
+  assert.equal(await older.count(), 0);
+
   await mobile.locator(".tree-drawer summary").click();
   m = await mobile.evaluate(measure, LONG_LABEL);
   assert.ok(m.tree && m.tree.sameLine && m.tree.textOverflow === "ellipsis", `téléphone : libellé long sur une ligne (${JSON.stringify(m.tree)})`);

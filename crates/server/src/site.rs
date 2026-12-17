@@ -587,6 +587,8 @@ const SHELL_CSS: &str = r#"
   .note-feed .note-day { margin: 1.1rem 0 .35rem; font-size: 1rem; color: var(--muted); }
   .note-feed .note-meta { display: block; color: var(--muted); font-size: .85rem; overflow-wrap: anywhere; }
   .note-feed .note-preview { margin: .25rem 0 0; }
+  .note-feed li[id] { scroll-margin-block-start: 5rem; }
+  .note-feed .btn { min-height: 44px; }
   ul.pins li > div { flex: 1 1 auto; }
   /* Pages de la mémoire : titres compacts et libellés lisibles sur mobile. */
   .mem-main > h1 { font-size: clamp(1.9rem, 1.45rem + 1.7vw, 2.75rem); line-height: 1.1; letter-spacing: -.03em; font-weight: 700; margin: 0 0 .5rem; overflow-wrap: anywhere; }
@@ -1873,6 +1875,7 @@ fn note_feed(tree: &crate::ui::TreeData, notes: &[&arcula_core::Note], language:
     use crate::civil::{format_date, paris_clock, paris_today};
 
     let mut html = String::new();
+    let mut position = 1;
     for group in notes.chunk_by(|a, b| paris_today(a.updated_at) == paris_today(b.updated_at)) {
         let date = format_date(paris_today(group[0].updated_at));
         let label = crate::words::localized_date(&date, language, false);
@@ -1888,18 +1891,30 @@ fn note_feed(tree: &crate::ui::TreeData, notes: &[&arcula_core::Note], language:
                 format!(r#"<p class="excerpt note-preview">{}</p>"#, escape(&preview))
             };
             html.push_str(&format!(
-                r#"<li>{link}<span class="note-meta">{space} · {clock}</span>{preview}</li>"#,
+                r#"<li id="feed-note-{position}" tabindex="-1">{link}<span class="note-meta">{space} · {clock}</span>{preview}</li>"#,
                 link = note_link(note),
                 space = escape(tree.label(&note.space)),
                 clock = paris_clock(note.updated_at)
             ));
+            position += 1;
         }
         html.push_str("</ul>");
     }
     html
 }
 
-pub async fn app_home(State(app): State<App>, headers: HeaderMap) -> Response {
+const NOTE_FEED_BATCH: usize = 15;
+
+#[derive(Deserialize)]
+pub struct NoteFeedQuery {
+    notes: Option<String>,
+}
+
+pub async fn app_home(
+    State(app): State<App>,
+    headers: HeaderMap,
+    Query(query): Query<NoteFeedQuery>,
+) -> Response {
     let language = Language::negotiate(&headers);
     let Some(account) = current_account(&app, &headers) else {
         return Redirect::to("/").into_response();
@@ -1953,8 +1968,8 @@ pub async fn app_home(State(app): State<App>, headers: HeaderMap) -> Response {
         ));
     } else {
         content.push_str(&format!(
-            r#"<section class="note-feed" aria-labelledby="recent-notes"><h2 id="recent-notes">{}</h2>"#,
-            language.text(i18n::RECENT_NOTES)
+            r#"<section class="note-feed" aria-labelledby="notes-feed"><h2 id="notes-feed">{}</h2>"#,
+            language.text(i18n::NOTES_FEED)
         ));
         if notes.is_empty() {
             content.push_str(&format!(
@@ -1962,7 +1977,21 @@ pub async fn app_home(State(app): State<App>, headers: HeaderMap) -> Response {
                 language.text(i18n::NO_RECENT_NOTES)
             ));
         } else {
-            content.push_str(&note_feed(&tree, &notes[..notes.len().min(15)], language));
+            let visible = query
+                .notes
+                .and_then(|value| value.parse::<usize>().ok())
+                .unwrap_or(NOTE_FEED_BATCH)
+                .max(NOTE_FEED_BATCH)
+                .min(notes.len());
+            content.push_str(&note_feed(&tree, &notes[..visible], language));
+            if visible < notes.len() {
+                let more = visible.saturating_add(NOTE_FEED_BATCH);
+                let first = visible + 1;
+                content.push_str(&format!(
+                    r#"<a class="btn quiet" href="/app?notes={more}#feed-note-{first}">{}</a>"#,
+                    language.text(i18n::OLDER_NOTES)
+                ));
+            }
         }
         content.push_str("</section>");
         content.push_str(&format!(
