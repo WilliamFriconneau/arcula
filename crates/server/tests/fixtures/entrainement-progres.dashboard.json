@@ -17,7 +17,7 @@
       },
       "sort": "-date",
       "period_days": 112,
-      "limit": 500,
+      "limit": 5000,
       "width": "w12",
       "spec": {
         "$schema": "https://vega.github.io/schema/vega-lite/v5.json",
@@ -182,7 +182,7 @@
       },
       "sort": "-date",
       "period_days": 110,
-      "limit": 500,
+      "limit": 5000,
       "spec": {
         "$schema": "https://vega.github.io/schema/vega-lite/v5.json",
         "data": {

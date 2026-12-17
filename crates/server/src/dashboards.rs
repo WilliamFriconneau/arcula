@@ -27,10 +27,12 @@ const SNAPSHOT_BYTES: usize = 1_000_000;
 const MAX_CARDS: usize = 12;
 const MAX_COLUMNS: usize = 16;
 const MAX_ROWS: usize = 100;
-const MAX_LIMIT: usize = 500;
 const DEFAULT_LIMIT: usize = 100;
 /// Rows examined per card before the period, the sort and the limit apply.
 const SCAN_ROWS: usize = 5_000;
+/// More rows than the scan could never be returned; the snapshot byte cap
+/// still bounds a card that asks for many wide rows.
+const MAX_LIMIT: usize = SCAN_ROWS;
 const MAX_GROUPS: usize = 6;
 const MAX_SERIES: usize = 3;
 const MAX_DAYS: i64 = 3_650;
