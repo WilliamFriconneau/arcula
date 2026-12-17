@@ -867,6 +867,11 @@ const SHELL_CSS: &str = r#"
     .auth { margin-top: .5rem; }
   }
   @media (prefers-reduced-motion: no-preference) { a, button, .chip { transition: background-color .12s, border-color .12s, color .12s, opacity .12s; } }
+  .note-feed .note-edition > li > a, .top .note-fab { transition: none; }
+  @media (max-width: 40rem) {
+    body:has(.note-home-head) .find input { padding-inline: 1.65rem .35rem; background-position: .4rem center; font-size: .875rem; }
+    .top .note-fab { padding-inline: .5rem; gap: .35rem; }
+  }
 "#;
 
 fn shell(title: &str, body: &str, nav: bool, language: Language) -> Html<String> {
