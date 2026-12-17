@@ -170,7 +170,7 @@ try {
   const hrefs = () => noteLinks.evaluateAll(links => links.map(link => link.getAttribute("href")));
   const firstBatch = await hrefs();
   assert.equal(firstBatch.length, 15);
-  assert.equal(await columns(feed.locator(".note-edition").first()), 2);
+  assert.equal(await columns(feed.locator(".note-edition").first()), 1);
   const fab = await mobile.getByRole("link", { name: "Nouvelle note", exact: true }).boundingBox();
   assert.ok(fab.width >= 44 && fab.height >= 44);
   const geometry = await mobile.evaluate(() => {
