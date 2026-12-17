@@ -188,6 +188,10 @@ pub(crate) const NOTE_FEED_DATES: Label = Label("Dates de dernière modification
 pub(crate) const NOTE_FEED_START: Label = Label("Revenir au début du fil", "Back to the start of the feed");
 pub(crate) const NOTE_FEED_LOADED: Label = Label("Notes précédentes affichées. Total : {count}.", "Older notes loaded. Total: {count}.");
 pub(crate) const NOTE_FEED_SKIPPED: Label = Label("Notes déjà affichées. Vous pouvez continuer.", "Notes already displayed. You can continue.");
+pub(crate) const NOTE_FEED_FAILED: Label = Label(
+    "Les notes précédentes n’ont pas pu être affichées. Vous pouvez réessayer.",
+    "Older notes could not be loaded. You can try again.",
+);
 pub(crate) const NOTE_FEED_RESUME_MISSING: Label = Label(
     "La note a changé de position ou n'est plus disponible sur cette page.",
     "The note has moved or is no longer available on this page.",

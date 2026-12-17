@@ -106,10 +106,10 @@ async fn home_feed_groups_recent_live_notes_by_paris_day() {
     };
     let create = |id: &str, title: &str, at| note("alice", id, title, at, EventKind::NoteCreated);
     let mut events = vec![
-        create("b", "Même instant B", midnight),
+        create("b", "Même instant", midnight),
         create("previous", "", midnight - 1),
         create("new", "Note la plus récente", midnight + 60),
-        create("a", "Même instant A", midnight),
+        create("a", "Même instant", midnight),
         create("removed", "Note retirée", midnight + 120),
         note("alice", "removed", "", midnight + 121, EventKind::NoteRetracted),
         note("bob", "private", "Note hors du compte", midnight + 180, EventKind::NoteCreated),
@@ -135,7 +135,7 @@ async fn home_feed_groups_recent_live_notes_by_paris_day() {
     assert_eq!(seen.len(), 15);
     let mut rest = feed;
     for marker in [
-        "5 avr. 2026", "Note la plus récente", "00:01", "Même instant A", "Même instant B",
+        "5 avr. 2026", "Note la plus récente", "00:01", "Même instant, note 1", "Même instant, note 2",
         "4 avr. 2026", "Note sans titre", "23:59", "Note ancienne 010",
     ] {
         rest = rest.split_once(marker).unwrap_or_else(|| panic!("marqueur absent ou mal placé : {marker}")).1;

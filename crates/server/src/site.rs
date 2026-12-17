@@ -871,6 +871,7 @@ const SHELL_CSS: &str = r#"
   @media (max-width: 40rem) {
     body:has(.note-home-head) .find input { padding-inline: 1.65rem .35rem; background-position: .4rem center; font-size: .875rem; }
     .top .note-fab { padding-inline: .5rem; gap: .35rem; }
+    body:has(.note-home-head) nav.tabs { background: var(--surface); }
   }
 "#;
 
@@ -2164,12 +2165,13 @@ pub async fn app_home(
             ));
         } else {
             content.push_str(&format!(
-                r#"<div data-feed-batch>{}</div><p role="status" data-feed-status data-loaded="{}" data-skip="{}" data-end="{}" data-missing="{}"></p>"#,
+                r#"<div data-feed-batch>{}</div><p role="status" data-feed-status data-loaded="{}" data-skip="{}" data-end="{}" data-missing="{}" data-failed="{}"></p>"#,
                 note_feed_batch(&tree, &notes, before, language),
                 escape(language.text(i18n::NOTE_FEED_LOADED)),
                 escape(language.text(i18n::NOTE_FEED_SKIPPED)),
                 escape(language.text(i18n::NO_OLDER_NOTES)),
                 escape(language.text(i18n::NOTE_FEED_RESUME_MISSING)),
+                escape(language.text(i18n::NOTE_FEED_FAILED)),
             ));
             content.push_str(include_str!("note_feed.html"));
         }

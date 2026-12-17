@@ -80,8 +80,13 @@
       const resume = first || more || feed.querySelector("h2");
       if (followsFocus) focusNote(resume);
     } catch {
-      location.assign(page);
+      if (document.activeElement === link) {
+        location.assign(page);
+      } else {
+        status.textContent = status.dataset.failed;
+      }
     } finally {
+      link.removeAttribute("aria-disabled");
       loading = false;
     }
   });
