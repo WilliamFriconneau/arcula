@@ -1,0 +1,76 @@
+<script>
+(() => {
+  const feed = document.querySelector(".note-feed");
+  const stream = feed.querySelector("[data-feed-batch]");
+  const status = feed.querySelector("[data-feed-status]");
+  let loading = false;
+
+  function focusNote(note) {
+    note.focus({ preventScroll: true });
+    note.scrollIntoView({ block: "nearest" });
+  }
+
+  window.addEventListener("pageshow", () => {
+    const id = location.hash.slice(1);
+    if (id.startsWith("feed-note-")) {
+      const row = document.getElementById(id);
+      if (row && stream.contains(row)) requestAnimationFrame(() => focusNote(row));
+    }
+  });
+
+  feed.addEventListener("click", async event => {
+    if (event.button || event.metaKey || event.ctrlKey || event.shiftKey || event.altKey) return;
+    const link = event.target.closest("a");
+    if (!link) return;
+    if (!link.hasAttribute("data-feed-more")) {
+      const row = link.closest("li[id]");
+      if (row && stream.contains(row)) {
+        const query = row.dataset.feedPage ?? location.search;
+        history.replaceState(history.state, "", location.pathname + query + "#" + row.id);
+      }
+      return;
+    }
+    event.preventDefault();
+    if (loading) return;
+    loading = true;
+    link.setAttribute("aria-disabled", "true");
+    const page = link.href;
+    try {
+      const url = new URL(page);
+      url.searchParams.set("fragment", "1");
+      const response = await fetch(url);
+      if (!response.ok || response.redirected) throw new Error();
+      const doc = new DOMParser().parseFromString(await response.text(), "text/html");
+      const batch = doc.querySelector("[data-feed-batch]");
+      if (!batch) throw new Error();
+
+      link.remove();
+      let first = null;
+      for (const list of batch.querySelectorAll("ul[data-note-day]")) {
+        const heading = list.previousElementSibling;
+        for (const row of [...list.children]) {
+          if (document.getElementById(row.id)) row.remove();
+          else row.dataset.feedPage = new URL(page).search;
+        }
+        if (!list.firstElementChild) continue;
+        first ??= list.firstElementChild;
+        const previous = stream.lastElementChild;
+        if (previous?.dataset.noteDay === list.dataset.noteDay) {
+          previous.append(...list.children);
+        } else {
+          stream.append(heading, list);
+        }
+      }
+      const more = batch.querySelector("[data-feed-more]");
+      if (more) stream.append(more);
+      status.textContent = first ? status.dataset.loaded : status.dataset.end;
+      const resume = first || more || feed.querySelector("h2");
+      focusNote(resume);
+    } catch {
+      location.assign(page);
+    } finally {
+      loading = false;
+    }
+  });
+})();
+</script>

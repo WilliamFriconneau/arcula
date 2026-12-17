@@ -114,59 +114,78 @@ async fn home_feed_groups_recent_live_notes_by_paris_day() {
         note("alice", "removed", "", midnight + 121, EventKind::NoteRetracted),
         note("bob", "private", "Note hors du compte", midnight + 180, EventKind::NoteCreated),
     ];
-    for index in 0..12 {
-        events.push(create(&format!("older-{index}"), &format!("Note ancienne {index:02}"), midnight - 2 - index));
+    for index in 0..296 {
+        events.push(create(&format!("older-{index}"), &format!("Note ancienne {index:03}"), midnight - 2 - index));
     }
     store.append_batch(events).unwrap();
+
+    fn ids(html: &str) -> impl Iterator<Item = &str> {
+        html.split(r#"<li id="feed-note-"#).skip(1).map(|row| row.split_once('"').unwrap().0)
+    }
+    fn next(html: &str) -> Option<String> {
+        let href = html.split_once(r#"data-feed-more href=""#)?.1.split_once('"')?.0;
+        Some(href.split_once('#')?.0.to_string())
+    }
 
     let (status, html) = get(&f, "/app", &f.admin).await;
     assert_eq!(status, StatusCode::OK);
     let feed = html.split_once(r#"<section class="note-feed""#).unwrap().1.split_once("</section>").unwrap().0;
     assert_eq!(feed.matches(r#"<h3 class="note-day">"#).count(), 2);
-    assert_eq!(feed.matches(r#"<li id="feed-note-"#).count(), 15);
-    assert!(feed.contains(r#"href="/app?notes=30#feed-note-16""#));
+    let mut seen: std::collections::HashSet<_> = ids(feed).map(str::to_string).collect();
+    assert_eq!(seen.len(), 15);
     let mut rest = feed;
     for marker in [
-        "5 avr. 2026",
-        "Note la plus récente",
-        "00:01",
-        "Même instant A",
-        "Même instant B",
-        "4 avr. 2026",
-        "Dernière note de la veille",
-        "23:59",
-        "Note ancienne 10",
+        "5 avr. 2026", "Note la plus récente", "00:01", "Même instant A", "Même instant B",
+        "4 avr. 2026", "Dernière note de la veille", "23:59", "Note ancienne 010",
     ] {
         rest = rest.split_once(marker).unwrap_or_else(|| panic!("marqueur absent ou mal placé : {marker}")).1;
     }
-    for hidden in ["Note ancienne 11", "Note hors du compte", "Note retirée", "etiquette-interne"] {
+    for hidden in ["Note ancienne 011", "Note hors du compte", "Note retirée", "etiquette-interne"] {
         assert!(!feed.contains(hidden), "{hidden}");
     }
-    let (_, extended) = get(&f, "/app?notes=30", &f.admin).await;
-    let feed = extended.split_once(r#"<section class="note-feed""#).unwrap().1.split_once("</section>").unwrap().0;
-    assert_eq!(feed.matches(r#"<li id="feed-note-"#).count(), 16);
-    assert_eq!(feed.matches("<h3").count(), 2);
-    assert_eq!(feed.matches(r#"datetime="2026-04-04""#).count(), 1);
-    assert_eq!(feed.matches("Note ancienne 11").count(), 2); // One link, with its title attribute.
-    assert!(feed.contains(r#"id="feed-note-16" tabindex="-1""#));
-    assert!(!feed.contains("Afficher les notes précédentes"));
-    assert!(!feed.contains("Note hors du compte"));
-    let (_, other) = get(&f, "/app?notes=30", &f.member).await;
-    assert!(!other.contains("Note la plus récente"));
+    let continuation = next(feed).unwrap();
+    // Insert at the head and edit the cursor note before fetching the next batch.
+    store.append_batch(vec![
+        create("inserted", "Nouvelle note intercalée", midnight + 180),
+        note("alice", "older-10", "Note de la veille modifiée", midnight + 240, EventKind::NoteUpdated),
+    ]).unwrap();
+    let (_, fallback) = get(&f, &continuation, &f.admin).await;
+    assert_eq!(ids(&fallback).count(), 15);
+    assert!(fallback.contains("Revenir au début du fil"));
+    assert!(fallback.contains("Note ancienne 011"));
+    assert!(!fallback.contains("Note ancienne 010"));
+    assert!(!fallback.contains("Nouvelle note intercalée"));
+    let (_, other) = get(&f, &format!("{continuation}&fragment=1"), &f.member).await;
+    assert_eq!(ids(&other).count(), 0);
+    assert!(!other.contains("Note ancienne 011"));
 
-    // Editing an older note moves it to the day of its latest modification.
-    store.append_batch(vec![note(
-        "alice", "previous", "Note de la veille modifiée", midnight + 240, EventKind::NoteUpdated,
-    )]).unwrap();
+    let mut batches = 1;
+    let mut cursor = Some(continuation);
+    while let Some(route) = cursor {
+        let (status, batch) = get(&f, &format!("{route}&fragment=1"), &f.admin).await;
+        assert_eq!(status, StatusCode::OK);
+        assert!(batch.starts_with("<div data-feed-batch>"));
+        assert!(!batch.contains("Nouvelle note intercalée"));
+        assert!(!batch.contains("Note de la veille modifiée"));
+        let rows: Vec<_> = ids(&batch).collect();
+        assert_eq!(rows.len(), 15);
+        for id in rows {
+            assert!(seen.insert(id.to_string()), "doublon : {id}");
+        }
+        batches += 1;
+        cursor = next(&batch);
+    }
+    assert_eq!(batches, 20);
+    assert_eq!(seen.len(), 300);
     let (_, after_edit) = get(&f, "/app", &f.admin).await;
     let new_day = after_edit.split_once(r#"datetime="2026-04-05""#).unwrap().1
         .split_once(r#"datetime="2026-04-04""#).unwrap().0;
     assert!(new_day.find("Note de la veille modifiée").unwrap() < new_day.find("Note la plus récente").unwrap());
-    assert!(!after_edit.contains("Dernière note de la veille"));
+    assert!(new_day.contains("Nouvelle note intercalée"));
 
     let (_, _, english) = get_language(&f, "/app", &f.admin, Some("en")).await;
     assert!(english.contains(r#"<time datetime="2026-04-05">5 April 2026</time>"#));
-    assert_eq!(get(&f, "/app?notes=30", "").await.0, StatusCode::SEE_OTHER);
+    assert_eq!(get(&f, "/app?before=1:1&fragment=1", "").await.0, StatusCode::SEE_OTHER);
 }
 
 #[tokio::test]

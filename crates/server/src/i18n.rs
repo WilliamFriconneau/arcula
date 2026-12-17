@@ -184,6 +184,11 @@ pub(crate) const MEMORY_EMPTY_HELP: Label = Label(
 pub(crate) const CONNECT_ASSISTANT: Label = Label("Brancher un assistant", "Connect an assistant");
 pub(crate) const NOTES_FEED: Label = Label("Fil des notes", "Notes feed");
 pub(crate) const OLDER_NOTES: Label = Label("Afficher les notes précédentes", "Show older notes");
+pub(crate) const NO_OLDER_NOTES: Label = Label("Aucune autre note.", "No more notes.");
+pub(crate) const NOTE_FEED_DATES: Label = Label("Dates de dernière modification", "Last modified dates");
+pub(crate) const NOTE_FEED_START: Label = Label("Revenir au début du fil", "Back to the start of the feed");
+pub(crate) const NOTE_FEED_LOADED: Label = Label("Notes précédentes affichées.", "Older notes loaded.");
+pub(crate) const NOTE_FEED_HOMONYM: Label = Label("{title}, note {rank}", "{title}, note {rank}");
 pub(crate) const NO_RECENT_NOTES: Label = Label(
     "Aucune note pour l'instant. Choisissez un espace dans l'arbre pour voir son contenu.",
     "No notes yet. Choose a space in the tree to see its contents.",

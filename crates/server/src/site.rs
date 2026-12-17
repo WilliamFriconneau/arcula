@@ -565,10 +565,10 @@ const SHELL_CSS: &str = r#"
   }
   .crumbs { font-size: .9rem; color: var(--muted); margin: 0 0 .5rem; }
   .crumbs a { color: var(--muted); }
-  .hero-title { font-size: clamp(2.3rem, 1.7rem + 2.4vw, 3.5rem); line-height: 1.08; letter-spacing: -.03em; font-weight: 700; margin: 0 0 .2rem; }
+  .note-home-head { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: .4rem .8rem; }
+  .note-home-head h1 { font-size: clamp(1.45rem, 1.1rem + 1.5vw, 2.75rem); line-height: 1.1; letter-spacing: -.03em; margin: 0; }
   .grad { background: linear-gradient(94deg, var(--grad-a), var(--grad-b)); -webkit-background-clip: text; background-clip: text; color: transparent; }
-  .hero-actions { margin: 1rem 0 0; }
-  .hero-actions .btn { margin-top: 0; min-height: 44px; padding: .55rem 1.2rem; }
+  .note-home-head .btn { margin: 0; min-height: 44px; padding: .45rem .8rem; }
   .stats { display: grid; grid-template-columns: repeat(auto-fit, minmax(9.5rem, 1fr)); gap: .75rem; margin: 1.5rem 0; }
   .stat { display: flex; flex-direction: column; background: var(--surface); border: 1px solid var(--line); border-radius: var(--radius); padding: 1rem 1.15rem; box-shadow: var(--shadow); color: var(--muted); }
   .stat strong { font-size: 1.9rem; line-height: 1.15; color: var(--ink); letter-spacing: -.02em; margin-top: .5rem; }
@@ -583,11 +583,18 @@ const SHELL_CSS: &str = r#"
   ul.notes .nt { display: block; flex: 1 1 auto; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
   ul.notes .excerpt { overflow: hidden; display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; overflow-wrap: anywhere; }
   ul.notes li:has(> a:hover) { background: var(--soft); }
-  .note-feed { margin-top: 1.25rem; }
+  .note-feed { margin-top: .65rem; }
+  .mem-main .note-feed h2 { margin: 0; }
+  .note-feed .note-date-hint { margin: 0; color: var(--muted); font-size: .85rem; }
   .note-feed .note-day { margin: 1.1rem 0 .35rem; font-size: 1rem; color: var(--muted); }
   .note-feed .note-meta { display: block; color: var(--muted); font-size: .85rem; overflow-wrap: anywhere; }
   .note-feed .note-preview { margin: .25rem 0 0; }
-  .note-feed li[id] { scroll-margin-block-start: 5rem; }
+  .note-feed li[id], #notes-feed { scroll-margin-block-start: 5rem; }
+  .note-feed li:focus-visible, .note-feed li > a:focus-visible { outline-offset: -3px; }
+  .note-feed .note-resume-date { display: none; }
+  .note-feed li[data-feed-resume] .note-resume-date, .note-feed li:focus .note-resume-date { display: inline; }
+  .note-feed li > a { min-height: 44px; padding-inline: .35rem; margin-inline: -.35rem; }
+  .note-feed [role="status"] { position: absolute; clip-path: inset(50%); width: 1px; height: 1px; overflow: hidden; }
   .note-feed .btn { min-height: 44px; }
   ul.pins li > div { flex: 1 1 auto; }
   /* Pages de la mémoire : titres compacts et libellés lisibles sur mobile. */
@@ -1870,44 +1877,109 @@ fn note_item(note: &arcula_core::Note) -> String {
     )
 }
 
-/// The home feed uses the same civil dates and local time as the daily journal.
-fn note_feed(tree: &crate::ui::TreeData, notes: &[&arcula_core::Note], language: Language) -> String {
+const NOTE_FEED_BATCH: usize = 15;
+
+type FeedPosition = (i64, i64);
+
+fn feed_position(note: &arcula_core::Note) -> FeedPosition {
+    (note.updated_at, note.last_seq)
+}
+
+fn feed_link(note: &arcula_core::Note, title: &str, label: &str) -> String {
+    format!(
+        r#"<a href="/app/note/{}/{}" aria-label="{}"><span class="nt">{}</span></a>"#,
+        crate::ui::enc(&note.space),
+        crate::ui::enc(&note.id),
+        escape(label),
+        escape(title),
+    )
+}
+
+/// The continuation contains one batch. Its boundary is a value, so editing
+/// or deleting the last note of the previous batch cannot move that boundary.
+fn note_feed_batch(
+    tree: &crate::ui::TreeData,
+    notes: &[&arcula_core::Note],
+    before: Option<FeedPosition>,
+    language: Language,
+) -> String {
     use crate::civil::{format_date, paris_clock, paris_today};
 
+    let start = before.map_or(0, |key| notes.partition_point(|note| feed_position(note) >= key));
+    let end = (start + NOTE_FEED_BATCH).min(notes.len());
     let mut html = String::new();
-    let mut position = 1;
-    for group in notes.chunk_by(|a, b| paris_today(a.updated_at) == paris_today(b.updated_at)) {
+    if start == end {
+        return format!("<p>{}</p>", language.text(i18n::NO_OLDER_NOTES));
+    }
+    let titles: Vec<_> = notes[start..end].iter().map(|note| note_title(note)).collect();
+    let mut counts: std::collections::HashMap<_, usize> =
+        titles.iter().map(|title| (title.as_str(), 0)).collect();
+    let mut ranks = vec![0; titles.len()];
+    for (index, note) in notes.iter().enumerate() {
+        if let Some(count) = counts.get_mut(note_title(note).as_str()) {
+            *count += 1;
+            if (start..end).contains(&index) {
+                ranks[index - start] = *count;
+            }
+        }
+    }
+    let mut names = titles.iter().zip(ranks);
+    for group in notes[start..end].chunk_by(|a, b| paris_today(a.updated_at) == paris_today(b.updated_at)) {
         let date = format_date(paris_today(group[0].updated_at));
-        let label = crate::words::localized_date(&date, language, false);
+        let date_label = crate::words::localized_date(&date, language, false);
         html.push_str(&format!(
-            r#"<h3 class="note-day"><time datetime="{date}">{label}</time></h3><ul class="notes">"#,
-            label = escape(&label)
+            r#"<h3 class="note-day"><time datetime="{date}">{label}</time></h3><ul class="notes" data-note-day="{date}">"#,
+            label = escape(&date_label)
         ));
         for note in group {
+            let path = tree.ancestors(&note.space);
+            let space = path.iter().map(|name| tree.label(name))
+                .chain(std::iter::once(tree.label(&note.space))).collect::<Vec<_>>().join(" › ");
+            let (title, rank) = names.next().expect("a name for each note in the batch");
+            let name = if counts[title.as_str()] > 1 {
+                language.format(i18n::NOTE_FEED_HOMONYM, &[("title", title), ("rank", &rank.to_string())])
+            } else {
+                title.clone()
+            };
+            let clock = paris_clock(note.updated_at);
+            let label = format!("{name}, {space}, {date_label}, {clock}");
+            let resume = if before.is_some() && std::ptr::eq(*note, notes[start]) {
+                " data-feed-resume"
+            } else {
+                ""
+            };
             let preview = note_excerpt(note);
             let preview = if preview.is_empty() {
                 String::new()
             } else {
                 format!(r#"<p class="excerpt note-preview">{}</p>"#, escape(&preview))
             };
+            use base64::{engine::general_purpose::URL_SAFE_NO_PAD, Engine as _};
+            let space_id = URL_SAFE_NO_PAD.encode(&note.space);
+            let note_id = URL_SAFE_NO_PAD.encode(&note.id);
             html.push_str(&format!(
-                r#"<li id="feed-note-{position}" tabindex="-1">{link}<span class="note-meta">{space} · {clock}</span>{preview}</li>"#,
-                link = note_link(note),
-                space = escape(tree.label(&note.space)),
-                clock = paris_clock(note.updated_at)
+                r#"<li id="feed-note-{space_id}.{note_id}" tabindex="-1"{resume}>{link}<span class="note-meta"><span class="note-resume-date"><time datetime="{date}">{day}</time> · </span>{space} · {clock}</span>{preview}</li>"#,
+                link = feed_link(note, title, &label),
+                day = escape(&date_label),
+                space = escape(&space),
             ));
-            position += 1;
         }
         html.push_str("</ul>");
+    }
+    if end < notes.len() {
+        let (at, seq) = feed_position(notes[end - 1]);
+        html.push_str(&format!(
+            r#"<a class="btn quiet" data-feed-more href="/app?before={at}:{seq}#notes-feed">{}</a>"#,
+            language.text(i18n::OLDER_NOTES),
+        ));
     }
     html
 }
 
-const NOTE_FEED_BATCH: usize = 15;
-
 #[derive(Deserialize)]
 pub struct NoteFeedQuery {
-    notes: Option<String>,
+    before: Option<String>,
+    fragment: Option<String>,
 }
 
 pub async fn app_home(
@@ -1935,30 +2007,40 @@ pub async fn app_home(
         Ok(state) => state,
         Err(_) => return localized_unavailable(language),
     };
+    let before = query.before.as_deref().and_then(|value| {
+        let (at, seq) = value.split_once(':')?;
+        Some((at.parse().ok()?, seq.parse().ok()?))
+    });
     let tree = crate::ui::TreeData::build(&state, &account);
-    let stats = crate::stats::compute(&state, &account, None);
     let mut notes: Vec<&arcula_core::Note> = state
         .notes
         .values()
         .filter(|note| note.account == account && is_live(note))
         .collect();
-    notes.sort_by(|a, b| {
-        b.updated_at.cmp(&a.updated_at).then_with(|| b.last_seq.cmp(&a.last_seq))
-    });
+    notes.sort_by_key(|note| std::cmp::Reverse(feed_position(note)));
 
+    if query.fragment.as_deref() == Some("1") {
+        let batch = note_feed_batch(&tree, &notes, before, language);
+        let mut response = Html(format!(r#"<div data-feed-batch>{batch}</div>"#)).into_response();
+        language.set_headers(response.headers_mut());
+        return response;
+    }
+
+    let stats = crate::stats::compute(&state, &account, None);
     let title = language.text(i18n::MY_MEMORY);
     let mut content = format!(
-        "<h1 class=\"hero-title\">{prefix}<span class=\"grad\">{word}</span></h1>",
+        r#"<div class="note-home-head"><h1>{prefix}<span class="grad">{word}</span></h1>"#,
         prefix = language.text(i18n::MEMORY_TITLE_PREFIX),
         word = language.text(i18n::MEMORY_TITLE_WORD),
     );
     if tree.total() > 0 {
         content.push_str(&format!(
-            "<p class=\"hero-actions\"><a class=\"btn\" href=\"/app/new\">{icon}{label}</a></p>",
+            r#"<a class="btn" href="/app/new">{icon}{label}</a>"#,
             icon = crate::ui::icon("plus"),
             label = language.text(i18n::NEW_NOTE),
         ));
     }
+    content.push_str("</div>");
     if notes.is_empty() && tree.total() == 0 {
         content.push_str(&format!(
             "<div class=\"empty\"><strong>{}</strong><p>{}</p><p><a class=\"btn\" href=\"/brancher\">{}</a></p></div>",
@@ -1968,30 +2050,29 @@ pub async fn app_home(
         ));
     } else {
         content.push_str(&format!(
-            r#"<section class="note-feed" aria-labelledby="notes-feed"><h2 id="notes-feed">{}</h2>"#,
-            language.text(i18n::NOTES_FEED)
+            r#"<section class="note-feed" aria-labelledby="notes-feed"><h2 id="notes-feed" tabindex="-1">{}</h2><p class="note-date-hint">{}</p>"#,
+            language.text(i18n::NOTES_FEED),
+            language.text(i18n::NOTE_FEED_DATES),
         ));
-        if notes.is_empty() {
+        if before.is_some() {
+            content.push_str(&format!(
+                r#"<a href="/app#notes-feed">{}</a>"#,
+                language.text(i18n::NOTE_FEED_START),
+            ));
+        }
+        if notes.is_empty() && before.is_none() {
             content.push_str(&format!(
                 "<div class=\"empty\">{}</div>",
                 language.text(i18n::NO_RECENT_NOTES)
             ));
         } else {
-            let visible = query
-                .notes
-                .and_then(|value| value.parse::<usize>().ok())
-                .unwrap_or(NOTE_FEED_BATCH)
-                .max(NOTE_FEED_BATCH)
-                .min(notes.len());
-            content.push_str(&note_feed(&tree, &notes[..visible], language));
-            if visible < notes.len() {
-                let more = visible.saturating_add(NOTE_FEED_BATCH);
-                let first = visible + 1;
-                content.push_str(&format!(
-                    r#"<a class="btn quiet" href="/app?notes={more}#feed-note-{first}">{}</a>"#,
-                    language.text(i18n::OLDER_NOTES)
-                ));
-            }
+            content.push_str(&format!(
+                r#"<div data-feed-batch>{}</div><p role="status" data-feed-status data-loaded="{}" data-end="{}"></p>"#,
+                note_feed_batch(&tree, &notes, before, language),
+                language.text(i18n::NOTE_FEED_LOADED),
+                language.text(i18n::NO_OLDER_NOTES),
+            ));
+            content.push_str(include_str!("note_feed.html"));
         }
         content.push_str("</section>");
         content.push_str(&format!(

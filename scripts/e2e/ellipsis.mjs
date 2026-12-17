@@ -172,17 +172,43 @@ try {
 
   // Un lien ordinaire fonctionne au clavier et place le focus au début de la suite.
   const older = feed.getByRole("link", { name: "Afficher les notes précédentes" });
+  await older.scrollIntoViewIfNeeded();
+  const nextBox = await older.boundingBox();
+  assert.ok(nextBox.height >= 44, "lien de suite accessible au toucher");
   await older.focus();
+  const batchResponse = mobile.waitForResponse(r => r.url().includes("fragment=1") && r.ok());
   await older.press("Enter");
-  await mobile.waitForURL("**/app?notes=30#feed-note-16");
+  assert.doesNotMatch(await (await batchResponse).text(), /<html/);
+  await feed.getByRole("status").filter({ hasText: "Notes précédentes affichées." }).waitFor();
+  assert.equal(new URL(mobile.url()).pathname + new URL(mobile.url()).search, "/app");
   const allLinks = await hrefs();
   assert.equal(allLinks.length, 19);
   assert.equal(new Set(allLinks).size, allLinks.length);
   assert.deepEqual(allLinks.slice(0, firstBatch.length), firstBatch);
-  assert.equal(await mobile.evaluate(() => document.activeElement.id), "feed-note-16");
+  const dateHeaders = await feed.locator(".note-day time").evaluateAll(nodes => nodes.map(n => n.dateTime));
+  assert.equal(new Set(dateHeaders).size, dateHeaders.length);
+  assert.equal(await mobile.evaluate(() => document.activeElement.querySelector("a").getAttribute("href")), allLinks[15]);
+  const resumedId = await mobile.evaluate(() => document.activeElement.id);
+  assert.match(resumedId, /^feed-note-/);
   await mobile.keyboard.press("Tab");
   assert.equal(await mobile.evaluate(() => document.activeElement.getAttribute("href")), allLinks[15]);
   assert.equal(await older.count(), 0);
+  await mobile.keyboard.press("Enter");
+  await mobile.waitForURL("**/app/note/**");
+  await mobile.goBack();
+  assert.ok(new URL(mobile.url()).searchParams.has("before"));
+  assert.equal(new URL(mobile.url()).hash, "#" + resumedId);
+  await mobile.waitForFunction(id => document.activeElement.id === id, resumedId);
+  assert.equal(await mobile.evaluate(() => document.activeElement.querySelector("a").getAttribute("href")), allLinks[15]);
+
+  const fallback = await browser.newContext({ javaScriptEnabled: false, locale: "fr-FR", storageState: await desktop.storageState() });
+  const plain = await fallback.newPage();
+  await plain.goto(url + "/app");
+  await plain.getByRole("link", { name: "Afficher les notes précédentes" }).click();
+  assert.equal(await plain.locator(".note-feed ul.notes li").count(), 4);
+  await plain.getByRole("link", { name: "Revenir au début du fil" }).click();
+  assert.equal(await plain.locator(".note-feed ul.notes li").count(), 15);
+  await fallback.close();
 
   await mobile.locator(".tree-drawer summary").click();
   m = await mobile.evaluate(measure, LONG_LABEL);
