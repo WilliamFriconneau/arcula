@@ -112,7 +112,7 @@ try {
   await tool("space_create", { name: "outillage", label: LONG_LABEL, parent: "projets" });
   for (let i = 1; i <= 12; i++) await tool("memory_write", { space: "outillage", title: `Note courte ${i}`, body: `contenu ${i}` });
   await tool("memory_write", { space: "outillage", title: AUTO_TITLE, body: `${FIRST_LINE}\nDétail inventé.` });
-  const shoot = async (p, name) => { if (shots) await p.screenshot({ path: join(shots, `${name}.png`) }); };
+  const shoot = async (p, name) => { if (shots) await p.screenshot({ path: join(shots, `${name}.png`), scale: "css" }); };
 
   // Ordinateur : accueil, libellé long dans la barre des espaces.
   await page.goto(`${url}/app`);
@@ -160,6 +160,12 @@ try {
     assert.ok(width[0] <= width[1], `téléphone ${path} : pas de défilement horizontal (${width})`);
   }
   await mobile.goto(`${url}/app`);
+  const feed = mobile.getByRole("region", { name: "Dernières notes" });
+  assert.match(await feed.locator(".note-day time").first().getAttribute("datetime"), /^\d{4}-\d{2}-\d{2}$/);
+  assert.equal(await feed.locator("ul.notes li").count(), 14);
+  const firstLink = await feed.locator("ul.notes li > a").first().boundingBox();
+  assert.ok(firstLink.height >= 44 && firstLink.y + firstLink.height <= 844, "première note visible et accessible au toucher");
+  await shoot(mobile, "accueil-telephone");
   await mobile.locator(".tree-drawer summary").click();
   m = await mobile.evaluate(measure, LONG_LABEL);
   assert.ok(m.tree && m.tree.sameLine && m.tree.textOverflow === "ellipsis", `téléphone : libellé long sur une ligne (${JSON.stringify(m.tree)})`);
@@ -180,7 +186,6 @@ try {
   assert.ok(menu.liens.length >= 1 && menu.liens.every((h) => h >= 44), `téléphone : liens du menu du compte ≥ 44 px (${menu.liens})`);
   assert.ok(menu.out >= 44, `téléphone : déconnexion ≥ 44 px (${menu.out})`);
   await mobile.locator(".acct > summary").click();
-  await shoot(mobile, "accueil-telephone");
   console.log("téléphone", JSON.stringify({ espace: m.tree }));
   await browser.close();
   console.log("ok : titres longs (notes, espaces), compteur à droite, pas de défilement, Geist, formulaire de note");

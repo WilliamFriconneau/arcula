@@ -165,7 +165,6 @@ pub(crate) const NO_SPACES: Label = Label("Aucun espace pour l'instant.", "No sp
 pub(crate) const MY_MEMORY: Label = Label("Ma mémoire", "My memory");
 pub(crate) const MEMORY_TITLE_PREFIX: Label = Label("Ma ", "My ");
 pub(crate) const MEMORY_TITLE_WORD: Label = Label("mémoire", "memory");
-pub(crate) const ONLINE: Label = Label("En ligne", "Online");
 pub(crate) const NEW_NOTE: Label = Label("Nouvelle note", "New note");
 pub(crate) const NEW_NOTE_HELP: Label = Label(
     "Elle s'ajoute à l'espace choisi, comme une note écrite par l'assistant.",

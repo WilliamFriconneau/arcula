@@ -567,8 +567,6 @@ const SHELL_CSS: &str = r#"
   .crumbs a { color: var(--muted); }
   .hero-title { font-size: clamp(2.3rem, 1.7rem + 2.4vw, 3.5rem); line-height: 1.08; letter-spacing: -.03em; font-weight: 700; margin: 0 0 .2rem; }
   .grad { background: linear-gradient(94deg, var(--grad-a), var(--grad-b)); -webkit-background-clip: text; background-clip: text; color: transparent; }
-  .hero-status { display: flex; align-items: center; gap: .5rem; color: var(--muted); font-size: .95rem; margin: 0; }
-  .dot { width: .55rem; height: .55rem; border-radius: 50%; background: var(--ok); box-shadow: 0 0 0 4px var(--ok-soft); flex: none; }
   .hero-actions { margin: 1rem 0 0; }
   .hero-actions .btn { margin-top: 0; min-height: 44px; padding: .55rem 1.2rem; }
   .stats { display: grid; grid-template-columns: repeat(auto-fit, minmax(9.5rem, 1fr)); gap: .75rem; margin: 1.5rem 0; }
@@ -585,8 +583,12 @@ const SHELL_CSS: &str = r#"
   ul.notes .nt { display: block; flex: 1 1 auto; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
   ul.notes .excerpt { overflow: hidden; display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; overflow-wrap: anywhere; }
   ul.notes li:has(> a:hover) { background: var(--soft); }
+  .note-feed { margin-top: 1.25rem; }
+  .note-feed .note-day { margin: 1.1rem 0 .35rem; font-size: 1rem; color: var(--muted); }
+  .note-feed .note-meta { display: block; color: var(--muted); font-size: .85rem; overflow-wrap: anywhere; }
+  .note-feed .note-preview { margin: .25rem 0 0; }
   ul.pins li > div { flex: 1 1 auto; }
-  /* Pages de la mémoire : même en-tête que l'accueil (grand titre serré, ligne d'état en pilule). */
+  /* Pages de la mémoire : titres compacts et libellés lisibles sur mobile. */
   .mem-main > h1 { font-size: clamp(1.9rem, 1.45rem + 1.7vw, 2.75rem); line-height: 1.1; letter-spacing: -.03em; font-weight: 700; margin: 0 0 .5rem; overflow-wrap: anywhere; }
   .meta { display: inline-flex; flex-wrap: wrap; align-items: center; gap: .3rem; margin: .2rem 0 .4rem; padding: .25rem .85rem; border-radius: 999px; background: var(--soft); font-size: .88rem; line-height: 1.45; }
   .search-summary { display: inline-block; max-width: 100%; overflow-wrap: anywhere; }
@@ -1854,11 +1856,8 @@ fn note_link(note: &arcula_core::Note) -> String {
     )
 }
 
-fn note_item(tree: &crate::ui::TreeData, note: &arcula_core::Note, with_space: bool) -> String {
+fn note_item(note: &arcula_core::Note) -> String {
     let mut line = when(note.updated_at);
-    if with_space {
-        line = format!("{} · {}", tree.label(&note.space), line);
-    }
     if !note.tags.is_empty() {
         line = format!("{} · {}", line, note.tags.join(" · "));
     }
@@ -1867,6 +1866,37 @@ fn note_item(tree: &crate::ui::TreeData, note: &arcula_core::Note, with_space: b
         note_link(note),
         escape(&line)
     )
+}
+
+/// The home feed uses the same civil dates and local time as the daily journal.
+fn note_feed(tree: &crate::ui::TreeData, notes: &[&arcula_core::Note], language: Language) -> String {
+    use crate::civil::{format_date, paris_clock, paris_today};
+
+    let mut html = String::new();
+    for group in notes.chunk_by(|a, b| paris_today(a.updated_at) == paris_today(b.updated_at)) {
+        let date = format_date(paris_today(group[0].updated_at));
+        let label = crate::words::localized_date(&date, language, false);
+        html.push_str(&format!(
+            r#"<h3 class="note-day"><time datetime="{date}">{label}</time></h3><ul class="notes">"#,
+            label = escape(&label)
+        ));
+        for note in group {
+            let preview = note_excerpt(note);
+            let preview = if preview.is_empty() {
+                String::new()
+            } else {
+                format!(r#"<p class="excerpt note-preview">{}</p>"#, escape(&preview))
+            };
+            html.push_str(&format!(
+                r#"<li>{link}<span class="note-meta">{space} · {clock}</span>{preview}</li>"#,
+                link = note_link(note),
+                space = escape(tree.label(&note.space)),
+                clock = paris_clock(note.updated_at)
+            ));
+        }
+        html.push_str("</ul>");
+    }
+    html
 }
 
 pub async fn app_home(State(app): State<App>, headers: HeaderMap) -> Response {
@@ -1897,15 +1927,15 @@ pub async fn app_home(State(app): State<App>, headers: HeaderMap) -> Response {
         .values()
         .filter(|note| note.account == account && is_live(note))
         .collect();
-    notes.sort_by(|a, b| b.updated_at.cmp(&a.updated_at));
+    notes.sort_by(|a, b| {
+        b.updated_at.cmp(&a.updated_at).then_with(|| b.last_seq.cmp(&a.last_seq))
+    });
 
     let title = language.text(i18n::MY_MEMORY);
     let mut content = format!(
-        "<h1 class=\"hero-title\">{prefix}<span class=\"grad\">{word}</span></h1>\
-         <p class=\"hero-status\"><span class=\"dot\" aria-hidden=\"true\"></span>{online}</p>",
+        "<h1 class=\"hero-title\">{prefix}<span class=\"grad\">{word}</span></h1>",
         prefix = language.text(i18n::MEMORY_TITLE_PREFIX),
         word = language.text(i18n::MEMORY_TITLE_WORD),
-        online = language.text(i18n::ONLINE),
     );
     if tree.total() > 0 {
         content.push_str(&format!(
@@ -1923,6 +1953,19 @@ pub async fn app_home(State(app): State<App>, headers: HeaderMap) -> Response {
         ));
     } else {
         content.push_str(&format!(
+            r#"<section class="note-feed" aria-labelledby="recent-notes"><h2 id="recent-notes">{}</h2>"#,
+            language.text(i18n::RECENT_NOTES)
+        ));
+        if notes.is_empty() {
+            content.push_str(&format!(
+                "<div class=\"empty\">{}</div>",
+                language.text(i18n::NO_RECENT_NOTES)
+            ));
+        } else {
+            content.push_str(&note_feed(&tree, &notes[..notes.len().min(15)], language));
+        }
+        content.push_str("</section>");
+        content.push_str(&format!(
             "<div class=\"stats\"><div class=\"stat\"><span class=\"stat-ico c-coral\">{}</span><strong>{}</strong><span class=\"stat-lbl\">{}</span></div><div class=\"stat\"><span class=\"stat-ico c-blue\">{}</span><strong>{}</strong><span class=\"stat-lbl\">{}</span></div><div class=\"stat\"><span class=\"stat-ico c-green\">{}</span><strong>{}</strong><span class=\"stat-lbl\">{}</span></div><div class=\"stat\"><span class=\"stat-ico c-purple\">{}</span><strong>{}</strong><span class=\"stat-lbl\">{}</span></div></div>",
             crate::ui::icon("pen"),
             notes.len(), language.text(if notes.len() == 1 { i18n::NOTE } else { i18n::NOTE_COUNT }),
@@ -1933,19 +1976,6 @@ pub async fn app_home(State(app): State<App>, headers: HeaderMap) -> Response {
             crate::ui::icon("table"),
             stats.bases, language.text(if stats.bases == 1 { i18n::BASE } else { i18n::BASE_COUNT })
         ));
-        content.push_str(&format!("<h2>{}</h2>", language.text(i18n::RECENT_NOTES)));
-        if notes.is_empty() {
-            content.push_str(&format!(
-                "<div class=\"empty\">{}</div>",
-                language.text(i18n::NO_RECENT_NOTES)
-            ));
-        } else {
-            content.push_str("<ul class=\"notes\">");
-            for note in notes.iter().take(15) {
-                content.push_str(&note_item(&tree, note, true));
-            }
-            content.push_str("</ul>");
-        }
     }
     memory_page(
         language,
@@ -4044,7 +4074,7 @@ pub async fn space_page(
     } else {
         content.push_str("<ul class=\"notes\">");
         for note in notes.iter().take(500) {
-            content.push_str(&note_item(&tree, note, false));
+            content.push_str(&note_item(note));
         }
         content.push_str("</ul>");
         if notes.len() > 500 {

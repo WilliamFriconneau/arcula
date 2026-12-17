@@ -88,6 +88,65 @@ async fn memory_pages_follow_the_browser_language() {
 }
 
 #[tokio::test]
+async fn home_feed_groups_recent_live_notes_by_paris_day() {
+    use arcula_core::{EventKind, NewEvent, Store};
+
+    let f = fixture();
+    tool(&f, "space_create", json!({"name": "demo", "label": "Carnet fictif"})).await;
+    let mut store = Store::open(f._dir.path().join("arcula.db")).unwrap();
+    // Midnight in Paris is 22:00 UTC on this date (after the spring clock change).
+    let midnight = 1_775_340_000;
+    let note = |account: &str, id: &str, title: &str, at: i64, kind: EventKind| NewEvent {
+        account: account.into(),
+        space: "demo".into(),
+        kind,
+        at,
+        actor: "fixture".into(),
+        payload: json!({"note_id": id, "title": title, "body": "Texte fictif.", "tags": ["etiquette-interne"]}),
+    };
+    let create = |id: &str, title: &str, at| note("alice", id, title, at, EventKind::NoteCreated);
+    let mut events = vec![
+        create("b", "Même instant B", midnight),
+        create("previous", "Dernière note de la veille", midnight - 1),
+        create("new", "Note la plus récente", midnight + 60),
+        create("a", "Même instant A", midnight),
+        create("removed", "Note retirée", midnight + 120),
+        note("alice", "removed", "", midnight + 121, EventKind::NoteRetracted),
+        note("bob", "private", "Note hors du compte", midnight + 180, EventKind::NoteCreated),
+    ];
+    for index in 0..12 {
+        events.push(create(&format!("older-{index}"), &format!("Note ancienne {index:02}"), midnight - 2 - index));
+    }
+    store.append_batch(events).unwrap();
+
+    let (status, html) = get(&f, "/app", &f.admin).await;
+    assert_eq!(status, StatusCode::OK);
+    let feed = html.split_once(r#"<section class="note-feed""#).unwrap().1.split_once("</section>").unwrap().0;
+    assert_eq!(feed.matches(r#"<h3 class="note-day">"#).count(), 2);
+    assert_eq!(feed.matches("<li>").count(), 15);
+    let mut rest = feed;
+    for marker in [
+        "5 avril 2026",
+        "Note la plus récente",
+        "00:01",
+        "Même instant A",
+        "Même instant B",
+        "4 avril 2026",
+        "Dernière note de la veille",
+        "23:59",
+        "Note ancienne 10",
+    ] {
+        rest = rest.split_once(marker).unwrap_or_else(|| panic!("marqueur absent ou mal placé : {marker}")).1;
+    }
+    for hidden in ["Note ancienne 11", "Note hors du compte", "Note retirée", "etiquette-interne"] {
+        assert!(!feed.contains(hidden), "{hidden}");
+    }
+    let (_, _, english) = get_language(&f, "/app", &f.admin, Some("en")).await;
+    assert!(english.contains(r#"<time datetime="2026-04-05">5 April 2026</time>"#));
+    assert_eq!(get(&f, "/app", "").await.0, StatusCode::SEE_OTHER);
+}
+
+#[tokio::test]
 async fn account_settings_and_setup_follow_the_browser_language() {
     let f = fixture();
     for (route, cookie, english, french) in [
