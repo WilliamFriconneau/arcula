@@ -120,7 +120,7 @@ try {
   let m = await page.evaluate(measure, LONG_LABEL);
   const edition = page.locator(".note-edition").first();
   const columns = (grid) => grid.evaluate(node => getComputedStyle(node).gridTemplateColumns.split(" ").length);
-  assert.equal(await columns(edition), 3);
+  assert.equal(await columns(edition), 6); // bureau : six colonnes, motif 4+2, 2+2+2, 3+3
   assert.ok((await edition.locator("li").nth(0).boundingBox()).width >
     (await edition.locator("li").nth(1).boundingBox()).width);
   assert.ok(await edition.getByText("Projet", { exact: true }).isVisible());
