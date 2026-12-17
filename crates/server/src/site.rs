@@ -665,7 +665,7 @@ const SHELL_CSS: &str = r#"
     .mem:has(.note-home-head) { gap: .6rem; }
     .mem:has(.note-home-head) .tree-box { padding-block: 0; }
   }
-  @media (max-width: 22.5rem) {
+  @media (max-width: 40rem) {
     .note-feed .note-edition { grid-template-columns: minmax(0, 1fr); }
   }
   @media (min-width: 68rem) {
