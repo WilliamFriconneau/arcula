@@ -18,6 +18,8 @@
         if (row && stream.contains(row)) {
           focusNote(row);
         } else {
+          stream.before(status);
+          status.setAttribute("data-visible", "");
           status.textContent = status.dataset.missing;
           focusNote(feed.querySelector("h2"));
         }
@@ -40,6 +42,8 @@
     event.preventDefault();
     if (loading) return;
     loading = true;
+    status.removeAttribute("data-visible");
+    status.textContent = "";
     link.setAttribute("aria-disabled", "true");
     const page = link.href;
     try {
@@ -83,6 +87,8 @@
       if (document.activeElement === link) {
         location.assign(page);
       } else {
+        stream.after(status);
+        status.setAttribute("data-visible", "");
         status.textContent = status.dataset.failed;
       }
     } finally {

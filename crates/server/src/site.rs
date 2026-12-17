@@ -653,7 +653,8 @@ const SHELL_CSS: &str = r#"
   }
   .note-feed .note-resume-date { display: none; }
   .note-feed li[data-feed-resume] .note-resume-date, .note-feed li:focus .note-resume-date { display: inline; }
-  .note-feed [role="status"] { position: absolute; clip-path: inset(50%); width: 1px; height: 1px; overflow: hidden; }
+  .note-feed [role="status"]:not([data-visible]) { position: absolute; clip-path: inset(50%); width: 1px; height: 1px; overflow: hidden; }
+  .note-feed [role="status"][data-visible] { padding: .6rem .8rem; background: var(--journal-container); color: var(--journal-on-surface); border-radius: 12px; }
   .note-feed .btn { min-height: 44px; }
   body:has(.note-home-head) .find input::placeholder { color: var(--ink); opacity: 1; }
   .mem:has(.note-home-head) .tree-title .count { color: var(--ink); }
