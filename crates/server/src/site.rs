@@ -1913,7 +1913,7 @@ pub struct NoteFeedQuery {
 pub async fn app_home(
     State(app): State<App>,
     headers: HeaderMap,
-    Query(query): Query<NoteFeedQuery>,
+    axum::extract::Query(query): axum::extract::Query<NoteFeedQuery>,
 ) -> Response {
     let language = Language::negotiate(&headers);
     let Some(account) = current_account(&app, &headers) else {
