@@ -21,6 +21,9 @@ pub const NAV_MARKER: &str = "<!--arcula-nav-->";
 const SIDE_OPEN: &str = "<!--arcula-side-open-->";
 const SIDE_CLOSE: &str = "<!--arcula-side-close-->";
 
+#[derive(Clone, Copy)]
+pub(crate) struct NoteCreationAvailable;
+
 /// Pages d'administration : adresse, nom, icône, ce qu'elles permettent.
 pub const ADMIN_PAGES: [(&str, &str, &str, &str); 7] = [
     ("/users", "Utilisateurs", "users", "Inviter des proches et suivre les invitations."),
@@ -120,6 +123,7 @@ fn nav_html(
     path: &str,
     query: &str,
     language: Language,
+    note_creation: bool,
 ) -> String {
     // Onglets du quotidien. Compte, Connexions et Administration vivent dans la bulle du compte.
     let tabs_list: [(&str, &str, &str); 5] = [
@@ -184,6 +188,12 @@ fn nav_html(
     } else {
         ""
     };
+    let create = if note_creation {
+        let label = language.text(i18n::NEW_NOTE);
+        format!(r#"<a class="btn note-fab" href="/app/new" aria-label="{label}">{}<span>{label}</span></a>"#, icon("plus"))
+    } else {
+        String::new()
+    };
     format!(
         r##"<a class="skip" href="#contenu">{skip}</a>
 <header class="top">
@@ -193,6 +203,7 @@ fn nav_html(
     <form class="find" role="search" method="get" action="/app/search">
       <input type="search" name="q" value="{query}" placeholder="{search_placeholder}" aria-label="{search_label}" enterkeyhint="search">
     </form>
+    {create}
     <details class="acct"{acct_current}>
       <summary aria-label="{my_account} ({account})"><span class="avatar">{initial}</span></summary>
       <div class="acct-menu">
@@ -317,7 +328,10 @@ pub async fn nav_middleware(State(app): State<App>, request: Request, next: Next
                 })
                 .unwrap_or((false, false));
             (
-                nav_html(&account, admin, linked, &path, &query, language),
+                nav_html(
+                    &account, admin, linked, &path, &query, language,
+                    parts.extensions.get::<NoteCreationAvailable>().is_some(),
+                ),
                 side_nav(&path, admin, linked, language),
             )
         }

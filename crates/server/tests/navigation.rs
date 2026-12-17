@@ -107,7 +107,7 @@ async fn home_feed_groups_recent_live_notes_by_paris_day() {
     let create = |id: &str, title: &str, at| note("alice", id, title, at, EventKind::NoteCreated);
     let mut events = vec![
         create("b", "Même instant B", midnight),
-        create("previous", "Dernière note de la veille", midnight - 1),
+        create("previous", "", midnight - 1),
         create("new", "Note la plus récente", midnight + 60),
         create("a", "Même instant A", midnight),
         create("removed", "Note retirée", midnight + 120),
@@ -136,13 +136,14 @@ async fn home_feed_groups_recent_live_notes_by_paris_day() {
     let mut rest = feed;
     for marker in [
         "5 avr. 2026", "Note la plus récente", "00:01", "Même instant A", "Même instant B",
-        "4 avr. 2026", "Dernière note de la veille", "23:59", "Note ancienne 010",
+        "4 avr. 2026", "Note sans titre", "23:59", "Note ancienne 010",
     ] {
         rest = rest.split_once(marker).unwrap_or_else(|| panic!("marqueur absent ou mal placé : {marker}")).1;
     }
-    for hidden in ["Note ancienne 011", "Note hors du compte", "Note retirée", "etiquette-interne"] {
+    for hidden in ["Note ancienne 011", "Note hors du compte", "Note retirée"] {
         assert!(!feed.contains(hidden), "{hidden}");
     }
+    assert!(feed.contains(r#"<span class="note-tag">etiquette-interne</span>"#));
     let continuation = next(feed).unwrap();
     // Insert at the head and edit the cursor note before fetching the next batch.
     store.append_batch(vec![

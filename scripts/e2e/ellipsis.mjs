@@ -111,18 +111,22 @@ try {
   await tool("space_create", { name: "projets", label: "Projets" });
   await tool("space_create", { name: "outillage", label: LONG_LABEL, parent: "projets" });
   for (let i = 1; i <= 17; i++) await tool("memory_write", { space: "outillage", title: `Note courte ${i}`, body: `contenu ${i}` });
-  await tool("memory_write", { space: "outillage", title: AUTO_TITLE, body: `${FIRST_LINE}\nDétail inventé.` });
+  await tool("memory_write", { space: "outillage", title: AUTO_TITLE, body: `${FIRST_LINE}\nDétail inventé.`, tags: ["Projet", "À relire"] });
   const shoot = async (p, name) => { if (shots) await p.screenshot({ path: join(shots, `${name}.png`), scale: "css" }); };
 
   // Ordinateur : accueil, libellé long dans la barre des espaces.
   await page.goto(`${url}/app`);
   await page.evaluate(() => document.fonts.ready);
   let m = await page.evaluate(measure, LONG_LABEL);
-  checkTitles(m, "accueil ordinateur");
+  const edition = page.locator(".note-edition").first();
+  const columns = (grid) => grid.evaluate(node => getComputedStyle(node).gridTemplateColumns.split(" ").length);
+  assert.equal(await columns(edition), 3);
+  assert.ok((await edition.locator("li").nth(0).boundingBox()).width >
+    (await edition.locator("li").nth(1).boundingBox()).width);
+  assert.ok(await edition.getByText("Projet", { exact: true }).isVisible());
   assert.ok(m.geistLoaded, "Geist chargée");
-  const cut = m.titles.find((t) => t.text.startsWith("Compte rendu d'exemple"));
-  assert.ok(cut.text.endsWith("…") && FIRST_LINE.startsWith(cut.text.slice(0, -1)), `titre coupé au mot avec « … » : ${cut.text}`);
-  assert.ok(cut.scrollWidth <= cut.clientWidth || cut.textOverflow === "ellipsis");
+  const cut = (await edition.locator(".note-title").first().innerText()).trim();
+  assert.ok(cut.endsWith("…") && FIRST_LINE.startsWith(cut.slice(0, -1)), `titre coupé au mot avec « … » : ${cut}`);
   assert.ok(m.tree, "libellé long visible dans la barre des espaces");
   assert.equal(m.tree.textOverflow, "ellipsis");
   assert.equal(m.tree.whiteSpace, "nowrap");
@@ -150,7 +154,7 @@ try {
   // Téléphone : même session, accueil puis tiroir des espaces ouvert.
   const phone = await browser.newContext({ viewport: { width: 390, height: 844 }, locale: "fr-FR", deviceScaleFactor: 2, isMobile: true, hasTouch: true, storageState: await desktop.storageState() });
   const mobile = await phone.newPage();
-  for (const path of ["/app", "/app/space/outillage", "/app/search?q=exemple"]) {
+  for (const path of ["/app/space/outillage", "/app/search?q=exemple"]) {
     await mobile.goto(url + path);
     checkTitles(await mobile.evaluate(measure, LONG_LABEL), `téléphone ${path}`);
   }
@@ -162,11 +166,23 @@ try {
   await mobile.goto(`${url}/app`);
   const feed = mobile.getByRole("region", { name: "Fil des notes" });
   assert.match(await feed.locator(".note-day time").first().getAttribute("datetime"), /^\d{4}-\d{2}-\d{2}$/);
-  const noteLinks = feed.locator("ul.notes li > a");
+  const noteLinks = feed.locator("ul.note-edition li > a");
   const hrefs = () => noteLinks.evaluateAll(links => links.map(link => link.getAttribute("href")));
   const firstBatch = await hrefs();
   assert.equal(firstBatch.length, 15);
-  const firstLink = await feed.locator("ul.notes li > a").first().boundingBox();
+  assert.equal(await columns(feed.locator(".note-edition").first()), 2);
+  const fab = await mobile.getByRole("link", { name: "Nouvelle note", exact: true }).boundingBox();
+  assert.ok(fab.width >= 44 && fab.height >= 44);
+  const geometry = await mobile.evaluate(() => {
+    const bounds = (selector) => document.querySelector(selector).getBoundingClientRect();
+    const card = bounds(".note-edition li");
+    const nav = bounds("nav.tabs");
+    return { top: bounds("header").height, bottom: nav.height, cardBottom: card.bottom,
+      navTop: nav.top, noOverflow: document.documentElement.scrollWidth === document.documentElement.clientWidth };
+  });
+  assert.ok(geometry.top + geometry.bottom <= 844 * .15, JSON.stringify(geometry));
+  assert.ok(geometry.noOverflow && geometry.cardBottom < geometry.navTop, JSON.stringify(geometry));
+  const firstLink = await feed.locator("ul.note-edition li > a").first().boundingBox();
   assert.ok(firstLink.height >= 44 && firstLink.y + firstLink.height <= 844, "première note visible et accessible au toucher");
   await shoot(mobile, "accueil-telephone");
 
@@ -205,10 +221,42 @@ try {
   const plain = await fallback.newPage();
   await plain.goto(url + "/app");
   await plain.getByRole("link", { name: "Afficher les notes précédentes" }).click();
-  assert.equal(await plain.locator(".note-feed ul.notes li").count(), 4);
+  assert.equal(await plain.locator(".note-feed ul.note-edition li").count(), 4);
   await plain.getByRole("link", { name: "Revenir au début du fil" }).click();
-  assert.equal(await plain.locator(".note-feed ul.notes li").count(), 15);
+  assert.equal(await plain.locator(".note-feed ul.note-edition li").count(), 15);
   await fallback.close();
+
+  // Le lien de création reste dans la barre pendant le défilement. Une réponse
+  // tardive du fil laisse le focus là où la personne l'a placé entre-temps.
+  await mobile.goto(url + "/app");
+  await older.scrollIntoViewIfNeeded();
+  const topFab = mobile.getByRole("link", { name: "Nouvelle note", exact: true });
+  assert.ok((await topFab.boundingBox()).y >= 0 && (await topFab.boundingBox()).y < 60);
+  let deliver;
+  const waitForDelivery = new Promise(resolve => { deliver = resolve; });
+  let intercepted;
+  const waitForRequest = new Promise(resolve => { intercepted = resolve; });
+  await mobile.route("**/app?before=*&fragment=1", async route => {
+    intercepted();
+    await waitForDelivery;
+    await route.continue();
+  });
+  await older.focus();
+  await older.press("Enter");
+  await waitForRequest;
+  await mobile.keyboard.press("Tab");
+  await topFab.focus();
+  deliver();
+  await feed.getByRole("status").filter({ hasText: "Notes précédentes affichées." }).waitFor();
+  assert.ok(await topFab.evaluate(link => document.activeElement === link), "le chargement ne reprend pas un focus déplacé");
+  const last = noteLinks.last();
+  await last.focus();
+  await mobile.waitForFunction(() => {
+    const bounds = document.activeElement.getBoundingClientRect();
+    const nav = document.querySelector("nav.tabs").getBoundingClientRect();
+    return bounds.bottom <= nav.top && bounds.top >= document.querySelector("header").getBoundingClientRect().bottom;
+  });
+  await mobile.unroute("**/app?before=*&fragment=1");
 
   await mobile.locator(".tree-drawer summary").click();
   m = await mobile.evaluate(measure, LONG_LABEL);

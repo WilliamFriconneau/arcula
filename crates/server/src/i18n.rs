@@ -164,8 +164,6 @@ pub(crate) const SPACES: Label = Label("Espaces", "Spaces");
 pub(crate) const NO_SPACES: Label = Label("Aucun espace pour l'instant.", "No spaces yet.");
 
 pub(crate) const MY_MEMORY: Label = Label("Ma mémoire", "My memory");
-pub(crate) const MEMORY_TITLE_PREFIX: Label = Label("Ma ", "My ");
-pub(crate) const MEMORY_TITLE_WORD: Label = Label("mémoire", "memory");
 pub(crate) const NEW_NOTE: Label = Label("Nouvelle note", "New note");
 pub(crate) const NEW_NOTE_HELP: Label = Label(
     "Elle s'ajoute à l'espace choisi, comme une note écrite par l'assistant.",
@@ -182,6 +180,7 @@ pub(crate) const MEMORY_EMPTY_HELP: Label = Label(
     "Notes appear here when your assistant writes them. Start by connecting an assistant.",
 );
 pub(crate) const CONNECT_ASSISTANT: Label = Label("Brancher un assistant", "Connect an assistant");
+pub(crate) const UNTITLED_NOTE: Label = Label("Note sans titre", "Untitled note");
 pub(crate) const NOTES_FEED: Label = Label("Fil des notes", "Notes feed");
 pub(crate) const OLDER_NOTES: Label = Label("Afficher les notes précédentes", "Show older notes");
 pub(crate) const NO_OLDER_NOTES: Label = Label("Aucune autre note.", "No more notes.");
@@ -190,8 +189,8 @@ pub(crate) const NOTE_FEED_START: Label = Label("Revenir au début du fil", "Bac
 pub(crate) const NOTE_FEED_LOADED: Label = Label("Notes précédentes affichées.", "Older notes loaded.");
 pub(crate) const NOTE_FEED_HOMONYM: Label = Label("{title}, note {rank}", "{title}, note {rank}");
 pub(crate) const NO_RECENT_NOTES: Label = Label(
-    "Aucune note pour l'instant. Choisissez un espace dans l'arbre pour voir son contenu.",
-    "No notes yet. Choose a space in the tree to see its contents.",
+    "Aucune note pour l’instant. Sélectionnez Nouvelle note pour commencer.",
+    "No notes yet. Select New note to get started.",
 );
 pub(crate) const NOTE: Label = Label("note", "note");
 pub(crate) const NOTE_COUNT: Label = Label("notes", "notes");

@@ -44,6 +44,7 @@
       const batch = doc.querySelector("[data-feed-batch]");
       if (!batch) throw new Error();
 
+      const followsFocus = document.activeElement === link;
       link.remove();
       let first = null;
       for (const list of batch.querySelectorAll("ul[data-note-day]")) {
@@ -65,7 +66,7 @@
       if (more) stream.append(more);
       status.textContent = first ? status.dataset.loaded : status.dataset.end;
       const resume = first || more || feed.querySelector("h2");
-      focusNote(resume);
+      if (followsFocus) focusNote(resume);
     } catch {
       location.assign(page);
     } finally {
