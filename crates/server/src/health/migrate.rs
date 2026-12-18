@@ -72,8 +72,8 @@ fn carried_by_hand(state: &arcula_core::State, o: &Options, row: &arcula_core::B
             let Some(target) = find(state, o, target_name) else { return false };
             let Some(hit) = target.active_rows().find(|held| held.id.starts_with(prefix.as_str())) else { return false };
             match (row.values.get("date").and_then(Value::as_str), hit.values.get("date").and_then(Value::as_str)) {
-                (Some(a), Some(b)) if a != b => return false,
-                _ => {}
+                (Some(a), Some(b)) if a == b => {}
+                _ => return false,
             }
             found = true;
         }
