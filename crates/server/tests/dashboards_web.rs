@@ -349,7 +349,7 @@ async fn the_training_progress_manifest_renders_its_vega_cards_with_server_data(
     assert!(!html.contains("<script src"), "bibliothèques inline, aucune requête externe");
     // Les semaines sans séance sont dessinées : une ligne de remplissage par semaine, jamais dans `rows`.
     assert_eq!(html.matches("\"_vide\":true").count(), 17, "{html}");
-    assert!(html.contains("aucune séance"));
+    assert!(html.contains("aucune") && html.contains("séance"), "the label of the empty weeks is in the card");
     assert!(dashboard.cards[1]["rows"].as_array().unwrap().iter().all(|row| row.get("_vide").is_none()));
     // Les groupes s'affichent sans le suffixe, les barres sont côte à côte (décalage), le texte des axes et de la légende est clair.
     assert!(html.contains("replace(datum.groupe, ' (priorité)', '')"));

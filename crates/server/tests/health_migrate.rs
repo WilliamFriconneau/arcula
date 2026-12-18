@@ -99,6 +99,7 @@ fn options<'a>(dir: &'a std::path::Path, dry_run: bool) -> Options<'a> {
         scrub_identity: false,
         retire_old: false,
         restore_old: false,
+        blobs_dir: None,
     }
 }
 
@@ -219,7 +220,7 @@ fn the_retirement_deletes_nothing_and_can_be_reversed() {
     let state = store.state().unwrap();
     // The signs journal v1 had a row that could not be carried: it is kept as it is.
     assert_eq!(by_id(&state, "v1").active_count(), 3);
-    assert!(report["retrait"][V1]["ignore"].is_string());
+    assert!(report["retrait"][V1]["refuse"].is_string());
     assert_eq!(by_id(&state, "v2").active_count(), 0);
     assert_eq!(by_id(&state, "v2").row_log.len(), 2, "retired rows stay in the journal");
     assert_eq!(by_id(&state, "t1").active_count(), 0);
@@ -235,4 +236,159 @@ fn the_retirement_deletes_nothing_and_can_be_reversed() {
     assert_eq!(by_id(&state, "dv").active_count(), 1);
     let again = migrate(&mut store, &back).unwrap();
     assert_eq!(again["restaurees"][V2], 0, "restoring twice does not duplicate");
+}
+
+fn plain_options<'a>(dir: &'a std::path::Path) -> Options<'a> {
+    options(dir, false)
+}
+
+#[test]
+fn a_severity_word_with_no_level_is_kept_in_the_row_and_counted() {
+    let (dir, mut store) = fixture();
+    base(
+        &mut store,
+        "v2b",
+        "Journal des signes v2 bis",
+        cols(&[("origine_id", "text"), ("date", "text"), ("signe", "text"), ("severite", "text")]),
+        vec![],
+    );
+    // A word of the source that has no level, in the journal v2.
+    let events = vec![event(
+        EventKind::RowsAdded,
+        json!({"base": "v2", "rows": [{"id": "odd", "values": {"origine_id": "e9", "date": "2026-02-09", "signe": "Toux", "severite": "bizarre"},
+            "at": 100, "author": "test", "source": "test", "origin": null}]}),
+    )];
+    store.append_batch(events).unwrap();
+    let backups = dir.path().join("sauvegardes");
+    let report = migrate(&mut store, &plain_options(&backups)).unwrap();
+    let merged = &report["fusion_signes"][V2];
+    assert_eq!(merged["severite_conservee"]["lignes"], 1, "{report}");
+    assert_eq!(merged["severite_conservee"]["valeurs"][0]["valeur"], "bizarre");
+    let state = store.state().unwrap();
+    let row = by_id(&state, "v2").active_rows().count();
+    assert!(row >= 3);
+    let found = symptoms(&state).into_iter().find(|values| values["id_entree"].as_str().is_some_and(|id| id.contains("odd") || id == "e9")).unwrap();
+    assert!(found["intensite"].is_null() || found["intensite"] == "", "no fifth level, the cell stays empty: {found}");
+    let extra: Value = serde_json::from_str(found["extra"].as_str().unwrap()).unwrap();
+    assert_eq!(extra["severite_origine"], "bizarre");
+    assert_eq!(report["verification"]["ok"], true, "{report}");
+}
+
+#[test]
+fn a_row_already_there_with_other_values_blocks_the_retirement() {
+    let (dir, mut store) = fixture();
+    // "Symptômes" already holds the id e1 of the source, with other values.
+    base(
+        &mut store,
+        "s",
+        SYMPTOMS,
+        cols(&[("id_entree", "text"), ("date", "date"), ("instant", "text"), ("categorie", "text"), ("intensite", "text"), ("libelle", "text"),
+               ("note", "text"), ("source", "text"), ("origine", "text"), ("extra", "text")]),
+        vec![json!({"id_entree": "e1", "date": "2026-02-03", "instant": "2026-02-03T00:00:00", "categorie": "nausea", "intensite": "severe",
+                     "source": "migration-sante", "origine": "migration-sante:sign_v2"})],
+    );
+    let backups = dir.path().join("sauvegardes");
+    let mut retire = plain_options(&backups);
+    retire.retire_old = true;
+    let report = migrate(&mut store, &retire).unwrap();
+    assert_eq!(report["fusion_signes"][V2]["differentes"].as_array().unwrap().len(), 1, "{report}");
+    assert!(report["retrait"][V2]["refuse"].is_string(), "{report}");
+    let state = store.state().unwrap();
+    assert_eq!(by_id(&state, "v2").active_count(), 2, "the journal keeps its rows");
+    let held = by_id(&state, "s").active_rows().find(|r| r.values["id_entree"] == "e1").unwrap();
+    assert_eq!(held.values["intensite"], "severe", "the row already there is not overwritten");
+}
+
+#[test]
+fn the_backup_is_private_and_never_goes_inside_a_repository() {
+    let (dir, mut store) = fixture();
+    let backups = dir.path().join("sauvegardes");
+    let report = migrate(&mut store, &plain_options(&backups)).unwrap();
+    let first = report["sauvegardes"][0].as_str().unwrap();
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::PermissionsExt;
+        assert_eq!(std::fs::metadata(first).unwrap().permissions().mode() & 0o777, 0o600);
+    }
+    // A folder inside a work tree is refused, before anything is written.
+    let tree = dir.path().join("depot");
+    std::fs::create_dir_all(tree.join(".git")).unwrap();
+    let (_other, mut store2) = fixture();
+    let error = migrate(&mut store2, &plain_options(&tree.join("sauvegardes"))).unwrap_err();
+    assert!(error.contains("git work tree"), "{error}");
+    assert!(!tree.join("sauvegardes").exists() || std::fs::read_dir(tree.join("sauvegardes")).unwrap().next().is_none());
+}
+
+#[test]
+fn the_restoration_makes_a_backup_first() {
+    let (dir, mut store) = fixture();
+    let backups = dir.path().join("sauvegardes");
+    let mut retire = plain_options(&backups);
+    retire.retire_old = true;
+    migrate(&mut store, &retire).unwrap();
+    let before = std::fs::read_dir(&backups).unwrap().count();
+    let mut back = plain_options(&backups);
+    back.restore_old = true;
+    let report = migrate(&mut store, &back).unwrap();
+    assert!(report["sauvegardes"].as_array().is_some_and(|files| !files.is_empty()), "{report}");
+    assert!(std::fs::read_dir(&backups).unwrap().count() > before);
+    // Without a folder, a restoration that would write is refused.
+    let mut none = plain_options(&backups);
+    none.restore_old = true;
+    none.backup_dir = None;
+    let (_d, mut store2) = fixture();
+    let mut retire2 = plain_options(&backups);
+    retire2.retire_old = true;
+    migrate(&mut store2, &retire2).unwrap();
+    assert!(migrate(&mut store2, &none).is_err());
+}
+
+#[test]
+fn a_dashboard_that_reads_a_priority_table_is_reported_and_keeps_it() {
+    let (dir, mut store) = fixture();
+    let blobs = dir.path().join("blobs");
+    let manifest = json!({ "title": "Sante", "cards": [{ "type": "kpi", "base": "dv" }]}).to_string();
+    let sha = "a".repeat(64);
+    std::fs::create_dir_all(blobs.join(&sha[..2])).unwrap();
+    std::fs::write(blobs.join(&sha[..2]).join(&sha), &manifest).unwrap();
+    store
+        .append_batch(vec![event(
+            EventKind::FileStored,
+            json!({"id": "f1", "name": "sante.dashboard.json", "mime": "application/json", "size": manifest.len(), "sha256": sha,
+                   }),
+        )])
+        .unwrap();
+    let backups = dir.path().join("sauvegardes");
+    let mut dry = plain_options(&backups);
+    dry.dry_run = true;
+    dry.retire_old = true;
+    dry.blobs_dir = Some(&blobs);
+    let report = migrate(&mut store, &dry).unwrap();
+    let listed = report["tableaux_de_bord"]["lisent_une_table_remplacee"].as_array().unwrap();
+    assert_eq!(listed.len(), 1, "{report}");
+    assert_eq!(listed[0]["table"], DAILY_VIEW);
+    assert!(report["retrait"][DAILY_VIEW]["refuse"].is_string(), "{report}");
+    // The real run keeps the table too.
+    let mut real = plain_options(&backups);
+    real.retire_old = true;
+    real.blobs_dir = Some(&blobs);
+    migrate(&mut store, &real).unwrap();
+    assert_eq!(by_id(&store.state().unwrap(), "dv").active_count(), 1);
+}
+
+#[test]
+fn a_training_field_with_no_free_column_goes_to_a_fallback_field() {
+    let (dir, mut store) = fixture();
+    // v2 with a text column that is not named like a note.
+    let backups = dir.path().join("sauvegardes");
+    store
+        .append_batch(vec![event(
+            EventKind::RowsAdded,
+            json!({"base": "t1", "rows": [{"id": "tx", "values": {"date": "2026-02-03", "exercice": "Dips", "charge": 20, "tempo": "2-0-1"},
+                "at": 100, "author": "test", "source": "test", "origin": null}]}),
+        )])
+        .unwrap();
+    let report = migrate(&mut store, &plain_options(&backups)).unwrap();
+    assert!(report["carnet_v1_vers_v2"]["refusees"].as_array().unwrap().is_empty(), "{report}");
+    assert_eq!(report["carnet_v1_vers_v2"]["champ_de_repli"].as_array().unwrap().len(), 1, "{report}");
 }

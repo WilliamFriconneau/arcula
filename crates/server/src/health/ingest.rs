@@ -6,6 +6,7 @@ use super::model::{
 };
 use super::normalize::{normalize, Delta, Reject, Target, KINDS};
 use super::table::{same, Change, Table, WriteError};
+use super::view::{compose_day, distinct_sessions, Rules};
 use arcula_core::{Base, State, Store};
 use serde::ser::{SerializeSeq, Serializer};
 use serde::{Deserialize, Serialize};
@@ -51,7 +52,26 @@ impl Counts {
 pub(super) struct Written {
     #[serde(flatten)]
     pub rows: Counts,
+    /// Deprecated, kept so that no client breaks: the priority view of the daily base is no
+    /// longer stored, it is computed on reading. `unchanged` counts the days composed by this call.
+    pub view: Counts,
+    /// Deprecated, same reason: the distinct sessions of the workouts of the call, computed on
+    /// reading. `retired` counts the sessions that one stronger source covers.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub workouts_view: Option<SessionCounts>,
 }
+
+#[derive(Default, Serialize)]
+pub(super) struct SessionCounts {
+    #[serde(flatten)]
+    pub rows: Counts,
+    /// Sessions that the read-time view leaves out, counted under another one.
+    pub retired: u64,
+}
+
+/// The warning that goes with the deprecated `view` and `workouts_view` fields.
+pub(super) const VIEW_DEPRECATED: &str =
+    "view and workouts_view are deprecated: the priority views are computed on reading, nothing is stored in them; the fields will be removed";
 
 /// Most error entries and most unknown keys or types a summary lists.
 pub(super) const MAX_LISTED: usize = 50;
@@ -293,6 +313,7 @@ fn run_model(
     let mut daily: Option<Table> = None;
     let mut activities: Option<Table> = None;
     let mut symptoms: Option<Table> = None;
+    let mut dates = BTreeSet::new();
     for slice in groups.chunks_mut(GROUP_SLICE) {
         for group in slice {
             let (slot, name, model_columns, key_column) = match group.target {
@@ -310,10 +331,34 @@ fn run_model(
             );
             written.rows.tally(change);
             summary.take(std::mem::take(&mut group.stats));
+            if group.target == Target::Daily {
+                dates.insert(group.key.clone());
+            }
         }
         flush(ctx, daily.as_mut())?;
         flush(ctx, activities.as_mut())?;
         flush(ctx, symptoms.as_mut())?;
+    }
+    // Read-time views, for the clients that still look for the old fields: nothing is written.
+    if let Some(daily) = &daily {
+        for date in &dates {
+            let rows: Vec<Map<String, Value>> =
+                daily.rows().filter(|row| row.get("date").and_then(Value::as_str) == Some(date.as_str())).collect();
+            if compose_day(Rules::configured(), &rows).is_some() {
+                written.view.tally(Change::Unchanged);
+            }
+        }
+    }
+    if let Some(activities) = &activities {
+        let all: Vec<Map<String, Value>> = activities.rows().collect();
+        let kept = distinct_sessions(Rules::configured(), all.iter().cloned()).len();
+        let mut counts = SessionCounts::default();
+        counts.rows.unchanged = kept as u64;
+        counts.retired = (all.len() - kept) as u64;
+        written.workouts_view = Some(counts);
+    }
+    if !dates.is_empty() || activities.is_some() {
+        summary.warn(VIEW_DEPRECATED.to_owned());
     }
     Ok(written)
 }

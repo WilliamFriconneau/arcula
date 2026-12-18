@@ -42,36 +42,23 @@ pub(super) struct Delta {
     pub rounded: u64,
 }
 
-/// Measures kept in `extra` of a day besides the groups of [`super::view`] (which claim the
-/// raw keys of the sleep, activity, heart, oxygen, breathing and temperature measures).
-const KEPT_MEASURES: &[&str] = &[
-    "vo2_max",
-    "walking_step_length",
-    "walking_double_support_percentage",
-    "six_minute_walk_test_distance",
-    "environmental_audio_exposure",
-    "headphone_audio_exposure",
-    "body_fat_percentage",
-    "lean_body_mass",
-    "body_mass_index",
-    "mindful_minutes",
-];
-
-/// Whether a key of a day is worth keeping. The rest is dropped: it is either identity (date of
-/// birth, sex, skin type, blood type, ...) or no measure of the day. A whitelist, so a new
-/// identity key of a source is dropped by default.
+/// Whether a key of a day goes to `extra`. Everything does (blood pressure, glucose, temperature,
+/// steadiness, height, exercise time ...) except the keys of the blacklist [`is_identity_key`]:
+/// a measure the model does not know is kept, an identity key is not.
 pub(super) fn keeps_extra(key: &str) -> bool {
-    let key = key.to_ascii_lowercase();
-    super::view::claims_extra(&key) || KEPT_MEASURES.contains(&key.as_str())
+    !is_identity_key(key)
 }
 
-/// Keys that say who the person is, whatever their prefix (`body.` ...). Used to clean the days
-/// already stored: only what is certainly identity is removed from them.
+/// Keys that say who the person is, or free text of the source, whatever their prefix
+/// (`body.` ...): date of birth, biological sex, gender, skin type, blood type, wheelchair use
+/// and free notes. A blacklist: any other key is a measure and is kept.
 pub(super) fn is_identity_key(key: &str) -> bool {
     let key = key.to_ascii_lowercase();
+    let last = key.rsplit('.').next().unwrap_or(&key);
     ["date_of_birth", "birth", "biological_sex", "skin_type", "fitzpatrick", "blood_type", "wheelchair"]
         .iter()
         .any(|word| key.contains(word))
+        || ["sex", "gender", "note", "notes", "free_text", "comment", "comments", "memo"].contains(&last)
 }
 
 type Mapping = [(&'static str, &'static str)];

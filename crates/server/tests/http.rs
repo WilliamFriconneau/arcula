@@ -2232,7 +2232,10 @@ async fn health_ingest_stores_days_and_workouts_in_three_bases() {
     assert_eq!(reply["records_ok"], 3);
     assert_eq!(reply["rounded"], 1);
     assert_eq!(reply["created"], 2);
-    assert!(reply.get("view").is_none() && reply.get("workouts_view").is_none(), "{reply}");
+    // The old fields stay (deprecated, computed on reading), with a warning; nothing is stored in them.
+    assert_eq!(reply["view"], json!({ "created": 0, "updated": 0, "unchanged": 1 }), "{reply}");
+    assert_eq!(reply["workouts_view"]["retired"], 0, "{reply}");
+    assert!(reply["warnings"].as_array().unwrap().iter().any(|w| w.as_str().unwrap().contains("deprecated")), "{reply}");
     assert_eq!(reply["errors_total"], 1);
     assert_eq!(reply["errors_by_kind"], json!({ "unknown_type": 1 }));
     assert_eq!(reply["unknown_types"], json!([{ "type": "meal", "count": 1 }]));
@@ -2263,19 +2266,26 @@ async fn health_ingest_never_stores_identity_in_the_extra_of_a_day() {
     let h = health_setup().await;
     let day = json!({ "kind": "vitals_day", "id": "2026-01-05", "data": {
         "date": "2026-01-05", "steps": 5000, "date_of_birth": "1990-01-01", "biological_sex": "female",
-        "fitzpatrick_skin_type": "type_3", "blood_type": "o_positive", "random_note": "texte",
-        "vo2_max": 40.2, "heart_rate_variability_rmssd_avg": 31.5, "sleep_awake_h": 0.4 } });
+        "fitzpatrick_skin_type": "type_3", "blood_type": "o_positive", "notes": "texte libre",
+        "vo2_max": 40.2, "heart_rate_variability_rmssd_avg": 31.5, "sleep_awake_h": 0.4,
+        "blood_pressure_systolic": 121, "blood_glucose": 5.4, "walking_steadiness": 88.0, "height": 1.72,
+        "apple_exercise_time": 31 } });
     let reply = h.ingest("apple-sante", json!([day.clone()])).await;
     let daily = h.rows(DAILY_BASE);
     let extra: Value = serde_json::from_str(&daily[0]["extra"]).unwrap();
-    assert_eq!(extra, json!({ "vo2_max": 40.2, "heart_rate_variability_rmssd_avg": 31.5 }));
+    // A blacklist, not a whitelist: every measure is kept, only identity and free notes are left out.
+    assert_eq!(
+        extra,
+        json!({ "vo2_max": 40.2, "heart_rate_variability_rmssd_avg": 31.5, "blood_pressure_systolic": 121,
+                "blood_glucose": 5.4, "walking_steadiness": 88.0, "height": 1.72, "apple_exercise_time": 31 })
+    );
     for identity in ["1990-01-01", "female", "type_3", "o_positive", "date_of_birth", "biological_sex", "fitzpatrick"] {
         assert!(!daily[0]["extra"].contains(identity), "{identity}: {}", daily[0]["extra"]);
     }
     // The summary names what was left out (never the value) and counts it.
     assert_eq!(
         reply["dropped_keys"],
-        json!({ "biological_sex": 1, "blood_type": 1, "date_of_birth": 1, "fitzpatrick_skin_type": 1, "random_note": 1 })
+        json!({ "biological_sex": 1, "blood_type": 1, "date_of_birth": 1, "fitzpatrick_skin_type": 1, "notes": 1 })
     );
     assert!(!reply.to_string().contains("1990-01-01"));
     // A replay changes nothing.
@@ -2375,7 +2385,7 @@ async fn the_day_read_takes_each_group_from_one_source() {
     h.ingest("apple-sante", watch.clone()).await;
     let alone = h.rows(DAILY_BASE);
     let second = h.ingest("open-wearables", band.clone()).await;
-    assert!(second.get("view").is_none());
+    assert_eq!(second["view"]["created"], 0, "the view is computed, never written: {second}");
     assert!(!h.has_base(VIEW_BASE));
 
     let mut view = Vec::new();
@@ -2416,7 +2426,9 @@ async fn health_ingest_keeps_every_workout_in_one_table() {
     h.ingest("open-wearables", json!([session("b1", "12:05", "12:50"), session("b2", "18:00", "18:30")])).await;
     let walk = json!([session("a1", "12:00", "12:45")]);
     let second = h.ingest("apple-sante", walk.clone()).await;
-    assert!(second.get("workouts_view").is_none(), "{second}");
+    // Computed on reading: the sessions that a stronger source covers are counted, not stored.
+    assert_eq!(second["workouts_view"]["retired"], 1, "{second}");
+    assert_eq!(second["workouts_view"]["unchanged"], 2, "{second}");
     assert_eq!(h.rows(ACTIVITIES_BASE).len(), 3, "the sources stay whole in the one table");
     assert!(!h.has_base(ACTIVITIES_VIEW_BASE), "no copy of the workouts for the priority");
     let events = h.events();
@@ -3343,6 +3355,8 @@ async fn a_row_added_to_the_signs_journals_goes_to_the_symptoms_with_a_warning()
     let (error, reply) = tool(&h.app, &h.admin, "base_add", json!({ "base": SIGNS_V2_BASE, "rows": rows })).await;
     assert!(!error, "{reply}");
     assert_eq!(reply[0]["outcome"], "created");
+    // The usual answer of base_add (the stored row, with its id and status) comes with the warning.
+    assert!(reply[0]["row"]["id"].as_str().is_some_and(|id| !id.is_empty()), "{reply}");
     assert!(reply[0]["warning"].as_str().unwrap().contains("Sympt\u{f4}mes"), "{reply}");
     assert!(h.rows(SIGNS_V2_BASE).is_empty(), "the retired journal receives nothing");
     let stored = h.rows(SYMPTOMS_BASE);
@@ -3407,4 +3421,72 @@ async fn the_sign_v2_kind_of_health_ingest_writes_the_symptoms_and_says_so() {
     let events = h.events();
     h.ingest("agent", records).await;
     assert_eq!(h.events(), events, "a replay journals nothing");
+}
+
+#[tokio::test]
+async fn a_severity_word_with_no_level_is_kept_and_never_becomes_a_fifth_level() {
+    let h = health_setup().await;
+    make_base(&h, "Journal des signes et sympt\u{f4}mes", json!([
+        { "name": "date", "kind": "date", "required": true }, { "name": "signe", "kind": "text", "required": true },
+        { "name": "severite", "kind": "text" }
+    ]))
+    .await;
+    let words = [("faible", "leger"), ("importante", "severe"), ("\u{e9}lev\u{e9}e", "severe"), ("grave", "severe"), ("absente", "absent")];
+    for (day, (word, level)) in words.iter().enumerate() {
+        let rows = json!([{ "values": { "date": format!("2026-01-{:02}", day + 1), "signe": "Toux", "severite": word } }]);
+        let (error, reply) = tool(&h.app, &h.admin, "base_add", json!({ "base": "Journal des signes et sympt\u{f4}mes", "rows": rows })).await;
+        assert!(!error, "{reply}");
+        let id = reply[0]["row"]["id"].as_str().unwrap().to_string();
+        let _ = id;
+        let stored = h.rows(SYMPTOMS_BASE);
+        assert_eq!(stored.len(), day + 1, "{reply}");
+        assert_eq!(stored[day]["intensite"], *level, "{word}: {reply}");
+    }
+    let rows = json!([{ "values": { "date": "2026-01-20", "signe": "Toux", "severite": "bizarre" } }]);
+    let (error, reply) = tool(&h.app, &h.admin, "base_add", json!({ "base": "Journal des signes et sympt\u{f4}mes", "rows": rows })).await;
+    assert!(!error, "{reply}");
+    let stored: Vec<_> = h.rows(SYMPTOMS_BASE).into_iter().filter(|row| row["date"] == "2026-01-20").collect();
+    assert_eq!(stored[0]["intensite"], "", "no level: the cell stays empty, never \"unspecified\"");
+    let extra: Value = serde_json::from_str(&stored[0]["extra"]).unwrap();
+    assert_eq!(extra["severite_origine"], "bizarre", "the word of the source is kept");
+    assert!(h.rows(SYMPTOMS_BASE).iter().all(|row| row["intensite"] != "unspecified"));
+}
+
+#[tokio::test]
+async fn a_training_field_without_column_or_of_the_wrong_type_is_kept_in_a_fallback_field() {
+    let h = health_setup().await;
+    make_base(&h, "Carnet d'entra\u{ee}nement v1", json!([
+        { "name": "date", "kind": "date", "required": true }, { "name": "exercice", "kind": "text" }
+    ]))
+    .await;
+    // No free text column named remarque: a v2 with only these text columns.
+    make_base(&h, "Carnet d'entra\u{ee}nement v2", json!([
+        { "name": "date", "kind": "date", "required": true }, { "name": "exercice", "kind": "text", "required": true },
+        { "name": "commentaire_libre", "kind": "text" }, { "name": "charge", "kind": "number" }
+    ]))
+    .await;
+    let rows = json!([{ "values": { "date": "2026-01-05", "exercice": "Squat", "charge": "tr\u{e8}s lourde", "tempo": "3-1-1" } }]);
+    let (error, reply) = tool(&h.app, &h.admin, "base_add", json!({ "base": "Carnet d'entra\u{ee}nement v1", "rows": rows })).await;
+    assert!(!error, "the call does not fail for a missing free text column: {reply}");
+    let stored = h.rows("Carnet d'entra\u{ee}nement v2");
+    assert_eq!(stored.len(), 1);
+    assert_eq!(stored[0]["exercice"], "Squat");
+    assert_eq!(stored[0]["charge"], "", "a text in a number column is not stored there");
+    let kept = &stored[0]["commentaire_libre"];
+    assert!(kept.contains("tempo: 3-1-1") && kept.contains("charge: tr\u{e8}s lourde"), "{kept}");
+}
+
+#[tokio::test]
+async fn the_day_read_lists_the_distinct_workouts_of_the_day() {
+    let h = health_setup().await;
+    let session = |id: &str, start: &str, end: &str| {
+        json!({ "kind": "workout", "id": id, "data": {
+            "start": format!("2026-01-06T{start}:00+01:00"), "end": format!("2026-01-06T{end}:00+01:00"), "type": "Marche" } })
+    };
+    h.ingest("open-wearables", json!([session("b1", "12:05", "12:50")])).await;
+    h.ingest("apple-sante", json!([session("a1", "12:00", "12:45")])).await;
+    let (error, reply) = tool(&h.app, &h.admin, "health_day", json!({ "space": "health", "date": "2026-01-06" })).await;
+    assert!(!error, "{reply}");
+    assert_eq!(reply["seances"].as_array().unwrap().len(), 1, "the twin session is left out: {reply}");
+    assert_eq!(h.rows(ACTIVITIES_BASE).len(), 2, "both stay stored");
 }

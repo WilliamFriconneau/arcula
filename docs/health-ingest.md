@@ -17,7 +17,9 @@
 
 The other bases are created when missing. One table per data type: nothing is written twice. A row written to "Journal des signes et symptômes", "Journal des signes v2" or "Carnet d'entraînement v1" with `base_add` goes to "Symptômes" or "Carnet d'entraînement v2" with a `warning`; it is never lost.
 
-The `extra` column of a day keeps only the measures of a whitelist (sleep, activity, distance, heart and variability, oxygen, respiration, temperature, `vo2_max`, walking measures, audio exposure, body composition, mindful minutes). Identity (date of birth, sex, skin type, blood type) and free keys are never stored: the answer lists their names, with a count, in `dropped_keys`.
+The `extra` column of a day keeps every measure except identity: date of birth, biological sex, skin type, blood type, wheelchair use and free notes (a blacklist, not a whitelist) are never stored. Blood pressure, glucose, temperature, `walking_steadiness`, height, `apple_exercise_time` and the rest are kept. The answer lists the names of the dropped keys, with a count, in `dropped_keys`.
+
+The `view` and `workouts_view` fields of the answer are deprecated: they are computed at read time from the stored rows, nothing is stored for them, and each answer carries a warning saying so. They will be removed in a later version, not before clients have moved. `health_day` lists the distinct sessions of the day (twin sessions of two sources count once) under `seances`.
 
 For `status_period`, the source of the call is `app`, `agent` or `arcula`. The latest `modifie_le` of an id wins; an older write is ignored and the state kept comes back in `statuses`.
 
@@ -64,4 +66,12 @@ Stray characters after the JSON are accepted when they hold no letter, digit, br
 
 ## Migration of an existing instance
 
-`arcula health-migrate --account A --space S --backup-dir DIR [--dry-run] [--scrub-identity] [--retire-old] [--restore-old]` (with `--db`, or `--account-db` to work on a copy). It is idempotent. It exports every touched table to a dated file in `DIR` (read back before any write), merges the two signs journals into Symptômes (Apple category, four-level intensity, dedup by origin id), carries the training log v1 to v2, and prints counts before and after. `--scrub-identity` takes the identity keys out of the `extra` of the stored days (the previous version stays in the journal). `--retire-old` retires the rows of the replaced tables (nothing is deleted); a table with a row that could not be carried is kept. `--restore-old` brings the retired rows back. Run `--dry-run` first. Dashboards that read a "(priorité)" table must be pointed to "Santé quotidienne" or "Activités" before `--retire-old`.
+`arcula health-migrate --account A --space S --backup-dir DIR [--dry-run] [--scrub-identity] [--retire-old] [--restore-old]` (with `--db`, or `--account-db` to work on a copy). It is idempotent. It exports every touched table to a dated file in `DIR` (mode 0600, folder 0700, read back before any write; a folder inside a git work tree is refused, so a backup never ends up in a repository), merges the two signs journals into Symptômes (Apple category, four-level intensity, dedup by origin id), carries the training log v1 to v2, and prints counts before and after. `--restore-old` writes a backup first, then brings the retired rows back.
+
+Severity: faible/légère map to léger, modérée to modéré, importante/élevée/forte/grave to sévère, absente to absent. Any other word leaves the intensity cell empty (there is no fifth level) and the original value is kept in `extra.severite_origine`; these rows are counted in `severite_conservee` of the report. Training fields with no matching column or the wrong type go, as `name: value`, to a free text column (`champ_de_repli` in the report); the call never fails for that alone.
+
+`--retire-old` retires the rows of the replaced tables (nothing is deleted). It refuses a table when a row could not be carried, when a row already present (same origin id and source) holds different values (`differentes`, never overwritten), when a severity original is not carried, or when a dashboard reads it. After carrying, it reads back the counts and the content of the carried rows and refuses to retire if they differ (`verification`).
+
+Dashboards: when `blobs` is known (the `health-migrate` command passes it), the report key `tableaux_de_bord` lists the stored `*.dashboard.json` files whose cards read a replaced table, including the "(priorité)" ones. To repoint, edit each listed card so its `base` is the id of "Santé quotidienne" or "Activités", store the file again, and run `--dry-run` again: the list must be empty before `--retire-old`. Dashboards imported outside the stored files are not scanned.
+
+Known limit: `--scrub-identity` only writes a new, clean version of each day. The older versions stay in the history, and the 0600 backup keeps the identity too; neither is rewritten.

@@ -754,11 +754,28 @@ fn run(app: &App, auth: &KeyAuth, name: &str, args: &Value) -> Result<Value, Fai
             let mut warning = None;
             match crate::health::legacy::route_add(&state, account, &auth.name, base, &rows)? {
                 crate::health::legacy::Route::Pass => {}
-                crate::health::legacy::Route::Done { events, answer } => {
+                crate::health::legacy::Route::Done { events, space, rows: lookups, warning } => {
                     if !events.is_empty() {
                         store.append_batch(events).map_err(internal)?;
                     }
-                    return Ok(answer);
+                    // The usual answer of base_add (the stored row, with its id and status), plus the warning.
+                    let fresh = store.state().map_err(internal)?;
+                    let target = fresh
+                        .live_bases(account)
+                        .find(|other| other.space == space && crate::health::legacy::same_name(&other.name, crate::health::legacy::symptoms_name()))
+                        .ok_or(("internal_error", "Internal error".to_string()))?;
+                    let mut answer = Vec::new();
+                    for (key, source, outcome) in lookups {
+                        let row = target
+                            .active_rows()
+                            .find(|row| {
+                                row.values.get("id_entree").and_then(Value::as_str) == Some(key.as_str())
+                                    && row.values.get("source").and_then(Value::as_str) == Some(source.as_str())
+                            })
+                            .ok_or(("internal_error", "Internal error".to_string()))?;
+                        answer.push(json!({"row": row_json(row), "outcome": outcome, "warning": warning}));
+                    }
+                    return Ok(Value::Array(answer));
                 }
                 crate::health::legacy::Route::Retarget { base: target, rows: moved, warning: said } => {
                     base = state.bases.values().find(|candidate| candidate.id == target).ok_or(("internal_error", "Internal error".to_string()))?;

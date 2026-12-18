@@ -17,7 +17,7 @@
 //! `type` is one line in [`TYPES`] and [`code_of`], with no change of the base.
 
 use super::ingest::{self, error_entry, Context, Record, Summary, Written};
-use super::model::{DAILY, STATUSES, STATUS_COLUMNS, SYMPTOMS};
+use super::model::{ACTIVITIES, DAILY, STATUSES, STATUS_COLUMNS, SYMPTOMS};
 use super::normalize::Reject;
 use super::table::{Table, WriteError};
 use super::{check_object, find_base, invalid, visible, writable, Fail, Field, Kind, DEFAULT_SPACE};
@@ -720,6 +720,16 @@ fn day(state: &State, auth: &KeyAuth, args: &Value) -> Result<Value, Fail> {
                 .collect()
         })
         .unwrap_or_default();
+    // The distinct workouts of the day: a session that a stronger source covers is left out.
+    let sessions: Vec<Value> = find_base(state, &auth.account, &space, ACTIVITIES)
+        .map(|base| {
+            let rows: Vec<Map<String, Value>> = Table::from_base(base).rows().filter(on_date).collect();
+            super::view::distinct_sessions(super::view::Rules::configured(), rows.into_iter())
+                .into_iter()
+                .map(Value::Object)
+                .collect()
+        })
+        .unwrap_or_default();
     let mut lines = vec![format!("{date} | santé")];
     for row in &statuses {
         let get = |key: &str| row.get(key).and_then(Value::as_str).unwrap_or("");
@@ -747,6 +757,7 @@ fn day(state: &State, auth: &KeyAuth, args: &Value) -> Result<Value, Fail> {
         }).collect::<Vec<_>>(),
         "sante_quotidienne": daily,
         "signes": signs,
+        "seances": sessions,
         "vue_compacte": lines.join("\n"),
         "composition": composition(&date, &statuses),
     }))

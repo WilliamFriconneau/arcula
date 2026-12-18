@@ -20,8 +20,12 @@ pub(crate) const SIGNS_V2: &str = "Journal des signes v2";
 pub(crate) const TRAINING_V1: &str = "Carnet d'entra\u{ee}nement v1";
 pub(crate) const TRAINING_V2: &str = "Carnet d'entra\u{ee}nement v2";
 
+pub(crate) fn symptoms_name() -> &'static str {
+    SYMPTOMS
+}
+
 /// Lower case without accents, with a plain apostrophe, to compare names.
-pub(super) fn same_name(left: &str, right: &str) -> bool {
+pub(crate) fn same_name(left: &str, right: &str) -> bool {
     let plain = |text: &str| crate::rules::norm(&text.replace('\u{2019}', "'")).trim().to_owned();
     plain(left) == plain(right)
 }
@@ -80,18 +84,26 @@ impl Retired {
 // Signs journals to "Symptômes"
 // ---------------------------------------------------------------------------
 
-/// A severity the source did not give.
-pub(crate) const UNSPECIFIED: &str = "unspecified";
+/// The key of `extra` that keeps the severity word the migration could not map: the cell of the
+/// severity stays empty (there is no fifth level) and the word of the source is kept here.
+pub(crate) const ORIGINAL_SEVERITY: &str = "severite_origine";
 
-/// The level of a word ("léger", "modérée", "forte" ...).
+/// The level of a word, by an explicit table: faible and légère are light, modérée is moderate,
+/// importante, élevée, forte and grave are severe, absente is absent. Any other word has no level.
 pub(crate) fn level_of_word(word: &str) -> Option<&'static str> {
     match crate::rules::norm(word).trim() {
         "absent" | "absente" | "aucun" | "aucune" | "none" | "not_present" => Some("absent"),
-        "leger" | "legere" | "mild" => Some("leger"),
+        "leger" | "legere" | "faible" | "mild" => Some("leger"),
         "modere" | "moderee" | "moyen" | "moyenne" | "moderate" => Some("modere"),
-        "severe" | "fort" | "forte" | "intense" => Some("severe"),
+        "severe" | "fort" | "forte" | "intense" | "importante" | "important" | "elevee" | "eleve" | "grave" => Some("severe"),
         _ => None,
     }
+}
+
+/// The severity word of a migrated row that has no level and was kept as it was, if any.
+pub(crate) fn kept_severity(row: &Row) -> Option<String> {
+    let extra: Value = serde_json::from_str(row.get("extra")?.as_str()?).ok()?;
+    extra.get(ORIGINAL_SEVERITY).map(text_of)
 }
 
 /// The level of an intensity from 0 to 10: 0 absent, 1 to 3 light, 4 to 6 moderate, 7 to 10 severe.
@@ -213,9 +225,14 @@ pub(crate) fn symptom_from_legacy(row: &Row, id: &str, fallback_source: &str, ki
     let mut used: Vec<&str> = Vec::new();
     let mut level = None;
     let mut scale = None;
+    // A word with no level is never turned into one: it is kept as it was.
+    let mut unmapped: Vec<String> = Vec::new();
     if let Some((column, value)) = pick(row, &["severite", "gravite"]) {
         used.push(column);
         level = level_of_word(&text_of(value));
+        if level.is_none() {
+            unmapped.push(text_of(value));
+        }
     }
     if let Some((column, value)) = pick(row, &["intensite", "intensity"]) {
         used.push(column);
@@ -225,11 +242,18 @@ pub(crate) fn symptom_from_legacy(row: &Row, id: &str, fallback_source: &str, ki
                 scale = Some(number);
                 level = level.or_else(|| level_of_number(number));
             }
-            None => level = level.or_else(|| level_of_word(&text_of(value))),
+            None => match level_of_word(&text_of(value)) {
+                Some(found) => level = level.or(Some(found)),
+                None => unmapped.push(text_of(value)),
+            },
         }
     }
+    unmapped.dedup();
 
     let mut extra = Map::new();
+    if !unmapped.is_empty() {
+        extra.insert(ORIGINAL_SEVERITY.into(), unmapped.join(" | ").into());
+    }
     if let Some(scale) = scale {
         extra.insert("intensite_0_10".into(), json!(scale));
     }
@@ -248,7 +272,8 @@ pub(crate) fn symptom_from_legacy(row: &Row, id: &str, fallback_source: &str, ki
         }
     }
 
-    let level = level.unwrap_or(UNSPECIFIED);
+    // No level: the cell stays empty.
+    let level = level.unwrap_or("");
     let mut out = Map::new();
     out.insert("id_entree".into(), key.into());
     out.insert("date".into(), date.clone().into());
@@ -277,8 +302,9 @@ pub(crate) fn symptom_from_legacy(row: &Row, id: &str, fallback_source: &str, ki
 pub(crate) enum Route {
     /// Not a retired base: write as asked.
     Pass,
-    /// Written to "Symptômes": the events to journal, and the answer of the tool.
-    Done { events: Vec<NewEvent>, answer: Value },
+    /// Written to "Symptômes": the events to journal, then the rows to read back (the key and the
+    /// source of each, with `created` or `replayed`) to answer in the usual shape of `base_add`.
+    Done { events: Vec<NewEvent>, space: String, rows: Vec<(String, String, &'static str)>, warning: String },
     /// Written to another base, with rows in its own columns.
     Retarget { base: String, rows: Vec<Value>, warning: String },
 }
@@ -301,9 +327,9 @@ pub(crate) fn route_add(
         let mut moved = Vec::new();
         for (index, item) in rows.iter().enumerate() {
             let values = item.get("values").and_then(Value::as_object).cloned().unwrap_or_default();
-            let values = carry_to(target, &values).map_err(|message| invalid(format!("Row {}: {message}", index + 1)))?;
+            let carried = carry_to(target, &values).map_err(|message| invalid(format!("Row {}: {message}", index + 1)))?;
             let mut item = item.clone();
-            item["values"] = Value::Object(values);
+            item["values"] = Value::Object(carried.values);
             moved.push(item);
         }
         return Ok(Route::Retarget { base: target.id.clone(), rows: moved, warning: which.warning() });
@@ -323,7 +349,7 @@ pub(crate) fn route_add(
         }
         None => Table::new(SYMPTOMS, model::columns(SYMPTOM_COLUMNS)),
     };
-    let mut answers = Vec::new();
+    let mut lookups = Vec::new();
     for (index, item) in rows.iter().enumerate() {
         let values = item.get("values").and_then(Value::as_object).cloned().unwrap_or_default();
         let id = item
@@ -343,14 +369,10 @@ pub(crate) fn route_add(
             |_| mapped.clone(),
         );
         let outcome = if matches!(change, super::table::Change::Unchanged) { "replayed" } else { "created" };
-        answers.push(json!({
-            "row": { "base": SYMPTOMS, "values": mapped },
-            "outcome": outcome,
-            "warning": which.warning(),
-        }));
+        lookups.push((key, source, outcome));
     }
     let space = base.space.clone();
-    Ok(Route::Done { events: table.take_events(account, &space, author), answer: Value::Array(answers) })
+    Ok(Route::Done { events: table.take_events(account, &space, author), space, rows: lookups, warning: which.warning() })
 }
 
 /// A short stable key of the values of a row, for a row that has no id of its own.
@@ -363,42 +385,72 @@ fn fingerprint(values: &Row) -> String {
     format!("{hash:016x}")
 }
 
+/// A row of the training log v1 in the columns of v2.
+pub(crate) struct Carried {
+    pub values: Row,
+    /// The column that received the fields with no column of their own, when there were some.
+    pub spare_in: Option<String>,
+}
+
+/// The value as the kind of a column wants it, or `None` when it does not fit.
+fn fit(kind: &str, value: &Value) -> Option<Value> {
+    let number = || value.as_f64().or_else(|| value.as_str().and_then(|text| text.trim().replace(',', ".").parse().ok()));
+    match kind {
+        "number" => number().filter(|n| n.is_finite()).map(|n| json!(n)),
+        "integer" => value
+            .as_i64()
+            .or_else(|| number().filter(|n| n.fract() == 0.0 && n.abs() < 9e15).map(|n| n as i64))
+            .map(|n| json!(n)),
+        "bool" => value.as_bool().map(Value::Bool),
+        "date" => value.as_str().filter(|text| chrono::NaiveDate::parse_from_str(text, "%Y-%m-%d").is_ok()).map(|text| json!(text)),
+        _ => Some(match value {
+            Value::String(_) => value.clone(),
+            other => Value::String(other.to_string()),
+        }),
+    }
+}
+
 /// The fields of a row of the training log v1 in the columns of v2: the columns of the same name
-/// (accents and case ignored); what has none is appended to a free text column, or refused.
-pub(crate) fn carry_to(target: &Base, values: &Row) -> Result<Row, String> {
+/// (accents and case ignored), when the value fits the kind of the column. What has no column,
+/// or does not fit, is appended as `name: value` to a free text column (remarque, note,
+/// commentaire), else to the first optional text column, else to the first text column: nothing
+/// is lost. Only a target with no text column at all refuses the row, by name.
+pub(crate) fn carry_to(target: &Base, values: &Row) -> Result<Carried, String> {
     let mut out = Row::new();
     let mut spare: Vec<String> = Vec::new();
     for (name, value) in values {
-        match target.columns.iter().find(|column| same_name(&column.name, name)) {
-            Some(column) => {
-                out.insert(column.name.clone(), value.clone());
+        let column = target.columns.iter().find(|column| same_name(&column.name, name));
+        match column.and_then(|column| fit(&column.kind, value).map(|fitted| (column, fitted))) {
+            Some((column, fitted)) => {
+                out.insert(column.name.clone(), fitted);
             }
             None if blank(value) => {}
             None => spare.push(format!("{name}: {}", text_of(value))),
         }
     }
     if spare.is_empty() {
-        return Ok(out);
+        return Ok(Carried { values: out, spare_in: None });
     }
-    let free = ["remarque", "note", "commentaire"]
+    let texts = || target.columns.iter().filter(|column| column.kind == "text");
+    let free = ["remarque", "note", "commentaire", "notes", "remarques"]
         .iter()
-        .find_map(|wanted| target.columns.iter().find(|column| same_name(&column.name, wanted) && column.kind == "text"));
-    match free {
-        Some(column) => {
-            let mut text = out.get(&column.name).map(text_of).unwrap_or_default();
-            if !text.is_empty() {
-                text.push_str(" | ");
-            }
-            text.push_str(&spare.join(" ; "));
-            out.insert(column.name.clone(), text.into());
-            Ok(out)
-        }
-        None => Err(format!(
-            "\"{}\" has no column for: {}",
+        .find_map(|wanted| texts().find(|column| same_name(&column.name, wanted)))
+        .or_else(|| texts().find(|column| !column.required))
+        .or_else(|| texts().next());
+    let Some(column) = free else {
+        return Err(format!(
+            "\"{}\" has no text column to keep: {}",
             target.name,
-            values.keys().filter(|key| !target.columns.iter().any(|column| same_name(&column.name, key))).cloned().collect::<Vec<_>>().join(", ")
-        )),
+            spare.join(" ; ")
+        ));
+    };
+    let mut text = out.get(&column.name).map(text_of).unwrap_or_default();
+    if !text.is_empty() {
+        text.push_str(" | ");
     }
+    text.push_str(&spare.join(" ; "));
+    out.insert(column.name.clone(), text.into());
+    Ok(Carried { values: out, spare_in: Some(column.name.clone()) })
 }
 
 #[cfg(test)]
@@ -453,7 +505,7 @@ mod tests {
         assert_eq!(level(json!({ "date": "2026-02-03", "intensite": 3 })), "leger");
         assert_eq!(level(json!({ "date": "2026-02-03", "intensite": 5 })), "modere");
         assert_eq!(level(json!({ "date": "2026-02-03", "intensite": 7 })), "severe");
-        assert_eq!(level(json!({ "date": "2026-02-03", "signe": "toux" })), UNSPECIFIED);
+        assert_eq!(level(json!({ "date": "2026-02-03", "signe": "toux" })), "", "no strength: the cell stays empty");
         assert!(symptom_from_legacy(&row(json!({ "signe": "toux" })), "k", "s", "sign_v1").is_err());
     }
 
@@ -469,5 +521,18 @@ mod tests {
     fn a_row_without_id_gets_a_stable_one() {
         let values = row(json!({ "date": "2026-02-03", "signe": "toux" }));
         assert_eq!(fingerprint(&values), fingerprint(&values.clone()));
+    }
+
+    #[test]
+    fn every_severity_word_of_the_table_has_a_level_and_an_unknown_one_is_kept() {
+        for (word, level) in [("faible", "leger"), ("l\u{e9}g\u{e8}re", "leger"), ("mod\u{e9}r\u{e9}e", "modere"), ("importante", "severe"),
+                              ("\u{e9}lev\u{e9}e", "severe"), ("forte", "severe"), ("grave", "severe"), ("absente", "absent")] {
+            let mapped = symptom_from_legacy(&row(json!({"date": "2026-01-01", "signe": "Toux", "severite": word})), "x", "s", "k").unwrap();
+            assert_eq!(mapped["intensite"], json!(level), "{word}");
+        }
+        let odd = symptom_from_legacy(&row(json!({"date": "2026-01-01", "signe": "Toux", "severite": "bizarre"})), "x", "s", "k").unwrap();
+        assert_eq!(odd["intensite"], json!(""));
+        assert!(odd["extra"].as_str().unwrap().contains("bizarre"));
+        assert_eq!(kept_severity(&odd).as_deref(), Some("bizarre"));
     }
 }

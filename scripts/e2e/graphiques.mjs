@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 // Lisibilité des graphiques du tableau « Entraînement — Progrès » en thème sombre, sur une
-// instance jetable et des données inventées : contraste des textes (4,5:1), barres côte à côte,
+// instance jetable et des données inventées : contraste des textes (4,5:1) et des barres (3:1), barres côte à côte,
 // libellés d'axe horizontaux, semaines sans séance marquées, aucun « (priorité) » affiché.
 //
 //   node graphiques.mjs ../../target/debug/arcula
@@ -78,7 +78,7 @@ async function inspectCharts(page, where) {
         title: card.querySelector("h2")?.textContent || "",
         background,
         texts: [...card.querySelectorAll(".vchart svg text")].map((t) => ({ text: t.textContent, fill: getComputedStyle(t).fill, label: !!t.closest(".role-axis-label, .role-legend-label"), axisX: !!t.closest(".mark-text.role-axis-label") && !!t.closest("g.role-axis[aria-label^='X-axis']"), transform: t.getAttribute("transform") || "" })),
-        rects: [...card.querySelectorAll(".vchart svg .mark-rect.role-mark path")].map((p) => p.getBBox()).map((b) => ({ x: b.x, y: b.y, w: b.width, h: b.height })),
+        rects: [...card.querySelectorAll(".vchart svg .mark-rect.role-mark path")].map((p) => { const b = p.getBBox(); const st = getComputedStyle(p); return { x: b.x, y: b.y, w: b.width, h: b.height, fill: st.fill, opacity: Number(st.fillOpacity) * Number(st.opacity) }; }),
       };
     });
   });
@@ -91,10 +91,19 @@ async function inspectCharts(page, where) {
       check(ratio >= 4.5, `${where} : « ${t.text} » (${card.title.slice(0, 30)}) contraste ${ratio.toFixed(2)}:1 < 4,5`);
       if (t.label) check(!/rotate\(-?\d*[1-9]/.test(t.transform) || /rotate\(0\)/.test(t.transform), `${where} : libellé d'axe « ${t.text} » incliné`);
     }
+    // Barres : 3:1 au moins contre le fond de la carte (opacité mélangée au fond).
+    for (const r of card.rects) {
+      if (!/rgb/.test(r.fill) || r.w < 1 || r.h < 1 || r.opacity === 0) continue;
+      const mixed = channel(r.fill).map((v, i) => v * r.opacity + bg[i] * (1 - r.opacity));
+      const ratio = contrast(mixed, bg);
+      check(ratio >= 3, `${where} : barre (${card.title.slice(0, 30)}) contraste ${ratio.toFixed(2)}:1 < 3`);
+    }
     check(!card.texts.some((t) => /priorit/i.test(t.text)), `${where} : « (priorité) » affiché`);
   }
   const weekly = report[1];
-  check(weekly.texts.filter((t) => t.text === "aucune séance").length >= 3, `${where} : semaines sans séance non marquées`);
+  const empty = weekly.texts.filter((t) => t.text.replace(/\s+/g, "") === "aucuneséance");
+  check(empty.length >= 2, `${where} : séries de semaines sans séance non marquées (${empty.length})`);
+  check(empty.every((t) => !/rotate\(\s*-?\d*[1-9]/.test(t.transform)), `${where} : « aucune séance » n'est pas horizontal`);
   const goals = report[2];
   check(goals.texts.some((t) => t.text === "Triceps"), `${where} : groupe « Triceps » attendu sans suffixe`);
   check(goals.texts.some((t) => t.text === "0"), `${where} : le 0 de « séries faites » n'est pas affiché`);

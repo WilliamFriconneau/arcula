@@ -131,7 +131,7 @@
             "mark": {
               "type": "bar",
               "color": "#8a8a90",
-              "opacity": 0.45
+              "opacity": 0.75
             },
             "encoding": {
               "x": {
@@ -263,7 +263,7 @@
             "mark": {
               "type": "bar",
               "color": "#8a8a90",
-              "opacity": 0.18
+              "opacity": 0.8
             },
             "encoding": {
               "x": {
@@ -277,7 +277,9 @@
                 }
               },
               "y": {
-                "value": 0
+                "value": {
+                  "expr": "height - 18"
+                }
               },
               "y2": {
                 "value": {
@@ -289,15 +291,34 @@
           {
             "transform": [
               {
-                "filter": "datum.series === 0"
+                "window": [
+                  {
+                    "op": "lag",
+                    "field": "series",
+                    "as": "veille"
+                  }
+                ],
+                "sort": [
+                  {
+                    "field": "semaine"
+                  }
+                ]
+              },
+              {
+                "filter": "datum.series === 0 && datum.veille !== 0"
               }
             ],
             "mark": {
               "type": "text",
-              "text": "aucune séance",
-              "angle": 270,
+              "text": [
+                "aucune",
+                "séance"
+              ],
+              "align": "left",
+              "dx": -9,
               "color": "#c4c0b8",
-              "fontSize": 12,
+              "fontSize": 10,
+              "lineHeight": 12,
               "baseline": "middle"
             },
             "encoding": {

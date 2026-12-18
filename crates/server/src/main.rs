@@ -566,6 +566,7 @@ async fn run(cli: Cli) -> Result<(), Box<dyn std::error::Error>> {
                 return Err(format!("base du compte introuvable : {}", target.display()).into());
             }
             let mut store = Store::open(&target).map_err(|e| format!("base illisible : {e}"))?;
+            let blobs = account_dir.join("blobs");
             let options = arcula_server::health::migrate::Options {
                 account: &account,
                 space: &space,
@@ -574,6 +575,7 @@ async fn run(cli: Cli) -> Result<(), Box<dyn std::error::Error>> {
                 scrub_identity,
                 retire_old,
                 restore_old,
+                blobs_dir: Some(blobs.as_path()),
             };
             match arcula_server::health::migrate::migrate(&mut store, &options) {
                 Ok(report) => println!("{}", serde_json::to_string_pretty(&report)?),
