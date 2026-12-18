@@ -108,6 +108,26 @@ fn inside_repository(dir: &Path) -> bool {
     dir.ancestors().any(|folder| folder.join(".git").exists())
 }
 
+/// The absolute path of a folder that may not exist yet, with the symbolic links of its
+/// existing part resolved.
+fn resolve_planned(dir: &Path) -> PathBuf {
+    let absolute = if dir.is_absolute() { dir.to_path_buf() } else { std::env::current_dir().unwrap_or_default().join(dir) };
+    let mut rest = Vec::new();
+    let mut base = absolute.as_path();
+    loop {
+        if let Ok(real) = std::fs::canonicalize(base) {
+            return rest.iter().rev().fold(real, |path, part| path.join(part));
+        }
+        match (base.file_name(), base.parent()) {
+            (Some(name), Some(parent)) => {
+                rest.push(name.to_owned());
+                base = parent;
+            }
+            _ => return absolute,
+        }
+    }
+}
+
 /// Writes a file readable by its owner only.
 fn write_private(path: &Path, text: &str) -> std::io::Result<()> {
     use std::io::Write;
@@ -126,6 +146,10 @@ fn write_private(path: &Path, text: &str) -> std::io::Result<()> {
 /// `label` tells apart the backup of a migration from the one before a restoration.
 fn write_backups(o: &Options, bases: &[&Base], stamp: &str, label: &str) -> Result<Vec<String>, String> {
     let dir = o.backup_dir.ok_or("--backup-dir is required unless --dry-run")?;
+    // Before anything is created or changed on disk.
+    if inside_repository(&resolve_planned(dir)) {
+        return Err("the backup folder is inside a git work tree: choose a folder outside any repository".into());
+    }
     std::fs::create_dir_all(dir).map_err(|e| format!("backup folder: {e}"))?;
     #[cfg(unix)]
     {
@@ -380,6 +404,8 @@ pub fn migrate(store: &mut Store, o: &Options) -> Result<Value, String> {
     // --- dashboards that read a table about to be retired ---
     let priority = [(DAILY_VIEW, daily_view), (ACTIVITIES_VIEW, activities_view), (SIGNS_V1, v1), (SIGNS_V2, v2), (TRAINING_V1, training_v1)];
     let readers = dashboards_reading(&state, o, &priority);
+    // Fail closed: when the dashboards could not all be read, nothing is retired.
+    let unverified = readers.0["verifies"] != true || readers.0["illisibles"].as_array().is_some_and(|files| !files.is_empty());
     report.insert("tableaux_de_bord".into(), readers.0);
 
     // --- the tables that would be retired, and why one is refused ---
@@ -395,7 +421,9 @@ pub fn migrate(store: &mut Store, o: &Options) -> Result<Value, String> {
         ];
         for (name, base, why) in targets {
             let Some(base) = base else { continue };
-            if blocked.contains(&name) {
+            if unverified {
+                retired.insert(name.to_owned(), json!({ "refuse": "the dashboards could not all be checked (folder of the files missing or a dashboard unreadable): nothing is retired" }));
+            } else if blocked.contains(&name) {
                 retired.insert(name.to_owned(), json!({ "refuse": "some rows could not be carried, or differ from the row already there: the table is kept as it is" }));
             } else if let Some(who) = readers.1.get(name) {
                 retired.insert(name.to_owned(), json!({ "refuse": format!("read by dashboards ({}): point their cards to the successor table first", who.join(", ")) }));

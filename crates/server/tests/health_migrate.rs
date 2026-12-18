@@ -99,7 +99,7 @@ fn options<'a>(dir: &'a std::path::Path, dry_run: bool) -> Options<'a> {
         scrub_identity: false,
         retire_old: false,
         restore_old: false,
-        blobs_dir: None,
+        blobs_dir: Some(dir),
     }
 }
 
@@ -391,4 +391,45 @@ fn a_training_field_with_no_free_column_goes_to_a_fallback_field() {
     let report = migrate(&mut store, &plain_options(&backups)).unwrap();
     assert!(report["carnet_v1_vers_v2"]["refusees"].as_array().unwrap().is_empty(), "{report}");
     assert_eq!(report["carnet_v1_vers_v2"]["champ_de_repli"].as_array().unwrap().len(), 1, "{report}");
+}
+
+#[test]
+fn the_retirement_fails_closed_when_the_dashboards_cannot_be_checked() {
+    // No folder of the stored files: nothing is retired.
+    let (dir, mut store) = fixture();
+    let backups = dir.path().join("sauvegardes");
+    let mut blind = plain_options(&backups);
+    blind.retire_old = true;
+    blind.blobs_dir = None;
+    let report = migrate(&mut store, &blind).unwrap();
+    assert!(report["retrait"][V2]["refuse"].is_string(), "{report}");
+    assert_eq!(by_id(&store.state().unwrap(), "v2").active_count(), 2);
+    // A dashboard whose content is missing: nothing is retired either.
+    let (dir, mut store) = fixture();
+    let sha = "b".repeat(64);
+    store
+        .append_batch(vec![event(
+            EventKind::FileStored,
+            json!({"id": "f2", "name": "x.dashboard.json", "mime": "application/json", "size": 10, "sha256": sha}),
+        )])
+        .unwrap();
+    let blobs = dir.path().join("blobs");
+    std::fs::create_dir_all(&blobs).unwrap();
+    let backups = dir.path().join("sauvegardes");
+    let mut unreadable = plain_options(&backups);
+    unreadable.retire_old = true;
+    unreadable.blobs_dir = Some(&blobs);
+    let report = migrate(&mut store, &unreadable).unwrap();
+    assert!(report["retrait"][V2]["refuse"].is_string(), "{report}");
+    assert_eq!(by_id(&store.state().unwrap(), "v2").active_count(), 2);
+}
+
+#[test]
+fn a_refused_backup_folder_in_a_repository_is_not_even_created() {
+    let (dir, mut store) = fixture();
+    let tree = dir.path().join("depot");
+    std::fs::create_dir_all(tree.join(".git")).unwrap();
+    let target = tree.join("a").join("b");
+    assert!(migrate(&mut store, &plain_options(&target)).is_err());
+    assert!(!tree.join("a").exists(), "nothing is created before the refusal");
 }

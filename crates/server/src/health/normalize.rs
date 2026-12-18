@@ -50,15 +50,31 @@ pub(super) fn keeps_extra(key: &str) -> bool {
 }
 
 /// Keys that say who the person is, or free text of the source, whatever their prefix
-/// (`body.` ...): date of birth, biological sex, gender, skin type, blood type, wheelchair use
-/// and free notes. A blacklist: any other key is a measure and is kept.
+/// (`body.` ...) and their spelling: the key is lower-cased, stripped of accents and of every
+/// separator (`_`, `-`, space, `.`), then searched for the words below. Date of birth, sex and
+/// gender, skin type or tone, blood type or group, wheelchair use and free notes. A blacklist: any
+/// other key is a measure and is kept (blood pressure and glucose, heart rate, sleep, steps ...).
 pub(super) fn is_identity_key(key: &str) -> bool {
-    let key = key.to_ascii_lowercase();
-    let last = key.rsplit('.').next().unwrap_or(&key);
-    ["date_of_birth", "birth", "biological_sex", "skin_type", "fitzpatrick", "blood_type", "wheelchair"]
-        .iter()
-        .any(|word| key.contains(word))
-        || ["sex", "gender", "note", "notes", "free_text", "comment", "comments", "memo"].contains(&last)
+    let flat: String = key
+        .chars()
+        .flat_map(char::to_lowercase)
+        .map(|c| match c {
+            '\u{e0}' | '\u{e2}' | '\u{e4}' => 'a',
+            '\u{e7}' => 'c',
+            '\u{e8}' | '\u{e9}' | '\u{ea}' | '\u{eb}' => 'e',
+            '\u{ee}' | '\u{ef}' => 'i',
+            '\u{f4}' | '\u{f6}' => 'o',
+            '\u{f9}' | '\u{fb}' | '\u{fc}' => 'u',
+            other => other,
+        })
+        .filter(|c| c.is_alphanumeric())
+        .collect();
+    const WORDS: &[&str] = &[
+        "birth", "naissance", "sex", "gender", "genre", "skintype", "skintone", "skincolo", "fitzpatrick", "phototype", "typedepeau",
+        "typepeau", "teintedepeau", "bloodtype", "bloodgroup", "groupesanguin", "groupsanguin", "typesanguin", "wheelchair", "fauteuil",
+        "note", "comment", "memo", "remarque", "freetext",
+    ];
+    WORDS.iter().any(|word| flat.contains(word))
 }
 
 type Mapping = [(&'static str, &'static str)];
