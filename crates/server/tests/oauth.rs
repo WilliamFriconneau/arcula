@@ -134,6 +134,7 @@ async fn full_flow(app: &axum::Router) -> (String, String, String) {
         .unwrap();
     let login_csrf = cookie_value(&response, "arcula_csrf")
         .expect("first visit sets the login CSRF cookie");
+    assert_eq!(response.headers().get("cache-control").and_then(|v| v.to_str().ok()), Some("no-store"));
     let (status, html) = read_body(response).await;
     assert_eq!(status, StatusCode::OK);
     assert!(!login_csrf.is_empty());

@@ -1264,6 +1264,8 @@ pub(crate) fn attach_csrf(app: &App, mut response: Response, csrf: &str) -> Resp
     if let Ok(value) = header::HeaderValue::from_str(&cookie) {
         response.headers_mut().append(header::SET_COOKIE, value);
     }
+    // A cached form would keep a token that no longer matches the cookie.
+    response.headers_mut().insert(header::CACHE_CONTROL, header::HeaderValue::from_static("no-store"));
     response
 }
 
