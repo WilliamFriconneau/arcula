@@ -94,7 +94,8 @@ pub(super) const SYMPTOM_COLUMNS: &ColumnTable = &[
     ("date", Date, true),
     ("instant", Text, true),
     ("categorie", Text, true),
-    ("intensite", Text, true),
+    // May be empty: a severity word of an old journal that has no level is kept in `extra`.
+    ("intensite", Text, false),
     ("libelle", Text, false),
     ("note", Text, false),
     ("source", Text, true),

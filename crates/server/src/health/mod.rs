@@ -6,6 +6,8 @@
 
 mod ingest;
 mod journal;
+pub(crate) mod legacy;
+pub mod migrate;
 mod model;
 mod normalize;
 mod notes;

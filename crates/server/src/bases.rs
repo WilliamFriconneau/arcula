@@ -748,10 +748,44 @@ fn run(app: &App, auth: &KeyAuth, name: &str, args: &Value) -> Result<Value, Fai
             let base = access.base(text(args, "base"))?;
             access.write(&base.space)?;
             crate::rules::refuse_view(base)?;
+            let mut rows = args["rows"].as_array().cloned().unwrap_or_default();
+            // A retired base still receives writes from old clients: they go to its successor.
+            let mut base = base;
+            let mut warning = None;
+            match crate::health::legacy::route_add(&state, account, &auth.name, base, &rows)? {
+                crate::health::legacy::Route::Pass => {}
+                crate::health::legacy::Route::Done { events, space, rows: lookups, warning } => {
+                    if !events.is_empty() {
+                        store.append_batch(events).map_err(internal)?;
+                    }
+                    // The usual answer of base_add (the stored row, with its id and status), plus the warning.
+                    let fresh = store.state().map_err(internal)?;
+                    let target = fresh
+                        .live_bases(account)
+                        .find(|other| other.space == space && crate::health::legacy::same_name(&other.name, crate::health::legacy::symptoms_name()))
+                        .ok_or(("internal_error", "Internal error".to_string()))?;
+                    let mut answer = Vec::new();
+                    for (key, source, outcome) in lookups {
+                        let row = target
+                            .active_rows()
+                            .find(|row| {
+                                row.values.get("id_entree").and_then(Value::as_str) == Some(key.as_str())
+                                    && row.values.get("source").and_then(Value::as_str) == Some(source.as_str())
+                            })
+                            .ok_or(("internal_error", "Internal error".to_string()))?;
+                        answer.push(json!({"row": row_json(row), "outcome": outcome, "warning": warning}));
+                    }
+                    return Ok(Value::Array(answer));
+                }
+                crate::health::legacy::Route::Retarget { base: target, rows: moved, warning: said } => {
+                    base = state.bases.values().find(|candidate| candidate.id == target).ok_or(("internal_error", "Internal error".to_string()))?;
+                    rows = moved;
+                    warning = Some(said);
+                }
+            }
             let now = arcula_core::now();
             let mut results: Vec<(BaseRow, bool)> = Vec::new();
             let mut new_origins: HashMap<(String, String), usize> = HashMap::new();
-            let rows = args["rows"].as_array().cloned().unwrap_or_default();
             for (index, item) in rows.iter().enumerate() {
                 let wrap = |message: String| ("invalid_argument", format!("Row {}: {message}", index + 1));
                 let origin = item.get("origin").and_then(Value::as_array).map(|pair| {
@@ -802,7 +836,13 @@ fn run(app: &App, auth: &KeyAuth, name: &str, args: &Value) -> Result<Value, Fai
             Ok(Value::Array(
                 results
                     .iter()
-                    .map(|(row, new)| json!({"row": row_json(row), "outcome": if *new { "created" } else { "replayed" }}))
+                    .map(|(row, new)| {
+                        let mut item = json!({"row": row_json(row), "outcome": if *new { "created" } else { "replayed" }});
+                        if let Some(said) = &warning {
+                            item["warning"] = json!(said);
+                        }
+                        item
+                    })
                     .collect(),
             ))
         }

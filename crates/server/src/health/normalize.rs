@@ -36,8 +36,45 @@ pub(super) struct Delta {
     /// Unknown keys; null removes the key.
     pub extra: Map<String, Value>,
     pub unknown: Vec<String>,
+    /// Keys of a day that are not kept (identity, or of no use): named in the summary, never stored.
+    pub dropped: Vec<String>,
     /// Integer fields that held a decimal number and were rounded to the nearest whole number.
     pub rounded: u64,
+}
+
+/// Whether a key of a day goes to `extra`. Everything does (blood pressure, glucose, temperature,
+/// steadiness, height, exercise time ...) except the keys of the blacklist [`is_identity_key`]:
+/// a measure the model does not know is kept, an identity key is not.
+pub(super) fn keeps_extra(key: &str) -> bool {
+    !is_identity_key(key)
+}
+
+/// Keys that say who the person is, or free text of the source, whatever their prefix
+/// (`body.` ...) and their spelling: the key is lower-cased, stripped of accents and of every
+/// separator (`_`, `-`, space, `.`), then searched for the words below. Date of birth, sex and
+/// gender, skin type or tone, blood type or group, wheelchair use and free notes. A blacklist: any
+/// other key is a measure and is kept (blood pressure and glucose, heart rate, sleep, steps ...).
+pub(super) fn is_identity_key(key: &str) -> bool {
+    let flat: String = key
+        .chars()
+        .flat_map(char::to_lowercase)
+        .map(|c| match c {
+            '\u{e0}' | '\u{e2}' | '\u{e4}' => 'a',
+            '\u{e7}' => 'c',
+            '\u{e8}' | '\u{e9}' | '\u{ea}' | '\u{eb}' => 'e',
+            '\u{ee}' | '\u{ef}' => 'i',
+            '\u{f4}' | '\u{f6}' => 'o',
+            '\u{f9}' | '\u{fb}' | '\u{fc}' => 'u',
+            other => other,
+        })
+        .filter(|c| c.is_alphanumeric())
+        .collect();
+    const WORDS: &[&str] = &[
+        "birth", "naissance", "sex", "gender", "genre", "skintype", "skintone", "skincolo", "fitzpatrick", "phototype", "typedepeau",
+        "typepeau", "teintedepeau", "bloodtype", "bloodgroup", "groupesanguin", "groupsanguin", "typesanguin", "wheelchair", "fauteuil",
+        "note", "comment", "memo", "remarque", "freetext",
+    ];
+    WORDS.iter().any(|word| flat.contains(word))
 }
 
 type Mapping = [(&'static str, &'static str)];
@@ -126,6 +163,7 @@ fn daily(
         values: Map::new(),
         extra: Map::new(),
         unknown: Vec::new(),
+        dropped: Vec::new(),
         rounded: 0,
     };
     delta.values.insert("date".into(), date.into());
@@ -145,6 +183,7 @@ fn daily(
                 delta.rounded += u64::from(rounded);
                 delta.values.insert(column.into(), value);
             }
+            None if !keeps_extra(key) => delta.dropped.push(key.clone()),
             None => {
                 let name = if kind == "vitals_day" {
                     key.clone()
@@ -208,6 +247,7 @@ fn symptom(id: &str, data: &Map<String, Value>) -> Result<Delta, Reject> {
         values: Map::new(),
         extra: Map::new(),
         unknown: Vec::new(),
+        dropped: Vec::new(),
         rounded: 0,
     };
     delta.values.insert("id_entree".into(), id.into());
@@ -256,6 +296,7 @@ fn workout(id: &str, data: &Map<String, Value>) -> Result<Delta, Reject> {
         values: Map::new(),
         extra: Map::new(),
         unknown: Vec::new(),
+        dropped: Vec::new(),
         rounded: 0,
     };
     delta.values.insert("id_seance".into(), id.into());

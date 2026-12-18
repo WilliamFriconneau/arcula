@@ -165,6 +165,7 @@ try {
   }
   await mobile.goto(`${url}/app`);
   const feed = mobile.getByRole("region", { name: "Fil des notes" });
+  assert.match((await feed.locator(".feed-views a[aria-current]").innerText()).trim(), /^Tout\b/, "le fil s'ouvre sur « Tout »");
   assert.match(await feed.locator(".note-day time").first().getAttribute("datetime"), /^\d{4}-\d{2}-\d{2}$/);
   const noteLinks = feed.locator("ul.note-edition li > a");
   const hrefs = () => noteLinks.evaluateAll(links => links.map(link => link.getAttribute("href")));

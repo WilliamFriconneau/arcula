@@ -3,7 +3,6 @@
 
 use arcula_core::{cell_text, typed_values, Base, BaseColumn, EventKind, NewEvent};
 use serde_json::{json, Map, Value};
-use std::collections::HashMap;
 
 #[derive(Clone, Copy)]
 pub(super) enum Change {
@@ -26,7 +25,6 @@ enum Op {
         origin: Option<(String, String)>,
     },
     Supersede { old: String, id: String, values: Map<String, Value> },
-    Retire { id: String },
 }
 
 pub(super) struct Table {
@@ -47,6 +45,21 @@ pub(super) fn same(old: &Value, new: &Value) -> bool {
         (Some(old), Some(new)) if old.is_finite() && new.is_finite() => old == new,
         _ => old == new,
     }
+}
+
+/// An empty text and a missing cell are the same thing: a base does not keep empty cells.
+fn blank(value: &Value) -> bool {
+    value.is_null() || value.as_str().is_some_and(str::is_empty)
+}
+
+/// Whether two rows hold the same values, so that writing the second changes nothing.
+pub(super) fn same_row(old: &Map<String, Value>, new: &Map<String, Value>) -> bool {
+    let kept = |row: &Map<String, Value>| row.values().filter(|value| !blank(value)).count();
+    kept(old) == kept(new)
+        && new
+            .iter()
+            .filter(|(_, value)| !blank(value))
+            .all(|(key, value)| old.get(key).is_some_and(|before| same(before, value)))
 }
 
 fn new_id() -> String {
@@ -122,11 +135,7 @@ impl Table {
         };
         let existing = self.typed(&self.rows[position].1);
         let next = desired(Some(&existing));
-        let unchanged = next.len() == existing.len()
-            && next
-                .iter()
-                .all(|(key, value)| existing.get(key).is_some_and(|old| same(old, value)));
-        if unchanged {
+        if same_row(&existing, &next) {
             return Change::Unchanged;
         }
         let cells = self.cells(&next);
@@ -136,47 +145,8 @@ impl Table {
         Change::Updated
     }
 
-    /// Makes the rows equal to `desired`, matched by `key`, and journals only the differences:
-    /// for a base derived from another one. `tally` hears of each desired row; the answer is the
-    /// number of rows retired.
-    pub(super) fn replace_all<K: Eq + std::hash::Hash>(
-        &mut self,
-        desired: Vec<Map<String, Value>>,
-        key: impl Fn(&Map<String, Value>) -> K,
-        mut tally: impl FnMut(Change),
-    ) -> u64 {
-        let mut held: HashMap<K, (String, Vec<String>)> = HashMap::new();
-        let mut gone: Vec<String> = Vec::new();
-        for (id, cells) in std::mem::take(&mut self.rows) {
-            if let Some((double, _)) = held.insert(key(&self.typed(&cells)), (id, cells)) {
-                gone.push(double);
-            }
-        }
-        for values in desired {
-            let cells = self.cells(&values);
-            let Some((old, before)) = held.remove(&key(&values)) else {
-                self.insert(values, None);
-                tally(Change::Created);
-                continue;
-            };
-            if before == cells {
-                self.rows.push((old, before));
-                tally(Change::Unchanged);
-                continue;
-            }
-            let id = new_id();
-            self.pending.push(Op::Supersede { old, id: id.clone(), values: self.typed(&cells) });
-            self.rows.push((id, cells));
-            tally(Change::Updated);
-        }
-        gone.extend(held.into_values().map(|(id, _)| id));
-        let retired = gone.len() as u64;
-        self.pending.extend(gone.into_iter().map(|id| Op::Retire { id }));
-        retired
-    }
-
     /// The events that write what changed since the last call, in order: the base when it
-    /// is new, then the rows added, superseded and retired. Empty when nothing changed.
+    /// is new, then the rows added and superseded. Empty when nothing changed.
     pub(super) fn take_events(&mut self, account: &str, space: &str, author: &str) -> Vec<NewEvent> {
         let pending = std::mem::take(&mut self.pending);
         if pending.is_empty() {
@@ -224,16 +194,46 @@ impl Table {
                         json!({"base": self.id, "row": old, "reason": "Changed by health_ingest", "new": row(&id, &values)}),
                     ));
                 }
-                Op::Retire { id } => {
-                    flush_added(&mut added, &mut events, &self.id);
-                    events.push(event(
-                        EventKind::RowRetired,
-                        json!({"base": self.id, "row": id, "reason": "Changed by health_ingest"}),
-                    ));
-                }
             }
         }
         flush_added(&mut added, &mut events, &self.id);
         events
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use serde_json::json;
+
+    fn column(name: &str) -> BaseColumn {
+        BaseColumn { name: name.into(), kind: "text".into(), required: false }
+    }
+
+    fn values(value: Value) -> Map<String, Value> {
+        value.as_object().unwrap().clone()
+    }
+
+    #[test]
+    fn an_empty_cell_and_a_missing_one_are_the_same_so_nothing_is_rewritten() {
+        let mut table = Table::new("t", vec![column("k"), column("note")]);
+        table.insert(values(json!({ "k": "a", "note": "" })), None);
+        let found = |row: &Map<String, Value>| row.get("k") == Some(&json!("a"));
+        // The stored row has no note; the new one carries an empty one.
+        let change = table.upsert(found, |_| values(json!({ "k": "a", "note": "" })));
+        assert!(matches!(change, Change::Unchanged));
+        let change = table.upsert(found, |_| values(json!({ "k": "a" })));
+        assert!(matches!(change, Change::Unchanged));
+        let change = table.upsert(found, |_| values(json!({ "k": "a", "note": "x" })));
+        assert!(matches!(change, Change::Updated));
+        // A value that comes back to empty is a real change.
+        let change = table.upsert(found, |_| values(json!({ "k": "a", "note": "" })));
+        assert!(matches!(change, Change::Updated));
+    }
+
+    #[test]
+    fn rows_with_the_same_numbers_written_differently_are_the_same() {
+        assert!(same_row(&values(json!({ "pas": 70 })), &values(json!({ "pas": 70.0, "extra": "" }))));
+        assert!(!same_row(&values(json!({ "pas": 70 })), &values(json!({ "pas": 71 }))));
     }
 }

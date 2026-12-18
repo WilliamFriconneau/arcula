@@ -2025,12 +2025,12 @@ impl FeedView {
         match value {
             Some("agents") => Self::Agents,
             Some("travail") => Self::Work,
-            Some("tout") => Self::All,
-            _ => Self::Mine,
+            Some("mes-notes") => Self::Mine,
+            _ => Self::All,
         }
     }
     fn param(self) -> &'static str {
-        match self { Self::Mine => "", Self::Agents => "agents", Self::Work => "travail", Self::All => "tout" }
+        match self { Self::Mine => "mes-notes", Self::Agents => "agents", Self::Work => "travail", Self::All => "" }
     }
     fn shows(self, group: FeedGroup) -> bool {
         match self {
@@ -6655,7 +6655,11 @@ mod feed_filter_tests {
 
     #[test]
     fn feed_view_keeps_its_name_in_links() {
+        // The feed opens on « Tout »; « Mes notes » is a choice that keeps its name.
+        assert!(FeedView::parse(None) == FeedView::All);
+        assert!(FeedView::parse(Some("tout")) == FeedView::All);
         assert_eq!(FeedView::parse(None).query(), "");
+        assert_eq!(FeedView::parse(Some("mes-notes")).query(), "&vue=mes-notes");
         assert_eq!(FeedView::parse(Some("agents")).query(), "&vue=agents");
         assert_eq!(FeedView::parse(Some("n'importe quoi")).query(), "");
         assert!(FeedView::Mine.shows(FeedGroup::Mine) && !FeedView::Mine.shows(FeedGroup::Agents));
