@@ -306,3 +306,56 @@ async fn a_version_2_manifest_computes_its_figures_from_active_rows() {
     let id = put_manifest(&f, "docs", "faux.dashboard.json", &bad).await;
     assert_eq!(detail(&tool(&f, "dashboard_snapshot", json!({ "id": id })).await.unwrap_err()), "The aggregate needs the numeric column \"jour\"");
 }
+
+#[tokio::test]
+async fn a_dashboard_card_returns_more_than_five_hundred_rows() {
+    let f = fixture().await;
+    let base = tool(
+        &f,
+        "base_create",
+        json!({ "space": "docs", "name": "Séances", "columns": [
+            { "name": "jour", "kind": "date", "required": true },
+            { "name": "charge", "kind": "number" },
+            { "name": "reps", "kind": "integer" }
+        ]}),
+    )
+    .await
+    .unwrap();
+    let base = base["id"].as_str().unwrap().to_owned();
+    // 620 sets over 31 days: more than the old 500-row ceiling, all of them in the card.
+    let rows: Vec<Value> = (0..620)
+        .map(|i| {
+            let day = 1 + i % 31;
+            json!({ "values": { "jour": format!("2026-01-{day:02}"), "charge": 40 + (i % 9) * 5, "reps": 8 + i % 5 }, "at": 1 + i })
+        })
+        .collect();
+    tool(&f, "base_add", json!({ "base": base, "rows": &rows[..400] })).await.unwrap();
+    tool(&f, "base_add", json!({ "base": base, "rows": &rows[400..] })).await.unwrap();
+    let spec = json!({ "mark": "bar", "data": { "values": [] } });
+    let manifest = json!({ "version": 2, "title": "Progrès", "cards": [
+        { "type": "vega", "title": "Charge", "base": base, "columns": ["jour", "charge", "reps"],
+          "sort": "-jour", "limit": 5000, "spec": spec }
+    ]});
+    let id = put_manifest(&f, "docs", "progres.dashboard.json", &manifest).await;
+    let snapshot = tool(&f, "dashboard_snapshot", json!({ "id": id })).await.unwrap();
+    let card = &snapshot["cards"][0];
+    assert_eq!(card["rows"].as_array().unwrap().len(), 620);
+    assert_eq!(card["spec"]["data"]["values"].as_array().unwrap().len(), 620);
+    assert_eq!(card["truncated"], false);
+    // A card capped lower still says it was cut.
+    let capped = json!({ "version": 2, "title": "Progrès", "cards": [
+        { "type": "vega", "title": "Charge", "base": base, "columns": ["jour", "charge", "reps"],
+          "sort": "-jour", "limit": 500, "spec": spec }
+    ]});
+    let id = put_manifest(&f, "docs", "progres-500.dashboard.json", &capped).await;
+    let snapshot = tool(&f, "dashboard_snapshot", json!({ "id": id })).await.unwrap();
+    assert_eq!(snapshot["cards"][0]["rows"].as_array().unwrap().len(), 500);
+    assert_eq!(snapshot["cards"][0]["truncated"], true);
+    // Past the scan ceiling the card is refused instead of silently cut.
+    let too_many = json!({ "version": 2, "title": "Progrès", "cards": [
+        { "type": "vega", "title": "Charge", "base": base, "columns": ["jour", "charge", "reps"],
+          "sort": "-jour", "limit": 5001, "spec": spec }
+    ]});
+    let id = put_manifest(&f, "docs", "progres-5001.dashboard.json", &too_many).await;
+    assert_eq!(detail(&tool(&f, "dashboard_snapshot", json!({ "id": id })).await.unwrap_err()), "A dashboard card needs a row limit from 1 to 5000");
+}
