@@ -121,37 +121,33 @@ async fn full_flow(app: &axum::Router) -> (String, String, String) {
     let client_id = registered["client_id"].as_str().unwrap().to_string();
     assert!(registered.get("client_secret").is_none());
 
-    let response = post_form(
-        app,
-        "/authorize",
-        "arcula_csrf=csrf1",
-        &[
-            authorize_pairs(&client_id, "state-1"),
-            vec![
-                ("_csrf", "csrf1"),
-                ("account", "alice"),
-                ("password", "correct-horse"),
-                ("code", ""),
-            ],
-        ]
-        .concat(),
-    )
-    .await;
-    assert_eq!(response.status(), StatusCode::OK);
-    assert!(response.headers().get("set-cookie").is_some());
+    let request = authorize_pairs(&client_id, "state-1");
+    let response = app
+        .clone()
+        .oneshot(
+            Request::builder()
+                .uri(format!("/authorize?{}", form(&request)))
+                .body(Body::empty())
+                .unwrap(),
+        )
+        .await
+        .unwrap();
+    let login_csrf = cookie_value(&response, "arcula_csrf")
+        .expect("first visit sets the login CSRF cookie");
+    assert_eq!(response.headers().get("cache-control").and_then(|v| v.to_str().ok()), Some("no-store"));
     let (status, html) = read_body(response).await;
     assert_eq!(status, StatusCode::OK);
-    assert!(html.contains("Autoriser l'accès"), "{html}");
+    assert!(!login_csrf.is_empty());
+    assert!(html.contains(&format!(r#"name="_csrf" value="{login_csrf}""#)));
 
-    // Re-run the sign-in to read the session it just opened.
     let response = post_form(
         app,
         "/authorize",
-        "arcula_csrf=csrf1",
+        &format!("arcula_csrf={login_csrf}"),
         &[
-            authorize_pairs(&client_id, "state-1"),
+            request,
             vec![
-                ("_csrf", "csrf1"),
+                ("_csrf", login_csrf.as_str()),
                 ("account", "alice"),
                 ("password", "correct-horse"),
                 ("code", ""),
@@ -161,7 +157,13 @@ async fn full_flow(app: &axum::Router) -> (String, String, String) {
     )
     .await;
     let session = cookie_value(&response, "arcula_session").unwrap();
-    let csrf = cookie_value(&response, "arcula_csrf").unwrap_or_else(|| "csrf1".into());
+    let csrf = cookie_value(&response, "arcula_csrf").expect("login rotates the CSRF cookie");
+    let (status, html) = read_body(response).await;
+    assert_eq!(status, StatusCode::OK);
+    assert!(html.contains("Autoriser l'accès"), "{html}");
+    assert_ne!(csrf, login_csrf);
+    assert!(html.contains(&format!(r#"name="_csrf" value="{csrf}""#)));
+
     let cookie = format!("arcula_session={session}; arcula_csrf={csrf}");
 
     let response = post_form(
@@ -171,7 +173,7 @@ async fn full_flow(app: &axum::Router) -> (String, String, String) {
         &[
             authorize_pairs(&client_id, "state-1"),
             vec![
-                ("_csrf", &csrf),
+                ("_csrf", csrf.as_str()),
                 ("decision", "allow"),
                 ("scope_read", "yes"),
                 ("scope_write", "yes"),
@@ -430,14 +432,15 @@ async fn a_wrong_verifier_is_refused() {
     )
     .await;
     let session = cookie_value(&response, "arcula_session").unwrap();
-    let cookie = format!("arcula_session={session}; arcula_csrf=c1");
+    let csrf = cookie_value(&response, "arcula_csrf").unwrap();
+    let cookie = format!("arcula_session={session}; arcula_csrf={csrf}");
     let response = post_form(
         &app,
         "/authorize/consent",
         &cookie,
         &[
             authorize_pairs(&client_id, "s"),
-            vec![("_csrf", "c1"), ("decision", "allow"), ("scope_read", "yes")],
+            vec![("_csrf", csrf.as_str()), ("decision", "allow"), ("scope_read", "yes")],
         ]
         .concat(),
     )
@@ -486,14 +489,15 @@ async fn read_only_scope_cannot_write() {
     )
     .await;
     let session = cookie_value(&response, "arcula_session").unwrap();
-    let cookie = format!("arcula_session={session}; arcula_csrf=c2");
+    let csrf = cookie_value(&response, "arcula_csrf").unwrap();
+    let cookie = format!("arcula_session={session}; arcula_csrf={csrf}");
     let response = post_form(
         &app,
         "/authorize/consent",
         &cookie,
         &[
             authorize_pairs(&client_id, "s"),
-            vec![("_csrf", "c2"), ("decision", "allow"), ("scope_read", "yes")],
+            vec![("_csrf", csrf.as_str()), ("decision", "allow"), ("scope_read", "yes")],
         ]
         .concat(),
     )
@@ -577,11 +581,12 @@ async fn a_native_health_sender_gets_one_space_and_can_revoke() {
     let login = vec![("_csrf", "csrf1"), ("account", "alice"), ("password", "correct-horse"), ("code", "")];
     let response = post_form(&app, "/authorize", "arcula_csrf=csrf1", &[request.clone(), login].concat()).await;
     let session = cookie_value(&response, "arcula_session").unwrap();
+    let csrf = cookie_value(&response, "arcula_csrf").unwrap();
     let (_, html) = read_body(response).await;
     assert!(html.contains(r#"<option value="health" selected>"#), "{html}");
     assert!(!html.contains("scope_read"), "{html}");
-    let cookie = format!("arcula_session={session}; arcula_csrf=csrf1");
-    let consent = vec![("_csrf", "csrf1"), ("decision", "allow"), ("space", "health")];
+    let cookie = format!("arcula_session={session}; arcula_csrf={csrf}");
+    let consent = vec![("_csrf", csrf.as_str()), ("decision", "allow"), ("space", "health")];
     let response = post_form(&app, "/authorize/consent", &cookie, &[request.clone(), consent].concat()).await;
     let location = response.headers().get("location").unwrap().to_str().unwrap().to_string();
     assert!(location.starts_with(redirect), "{location}");

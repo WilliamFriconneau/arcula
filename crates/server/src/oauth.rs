@@ -579,7 +579,14 @@ pub async fn authorize(
             ))
             .into_response()
         }
-        None => login_page(&request, "", &csrf_token(&headers)),
+        None => {
+            let known = csrf_token(&headers);
+            if !known.is_empty() {
+                return login_page(&request, "", &known);
+            }
+            let csrf = uuid::Uuid::new_v4().simple().to_string();
+            site::attach_csrf(&app, login_page(&request, "", &csrf), &csrf)
+        }
     }
 }
 
@@ -597,7 +604,6 @@ pub async fn authorize_submit(
     if let Some(account) = current_account(&app, &headers) {
         return consent_page(&app, &account, &request, "", &csrf_token(&headers));
     }
-    let csrf = csrf_token(&headers);
     if !csrf_ok(&headers, form.get("_csrf").map(String::as_str).unwrap_or("")) {
         return (StatusCode::FORBIDDEN, page_error("Session expirée. Recommencez l'ajout du serveur."))
             .into_response();
@@ -643,8 +649,9 @@ pub async fn authorize_submit(
         return login_page(&request, "Identifiant ou mot de passe incorrect.", &csrf_token(&headers));
     };
     site::clear_failures(&app, &account);
+    let csrf = uuid::Uuid::new_v4().simple().to_string();
     let response = consent_page(&app, &account, &request, "", &csrf);
-    site::attach_session(&app, response, &token)
+    site::attach_session_with_csrf(&app, response, &token, &csrf)
 }
 
 pub async fn consent(
