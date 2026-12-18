@@ -277,7 +277,7 @@ async fn native_app_gets_a_deposit_token_limited_to_one_chosen_space() {
         &app,
         &token,
         "health_ingest",
-        json!({ "space": "carnet-b", "source": "essai", "records": [records[0].clone()] }),
+        json!({ "space": "carnet-b", "source": "essai", "records": [records[2].clone()] }),
     )
     .await;
     assert_eq!(elsewhere["_is_error"], json!(true), "{elsewhere}");
@@ -453,11 +453,13 @@ async fn a_signed_in_app_deposits_signs_and_moods_in_the_existing_journals_only(
     assert_eq!(stored["errors_by_kind"]["sign_not_single"], 1, "{stored}");
     assert_eq!(stored["errors_by_kind"]["missing_field"], 1, "{stored}");
     assert_eq!(stored["stored"], 2, "{stored}");
+    // The retired signs journal is not written any more: its records go to "Symptômes".
+    assert!(stored["warnings"][0].as_str().unwrap().contains("Symptômes"), "{stored}");
 
     // A replay writes nothing more.
     let again = mcp(&app, &token, "health_ingest", json!({ "space": "carnet-a", "source": "essai", "records": [records[0].clone(), records[2].clone()] })).await;
     assert_eq!(again["records_ok"], 2, "{again}");
-    for name in ["Journal des signes v2", "Humeur (\u{e9}tat d'esprit)"] {
+    for (name, count) in [("Journal des signes v2", 0), ("Sympt\u{f4}mes", 1), ("Humeur (\u{e9}tat d'esprit)", 1)] {
         let base = mcp(
             &app,
             &key,
@@ -465,7 +467,7 @@ async fn a_signed_in_app_deposits_signs_and_moods_in_the_existing_journals_only(
             json!({ "base": name, "limit": 50 }),
         )
         .await;
-        assert_eq!(base["items"].as_array().unwrap().len(), 1, "{name}: {base}");
+        assert_eq!(base["items"].as_array().unwrap().len(), count, "{name}: {base}");
     }
     // A distinct event at the same minute must be stored, including when retried in its batch.
     let another_mood = json!({
@@ -497,32 +499,16 @@ async fn a_signed_in_app_deposits_signs_and_moods_in_the_existing_journals_only(
     valences.sort_unstable();
     assert_eq!(valences, [2, 6], "{mood_rows}");
 
-    let rows = mcp(
-        &app,
-        &key,
-        "base_rows",
-        json!({ "base": "Journal des signes v2", "limit": 5 }),
-    )
-    .await;
+    let rows = mcp(&app, &key, "base_rows", json!({ "base": "Sympt\u{f4}mes", "limit": 5 })).await;
     let values = &rows["items"][0]["values"];
-    assert_eq!(values["origine_id"], "e1", "{rows}");
+    assert_eq!(values["id_entree"], "e1", "{rows}");
     assert_eq!(values["source"], "essai");
-    assert_eq!(values["severite"], "mod\u{e9}r\u{e9}");
+    assert_eq!(values["categorie"], "fatigue");
+    assert_eq!(values["intensite"], "modere");
+    assert_eq!(values["instant"], "2026-01-05T08:30:00");
+    let extra: Value = serde_json::from_str(values["extra"].as_str().unwrap()).unwrap();
+    assert_eq!(extra, json!({ "code_snomed": "84229001", "statut_code": "verifie" }));
 
-    // A retirement is final: replaying the retired entry does not bring it back.
-    let row_id = rows["items"][0]["id"].as_str().unwrap().to_owned();
-    let retired = mcp(
-        &app,
-        &key,
-        "base_retire",
-        json!({ "row": row_id, "reason": "essai" }),
-    )
-    .await;
-    assert_ne!(retired["_is_error"], json!(true), "{retired}");
-    let replay = mcp(&app, &token, "health_ingest", json!({ "space": "carnet-a", "source": "essai", "records": [records[0].clone()] })).await;
-    assert_eq!(replay["records_ok"], 1, "{replay}");
-    let after = mcp(&app, &key, "base_rows", json!({ "base": "Journal des signes v2", "limit": 50 })).await;
-    assert_eq!(after["items"].as_array().unwrap().len(), 0, "{after}");
     let out_of_range = json!([{ "kind": "mood", "id": "m9", "data": { "date": "2026-01-05", "heure": "10:00", "type": "moment", "valence": 9 } }]);
     let refused = mcp(&app, &token, "health_ingest", json!({ "space": "carnet-a", "source": "essai", "records": out_of_range })).await;
     assert_eq!(refused["errors_total"], 1, "{refused}");
@@ -534,8 +520,10 @@ async fn a_signed_in_app_deposits_signs_and_moods_in_the_existing_journals_only(
         { "kind": "sign_v2", "id": "t1", "data": { "date": "2026-01-06", "signe": "fatigue" } },
     ]);
     mcp(&app, &token, "health_ingest", json!({ "space": "carnet-a", "source": "essai", "records": twins })).await;
-    let twin_rows = mcp(&app, &key, "base_rows", json!({ "base": "Journal des signes v2", "limit": 50 })).await;
-    assert_eq!(twin_rows["items"].as_array().unwrap().len(), 1, "{twin_rows}");
+    let twin_rows = mcp(&app, &key, "base_rows", json!({ "base": "Sympt\u{f4}mes", "limit": 50 })).await;
+    assert_eq!(twin_rows["items"].as_array().unwrap().len(), 2, "{twin_rows}");
+    let old = mcp(&app, &key, "base_rows", json!({ "base": "Journal des signes v2", "limit": 50 })).await;
+    assert_eq!(old["items"].as_array().unwrap().len(), 0, "{old}");
 
     // A journal that does not exist is never created by a deposit.
     let (cookie, csrf) = session(&app, &client_id, NATIVE).await;
@@ -544,7 +532,7 @@ async fn a_signed_in_app_deposits_signs_and_moods_in_the_existing_journals_only(
         &app,
         &other,
         "health_ingest",
-        json!({ "space": "carnet-b", "source": "essai", "records": [records[0].clone()] }),
+        json!({ "space": "carnet-b", "source": "essai", "records": [records[2].clone()] }),
     )
     .await;
     assert_eq!(missing["errors_by_kind"]["base_missing"], 1, "{missing}");

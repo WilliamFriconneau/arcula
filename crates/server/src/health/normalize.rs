@@ -36,8 +36,42 @@ pub(super) struct Delta {
     /// Unknown keys; null removes the key.
     pub extra: Map<String, Value>,
     pub unknown: Vec<String>,
+    /// Keys of a day that are not kept (identity, or of no use): named in the summary, never stored.
+    pub dropped: Vec<String>,
     /// Integer fields that held a decimal number and were rounded to the nearest whole number.
     pub rounded: u64,
+}
+
+/// Measures kept in `extra` of a day besides the groups of [`super::view`] (which claim the
+/// raw keys of the sleep, activity, heart, oxygen, breathing and temperature measures).
+const KEPT_MEASURES: &[&str] = &[
+    "vo2_max",
+    "walking_step_length",
+    "walking_double_support_percentage",
+    "six_minute_walk_test_distance",
+    "environmental_audio_exposure",
+    "headphone_audio_exposure",
+    "body_fat_percentage",
+    "lean_body_mass",
+    "body_mass_index",
+    "mindful_minutes",
+];
+
+/// Whether a key of a day is worth keeping. The rest is dropped: it is either identity (date of
+/// birth, sex, skin type, blood type, ...) or no measure of the day. A whitelist, so a new
+/// identity key of a source is dropped by default.
+pub(super) fn keeps_extra(key: &str) -> bool {
+    let key = key.to_ascii_lowercase();
+    super::view::claims_extra(&key) || KEPT_MEASURES.contains(&key.as_str())
+}
+
+/// Keys that say who the person is, whatever their prefix (`body.` ...). Used to clean the days
+/// already stored: only what is certainly identity is removed from them.
+pub(super) fn is_identity_key(key: &str) -> bool {
+    let key = key.to_ascii_lowercase();
+    ["date_of_birth", "birth", "biological_sex", "skin_type", "fitzpatrick", "blood_type", "wheelchair"]
+        .iter()
+        .any(|word| key.contains(word))
 }
 
 type Mapping = [(&'static str, &'static str)];
@@ -126,6 +160,7 @@ fn daily(
         values: Map::new(),
         extra: Map::new(),
         unknown: Vec::new(),
+        dropped: Vec::new(),
         rounded: 0,
     };
     delta.values.insert("date".into(), date.into());
@@ -145,6 +180,7 @@ fn daily(
                 delta.rounded += u64::from(rounded);
                 delta.values.insert(column.into(), value);
             }
+            None if !keeps_extra(key) => delta.dropped.push(key.clone()),
             None => {
                 let name = if kind == "vitals_day" {
                     key.clone()
@@ -208,6 +244,7 @@ fn symptom(id: &str, data: &Map<String, Value>) -> Result<Delta, Reject> {
         values: Map::new(),
         extra: Map::new(),
         unknown: Vec::new(),
+        dropped: Vec::new(),
         rounded: 0,
     };
     delta.values.insert("id_entree".into(), id.into());
@@ -256,6 +293,7 @@ fn workout(id: &str, data: &Map<String, Value>) -> Result<Delta, Reject> {
         values: Map::new(),
         extra: Map::new(),
         unknown: Vec::new(),
+        dropped: Vec::new(),
         rounded: 0,
     };
     delta.values.insert("id_seance".into(), id.into());

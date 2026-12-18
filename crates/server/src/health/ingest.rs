@@ -2,11 +2,10 @@
 
 use super::journal;
 use super::model::{
-    self, ACTIVITIES, ACTIVITIES_VIEW, ACTIVITY_COLUMNS, DAILY, DAILY_COLUMNS, DAILY_VIEW, SYMPTOMS, SYMPTOM_COLUMNS,
+    self, ACTIVITIES, ACTIVITY_COLUMNS, DAILY, DAILY_COLUMNS, SYMPTOMS, SYMPTOM_COLUMNS,
 };
 use super::normalize::{normalize, Delta, Reject, Target, KINDS};
 use super::table::{same, Change, Table, WriteError};
-use super::view::{compose_day, distinct_sessions, session_key, Rules};
 use arcula_core::{Base, State, Store};
 use serde::ser::{SerializeSeq, Serializer};
 use serde::{Deserialize, Serialize};
@@ -37,7 +36,7 @@ pub(super) struct Counts {
 }
 
 impl Counts {
-    fn tally(&mut self, change: Change) {
+    pub(super) fn tally(&mut self, change: Change) {
         match change {
             Change::Created => self.created += 1,
             Change::Updated => self.updated += 1,
@@ -52,19 +51,6 @@ impl Counts {
 pub(super) struct Written {
     #[serde(flatten)]
     pub rows: Counts,
-    /// The priority view of the daily base.
-    pub view: Counts,
-    /// The priority view of the workouts, when the call brought some.
-    #[serde(skip_serializing_if = "Option::is_none")]
-    pub workouts_view: Option<SessionCounts>,
-}
-
-#[derive(Default, Serialize)]
-pub(super) struct SessionCounts {
-    #[serde(flatten)]
-    pub rows: Counts,
-    /// Sessions that left the view, now counted under another one.
-    pub retired: u64,
 }
 
 /// Most error entries and most unknown keys or types a summary lists.
@@ -99,12 +85,24 @@ pub(super) struct Summary {
     /// `[{key, count}]`, most frequent first then by name, at most [`MAX_LISTED`].
     #[serde(serialize_with = "ranked_keys")]
     pub unknown_keys: BTreeMap<String, u64>,
+    /// Keys of a day left out (identity or of no use), by name and count. Their values are never stored.
+    #[serde(skip_serializing_if = "BTreeMap::is_empty")]
+    pub dropped_keys: BTreeMap<String, u64>,
+    /// What the caller should know: a retired kind that was redirected, for instance.
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    pub warnings: Vec<String>,
     /// `[{type, count}]` for the kinds that are not health kinds, same order and limit.
     #[serde(serialize_with = "ranked_types")]
     pub unknown_types: BTreeMap<String, u64>,
 }
 
 impl Summary {
+    pub(super) fn warn(&mut self, message: String) {
+        if !self.warnings.contains(&message) {
+            self.warnings.push(message);
+        }
+    }
+
     fn take(&mut self, stats: Stats) {
         self.duplicates += stats.duplicates;
         self.identical += stats.identical;
@@ -254,6 +252,9 @@ fn run_model(
         summary.records_ok += 1;
         summary.repaired += u64::from(record.repaired);
         summary.rounded += delta.rounded;
+        for key in &delta.dropped {
+            *summary.dropped_keys.entry(key.clone()).or_default() += 1;
+        }
         for key in &delta.unknown {
             *summary.unknown_keys.entry(key.clone()).or_default() += 1;
         }
@@ -292,9 +293,7 @@ fn run_model(
     let mut daily: Option<Table> = None;
     let mut activities: Option<Table> = None;
     let mut symptoms: Option<Table> = None;
-    let mut view: Option<Table> = None;
     for slice in groups.chunks_mut(GROUP_SLICE) {
-        let mut dates = BTreeSet::new();
         for group in slice {
             let (slot, name, model_columns, key_column) = match group.target {
                 Target::Daily => (&mut daily, DAILY, DAILY_COLUMNS, "date"),
@@ -311,26 +310,10 @@ fn run_model(
             );
             written.rows.tally(change);
             summary.take(std::mem::take(&mut group.stats));
-            if group.target == Target::Daily {
-                dates.insert(group.key.clone());
-            }
         }
         flush(ctx, daily.as_mut())?;
         flush(ctx, activities.as_mut())?;
         flush(ctx, symptoms.as_mut())?;
-        if let Some(daily) = &daily {
-            refresh_view(ctx, daily, &mut view, &dates, &mut written.view)?;
-            flush(ctx, view.as_mut())?;
-        }
-    }
-    if let Some(activities) = &activities {
-        let mut view = ensure_table(ctx, ACTIVITIES_VIEW, ACTIVITY_COLUMNS)?;
-        let mut counts = SessionCounts::default();
-        // One session may match others of the day before or after: the view is compared whole.
-        let sessions = distinct_sessions(Rules::configured(), activities.rows());
-        counts.retired = view.replace_all(sessions, session_key, |change| counts.rows.tally(change));
-        flush(ctx, Some(&mut view))?;
-        written.workouts_view = Some(counts);
     }
     Ok(written)
 }
@@ -572,31 +555,4 @@ pub(super) fn ensure_table(
         }
     }
     Ok(Table::from_base(&base))
-}
-
-/// One row per date in the view, composed from the rows of the sources (see [`compose_day`]).
-fn refresh_view(
-    ctx: &Context<'_>,
-    daily: &Table,
-    view: &mut Option<Table>,
-    dates: &BTreeSet<String>,
-    view_counts: &mut Counts,
-) -> Result<(), WriteError> {
-    if dates.is_empty() {
-        return Ok(());
-    }
-    let view = lazy(view, ctx, DAILY_VIEW, DAILY_COLUMNS)?;
-    for date in dates {
-        let rows: Vec<Map<String, Value>> = daily
-            .rows()
-            .filter(|row| row.get("date").and_then(Value::as_str) == Some(date.as_str()))
-            .collect();
-        let Some(composed) = compose_day(Rules::configured(), &rows) else { continue };
-        let change = view.upsert(
-            |row| row.get("date").and_then(Value::as_str) == Some(date.as_str()),
-            |_| composed.clone(),
-        );
-        view_counts.tally(change);
-    }
-    Ok(())
 }

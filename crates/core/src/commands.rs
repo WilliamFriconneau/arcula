@@ -71,8 +71,9 @@ pub const STRICT_TOOLS: &[&str] = &["anomalies", "health_ingest", "health_ingest
 const HEALTH_INGEST_SUMMARY: &str = "For import programs: store raw health records (1 to 500 of {kind, id, data}) in the health \
 bases of a space. kinds: vitals_day, sleep_night, body, workout; symptom (data {at (ISO 8601 with offset), category \
 [a-z0-9_]{1,40}, intensity absent|leger|modere|severe, label?, note?}); status_period (id = UUID, data {type malade, debut, \
-fin?, retire?, modifie_le}, ISO 8601 with offset, source app, agent or arcula, the latest modifie_le wins); sign_v2 and mood \
-(data = the columns of the bases \"Journal des signes v2\" and \"Humeur (\u{e9}tat d'esprit)\", which must exist). No null in \
+fin?, retire?, modifie_le}, ISO 8601 with offset, source app, agent or arcula, the latest modifie_le wins); mood \
+(data = the columns of the base \"Humeur (\u{e9}tat d'esprit)\", which must exist); sign_v2 is still accepted and written \
+to \"Sympt\u{f4}mes\" with a warning. No null in \
 data. Replays are safe; a changed record supersedes its row. The answer counts created, updated, unchanged and \
 errors_total, and lists the first errors.";
 

@@ -465,7 +465,7 @@ async fn health_ingest_writes_rows_with_ids_and_keeps_replaced_versions() {
     assert_eq!(ingest(7000).await.unwrap()["created"], 1);
     let bases = tool(&f, "base_list", json!({ "space": "docs" })).await.unwrap();
     let names: Vec<&str> = bases.as_array().unwrap().iter().map(|b| b["name"].as_str().unwrap()).collect();
-    assert_eq!(names.len(), 2, "{names:?}");
+    assert_eq!(names, ["Sant\u{e9} quotidienne"], "one table per data type: no priority copy");
     let daily = bases.as_array().unwrap().iter().find(|b| b["name"] == "Sant\u{e9} quotidienne").unwrap();
     assert_eq!(daily["rows"], 1);
     let id = daily["id"].as_str().unwrap();

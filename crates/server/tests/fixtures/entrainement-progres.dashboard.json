@@ -42,10 +42,10 @@
             "stroke": null
           },
           "axis": {
-            "labelColor": "#8f8a80",
-            "titleColor": "#8f8a80",
-            "labelFontSize": 11,
-            "titleFontSize": 11,
+            "labelColor": "#c4c0b8",
+            "titleColor": "#c4c0b8",
+            "labelFontSize": 12,
+            "titleFontSize": 12,
             "titleFontWeight": "normal",
             "domain": false,
             "ticks": false,
@@ -67,7 +67,10 @@
             "symbolType": "circle",
             "symbolSize": 110,
             "symbolStrokeWidth": 2,
-            "symbolFillColor": "transparent"
+            "symbolFillColor": "transparent",
+            "labelColor": "#e0e0ec",
+            "titleColor": "#e0e0ec",
+            "labelFontSize": 12
           }
         },
         "params": [
@@ -198,10 +201,10 @@
             "stroke": null
           },
           "axis": {
-            "labelColor": "#8f8a80",
-            "titleColor": "#8f8a80",
-            "labelFontSize": 11,
-            "titleFontSize": 11,
+            "labelColor": "#c4c0b8",
+            "titleColor": "#c4c0b8",
+            "labelFontSize": 12,
+            "titleFontSize": 12,
             "titleFontWeight": "normal",
             "domain": false,
             "ticks": false,
@@ -220,33 +223,125 @@
         },
         "transform": [
           {
-            "calculate": "datum.charge * (datum.reps || 0)",
+            "calculate": "datum._vide ? 0 : datum.charge * (datum.reps || 0)",
             "as": "volume"
+          },
+          {
+            "calculate": "datum._vide ? 0 : 1",
+            "as": "serie"
+          },
+          {
+            "timeUnit": "yearweek",
+            "field": "date",
+            "as": "semaine"
+          },
+          {
+            "aggregate": [
+              {
+                "op": "sum",
+                "field": "volume",
+                "as": "volume"
+              },
+              {
+                "op": "sum",
+                "field": "serie",
+                "as": "series"
+              }
+            ],
+            "groupby": [
+              "semaine"
+            ]
           }
         ],
-        "mark": {
-          "type": "bar",
-          "color": "#e8c66a"
-        },
-        "encoding": {
-          "x": {
-            "field": "date",
-            "type": "temporal",
-            "timeUnit": "week",
-            "title": null
+        "layer": [
+          {
+            "transform": [
+              {
+                "filter": "datum.series === 0"
+              }
+            ],
+            "mark": {
+              "type": "bar",
+              "color": "#8a8a90",
+              "opacity": 0.18
+            },
+            "encoding": {
+              "x": {
+                "field": "semaine",
+                "type": "ordinal",
+                "title": null,
+                "axis": {
+                  "labelAngle": 0,
+                  "labelOverlap": "parity",
+                  "labelExpr": "timeFormat(datum.value, '%d %b')"
+                }
+              },
+              "y": {
+                "value": 0
+              },
+              "y2": {
+                "value": {
+                  "expr": "height"
+                }
+              }
+            }
           },
-          "y": {
-            "field": "volume",
-            "aggregate": "sum",
-            "type": "quantitative",
-            "title": "kg"
+          {
+            "transform": [
+              {
+                "filter": "datum.series === 0"
+              }
+            ],
+            "mark": {
+              "type": "text",
+              "text": "aucune séance",
+              "angle": 270,
+              "color": "#c4c0b8",
+              "fontSize": 12,
+              "baseline": "middle"
+            },
+            "encoding": {
+              "x": {
+                "field": "semaine",
+                "type": "ordinal"
+              },
+              "y": {
+                "value": 115
+              }
+            }
+          },
+          {
+            "transform": [
+              {
+                "filter": "datum.series > 0"
+              }
+            ],
+            "mark": {
+              "type": "bar",
+              "color": "#e8c66a"
+            },
+            "encoding": {
+              "x": {
+                "field": "semaine",
+                "type": "ordinal"
+              },
+              "y": {
+                "field": "volume",
+                "type": "quantitative",
+                "title": "kg",
+                "scale": {
+                  "zero": true
+                }
+              }
+            }
           }
-        }
-      }
+        ]
+      },
+      "fill_weeks": 17
     },
     {
       "type": "vega",
-      "title": "Séries faites cette semaine vs objectif · dernière photo par groupe (Suivi groupes et récupération).",
+      "title": "Séries faites cette semaine vs objectif · dernière photo par groupe (Suivi groupes et récupération). Barres côte à côte ; 0 est affiché.",
       "base": "2522b04f4d694d5a95fe5498bf99dab7",
       "columns": [
         "date",
@@ -262,7 +357,9 @@
           "values": []
         },
         "width": "container",
-        "height": 230,
+        "height": {
+          "step": 34
+        },
         "autosize": {
           "type": "fit-x",
           "contains": "padding"
@@ -274,10 +371,10 @@
             "stroke": null
           },
           "axis": {
-            "labelColor": "#8f8a80",
-            "titleColor": "#8f8a80",
-            "labelFontSize": 11,
-            "titleFontSize": 11,
+            "labelColor": "#c4c0b8",
+            "titleColor": "#c4c0b8",
+            "labelFontSize": 12,
+            "titleFontSize": 12,
             "titleFontWeight": "normal",
             "domain": false,
             "ticks": false,
@@ -295,10 +392,17 @@
           "legend": {
             "orient": "top",
             "direction": "horizontal",
-            "title": null
+            "title": null,
+            "labelColor": "#e0e0ec",
+            "titleColor": "#e0e0ec",
+            "labelFontSize": 12
           }
         },
         "transform": [
+          {
+            "calculate": "trim(replace(datum.groupe, ' (priorité)', ''))",
+            "as": "groupe"
+          },
           {
             "joinaggregate": [
               {
@@ -325,48 +429,113 @@
             ]
           },
           {
+            "calculate": "datum.valeur || 0",
+            "as": "valeur"
+          },
+          {
             "calculate": "datum.mesure === 'series_semaine' ? 'Séries faites' : 'Objectif'",
             "as": "mesure_libelle"
           }
         ],
-        "mark": {
-          "type": "bar"
+        "padding": {
+          "right": 28,
+          "left": 4,
+          "top": 4,
+          "bottom": 4
         },
-        "encoding": {
-          "x": {
-            "field": "groupe",
-            "type": "nominal",
-            "title": null,
-            "axis": {
-              "labelAngle": -30
+        "layer": [
+          {
+            "mark": {
+              "type": "bar"
+            },
+            "encoding": {
+              "y": {
+                "field": "groupe",
+                "type": "nominal",
+                "title": null,
+                "axis": {
+                  "labelAngle": 0,
+                  "labelLimit": 170,
+                  "labelFontSize": 12
+                }
+              },
+              "yOffset": {
+                "field": "mesure_libelle",
+                "type": "nominal",
+                "sort": [
+                  "Séries faites",
+                  "Objectif"
+                ]
+              },
+              "x": {
+                "field": "valeur",
+                "type": "quantitative",
+                "title": "séries",
+                "scale": {
+                  "zero": true,
+                  "nice": true
+                },
+                "axis": {
+                  "format": "d",
+                  "tickMinStep": 1
+                }
+              },
+              "color": {
+                "field": "mesure_libelle",
+                "type": "nominal",
+                "title": null,
+                "scale": {
+                  "domain": [
+                    "Séries faites",
+                    "Objectif"
+                  ],
+                  "range": [
+                    "#e8c66a",
+                    "#8a8a90"
+                  ]
+                },
+                "legend": {
+                  "values": [
+                    "Séries faites",
+                    "Objectif"
+                  ]
+                }
+              }
             }
           },
-          "y": {
-            "field": "valeur",
-            "type": "quantitative",
-            "title": "séries"
-          },
-          "color": {
-            "field": "mesure_libelle",
-            "type": "nominal",
-            "scale": {
-              "domain": [
-                "Séries faites",
-                "Objectif"
-              ],
-              "range": [
-                "#e8c66a",
-                "#8a8a90"
-              ]
+          {
+            "mark": {
+              "type": "text",
+              "align": "left",
+              "dx": 5,
+              "color": "#e8e8f0",
+              "fontSize": 12
             },
-            "legend": {
-              "values": [
-                "Séries faites",
-                "Objectif"
-              ]
+            "encoding": {
+              "y": {
+                "field": "groupe",
+                "type": "nominal"
+              },
+              "yOffset": {
+                "field": "mesure_libelle",
+                "type": "nominal",
+                "sort": [
+                  "Séries faites",
+                  "Objectif"
+                ]
+              },
+              "x": {
+                "field": "valeur",
+                "type": "quantitative"
+              },
+              "text": {
+                "field": "valeur",
+                "type": "quantitative",
+                "format": "d"
+              }
             }
           }
-        }
+        ]
       }
     }
   ]

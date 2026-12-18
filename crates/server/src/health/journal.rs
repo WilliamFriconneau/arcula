@@ -5,7 +5,8 @@
 //! the base really has. A refused record leaves the others written.
 
 use super::find_base;
-use super::ingest::{error_entry, Context, Record, Summary, Written};
+use super::ingest::{ensure_table, error_entry, Context, Record, Summary, Written};
+use super::model::{SYMPTOMS, SYMPTOM_COLUMNS};
 use super::model::{MOOD, SIGNS_V2};
 use super::normalize::Reject;
 use super::table::{Table, WriteError};
@@ -261,10 +262,16 @@ pub(super) fn run(
     written: &mut Written,
 ) -> Result<(), WriteError> {
     let mut tables: [Option<Table>; 2] = [None, None];
+    // The retired signs journal: its records go to "Symptômes".
+    let mut symptoms: Option<Table> = None;
     // What this call already accepted, by journal: a twin inside the same batch is a replay.
     let mut accepted: [HashSet<&str>; 2] = [HashSet::new(), HashSet::new()];
     for (index, record) in records.iter().enumerate() {
         if !handles(&record.kind) {
+            continue;
+        }
+        if record.kind == "sign_v2" {
+            redirect_sign(ctx, index, record, summary, written, &mut symptoms)?;
             continue;
         }
         let slot = usize::from(record.kind == "mood");
@@ -314,7 +321,7 @@ pub(super) fn run(
         accepted[slot].insert(id);
         written.rows.created += 1;
     }
-    for table in tables.iter_mut().flatten() {
+    for table in tables.iter_mut().chain(std::iter::once(&mut symptoms)).flatten() {
         let events = table.take_events(ctx.account, ctx.space, ctx.author);
         if !events.is_empty() {
             ctx.store
@@ -322,6 +329,58 @@ pub(super) fn run(
                 .map_err(|_| WriteError::Internal)?;
         }
     }
+    Ok(())
+}
+
+/// A record of the retired signs journal, written to "Symptômes" with a warning.
+fn redirect_sign(
+    ctx: &Context<'_>,
+    index: usize,
+    record: &Record,
+    summary: &mut Summary,
+    written: &mut Written,
+    symptoms: &mut Option<Table>,
+) -> Result<(), WriteError> {
+    let mut checked = Map::new();
+    for (key, value) in &record.data {
+        if !value.is_null() {
+            checked.insert(key.clone(), value.clone());
+        }
+    }
+    let refused = |summary: &mut Summary, reason: Reject| {
+        summary.fail(reason.reason, error_entry(index, record, &reason));
+    };
+    if let Err(reason) = sign_rules(&mut checked) {
+        refused(summary, reason);
+        return Ok(());
+    }
+    if record.id.is_empty() || record.id.chars().count() > 100 || record.id.chars().any(char::is_control) {
+        refused(summary, reject("bad_id", "The id must be 1 to 100 characters without control characters"));
+        return Ok(());
+    }
+    checked.insert("origine_id".into(), record.id.clone().into());
+    let mapped = match super::legacy::symptom_from_legacy(&checked, &record.id, ctx.source, "sign_v2") {
+        Ok(mapped) => mapped,
+        Err(message) => {
+            refused(summary, reject("bad_text", message));
+            return Ok(());
+        }
+    };
+    summary.records_ok += 1;
+    let table = match symptoms {
+        Some(table) => table,
+        None => symptoms.insert(ensure_table(ctx, SYMPTOMS, SYMPTOM_COLUMNS)?),
+    };
+    let key = record.id.clone();
+    let change = table.upsert(
+        |row| {
+            row.get("id_entree").and_then(Value::as_str) == Some(key.as_str())
+                && row.get("source").and_then(Value::as_str) == mapped.get("source").and_then(Value::as_str)
+        },
+        |_| mapped.clone(),
+    );
+    written.rows.tally(change);
+    summary.warn(super::legacy::Retired::SignsV2.warning().replace("the row was", "the records were"));
     Ok(())
 }
 

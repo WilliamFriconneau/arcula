@@ -596,6 +596,11 @@ pub(crate) struct CardV2 {
     /// Optional manual legend (round swatches) rendered above the chart.
     #[serde(default)]
     legend: Option<Value>,
+    /// Vega card over a date column: the spec also receives one marked row (`_vide: true`,
+    /// date only) in each of the last N weeks, so that a week without data can be drawn and
+    /// labelled. These rows are for the chart only: `rows` never holds them.
+    #[serde(default)]
+    fill_weeks: Option<u32>,
     /// Closed lists of values per column: `[{"value": .., "label": ..}]`. A form shows
     /// a select, the web page shows the label in place of the stored value.
     #[serde(default)]
@@ -906,8 +911,17 @@ impl<'a> Snap<'a> {
                 };
                 // The server always supplies the data: a spec never loads a URL.
                 let mut filled = spec;
+                let mut chart_data = data.clone();
+                if let (Some(weeks), Some(column)) = (card.fill_weeks, date.as_deref()) {
+                    for week in 0..i64::from(weeks) {
+                        chart_data.push(json!({
+                            column: crate::civil::format_date(today - 7 * week),
+                            "_vide": true
+                        }));
+                    }
+                }
                 if let Some(object) = filled.as_object_mut() {
-                    object.insert("data".to_string(), json!({ "values": data.clone() }));
+                    object.insert("data".to_string(), json!({ "values": chart_data }));
                 }
                 result["spec"] = filled;
                 if let Some(legend) = &card.legend {
@@ -1049,8 +1063,11 @@ impl<'a> Snap<'a> {
                         plan.column(field)?;
                     }
                 }
-                if card.period_days.is_some() {
+                if card.period_days.is_some() || card.fill_weeks.is_some() {
                     self.need_date(plan)?;
+                }
+                if card.fill_weeks.is_some_and(|weeks| !(1..=104).contains(&weeks)) {
+                    return Err(invalid("fill_weeks needs 1 to 104 weeks"));
                 }
             }
             Kind::Entry => {

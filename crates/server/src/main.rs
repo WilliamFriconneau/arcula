@@ -122,6 +122,35 @@ enum Command {
         #[arg(long)]
         account_db: Option<std::path::PathBuf>,
     },
+    /// Migrate the health tables to one table per data type: merge the two signs journals into
+    /// "Symptômes", carry the training log v1 to v2, optionally clean identity keys of the daily
+    /// rows and retire the replaced tables (rows are never deleted). Idempotent: always run
+    /// with --dry-run first. Use with --db of the instance and --account.
+    HealthMigrate {
+        #[arg(long)]
+        account: String,
+        /// Space of the health tables.
+        #[arg(long)]
+        space: String,
+        /// Report the counts without writing anything (not even the backup).
+        #[arg(long)]
+        dry_run: bool,
+        /// Folder of the dated exports of every touched table (required unless --dry-run).
+        #[arg(long)]
+        backup_dir: Option<std::path::PathBuf>,
+        /// Remove date of birth, sex, skin type and blood type from the `extra` of the daily rows.
+        #[arg(long)]
+        scrub_identity: bool,
+        /// Retire the rows of the replaced tables once carried. Reversible with --restore-old.
+        #[arg(long)]
+        retire_old: bool,
+        /// Bring back the rows retired by --retire-old (instead of migrating).
+        #[arg(long)]
+        restore_old: bool,
+        /// Base du compte à ouvrir (par défaut `<instance>/accounts/<compte>/arcula.db`) ; sert à simuler sur une copie.
+        #[arg(long)]
+        account_db: Option<std::path::PathBuf>,
+    },
     /// Per-space counts of the account memory (active notes, pins, bases, active rows, files), as JSON.
     SpaceCounts {
         #[arg(long)]
@@ -520,6 +549,36 @@ async fn run(cli: Cli) -> Result<(), Box<dyn std::error::Error>> {
                 Ok(report) => println!("{}", serde_json::to_string_pretty(&report)?),
                 Err(error) => {
                     eprintln!("base-copy failed: {error}");
+                    std::process::exit(1);
+                }
+            }
+        }
+        Command::HealthMigrate { account, space, dry_run, backup_dir, scrub_identity, retire_old, restore_old, account_db } => {
+            if account.is_empty() || account == "." || account == ".." || account.contains(['/', '\\', '\0']) {
+                return Err("compte invalide".into());
+            }
+            let account_dir = path.parent().unwrap_or_else(|| std::path::Path::new(".")).join("accounts").join(&account);
+            if arcula_server::keyring::Keyring::path(&account_dir).exists() {
+                return Err("compte chiffré : la migration en ligne de commande n'est pas prise en charge".into());
+            }
+            let target = account_db.unwrap_or_else(|| account_dir.join("arcula.db"));
+            if !target.exists() {
+                return Err(format!("base du compte introuvable : {}", target.display()).into());
+            }
+            let mut store = Store::open(&target).map_err(|e| format!("base illisible : {e}"))?;
+            let options = arcula_server::health::migrate::Options {
+                account: &account,
+                space: &space,
+                backup_dir: backup_dir.as_deref(),
+                dry_run,
+                scrub_identity,
+                retire_old,
+                restore_old,
+            };
+            match arcula_server::health::migrate::migrate(&mut store, &options) {
+                Ok(report) => println!("{}", serde_json::to_string_pretty(&report)?),
+                Err(error) => {
+                    eprintln!("health-migrate failed: {error}");
                     std::process::exit(1);
                 }
             }

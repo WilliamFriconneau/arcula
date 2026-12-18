@@ -6,6 +6,8 @@
 
 mod ingest;
 mod journal;
+pub(crate) mod legacy;
+pub mod migrate;
 mod model;
 mod normalize;
 mod notes;
@@ -728,8 +730,6 @@ pub fn call(app: &App, auth: &KeyAuth, name: &str, args: &Value) -> Result<Value
                         "created",
                         "updated",
                         "unchanged",
-                        "view",
-                        "workouts_view",
                     ] {
                         map.remove(field);
                     }

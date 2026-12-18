@@ -17,7 +17,7 @@
 //! `type` is one line in [`TYPES`] and [`code_of`], with no change of the base.
 
 use super::ingest::{self, error_entry, Context, Record, Summary, Written};
-use super::model::{DAILY_VIEW, STATUSES, STATUS_COLUMNS, SYMPTOMS};
+use super::model::{DAILY, STATUSES, STATUS_COLUMNS, SYMPTOMS};
 use super::normalize::Reject;
 use super::table::{Table, WriteError};
 use super::{check_object, find_base, invalid, visible, writable, Fail, Field, Kind, DEFAULT_SPACE};
@@ -702,7 +702,11 @@ fn day(state: &State, auth: &KeyAuth, args: &Value) -> Result<Value, Fail> {
         .collect();
     sort_newest(&mut statuses);
     let on_date = |row: &Map<String, Value>| row.get("date").and_then(Value::as_str) == Some(date.as_str());
-    let daily = find_base(state, &auth.account, &space, DAILY_VIEW).and_then(|base| Table::from_base(base).rows().find(on_date));
+    // The priority is computed here, from the rows of every source: nothing is copied.
+    let daily = find_base(state, &auth.account, &space, DAILY).and_then(|base| {
+        let rows: Vec<Map<String, Value>> = Table::from_base(base).rows().filter(on_date).collect();
+        super::view::compose_day(super::view::Rules::configured(), &rows)
+    });
     let signs: Vec<Value> = find_base(state, &auth.account, &space, SYMPTOMS)
         .map(|base| {
             Table::from_base(base)

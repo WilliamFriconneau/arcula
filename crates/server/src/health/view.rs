@@ -1,8 +1,10 @@
-//! The two priority views: one row per day, one row per distinct workout.
+//! Priority among sources, computed when read: one row per day, one row per distinct workout.
 //!
-//! Several devices may measure the same night or the same walk. The source rows are never
-//! changed; the views only choose among them, and never add two sources together.
+//! Several devices may measure the same night or the same walk. Nothing is copied to a second
+//! base: the source rows are the only ones stored, and the choice is made on reading. It
+//! never adds two sources together.
 
+#![allow(dead_code)] // the workout composition is kept for the read side (day views)
 use super::normalize::parse_instant;
 use serde_json::{json, Map, Value};
 use std::collections::BTreeSet;
@@ -140,6 +142,11 @@ fn number(row: &Row, column: &str) -> f64 {
 
 fn extra(row: &Row) -> Row {
     serde_json::from_str(text(row, "extra")).unwrap_or_default()
+}
+
+/// Whether a group of the day claims this raw key.
+pub(super) fn claims_extra(key: &str) -> bool {
+    group_of(key).is_some()
 }
 
 fn group_of(key: &str) -> Option<usize> {
