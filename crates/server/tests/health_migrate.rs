@@ -433,3 +433,48 @@ fn a_refused_backup_folder_in_a_repository_is_not_even_created() {
     assert!(migrate(&mut store, &plain_options(&target)).is_err());
     assert!(!tree.join("a").exists(), "nothing is created before the refusal");
 }
+
+#[test]
+fn rows_already_carried_by_hand_are_not_written_again() {
+    let dir = tempfile::Builder::new().prefix("arcula-test-").tempdir().unwrap();
+    let mut store = Store::open(dir.path().join("arcula.db")).unwrap();
+    store.create_account("alice", None).unwrap();
+    let rows = |id: &str, rows: Vec<(&str, Value)>| {
+        let rows: Vec<Value> = rows.into_iter().map(|(row, values)| json!({"id": row, "values": values, "at": 100, "author": "test", "source": "test", "origin": null})).collect();
+        event(EventKind::RowsAdded, json!({"base": id, "rows": rows}))
+    };
+    let create = |id: &str, name: &str, columns: Value| event(EventKind::BaseCreated, json!({"id": id, "name": name, "columns": columns, "created_at": 1}));
+    let symptom_cols = cols(&[("id_entree", "text"), ("date", "date"), ("instant", "text"), ("categorie", "text"), ("intensite", "text"), ("libelle", "text"),
+                              ("note", "text"), ("source", "text"), ("origine", "text"), ("extra", "text")]);
+    store
+        .append_batch(vec![
+            create("v1", V1, cols(&[("date", "text"), ("signe", "text"), ("remarque", "text")])),
+            create("v2", V2, cols(&[("origine_id", "text"), ("date", "text"), ("signe", "text"), ("remarque", "text")])),
+            create("s", SYMPTOMS, symptom_cols),
+            // Fictional ids: the first eight characters are what the remark quotes.
+            rows("s", vec![("aaaaaaaa0000", json!({"id_entree": "by-hand", "date": "2026-03-01", "instant": "2026-03-01T00:00:00", "categorie": "fatigue",
+                                                    "source": "manual", "origine": "manual"}))]),
+            rows("v2", vec![
+                ("bbbbbbbb0000", json!({"origine_id": "x1", "date": "2026-03-01", "signe": "Fatigue", "remarque": "migré vers Symptômes/aaaaaaaa"})),
+                ("cccccccc0000", json!({"origine_id": "x2", "date": "2026-03-02", "signe": "Fatigue"})),
+                ("dddddddd0000", json!({"origine_id": "x3", "date": "2026-03-05", "signe": "Fatigue", "remarque": "migré vers Symptômes/aaaaaaaa"})),
+            ]),
+            rows("v1", vec![
+                ("eeeeeeee0000", json!({"date": "2026-03-02", "signe": "Fatigue", "remarque": "→ v2/cccccccc"})),
+                ("ffffffff0000", json!({"date": "2026-03-09", "signe": "Fatigue"})),
+            ]),
+        ])
+        .unwrap();
+    let backups = dir.path().join("sauvegardes");
+    let report = migrate(&mut store, &plain_options(&backups)).unwrap();
+    assert_eq!(report["fusion_signes"][V2]["reprises_a_la_main"], 1, "{report}");
+    assert_eq!(report["fusion_signes"][V2]["ecrites"], 2, "the row with another date is written: {report}");
+    assert_eq!(report["fusion_signes"][V1]["reprises_a_la_main"], 1, "{report}");
+    assert_eq!(report["fusion_signes"][V1]["ecrites"], 1, "{report}");
+    let state = store.state().unwrap();
+    // One row by hand, plus: v2 x2 and x3 (wrong date), v1 with no remark.
+    assert_eq!(by_id(&state, "s").active_count(), 4, "{report}");
+    let again = migrate(&mut store, &plain_options(&backups)).unwrap();
+    assert_eq!(again["fusion_signes"][V2]["ecrites"], 0, "{again}");
+    assert_eq!(again["fusion_signes"][V1]["ecrites"], 0, "{again}");
+}

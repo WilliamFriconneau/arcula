@@ -48,6 +48,39 @@ pub struct Options<'a> {
     pub blobs_dir: Option<&'a Path>,
 }
 
+/// The earlier manual migrations left a remark such as "migré vers v2/ab12cd34" (or `Symptômes`,
+/// `Humeur`) on the source row. A source row is already carried when it names such a target, every
+/// named target exists as an active row of that table, and the dates agree. A signs v1 row that
+/// points to a v2 row is carried by that row, which is merged itself.
+fn carried_by_hand(state: &arcula_core::State, o: &Options, row: &arcula_core::BaseRow) -> bool {
+    let text: String = row.values.values().filter_map(Value::as_str).collect::<Vec<_>>().join(" ").to_lowercase();
+    let mut found = false;
+    for marker in ["migr\u{e9} vers ", "\u{2192} ", "\u{2192}"] {
+        for (at, _) in text.match_indices(marker) {
+            let tail = &text[at + marker.len()..];
+            let Some((name, id)) = tail.split_once('/') else { continue };
+            let target_name = match name.trim() {
+                "v2" => SIGNS_V2,
+                "sympt\u{f4}mes" => SYMPTOMS,
+                "humeur" => "Humeur",
+                _ => continue,
+            };
+            let prefix: String = id.chars().take_while(char::is_ascii_hexdigit).collect();
+            if prefix.len() < 8 {
+                continue;
+            }
+            let Some(target) = find(state, o, target_name) else { return false };
+            let Some(hit) = target.active_rows().find(|held| held.id.starts_with(prefix.as_str())) else { return false };
+            match (row.values.get("date").and_then(Value::as_str), hit.values.get("date").and_then(Value::as_str)) {
+                (Some(a), Some(b)) if a == b => {}
+                _ => return false,
+            }
+            found = true;
+        }
+    }
+    found
+}
+
 fn find<'a>(state: &'a arcula_core::State, o: &Options, name: &str) -> Option<&'a Base> {
     state
         .bases
@@ -274,9 +307,15 @@ pub fn migrate(store: &mut Store, o: &Options) -> Result<Value, String> {
     for (which, name, base) in [(Retired::SignsV2, SIGNS_V2, v2), (Retired::SignsV1, SIGNS_V1, v1)] {
         let Some(base) = base else { continue };
         let (mut written, mut already, mut refused, mut different, mut kept_words) = (0, 0, Vec::new(), Vec::new(), Vec::new());
+        let mut by_hand = 0;
         let read = base.active_count();
         for row in base.active_rows() {
             let id = format!("{}:{}", which.kind(), row.id);
+            if carried_by_hand(&state, o, row) {
+                // Already carried by an earlier manual migration: writing it again would double it.
+                by_hand += 1;
+                continue;
+            }
             let mapped = match legacy::symptom_from_legacy(&row.values, &id, ORIGIN, which.kind()) {
                 Ok(mapped) => mapped,
                 Err(reason) => {
@@ -311,7 +350,7 @@ pub fn migrate(store: &mut Store, o: &Options) -> Result<Value, String> {
         }
         merged.insert(
             name.to_owned(),
-            json!({ "lues": read, "ecrites": written, "deja_presentes": already, "refusees": refused, "differentes": different,
+            json!({ "lues": read, "ecrites": written, "deja_presentes": already, "reprises_a_la_main": by_hand, "refusees": refused, "differentes": different,
                     "severite_conservee": { "lignes": kept_words.len(), "valeurs": kept_words } }),
         );
     }
