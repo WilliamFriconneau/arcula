@@ -96,10 +96,19 @@ impl Kind {
         }
         // The name only tells programs on this computer apart: every return address must be
         // loopback, exactly what `valid_redirect` accepts for plain http (a host whitelist,
-        // not just any http:// address).
+        // not just any http:// address). The name stays a display hint, not a trust signal:
+        // a program running on this computer can borrow another one's name (accepted design,
+        // the consent page shows the declared name anyway), but a remote application cannot
+        // receive a loopback callback, and since the vscode.dev fix it cannot borrow a name
+        // either.
         let loopback = |uri: &str| {
             let Some(rest) = uri.strip_prefix("http://") else { return false };
             let authority = rest.split(['/', '?', '#']).next().unwrap_or("");
+            // Userinfo and backslashes change the real host: reject them, like
+            // `valid_redirect` does at registration and `mistral_host` does for Mistral.
+            if authority.contains(['@', '\\']) {
+                return false;
+            }
             let host = if authority.starts_with('[') {
                 authority.find(']').map(|i| &authority[..=i]).unwrap_or("")
             } else {
@@ -418,6 +427,13 @@ mod tests {
         // not just any http:// host.
         assert_eq!(of("Codex", &["http://192.0.2.1:4000/callback"]), Kind::Other);
         assert_eq!(of("Gemini CLI MCP Client", &["https://vscode.dev/redirect"]), Kind::VsCode);
+        // Userinfo and look-alike hosts do not open the name comparison either.
+        assert_eq!(of("Codex", &["http://127.0.0.1:80@evil/cb"]), Kind::Other);
+        assert_eq!(of("Codex", &["http://127.0.0.1.evil/cb"]), Kind::Other);
+        assert_eq!(of("Codex", &["http://[::1]:8080/cb"]), Kind::Codex);
+        // A local program can borrow a name (accepted design, display hint only): a mixed
+        // loopback + vscode.dev client is still classified by its name.
+        assert_eq!(of("Codex", &["http://127.0.0.1:4000/cb", "https://vscode.dev/redirect"]), Kind::Codex);
         // A borrowed name, a look-alike host or a mixed list is not Claude.
         assert_eq!(of("Claude", &["https://example.test/callback"]), Kind::Other);
         assert_eq!(of("Claude", &["https://claude.ai.example.test/callback"]), Kind::Other);
