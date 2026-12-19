@@ -116,6 +116,8 @@ impl Kind {
             };
             matches!(host, "127.0.0.1" | "localhost" | "[::1]")
         };
+        // Known limit: an https loopback return (https://127.0.0.1:port) is not recognized as
+        // local. No documented client uses it (they all use plain http loopback).
         // A client that also returns to vscode.dev (VS Code desktop and web in one
         // registration) stays a local program: its loopback part is on this computer.
         let local = !redirects.is_empty()
