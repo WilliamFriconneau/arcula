@@ -431,6 +431,7 @@ mod tests {
         assert_eq!(of("Codex", &["http://127.0.0.1:80@evil/cb"]), Kind::Other);
         assert_eq!(of("Codex", &["http://127.0.0.1.evil/cb"]), Kind::Other);
         assert_eq!(of("Codex", &["http://[::1]:8080/cb"]), Kind::Codex);
+        assert_eq!(of("Codex", &["http://[::1]@evil/cb"]), Kind::Other);
         // A local program can borrow a name (accepted design, display hint only): a mixed
         // loopback + vscode.dev client is still classified by its name.
         assert_eq!(of("Codex", &["http://127.0.0.1:4000/cb", "https://vscode.dev/redirect"]), Kind::Codex);
