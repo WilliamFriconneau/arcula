@@ -2724,40 +2724,44 @@ mod tests {
 
     #[test]
     fn state_cache_byte_budget_evicts_least_recently_used() {
-        let dir_a = tempfile::tempdir().unwrap();
-        let dir_b = tempfile::tempdir().unwrap();
-        let path_a = dir_a.path().join("arcula.db");
-        let path_b = dir_b.path().join("arcula.db");
-        let mut store_a = Store::open(&path_a).unwrap();
-        let mut store_b = Store::open(&path_b).unwrap();
-        for i in 0..8 {
-            store_a.append("alice", "inbox", EventKind::NoteCreated, "test", payload(&format!("a{i}"))).unwrap();
-            store_b.append("bob", "inbox", EventKind::NoteCreated, "test", payload(&format!("b{i}"))).unwrap();
-        }
-        // A local cache, never the process-wide one: parallel tests cannot evict these
-        // entries, and this test cannot evict theirs.
-        let entry_a = store_a.fresh(path_a.to_str().unwrap()).unwrap();
-        let entry_b = store_b.fresh(path_b.to_str().unwrap()).unwrap();
-        let bytes_a = entry_a.bytes;
-        let bytes_b = entry_b.bytes;
-        assert!(bytes_a > 0 && bytes_b > 0);
-        let slot_a = Arc::new(Slot::default());
-        let slot_b = Arc::new(Slot::default());
-        slot_a.put(entry_a);
-        slot_b.put(entry_b);
-        let key_a = path_a.to_str().unwrap().to_string();
-        let key_b = path_b.to_str().unwrap().to_string();
+        // Three states of decreasing size, inserted oldest first: A (largest, oldest),
+        // then B, then C (smallest, newest). A local cache, never the process-wide
+        // one: parallel tests cannot evict these entries, and this test cannot evict
+        // theirs. The wiring state_with_budget -> enforce_state_cache_budget is not
+        // covered here (it needs the process-wide cache); accepted for this POC.
         let mut map: HashMap<String, (u64, Arc<Slot>)> = HashMap::new();
-        map.insert(key_a.clone(), (tick(), slot_a));
-        map.insert(key_b.clone(), (tick(), slot_b));
-        // A budget that fits only one of the two states: the least recently used other
-        // state (B) is evicted, the most recently used (A) stays.
-        evict_lru(&mut map, &key_a, bytes_a.max(bytes_b));
-        assert!(map.contains_key(&key_a));
-        assert!(!map.contains_key(&key_b));
+        let mut keys = Vec::new();
+        let mut sizes = Vec::new();
+        for (name, count) in [("a", 8usize), ("b", 6), ("c", 4)] {
+            let dir = tempfile::tempdir().unwrap();
+            let path = dir.path().join("arcula.db");
+            let mut store = Store::open(&path).unwrap();
+            for i in 0..count {
+                store.append("alice", "inbox", EventKind::NoteCreated, "test", payload(&format!("{name}{i}"))).unwrap();
+            }
+            let entry = store.fresh(path.to_str().unwrap()).unwrap();
+            assert!(entry.bytes > 0);
+            sizes.push(entry.bytes);
+            let slot = Arc::new(Slot::default());
+            slot.put(entry);
+            let key = path.to_str().unwrap().to_string();
+            map.insert(key.clone(), (tick(), slot));
+            keys.push(key);
+        }
+        let (key_a, key_b, key_c) = (&keys[0], &keys[1], &keys[2]);
+        let (bytes_a, bytes_b, bytes_c) = (sizes[0], sizes[1], sizes[2]);
+        assert!(bytes_a > bytes_b && bytes_b > bytes_c);
+        // A budget that fits A (kept) and C but not B. A is the oldest entry overall,
+        // so only the `keep` protection saves it; among the two candidates the least
+        // recently used (B, older than C) is evicted and the total then fits.
+        evict_lru(&mut map, key_a, bytes_a + bytes_c);
+        assert!(map.contains_key(key_a));
+        assert!(!map.contains_key(key_b));
+        assert!(map.contains_key(key_c));
         // A single state larger than the budget stays cached.
-        evict_lru(&mut map, &key_a, 1);
-        assert!(map.contains_key(&key_a));
+        evict_lru(&mut map, key_a, 1);
+        assert!(map.contains_key(key_a));
+        assert_eq!(map.len(), 1);
     }
 
     #[test]
