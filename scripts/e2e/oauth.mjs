@@ -106,7 +106,7 @@ try {
   // Compte Loculus sans mémoire : jamais de création en silence, une proposition claire et refusable.
   await page.waitForURL((u) => u.pathname === "/auth/loculus/callback", { timeout: 8000 });
   const offer = await text(page);
-  assert.ok(offer.includes("Créer ma mémoire Arcula") && /mémoire personnelle/.test(offer), "la création de mémoire est proposée : " + offer.slice(0, 200));
+  assert.ok(offer.includes("Créer ma mémoire Loculus Mem") && /mémoire personnelle/.test(offer), "la création de mémoire est proposée : " + offer.slice(0, 200));
   assert.ok(!offer.includes("Connexion impossible"), "plus de « Connexion impossible » pour un compte sans mémoire");
   assert.equal(consumed, false, "rien n'est créé ni consommé avant le clic");
   await shoot(page, "1b-creer-memoire");
@@ -116,11 +116,11 @@ try {
   // On recommence la même demande, puis on accepte.
   await page.goto(authorize(state1));
   await page.getByRole("link", { name: "Continuer" }).click();
-  await page.getByRole("button", { name: "Créer ma mémoire Arcula" }).click();
+  await page.getByRole("button", { name: "Créer ma mémoire Loculus Mem" }).click();
   await page.waitForURL((u) => u.pathname === "/authorize", { timeout: 8000 }).catch(async () => { throw new Error("après Loculus on arrive sur " + page.url() + " : " + (await text(page)).slice(0, 160)); });
   const consent = await text(page);
   assert.ok(consent.includes("Autoriser l'accès") && consent.includes("Application d'essai"), "la page d'accord nomme l'application : " + consent.slice(0, 200));
-  assert.ok(/Loculus/.test(consent) && /Arcula/.test(consent) && /mémoire/.test(consent), "la page d'accord explique Loculus et Arcula");
+  assert.ok(/Loculus/.test(consent) && /Loculus Mem/.test(consent) && /mémoire/.test(consent), "la page d'accord explique Loculus et Loculus Mem");
   assert.ok(!consent.includes("Mot de passe"), "aucun formulaire de mot de passe");
   assert.ok(!/membre-[0-9a-f]{8}/.test(consent) && consent.includes("membre@exemple.test"), "la personne est nommée par son adresse, jamais par un identifiant");
   assert.ok(consent.includes("vous reviendrez dans Application d'essai") && !consent.includes("127.0.0.1:9"), "pas d'adresse technique de retour : " + consent);

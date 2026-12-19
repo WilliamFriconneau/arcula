@@ -198,7 +198,7 @@ fn nav_html(
         r##"<a class="skip" href="#contenu">{skip}</a>
 <header class="top">
   <div class="bar">
-    <a class="brand" href="/app">{logo}<span>Arcula</span></a>
+    <a class="brand" href="/app">{logo}<span>Loculus Mem</span></a>
     <nav class="tabs" aria-label="{menu_label}">{tabs}</nav>
     <form class="find" role="search" method="get" action="/app/search">
       <input type="search" name="q" value="{query}" placeholder="{search_placeholder}" aria-label="{search_label}" enterkeyhint="search">
