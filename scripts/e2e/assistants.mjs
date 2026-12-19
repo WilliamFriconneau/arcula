@@ -31,7 +31,7 @@ c=sqlite3.connect(sys.argv[1],timeout=10); n=int(time.time()); i="arcula_"+uuid.
 c.execute("insert into oauth_clients(client_id,name,redirect_uris,created_at) values(?,?,?,?)",(i,sys.argv[2],sys.argv[3],n))
 c.execute("insert into oauth_tokens(token_hash,kind,client_id,account,scopes,created_at,expires_at,last_used_at) values(?,?,?,?,?,?,?,?)",(uuid.uuid4().hex,"access",i,"essai",sys.argv[4],n-5*86400,n+86400,n))
 c.commit()`, join(dir, "arcula.db"), name, redirect, scopes]);
-const ids = ["claude", "chatgpt", "claude-code", "codex", "mistral", "vscode", "autre"];
+const ids = ["claude", "chatgpt", "claude-code", "codex", "mistral", "gemini", "vscode", "autre"];
 let browser;
 
 try {
@@ -120,12 +120,16 @@ try {
   connect("ChatGPT", "https://chatgpt.com/connector/oauth/exemple");
   connect("ChatGPT", "https://chatgpt.com/connector/oauth/exemple2", "read");
   connect("Mistral Vibe", "https://chat.mistral.ai/connectors/oauth/exemple");
+  connect("Gemini CLI MCP Client", "http://localhost:47823/oauth/callback");
+  // L'adresse de retour de gemini.google.com n'est pas documentée : la connexion web reste dans « Autre ».
+  connect("Gemini", "https://gemini.google.com/apps/oauth/exemple");
   connect("Carnet de terrain", "http://127.0.0.1:4100/callback");
   connect("Un outil au nom vraiment très long pour vérifier le retour à la ligne", "http://127.0.0.1:4200/callback", "read write deposit");
   await tour("branche");
   assert.equal(await page.locator('[data-assistant="chatgpt"] .badge').innerText(), "2 connexions");
-  assert.equal(await page.locator('[data-assistant="autre"] .badge').innerText(), "2 connectées");
+  assert.equal(await page.locator('[data-assistant="autre"] .badge').innerText(), "3 connectées");
   assert.equal(await page.locator('[data-assistant="mistral"] .badge').innerText(), "Connecté");
+  assert.equal(await page.locator('[data-assistant="gemini"] .badge').innerText(), "Connecté");
   assert.equal(await page.locator('[data-assistant="codex"] .badge').count(), 0);
 
   await page.click('[data-open="connecter-claude"]');
