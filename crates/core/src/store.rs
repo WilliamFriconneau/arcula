@@ -188,11 +188,36 @@ const STATE_CACHE_MAX: usize = 4;
 /// How long a caller waits for another one that is building the first copy.
 const STATE_WAIT: std::time::Duration = std::time::Duration::from_millis(1500);
 
+/// Approximate byte budget of the state cache. The cache holds full in-memory replays of
+/// database journals: measured on 2026-12-19, one replay of the main account database costs
+/// ~235 MiB of anonymous memory and the production process held 618 MB with two or three
+/// cached states. The default keeps about two large states and bounds the cache-driven
+/// share of the process memory. Override with ARCULA_STATE_CACHE_BYTES (bytes).
+const DEFAULT_STATE_CACHE_BYTES: usize = 512 * 1024 * 1024;
+
+fn state_cache_budget() -> usize {
+    static BUDGET: OnceLock<usize> = OnceLock::new();
+    *BUDGET.get_or_init(|| {
+        std::env::var("ARCULA_STATE_CACHE_BYTES")
+            .ok()
+            .and_then(|value| value.parse().ok())
+            .unwrap_or(DEFAULT_STATE_CACHE_BYTES)
+    })
+}
+
+/// Rough heap size of one journal event for the cache budget: its JSON payload plus a
+/// fixed per-event overhead. An approximation, only used to bound the cache.
+fn event_bytes(event: &Event) -> usize {
+    event.payload.to_string().len() + 256
+}
+
 #[derive(Clone)]
 struct CachedState {
     seq: i64,
     hash: String,
     state: Arc<State>,
+    /// Approximate heap bytes of the replayed state, for the cache byte budget.
+    bytes: usize,
 }
 
 /// One per database file. The mutex guards memory work only (a pointer swap, or new events
@@ -256,6 +281,7 @@ impl Slot {
             known.seq = last.seq;
             known.hash = last.hash.clone();
         }
+        known.bytes += events.iter().map(event_bytes).sum::<usize>();
         Some(Ok(known.state.clone()))
     }
 
@@ -273,6 +299,38 @@ fn tick() -> u64 {
 fn state_cache() -> &'static Mutex<HashMap<String, (u64, Arc<Slot>)>> {
     static CACHE: OnceLock<Mutex<HashMap<String, (u64, Arc<Slot>)>>> = OnceLock::new();
     CACHE.get_or_init(|| Mutex::new(HashMap::new()))
+}
+
+/// Evicts least recently used cached states while the cache exceeds its byte budget.
+/// The state just written (`keep`) is never evicted; a single state larger than the
+/// budget stays cached, because evicting everything else would not bring it under.
+fn enforce_state_cache_budget(keep: &str, budget: usize) {
+    let mut map = state_cache().lock().unwrap_or_else(|e| e.into_inner());
+    loop {
+        let total: usize = map.values().map(|(_, slot)| slot.get().map(|entry| entry.bytes).unwrap_or(0)).sum();
+        if total <= budget || map.len() <= 1 {
+            return;
+        }
+        let Some(oldest) = map
+            .iter()
+            .filter(|(path, _)| path.as_str() != keep)
+            .min_by_key(|(_, (used, _))| *used)
+            .map(|(path, _)| path.clone())
+        else {
+            return;
+        };
+        map.remove(&oldest);
+    }
+}
+
+#[cfg(test)]
+fn state_cache_entry_bytes(path: &str) -> Option<usize> {
+    state_cache()
+        .lock()
+        .unwrap_or_else(|e| e.into_inner())
+        .get(path)
+        .and_then(|(_, slot)| slot.get())
+        .map(|entry| entry.bytes)
 }
 
 /// Tests only: makes the next full replay of one database file slow (once).
@@ -2451,6 +2509,10 @@ impl Store {
     /// another caller holds during slow disk access. At most one caller builds the first
     /// copy; the others wait a bounded time for it, then build their own.
     pub fn state(&self) -> Result<Arc<State>> {
+        self.state_with_budget(state_cache_budget())
+    }
+
+    fn state_with_budget(&self, budget: usize) -> Result<Arc<State>> {
         // A dashboard whose stored JSON is unreadable is isolated, not fatal.
         let Some(path) = self.conn.path().filter(|p| !p.is_empty()).map(str::to_owned) else {
             return Ok(Arc::new(State::replay(&self.events_inner(false)?)?));
@@ -2476,7 +2538,9 @@ impl Store {
                         return Ok(shared);
                     }
                 } else if let Some(result) = slot.advance(seq, &hash, &events) {
-                    return result;
+                    let state = result?;
+                    enforce_state_cache_budget(&path, budget);
+                    return Ok(state);
                 }
             }
         }
@@ -2504,6 +2568,7 @@ impl Store {
         let shared = entry.state.clone();
         slot.put(entry);
         drop(building);
+        enforce_state_cache_budget(&path, budget);
         Ok(shared)
     }
 
@@ -2513,9 +2578,10 @@ impl Store {
         #[cfg(not(test))]
         let _ = path;
         let events = self.events_inner(false)?;
+        let bytes = events.iter().map(event_bytes).sum();
         let state = State::replay(&events)?;
         let (seq, hash) = events.last().map(|e| (e.seq, e.hash.clone())).unwrap_or((0, String::new()));
-        Ok(CachedState { seq, hash, state: Arc::new(state) })
+        Ok(CachedState { seq, hash, state: Arc::new(state), bytes })
     }
 
     /// The journal rows after `seq`, or None when `(seq, hash)` is no longer a row of this journal.
@@ -2563,6 +2629,7 @@ impl Store {
             entry.seq = last.seq;
             entry.hash = last.hash.clone();
         }
+        entry.bytes += events.iter().map(event_bytes).sum::<usize>();
         Some(Ok(entry))
     }
 
@@ -2651,6 +2718,38 @@ mod tests {
         let state = store.state().unwrap();
         assert_eq!(state.broken_dashboards.len(), 1);
         assert_eq!(state.notes.len(), 1);
+    }
+
+    #[test]
+    fn state_cache_byte_budget_evicts_least_recently_used() {
+        let dir_a = tempfile::tempdir().unwrap();
+        let dir_b = tempfile::tempdir().unwrap();
+        let path_a = dir_a.path().join("arcula.db");
+        let path_b = dir_b.path().join("arcula.db");
+        let mut store_a = Store::open(&path_a).unwrap();
+        let mut store_b = Store::open(&path_b).unwrap();
+        for i in 0..8 {
+            store_a.append("alice", "inbox", EventKind::NoteCreated, "test", payload(&format!("a{i}"))).unwrap();
+            store_b.append("bob", "inbox", EventKind::NoteCreated, "test", payload(&format!("b{i}"))).unwrap();
+        }
+        let _ = store_a.state().unwrap();
+        let _ = store_b.state().unwrap();
+        let key_a = path_a.to_str().unwrap();
+        let key_b = path_b.to_str().unwrap();
+        let bytes_a = state_cache_entry_bytes(key_a).unwrap();
+        let bytes_b = state_cache_entry_bytes(key_b).unwrap();
+        assert!(bytes_a > 0 && bytes_b > 0);
+        // A budget that fits only one of the two states: writing to A makes it the most
+        // recently used, so the least recently used other state (B) is evicted.
+        let budget = bytes_a.max(bytes_b);
+        store_a.append("alice", "inbox", EventKind::NoteCreated, "test", payload("a+")).unwrap();
+        let _ = store_a.state_with_budget(budget).unwrap();
+        assert!(state_cache_entry_bytes(key_a).is_some());
+        assert!(state_cache_entry_bytes(key_b).is_none());
+        // A single state larger than the budget stays cached.
+        store_a.append("alice", "inbox", EventKind::NoteCreated, "test", payload("a++")).unwrap();
+        let _ = store_a.state_with_budget(1).unwrap();
+        assert!(state_cache_entry_bytes(key_a).is_some());
     }
 
     #[test]
