@@ -333,6 +333,8 @@ const SHELL_CSS: &str = r#"
   .sr { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); white-space: nowrap; }
   .logo-ai { width: 1.5rem; height: 1.5rem; flex: none; fill: currentColor; }
   .logo-ai.claude { fill: #d97757; }
+  .logo-ai.mistral { fill: #fa520f; }
+  .logo-ai.gemini { fill: #8e75b2; }
   .assistants { list-style: none; padding: 0; margin: 1.5rem 0; background: var(--surface); border: 1px solid var(--line); border-radius: var(--radius); box-shadow: var(--shadow); }
   .assistants li { display: flex; align-items: center; gap: 1rem; padding: 1rem 1.25rem; border-bottom: 1px solid var(--line); }
   .assistants li:last-child { border-bottom: 0; }

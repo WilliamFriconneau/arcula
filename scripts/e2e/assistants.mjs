@@ -3,13 +3,15 @@
 // accès, sur ordinateur et téléphone. Données inventées, instance jetable.
 //
 //   node assistants.mjs ../../target/debug/arcula      (SHOTS=dossier garde des captures,
-//   E2E_BROWSER=webkit choisit le moteur, E2E_BROWSER_WS un navigateur déjà lancé)
+//   E2E_BROWSER=webkit choisit le moteur, E2E_BROWSER_WS un navigateur déjà lancé,
+//   E2E_PUBLIC_URL=http://127.0.0.1:PORT exerce l'avertissement d'adresse non publique)
 import { spawn, execFileSync } from "node:child_process";
 import { mkdtempSync, mkdirSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
 import { createRequire } from "node:module";
 import assert from "node:assert/strict";
+import { isIP } from "node:net";
 
 const require = createRequire(import.meta.url);
 const playwright = require(process.env.PLAYWRIGHT_PATH || "playwright");
@@ -17,7 +19,22 @@ const engine = playwright[process.env.E2E_BROWSER || "chromium"];
 const binary = resolve(process.argv[2] || "../../target/debug/arcula");
 const port = Number(process.env.E2E_PORT || 18796);
 const url = `http://127.0.0.1:${port}`;
-const address = "https://memoire.example.org";
+const address = process.env.E2E_PUBLIC_URL || "https://memoire.example.org";
+// Miroir du contrôle Rust : seules les adresses HTTPS publiques sur le port 443 sont acceptées.
+function reachableFromOutside(address) {
+  if (address.length > 2000 || address.includes("#") || address.includes("\\") || /\s/.test(address)) return false;
+  try {
+    const parsed = new URL(address);
+    if (parsed.protocol !== "https:" || parsed.username || parsed.password || (parsed.port && parsed.port !== "443")) return false;
+    const host = parsed.hostname.replace(/\.$/, "").toLowerCase();
+    if (!host || host.startsWith("[") || isIP(host)) return false;
+    if (["localhost", ".local", ".lan", ".home", ".internal", ".localhost"].some((end) => host === end.replace(/^\./, "") || host.endsWith(end))) return false;
+    return host.includes(".") && host.split(".").every((label) => label && !label.startsWith("-") && !label.endsWith("-") && /^[a-z0-9-]+$/.test(label));
+  } catch {
+    return false;
+  }
+}
+const warnExpected = !reachableFromOutside(address);
 const shots = process.env.SHOTS;
 const dir = mkdtempSync(join(tmpdir(), "arcula-assistants-"));
 const env = { ...process.env, ARCULA_DB: join(dir, "arcula.db"), ARCULA_DATA_DIR: dir, ARCULA_PUBLIC_URL: address };
@@ -31,7 +48,7 @@ c=sqlite3.connect(sys.argv[1],timeout=10); n=int(time.time()); i="arcula_"+uuid.
 c.execute("insert into oauth_clients(client_id,name,redirect_uris,created_at) values(?,?,?,?)",(i,sys.argv[2],sys.argv[3],n))
 c.execute("insert into oauth_tokens(token_hash,kind,client_id,account,scopes,created_at,expires_at,last_used_at) values(?,?,?,?,?,?,?,?)",(uuid.uuid4().hex,"access",i,"essai",sys.argv[4],n-5*86400,n+86400,n))
 c.commit()`, join(dir, "arcula.db"), name, redirect, scopes]);
-const ids = ["claude", "chatgpt", "claude-code", "codex", "vscode", "autre"];
+const ids = ["claude", "chatgpt", "claude-code", "codex", "mistral", "gemini", "vscode", "autre"];
 let browser;
 
 try {
@@ -86,10 +103,27 @@ try {
   };
 
   await tour("vide");
-  const link = new URL(await page.locator("#connecter-claude a.btn").getAttribute("href"));
-  assert.equal(link.origin + link.pathname, "https://claude.ai/customize/connectors");
-  assert.equal(link.searchParams.get("modal"), "add-custom-connector");
-  assert.equal(link.searchParams.get("connectorUrl"), `${address}/mcp`);
+  for (const [id, name] of [["mistral", "Mistral"], ["gemini", "Gemini"]]) {
+    assert.equal(await page.locator(`[data-assistant="${id}"] svg.logo-ai`).count(), 1, `${id} : logo`);
+    assert.equal(await page.locator(`[data-assistant="${id}"] button`).getAttribute("aria-label"), `Connecter ${name}`, `${id} : bouton Connecter`);
+  }
+  assert.equal(await page.locator('#connecter-mistral a[href="https://docs.mistral.ai/vibe/code/cli/mcp-servers"]').count(), 1, "documentation Vibe CLI");
+  assert.ok((await page.locator("#connecter-mistral").textContent()).includes("vibe mcp add arcula --transport streamable-http --url"), "commande Vibe");
+  assert.ok((await page.locator("#connecter-gemini").textContent()).includes("gemini mcp add --transport http arcula"), "commande Gemini CLI");
+  assert.ok((await page.locator("#connecter-gemini").textContent()).includes("/mcp auth arcula"), "authentification Gemini CLI");
+  assert.equal(await page.locator('#connecter-gemini a[href="https://github.com/google-gemini/gemini-cli/blob/main/docs/tools/mcp-server.md"]').count(), 1, "documentation Gemini CLI");
+  // Avec une adresse non publique, les cartes dont le web appelle depuis internet affichent l'avertissement.
+  if (warnExpected) {
+    for (const id of ["mistral", "gemini"]) {
+      assert.ok((await page.locator(`#connecter-${id}`).textContent()).includes("ne peut pas joindre"), `${id} : avertissement adresse non publique`);
+    }
+  }
+  if (!warnExpected) {
+    const link = new URL(await page.locator("#connecter-claude a.btn").getAttribute("href"));
+    assert.equal(link.origin + link.pathname, "https://claude.ai/customize/connectors");
+    assert.equal(link.searchParams.get("modal"), "add-custom-connector");
+    assert.equal(link.searchParams.get("connectorUrl"), `${address}/mcp`);
+  }
 
   // La croix et le fond ferment ; « Nouvelle clé » depuis « Autre » remplace la fenêtre.
   await page.click('[data-open="connecter-claude"]');
@@ -119,11 +153,23 @@ try {
 
   connect("ChatGPT", "https://chatgpt.com/connector/oauth/exemple");
   connect("ChatGPT", "https://chatgpt.com/connector/oauth/exemple2", "read");
+  connect("Mistral Vibe", "https://chat.mistral.ai/connectors/oauth/exemple");
+  connect("Gemini CLI MCP Client", "http://localhost:47823/oauth/callback");
+  await page.goto(url + "/connexions");
+  assert.equal(await page.locator('[data-assistant="mistral"] .badge').innerText(), "Connecté", "Mistral web seul");
+  assert.equal(await page.locator('[data-assistant="gemini"] .badge').innerText(), "Connecté", "Gemini CLI seul");
+  assert.equal(await page.locator('[data-assistant="autre"] .badge').count(), 0, "aucun de ces clients dans Autre");
+  connect("Gemini", "https://gemini.google.com/apps/oauth/exemple");
+  await page.goto(url + "/connexions");
+  assert.equal(await page.locator('[data-assistant="gemini"] .badge').innerText(), "2 connexions", "Gemini web ajouté à Gemini CLI");
+  assert.equal(await page.locator('[data-assistant="autre"] .badge').count(), 0, "Gemini web reconnu sur la carte");
   connect("Carnet de terrain", "http://127.0.0.1:4100/callback");
   connect("Un outil au nom vraiment très long pour vérifier le retour à la ligne", "http://127.0.0.1:4200/callback", "read write deposit");
   await tour("branche");
   assert.equal(await page.locator('[data-assistant="chatgpt"] .badge').innerText(), "2 connexions");
   assert.equal(await page.locator('[data-assistant="autre"] .badge').innerText(), "2 connectées");
+  assert.equal(await page.locator('[data-assistant="mistral"] .badge').innerText(), "Connecté");
+  assert.equal(await page.locator('[data-assistant="gemini"] .badge').innerText(), "2 connexions");
   assert.equal(await page.locator('[data-assistant="codex"] .badge').count(), 0);
 
   await page.click('[data-open="connecter-claude"]');

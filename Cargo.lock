@@ -133,7 +133,7 @@ dependencies = [
 
 [[package]]
 name = "arcula-core"
-version = "0.1.50"
+version = "0.1.51"
 dependencies = [
  "im",
  "rusqlite",
@@ -147,7 +147,7 @@ dependencies = [
 
 [[package]]
 name = "arcula-server"
-version = "0.1.50"
+version = "0.1.51"
 dependencies = [
  "arcula-core",
  "argon2 0.5.3",
@@ -178,6 +178,7 @@ dependencies = [
  "tracing",
  "tracing-subscriber",
  "ureq",
+ "url",
  "uuid",
  "webauthn-rs",
 ]
