@@ -89,7 +89,7 @@ impl Kind {
             return Kind::ChatGpt;
         }
         // Mistral Vibe on the web calls from Mistral's own servers; its command line returns to this computer.
-        let mistral_host = |host: &str| host == "mistral.ai" || host.ends_with(".mistral.ai");
+        let mistral_host = |host: &str| !host.contains(['@', '\\']) && (host == "mistral.ai" || host.ends_with(".mistral.ai"));
         if !redirects.is_empty()
             && redirects.iter().all(|uri| {
                 uri.strip_prefix("https://").and_then(|rest| rest.split(['/', '?', '#']).next()).is_some_and(mistral_host)
@@ -105,7 +105,7 @@ impl Kind {
             Kind::ClaudeCode
         } else if name.starts_with("codex") {
             Kind::Codex
-        } else if name.starts_with("mistral") || name.starts_with("vibe") {
+        } else if name.starts_with("mistral") || name == "vibe" {
             Kind::Mistral
         } else if name.starts_with("visual studio code") || name.starts_with("vs code") {
             Kind::VsCode
@@ -183,7 +183,7 @@ fn guide(kind: Kind, base: &str) -> String {
     let address = format!("{base}/mcp");
     let shown = escape(&address);
     let authorize = "Quand Arcula s'ouvre, cochez les droits à donner, puis <strong>Autoriser</strong>.".to_string();
-    if matches!(kind, Kind::Claude | Kind::ChatGpt | Kind::Mistral) && !reachable_from_outside(base) {
+    if matches!(kind, Kind::Claude | Kind::ChatGpt) && !reachable_from_outside(base) {
         return format!(
             "<p class=\"alert warn\">{} se connecte depuis internet et ne peut pas joindre <code>{shown}</code>. Ouvrez Arcula par une adresse publique en https, sans numéro de port. <a href=\"/brancher\">Voir le guide</a></p>",
             kind.name()
@@ -221,12 +221,16 @@ fn guide(kind: Kind, base: &str) -> String {
         Kind::Mistral => format!(
             "<h3>Sur le web (Vibe, mode Work)</h3>{}<p class=\"muted small\">L'ajout est réservé à l'administrateur : en offre gratuite ou Pro, c'est le titulaire du compte. Mistral détecte tout seul la connexion OAuth.</p>\
 <h3>En ligne de commande (Vibe)</h3>{}{}",
-            steps(&[
+            if reachable_from_outside(base) {
+                steps(&[
                 format!("Copiez l'adresse.<pre data-copy>{shown}</pre>"),
                 "Ouvrez la page <strong>Connectors</strong> de Mistral, cliquez sur <strong>+ Add Connector</strong>, puis sur l'onglet <strong>Custom MCP Connector</strong>.".to_string(),
                 "Nommez-le <code>arcula</code> (sans espace), collez l'adresse dans <strong>Server URL</strong> et cliquez sur <strong>Connect</strong>.".to_string(),
                 authorize.clone(),
-            ]),
+                ])
+            } else {
+                format!("<p class=\"alert warn\">Le mode Work se connecte depuis internet et ne peut pas joindre <code>{shown}</code>. Ouvrez Arcula par une adresse publique en https, sans numéro de port, ou passez par la ligne de commande ci-dessous. <a href=\"/brancher\">Voir le guide</a></p>")
+            },
             steps(&[
                 format!("Copiez cette commande et lancez-la dans un terminal : le navigateur s'ouvre.<pre data-copy>vibe mcp add arcula --url {shown}</pre>"),
                 authorize,
@@ -392,6 +396,8 @@ mod tests {
         assert_eq!(of("Vibe", &["http://127.0.0.1:47823/callback"]), Kind::Mistral);
         assert_eq!(of("Mistral", &["https://mistral.ai.example.test/cb"]), Kind::Other);
         assert_eq!(of("Mistral", &["https://mistral.ai@example.test/cb"]), Kind::Other);
+        assert_eq!(of("Mistral", &["https://example.test\\@x.mistral.ai/cb"]), Kind::Other);
+        assert_eq!(of("Vibe Coding Tool", &["http://127.0.0.1:1/cb"]), Kind::Other);
         assert_eq!(of("Mistral", &["https://example.test/cb"]), Kind::Other);
         assert_eq!(of("Mistral", &["https://mistral.ai/cb", "https://example.test/cb"]), Kind::Other);
         assert_eq!(of("Visual Studio Code", &["http://127.0.0.1:33418", "https://vscode.dev/redirect"]), Kind::VsCode);
