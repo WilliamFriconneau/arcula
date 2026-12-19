@@ -52,7 +52,7 @@ impl Kind {
         match self {
             Kind::Claude => "Web, ordinateur et mobile",
             Kind::ChatGpt => "À ajouter depuis le web",
-            Kind::Gemini => "Sur le web ou en ligne de commande",
+            Kind::Gemini => "En ligne de commande (Gemini CLI)",
             Kind::ClaudeCode | Kind::Codex => "Sur ordinateur",
             Kind::VsCode => "Sur ordinateur",
             Kind::Other => "Mistral et autres",
@@ -88,9 +88,29 @@ impl Kind {
         if all_on(&["chatgpt.com", "chat.openai.com"]) {
             return Kind::ChatGpt;
         }
-        // Plain http is accepted for this computer only (see `valid_redirect`).
+        // VS Code on the web returns to vscode.dev, which belongs to Microsoft: the return
+        // address proves it, whatever name the client declares. A remote application cannot
+        // borrow a command-line name through this address.
+        if !redirects.is_empty() && redirects.iter().all(|uri| uri == "https://vscode.dev/redirect") {
+            return Kind::VsCode;
+        }
+        // The name only tells programs on this computer apart: every return address must be
+        // loopback, exactly what `valid_redirect` accepts for plain http (a host whitelist,
+        // not just any http:// address).
+        let loopback = |uri: &str| {
+            let Some(rest) = uri.strip_prefix("http://") else { return false };
+            let authority = rest.split(['/', '?', '#']).next().unwrap_or("");
+            let host = if authority.starts_with('[') {
+                authority.find(']').map(|i| &authority[..=i]).unwrap_or("")
+            } else {
+                authority.split(':').next().unwrap_or("")
+            };
+            matches!(host, "127.0.0.1" | "localhost" | "[::1]")
+        };
+        // A client that also returns to vscode.dev (VS Code desktop and web in one
+        // registration) stays a local program: its loopback part is on this computer.
         let local = !redirects.is_empty()
-            && redirects.iter().all(|uri| uri.starts_with("http://") || uri == "https://vscode.dev/redirect");
+            && redirects.iter().all(|uri| loopback(uri) || uri == "https://vscode.dev/redirect");
         let name = if local { name.trim().to_lowercase() } else { String::new() };
         if name.starts_with("claude code") {
             Kind::ClaudeCode
@@ -213,23 +233,20 @@ fn guide(kind: Kind, base: &str) -> String {
             authorize,
         ]),
         Kind::Gemini => format!(
-            "<h3>Sur le web (gemini.google.com)</h3>{}<p class=\"muted small\">Les applications personnalisées sont réservées aux personnes majeures situées aux États-Unis, avec un compte Google personnel, en anglais.</p>\
-<h3>En ligne de commande (Gemini CLI)</h3>{}{}",
-            if reachable_from_outside(base) {
-                steps(&[
-                format!("Copiez l'adresse.<pre data-copy>{shown}</pre>"),
-                "Sur <strong>gemini.google.com</strong>, ouvrez <strong>Settings</strong>, puis <strong>Connected Apps</strong>.".to_string(),
-                "Sous <strong>Custom apps</strong>, choisissez <strong>Add a custom app</strong>, collez l'adresse, puis suivez les écrans.".to_string(),
-                authorize.clone(),
-                ])
-            } else {
-                format!("<p class=\"alert warn\">Gemini se connecte depuis internet et ne peut pas joindre <code>{shown}</code>. Ouvrez Arcula par une adresse publique en https, sans numéro de port, ou passez par la ligne de commande ci-dessous. <a href=\"/brancher\">Voir le guide</a></p>")
-            },
+            "<h3>En ligne de commande (Gemini CLI)</h3>{}\
+<h3>Sur le web (gemini.google.com)</h3>\
+<p class=\"muted small\">Une connexion web aboutit dans « Autre application », pas sur cette carte : Google ne documente pas son adresse de retour, donc Arcula ne peut pas la reconnaître. Parcours exact : Settings, puis Connected Apps, sous Custom apps choisir « Add a custom app », coller l'adresse ci-dessous et suivre les écrans.{}</p>\
+<pre data-copy>{shown}</pre>{}",
             steps(&[
                 format!("Copiez cette commande et lancez-la dans un terminal.<pre data-copy>gemini mcp add --transport http arcula {shown}</pre>"),
                 "Puis, dans Gemini CLI, authentifiez le serveur :<pre data-copy>/mcp auth arcula</pre>".to_string(),
                 authorize,
             ]),
+            if reachable_from_outside(base) {
+                ""
+            } else {
+                " Cette instance n'est pas joignable depuis internet : pour le web, ouvre Arcula par une adresse publique en https, sans numéro de port."
+            },
             "<p class=\"go\"><a class=\"touch\" href=\"https://support.google.com/gemini/answer/17209137?hl=en\" target=\"_blank\" rel=\"noopener\">Documentation de Google<span aria-hidden=\"true\"> ↗</span><span class=\"sr\"> (nouvel onglet)</span></a> <a class=\"touch\" href=\"https://github.com/google-gemini/gemini-cli/blob/main/docs/tools/mcp-server.md\" target=\"_blank\" rel=\"noopener\">Documentation de Gemini CLI<span aria-hidden=\"true\"> ↗</span><span class=\"sr\"> (nouvel onglet)</span></a></p>"
         ),
         Kind::VsCode => format!(
@@ -394,6 +411,13 @@ mod tests {
         // A remote application cannot borrow the command line name.
         assert_eq!(of("Gemini CLI MCP Client", &["https://example.test/cb"]), Kind::Other);
         assert_eq!(of("Visual Studio Code", &["http://127.0.0.1:33418", "https://vscode.dev/redirect"]), Kind::VsCode);
+        // A remote application cannot borrow a command-line name through vscode.dev:
+        // the return address proves VS Code on the web, nothing else.
+        assert_eq!(of("Codex", &["https://vscode.dev/redirect"]), Kind::VsCode);
+        // Only loopback return addresses let the name tell local programs apart,
+        // not just any http:// host.
+        assert_eq!(of("Codex", &["http://192.0.2.1:4000/callback"]), Kind::Other);
+        assert_eq!(of("Gemini CLI MCP Client", &["https://vscode.dev/redirect"]), Kind::VsCode);
         // A borrowed name, a look-alike host or a mixed list is not Claude.
         assert_eq!(of("Claude", &["https://example.test/callback"]), Kind::Other);
         assert_eq!(of("Claude", &["https://claude.ai.example.test/callback"]), Kind::Other);
