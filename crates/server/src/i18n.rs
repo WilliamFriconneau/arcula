@@ -930,16 +930,20 @@ pub(crate) const LOCULUS_SIGNED_IN: Label = Label(
 pub(crate) const LOCULUS_MEMORY_READY: Label =
     Label("Votre mémoire est prête", "Your memory is ready");
 pub(crate) const LOCULUS_MEMORY_CREATED: Label = Label(
-    "Votre mémoire Arcula est créée. Poursuite en cours…",
-    "Your Arcula memory is ready. Continuing…",
+    "Votre mémoire Loculus Mem est créée. Poursuite en cours…",
+    "Your Loculus Mem memory is ready. Continuing…",
 );
 pub(crate) const LOCULUS_CREATE: Label =
-    Label("Créer ma mémoire Arcula", "Create my Arcula memory");
+    Label("Créer ma mémoire Loculus Mem", "Create my Loculus Mem memory");
 pub(crate) const LOCULUS_NO_MEMORY: Label = Label(
-    "Vous êtes connecté avec Loculus, mais vous n'avez pas encore de mémoire Arcula.",
-    "You have signed in with Loculus. You do not have an Arcula memory yet.",
+    "Vous êtes connecté avec Loculus, mais vous n'avez pas encore de mémoire Loculus Mem.",
+    "You have signed in with Loculus. You do not have a Loculus Mem memory yet.",
 );
-pub(crate) const LOCULUS_MEMORY_DESCRIPTION: Label = Label("Arcula est votre mémoire personnelle : vos applications et votre IA peuvent y lire ou y ajouter des informations, avec votre accord.", "Arcula is your personal memory. With your permission, your apps and AI can read or add information there.");
+pub(crate) const LOCULUS_MEMORY_DESCRIPTION: Label = Label("Loculus Mem est votre mémoire personnelle : vos applications et votre IA peuvent y lire ou y ajouter des informations, avec votre accord.", "Loculus Mem is your personal memory. With your permission, your apps and AI can read or add information there.");
+pub(crate) const LOCULUS_MEM_BANNER: Label = Label(
+    "Loculus Mem remplace progressivement Arcula. Les liens, les comptes et les données restent inchangés.",
+    "Loculus Mem gradually replaces Arcula. Links, accounts and data remain unchanged.",
+);
 pub(crate) const LOCULUS_NOT_NOW: Label = Label("Pas maintenant", "Not now");
 pub(crate) const LOCULUS_NOT_CREATED: Label = Label("Rien n'a été créé", "No memory created");
 pub(crate) const LOCULUS_RETURN_LATER: Label = Label(
