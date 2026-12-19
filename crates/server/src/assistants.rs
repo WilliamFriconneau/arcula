@@ -481,6 +481,11 @@ mod tests {
         assert_eq!(of("Gemini CLI MCP Client", &["http://127.0.0.1:1/cb", "https://vscode.dev/redirect"]), Kind::Other);
         assert_eq!(of("Claude Code", &["https://vscode.dev/redirect"]), Kind::Other);
         assert_eq!(of("Codex", &["https://vscode.dev/redirect"]), Kind::Other);
+        // Userinfo and look-alike hosts do not open the CLI name comparison either.
+        assert_eq!(of("Codex", &["http://127.0.0.1:80@evil/cb"]), Kind::Other);
+        assert_eq!(of("Codex", &["http://[::1]@evil/cb"]), Kind::Other);
+        assert_eq!(of("Codex", &["http://127.0.0.1.evil/cb"]), Kind::Other);
+        assert_eq!(of("Codex", &["http://[::1]:8080/cb"]), Kind::Codex);
         assert_eq!(of("Visual Studio Code", &["https://vscode.dev/redirect"]), Kind::VsCode);
         assert_eq!(of("Visual Studio Code", &["http://127.0.0.1:33418", "https://vscode.dev/redirect"]), Kind::VsCode);
         // A borrowed name, a look-alike host or a mixed list is not Claude.

@@ -118,6 +118,11 @@ pub(crate) fn loopback_parts(uri: &str) -> Option<(&str, &str, &str)> {
     let rest = uri.strip_prefix("http://")?;
     let end = rest.find(['/', '?']).unwrap_or(rest.len());
     let (authority, tail) = rest.split_at(end);
+    // Userinfo and backslashes change the real host: reject them, like `valid_redirect`
+    // does at registration, so the classification cannot be fooled by a parsing differential.
+    if authority.contains(['@', '\\']) {
+        return None;
+    }
     let host = if authority.starts_with('[') {
         &authority[..=authority.find(']')?]
     } else {
@@ -1039,6 +1044,25 @@ async fn token_inner(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn loopback_parts_rejects_userinfo_and_lookalike_hosts() {
+        for bad in [
+            "http://127.0.0.1:80@evil/cb",
+            "http://[::1]@evil/cb",
+            "http://127.0.0.1.evil/cb",
+            "http://localhost\\@evil/cb",
+        ] {
+            assert!(loopback_parts(bad).is_none(), "{bad}");
+        }
+        for good in [
+            "http://127.0.0.1:8080/cb",
+            "http://localhost/cb",
+            "http://[::1]:9/cb",
+        ] {
+            assert!(loopback_parts(good).is_some(), "{good}");
+        }
+    }
 
     #[test]
     fn redirect_uris_are_parsed_not_prefix_matched() {
