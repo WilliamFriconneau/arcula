@@ -206,7 +206,10 @@ fn state_cache_budget() -> usize {
 }
 
 /// Rough heap size of one journal event for the cache budget: its JSON payload plus a
-/// fixed per-event overhead. An approximation, only used to bound the cache.
+/// fixed per-event overhead. An approximation, only used to bound the cache: it
+/// underestimates the real heap (hashes, State structures and Vec overhead are not
+/// counted), and serializing the payload costs a temporary copy on the replay paths,
+/// accepted for this POC.
 fn event_bytes(event: &Event) -> usize {
     event.payload.to_string().len() + 256
 }
@@ -301,11 +304,14 @@ fn state_cache() -> &'static Mutex<HashMap<String, (u64, Arc<Slot>)>> {
     CACHE.get_or_init(|| Mutex::new(HashMap::new()))
 }
 
-/// Evicts least recently used cached states while the cache exceeds its byte budget.
-/// The state just written (`keep`) is never evicted; a single state larger than the
-/// budget stays cached, because evicting everything else would not bring it under.
-fn enforce_state_cache_budget(keep: &str, budget: usize) {
-    let mut map = state_cache().lock().unwrap_or_else(|e| e.into_inner());
+/// Evicts least recently used entries from `map` while their total estimated bytes
+/// exceed `budget`. The state just written (`keep`) is never evicted; a single state
+/// larger than the budget stays cached, because evicting everything else would not
+/// bring it under. Best effort under concurrency: a slot detached by a concurrent
+/// eviction leaves the total, and the `keep` guarantee holds only at call time.
+/// The caller holds the map lock while this waits on slot locks, so a long `advance`
+/// can delay other `state()` callers; this is bounded by the small number of entries.
+fn evict_lru(map: &mut HashMap<String, (u64, Arc<Slot>)>, keep: &str, budget: usize) {
     loop {
         let total: usize = map.values().map(|(_, slot)| slot.get().map(|entry| entry.bytes).unwrap_or(0)).sum();
         if total <= budget || map.len() <= 1 {
@@ -323,14 +329,10 @@ fn enforce_state_cache_budget(keep: &str, budget: usize) {
     }
 }
 
-#[cfg(test)]
-fn state_cache_entry_bytes(path: &str) -> Option<usize> {
-    state_cache()
-        .lock()
-        .unwrap_or_else(|e| e.into_inner())
-        .get(path)
-        .and_then(|(_, slot)| slot.get())
-        .map(|entry| entry.bytes)
+/// Applies the byte budget to the process-wide state cache.
+fn enforce_state_cache_budget(keep: &str, budget: usize) {
+    let mut map = state_cache().lock().unwrap_or_else(|e| e.into_inner());
+    evict_lru(&mut map, keep, budget);
 }
 
 /// Tests only: makes the next full replay of one database file slow (once).
@@ -2732,24 +2734,30 @@ mod tests {
             store_a.append("alice", "inbox", EventKind::NoteCreated, "test", payload(&format!("a{i}"))).unwrap();
             store_b.append("bob", "inbox", EventKind::NoteCreated, "test", payload(&format!("b{i}"))).unwrap();
         }
-        let _ = store_a.state().unwrap();
-        let _ = store_b.state().unwrap();
-        let key_a = path_a.to_str().unwrap();
-        let key_b = path_b.to_str().unwrap();
-        let bytes_a = state_cache_entry_bytes(key_a).unwrap();
-        let bytes_b = state_cache_entry_bytes(key_b).unwrap();
+        // A local cache, never the process-wide one: parallel tests cannot evict these
+        // entries, and this test cannot evict theirs.
+        let entry_a = store_a.fresh(path_a.to_str().unwrap()).unwrap();
+        let entry_b = store_b.fresh(path_b.to_str().unwrap()).unwrap();
+        let bytes_a = entry_a.bytes;
+        let bytes_b = entry_b.bytes;
         assert!(bytes_a > 0 && bytes_b > 0);
-        // A budget that fits only one of the two states: writing to A makes it the most
-        // recently used, so the least recently used other state (B) is evicted.
-        let budget = bytes_a.max(bytes_b);
-        store_a.append("alice", "inbox", EventKind::NoteCreated, "test", payload("a+")).unwrap();
-        let _ = store_a.state_with_budget(budget).unwrap();
-        assert!(state_cache_entry_bytes(key_a).is_some());
-        assert!(state_cache_entry_bytes(key_b).is_none());
+        let slot_a = Arc::new(Slot::default());
+        let slot_b = Arc::new(Slot::default());
+        slot_a.put(entry_a);
+        slot_b.put(entry_b);
+        let key_a = path_a.to_str().unwrap().to_string();
+        let key_b = path_b.to_str().unwrap().to_string();
+        let mut map: HashMap<String, (u64, Arc<Slot>)> = HashMap::new();
+        map.insert(key_a.clone(), (tick(), slot_a));
+        map.insert(key_b.clone(), (tick(), slot_b));
+        // A budget that fits only one of the two states: the least recently used other
+        // state (B) is evicted, the most recently used (A) stays.
+        evict_lru(&mut map, &key_a, bytes_a.max(bytes_b));
+        assert!(map.contains_key(&key_a));
+        assert!(!map.contains_key(&key_b));
         // A single state larger than the budget stays cached.
-        store_a.append("alice", "inbox", EventKind::NoteCreated, "test", payload("a++")).unwrap();
-        let _ = store_a.state_with_budget(1).unwrap();
-        assert!(state_cache_entry_bytes(key_a).is_some());
+        evict_lru(&mut map, &key_a, 1);
+        assert!(map.contains_key(&key_a));
     }
 
     #[test]
