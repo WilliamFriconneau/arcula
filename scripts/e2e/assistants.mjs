@@ -3,7 +3,8 @@
 // accès, sur ordinateur et téléphone. Données inventées, instance jetable.
 //
 //   node assistants.mjs ../../target/debug/arcula      (SHOTS=dossier garde des captures,
-//   E2E_BROWSER=webkit choisit le moteur, E2E_BROWSER_WS un navigateur déjà lancé)
+//   E2E_BROWSER=webkit choisit le moteur, E2E_BROWSER_WS un navigateur déjà lancé,
+//   E2E_PUBLIC_URL=http://127.0.0.1:PORT exerce l'avertissement d'adresse non publique)
 import { spawn, execFileSync } from "node:child_process";
 import { mkdtempSync, mkdirSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
@@ -17,7 +18,9 @@ const engine = playwright[process.env.E2E_BROWSER || "chromium"];
 const binary = resolve(process.argv[2] || "../../target/debug/arcula");
 const port = Number(process.env.E2E_PORT || 18796);
 const url = `http://127.0.0.1:${port}`;
-const address = "https://memoire.example.org";
+const address = process.env.E2E_PUBLIC_URL || "https://memoire.example.org";
+// « ne peut pas joindre » s'affiche quand l'adresse n'est pas joignable depuis internet (https public, sans port).
+const warnExpected = !/^https:\/\/[a-z0-9-]+(\.[a-z0-9-]+)+(:443)?$/.test(address);
 const shots = process.env.SHOTS;
 const dir = mkdtempSync(join(tmpdir(), "arcula-assistants-"));
 const env = { ...process.env, ARCULA_DB: join(dir, "arcula.db"), ARCULA_DATA_DIR: dir, ARCULA_PUBLIC_URL: address };
@@ -86,10 +89,18 @@ try {
   };
 
   await tour("vide");
-  const link = new URL(await page.locator("#connecter-claude a.btn").getAttribute("href"));
-  assert.equal(link.origin + link.pathname, "https://claude.ai/customize/connectors");
-  assert.equal(link.searchParams.get("modal"), "add-custom-connector");
-  assert.equal(link.searchParams.get("connectorUrl"), `${address}/mcp`);
+  // Avec une adresse non publique, les cartes dont le web appelle depuis internet affichent l'avertissement.
+  if (warnExpected) {
+    for (const id of ["mistral", "gemini"]) {
+      assert.ok((await page.locator(`#connecter-${id}`).textContent()).includes("ne peut pas joindre"), `${id} : avertissement adresse non publique`);
+    }
+  }
+  if (!warnExpected) {
+    const link = new URL(await page.locator("#connecter-claude a.btn").getAttribute("href"));
+    assert.equal(link.origin + link.pathname, "https://claude.ai/customize/connectors");
+    assert.equal(link.searchParams.get("modal"), "add-custom-connector");
+    assert.equal(link.searchParams.get("connectorUrl"), `${address}/mcp`);
+  }
 
   // La croix et le fond ferment ; « Nouvelle clé » depuis « Autre » remplace la fenêtre.
   await page.click('[data-open="connecter-claude"]');

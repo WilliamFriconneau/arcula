@@ -95,7 +95,9 @@ impl Kind {
             return Kind::ChatGpt;
         }
         // Mistral Vibe on the web calls from Mistral's own servers; its command line returns to this computer.
-        let mistral_host = |host: &str| !host.contains(['@', '\\']) && (host == "mistral.ai" || host.ends_with(".mistral.ai"));
+        // The exact web callback is not officially documented: only the host of the tested path is
+        // accepted, so that a look-alike subdomain cannot borrow the displayed name.
+        let mistral_host = |host: &str| host == "chat.mistral.ai";
         if !redirects.is_empty()
             && redirects.iter().all(|uri| {
                 uri.strip_prefix("https://").and_then(|rest| rest.split(['/', '?', '#']).next()).is_some_and(mistral_host)
@@ -167,7 +169,8 @@ fn last_use(used: Option<i64>) -> String {
     used.map(|at| format!("Utilisé {}", day(at))).unwrap_or_else(|| "Pas encore utilisé".to_string())
 }
 
-/// Claude and ChatGPT call from their own servers: they need a public https address, on port 443.
+/// Claude, ChatGPT and the web modes of Mistral and Gemini call from their own servers:
+/// they need a public https address, on port 443.
 fn reachable_from_outside(address: &str) -> bool {
     let Some(host) = address.strip_prefix("https://").and_then(|rest| rest.split('/').next()) else { return false };
     let host = host.strip_suffix(":443").unwrap_or(host);
@@ -243,7 +246,7 @@ fn guide(kind: Kind, base: &str) -> String {
                 format!("<p class=\"alert warn\">Le mode Work se connecte depuis internet et ne peut pas joindre <code>{shown}</code>. Ouvrez Arcula par une adresse publique en https, sans numéro de port, ou passez par la ligne de commande ci-dessous. <a href=\"/brancher\">Voir le guide</a></p>")
             },
             steps(&[
-                format!("Copiez cette commande et lancez-la dans un terminal : le navigateur s'ouvre.<pre data-copy>vibe mcp add arcula --url {shown}</pre>"),
+                format!("Copiez cette commande et lancez-la dans un terminal : le navigateur s'ouvre.<pre data-copy>vibe mcp add arcula --transport streamable-http --url {shown}</pre>"),
                 authorize,
             ]),
             "<p class=\"go\"><a class=\"touch\" href=\"https://docs.mistral.ai/vibe/work/web/connectors/mcp-connectors\" target=\"_blank\" rel=\"noopener\">Documentation de Mistral<span aria-hidden=\"true\"> ↗</span><span class=\"sr\"> (nouvel onglet)</span></a></p>"
@@ -425,6 +428,10 @@ mod tests {
         assert_eq!(of("Codex", &["http://127.0.0.1:4000/callback"]), Kind::Codex);
         assert_eq!(of("Mistral Vibe", &["https://chat.mistral.ai/connectors/oauth/callback"]), Kind::Mistral);
         assert_eq!(of("Vibe", &["http://127.0.0.1:47823/callback"]), Kind::Mistral);
+        // Only the tested host is accepted: the bare domain and any other subdomain stay in Other.
+        assert_eq!(of("Mistral", &["https://mistral.ai/cb"]), Kind::Other);
+        assert_eq!(of("Mistral", &["https://x.mistral.ai/cb"]), Kind::Other);
+        assert_eq!(of("Mistral", &["https://chat.mistral.ai/cb", "https://x.mistral.ai/cb"]), Kind::Other);
         assert_eq!(of("Mistral", &["https://mistral.ai.example.test/cb"]), Kind::Other);
         assert_eq!(of("Mistral", &["https://mistral.ai@example.test/cb"]), Kind::Other);
         assert_eq!(of("Mistral", &["https://example.test\\@x.mistral.ai/cb"]), Kind::Other);

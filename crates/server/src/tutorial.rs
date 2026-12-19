@@ -142,7 +142,7 @@ arcula  @@URL@@  -  enabled  OAuth</pre>
 
 <div class="card">
   <h3>Mistral Vibe, en ligne de commande</h3>
-  <pre data-copy>vibe mcp add arcula --url @@URL@@</pre>
+  <pre data-copy>vibe mcp add arcula --transport streamable-http --url @@URL@@</pre>
   <p><strong>À demander :</strong> « Quelles décisions sont notées dans Arcula pour ce projet ? »</p>
   <p class="muted"><a href="https://docs.mistral.ai/vibe/code/cli/mcp-servers">Documentation officielle</a></p>
 </div>
