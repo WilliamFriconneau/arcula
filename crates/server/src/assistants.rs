@@ -283,6 +283,7 @@ fn guide(kind: Kind, base: &str) -> String {
         ),
         Kind::Gemini => format!(
             "<h3>Sur le web (gemini.google.com)</h3>{}<p class=\"muted small\">Les applications personnalisées sont réservées aux personnes majeures situées aux États-Unis, avec un compte Google personnel, en anglais.</p>\
+<p class=\"muted small\">L'adresse de retour de Google n'est pas documentée : le rattachement à <strong>gemini.google.com</strong> est une hypothèse non vérifiée, à contrôler lors du premier branchement réel. Si la connexion atterrit dans « Autre application », cette limite est attendue.</p>\
 <h3>En ligne de commande (Gemini CLI)</h3>{}{}",
             if reachable_from_outside(base) {
                 steps(&[
@@ -481,6 +482,13 @@ mod tests {
         assert_eq!(of("Gemini CLI MCP Client", &["http://127.0.0.1:1/cb", "https://vscode.dev/redirect"]), Kind::Other);
         assert_eq!(of("Claude Code", &["https://vscode.dev/redirect"]), Kind::Other);
         assert_eq!(of("Codex", &["https://vscode.dev/redirect"]), Kind::Other);
+        // Userinfo and look-alike hosts do not open the CLI name comparison either.
+        assert_eq!(of("Codex", &["http://127.0.0.1:80@evil/cb"]), Kind::Other);
+        assert_eq!(of("Codex", &["http://[::1]@evil/cb"]), Kind::Other);
+        assert_eq!(of("Codex", &["http://127.0.0.1.evil/cb"]), Kind::Other);
+        assert_eq!(of("Codex", &["http://127.0.0.1:80\\evil/cb"]), Kind::Other);
+        assert_eq!(of("Codex", &["http://[::1]:80\\evil/cb"]), Kind::Other);
+        assert_eq!(of("Codex", &["http://[::1]:8080/cb"]), Kind::Codex);
         assert_eq!(of("Visual Studio Code", &["https://vscode.dev/redirect"]), Kind::VsCode);
         assert_eq!(of("Visual Studio Code", &["http://127.0.0.1:33418", "https://vscode.dev/redirect"]), Kind::VsCode);
         // A borrowed name, a look-alike host or a mixed list is not Claude.

@@ -112,6 +112,8 @@ try {
   assert.ok((await page.locator("#connecter-gemini").textContent()).includes("gemini mcp add --transport http arcula"), "commande Gemini CLI");
   assert.ok((await page.locator("#connecter-gemini").textContent()).includes("/mcp auth arcula"), "authentification Gemini CLI");
   assert.equal(await page.locator('#connecter-gemini a[href="https://github.com/google-gemini/gemini-cli/blob/main/docs/tools/mcp-server.md"]').count(), 1, "documentation Gemini CLI");
+  assert.ok((await page.locator("#connecter-gemini").textContent()).includes("hypothèse non vérifiée"), "hypothèse du callback Gemini documentée");
+  assert.ok((await page.locator("#connecter-gemini").textContent()).includes("premier branchement réel"), "vérification empirique du callback Gemini documentée");
   // Avec une adresse non publique, les cartes dont le web appelle depuis internet affichent l'avertissement.
   if (warnExpected) {
     for (const id of ["mistral", "gemini"]) {
