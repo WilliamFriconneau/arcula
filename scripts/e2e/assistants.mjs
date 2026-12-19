@@ -11,6 +11,7 @@ import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
 import { createRequire } from "node:module";
 import assert from "node:assert/strict";
+import { isIP } from "node:net";
 
 const require = createRequire(import.meta.url);
 const playwright = require(process.env.PLAYWRIGHT_PATH || "playwright");
@@ -19,8 +20,21 @@ const binary = resolve(process.argv[2] || "../../target/debug/arcula");
 const port = Number(process.env.E2E_PORT || 18796);
 const url = `http://127.0.0.1:${port}`;
 const address = process.env.E2E_PUBLIC_URL || "https://memoire.example.org";
-// « ne peut pas joindre » s'affiche quand l'adresse n'est pas joignable depuis internet (https public, sans port).
-const warnExpected = !/^https:\/\/[a-z0-9-]+(\.[a-z0-9-]+)+(:443)?$/.test(address);
+// Miroir du contrôle Rust : seules les adresses HTTPS publiques sur le port 443 sont acceptées.
+function reachableFromOutside(address) {
+  if (address.length > 2000 || address.includes("#") || address.includes("\\") || /\s/.test(address)) return false;
+  try {
+    const parsed = new URL(address);
+    if (parsed.protocol !== "https:" || parsed.username || parsed.password || (parsed.port && parsed.port !== "443")) return false;
+    const host = parsed.hostname.replace(/\.$/, "").toLowerCase();
+    if (!host || host.startsWith("[") || isIP(host)) return false;
+    if (["localhost", ".local", ".lan", ".home", ".internal", ".localhost"].some((end) => host === end.replace(/^\./, "") || host.endsWith(end))) return false;
+    return host.includes(".") && host.split(".").every((label) => label && !label.startsWith("-") && !label.endsWith("-") && /^[a-z0-9-]+$/.test(label));
+  } catch {
+    return false;
+  }
+}
+const warnExpected = !reachableFromOutside(address);
 const shots = process.env.SHOTS;
 const dir = mkdtempSync(join(tmpdir(), "arcula-assistants-"));
 const env = { ...process.env, ARCULA_DB: join(dir, "arcula.db"), ARCULA_DATA_DIR: dir, ARCULA_PUBLIC_URL: address };
@@ -89,6 +103,15 @@ try {
   };
 
   await tour("vide");
+  for (const [id, name] of [["mistral", "Mistral"], ["gemini", "Gemini"]]) {
+    assert.equal(await page.locator(`[data-assistant="${id}"] svg.logo-ai`).count(), 1, `${id} : logo`);
+    assert.equal(await page.locator(`[data-assistant="${id}"] button`).getAttribute("aria-label"), `Connecter ${name}`, `${id} : bouton Connecter`);
+  }
+  assert.equal(await page.locator('#connecter-mistral a[href="https://docs.mistral.ai/vibe/code/cli/mcp-servers"]').count(), 1, "documentation Vibe CLI");
+  assert.ok((await page.locator("#connecter-mistral").textContent()).includes("vibe mcp add arcula --transport streamable-http --url"), "commande Vibe");
+  assert.ok((await page.locator("#connecter-gemini").textContent()).includes("gemini mcp add --transport http arcula"), "commande Gemini CLI");
+  assert.ok((await page.locator("#connecter-gemini").textContent()).includes("/mcp auth arcula"), "authentification Gemini CLI");
+  assert.equal(await page.locator('#connecter-gemini a[href="https://github.com/google-gemini/gemini-cli/blob/main/docs/tools/mcp-server.md"]').count(), 1, "documentation Gemini CLI");
   // Avec une adresse non publique, les cartes dont le web appelle depuis internet affichent l'avertissement.
   if (warnExpected) {
     for (const id of ["mistral", "gemini"]) {
@@ -132,15 +155,21 @@ try {
   connect("ChatGPT", "https://chatgpt.com/connector/oauth/exemple2", "read");
   connect("Mistral Vibe", "https://chat.mistral.ai/connectors/oauth/exemple");
   connect("Gemini CLI MCP Client", "http://localhost:47823/oauth/callback");
-  // L'adresse de retour de gemini.google.com n'est pas documentée : la connexion web reste dans « Autre ».
+  await page.goto(url + "/connexions");
+  assert.equal(await page.locator('[data-assistant="mistral"] .badge').innerText(), "Connecté", "Mistral web seul");
+  assert.equal(await page.locator('[data-assistant="gemini"] .badge').innerText(), "Connecté", "Gemini CLI seul");
+  assert.equal(await page.locator('[data-assistant="autre"] .badge').count(), 0, "aucun de ces clients dans Autre");
   connect("Gemini", "https://gemini.google.com/apps/oauth/exemple");
+  await page.goto(url + "/connexions");
+  assert.equal(await page.locator('[data-assistant="gemini"] .badge').innerText(), "2 connexions", "Gemini web ajouté à Gemini CLI");
+  assert.equal(await page.locator('[data-assistant="autre"] .badge').count(), 0, "Gemini web reconnu sur la carte");
   connect("Carnet de terrain", "http://127.0.0.1:4100/callback");
   connect("Un outil au nom vraiment très long pour vérifier le retour à la ligne", "http://127.0.0.1:4200/callback", "read write deposit");
   await tour("branche");
   assert.equal(await page.locator('[data-assistant="chatgpt"] .badge').innerText(), "2 connexions");
-  assert.equal(await page.locator('[data-assistant="autre"] .badge').innerText(), "3 connectées");
+  assert.equal(await page.locator('[data-assistant="autre"] .badge').innerText(), "2 connectées");
   assert.equal(await page.locator('[data-assistant="mistral"] .badge').innerText(), "Connecté");
-  assert.equal(await page.locator('[data-assistant="gemini"] .badge').innerText(), "Connecté");
+  assert.equal(await page.locator('[data-assistant="gemini"] .badge').innerText(), "2 connexions");
   assert.equal(await page.locator('[data-assistant="codex"] .badge').count(), 0);
 
   await page.click('[data-open="connecter-claude"]');

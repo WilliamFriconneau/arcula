@@ -23,6 +23,7 @@ chrono = { version = "0.4", default-features = false, features = ["clock", "std"
 tower = { version = "0.5", features = ["util"] }
 tower-http = { version = "0.6", default-features = false, features = ["compression-gzip"] }
 http-body-util = "0.1"
+url = "2"
 tempfile = "3"
 
 [workspace.lints.rust]

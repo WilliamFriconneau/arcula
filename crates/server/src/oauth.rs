@@ -114,7 +114,7 @@ fn redirect_authority(uri: &str) -> Option<&str> {
 }
 
 /// Loopback address split in (host, port, rest), for the port-free comparison of RFC 8252 section 7.3.
-fn loopback_parts(uri: &str) -> Option<(&str, &str, &str)> {
+pub(crate) fn loopback_parts(uri: &str) -> Option<(&str, &str, &str)> {
     let rest = uri.strip_prefix("http://")?;
     let end = rest.find(['/', '?']).unwrap_or(rest.len());
     let (authority, tail) = rest.split_at(end);

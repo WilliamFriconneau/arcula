@@ -105,20 +105,26 @@ impl Kind {
         {
             return Kind::Mistral;
         }
-        // Plain http is accepted for this computer only (see `valid_redirect`).
+        if all_on(&["gemini.google.com"]) {
+            return Kind::Gemini;
+        }
+        // Command-line clients return to this computer. VS Code also uses its documented HTTPS redirect.
+        let cli_local = !redirects.is_empty()
+            && redirects.iter().all(|uri| crate::oauth::loopback_parts(uri).is_some());
         let local = !redirects.is_empty()
-            && redirects.iter().all(|uri| uri.starts_with("http://") || uri == "https://vscode.dev/redirect");
+            && redirects.iter().all(|uri| {
+                crate::oauth::loopback_parts(uri).is_some() || uri == "https://vscode.dev/redirect"
+            });
         let name = if local { name.trim().to_lowercase() } else { String::new() };
-        if name.starts_with("claude code") {
+        if name.starts_with("claude code") && cli_local {
             Kind::ClaudeCode
-        } else if name.starts_with("codex") {
+        } else if name.starts_with("codex") && cli_local {
             Kind::Codex
-        } else if name.starts_with("mistral") || name == "vibe" {
+        } else if (name.starts_with("mistral") || name == "vibe") && cli_local {
             Kind::Mistral
-        } else if name.starts_with("gemini cli") {
+        } else if name.starts_with("gemini cli") && cli_local {
             // Gemini CLI registers its OAuth client as "Gemini CLI MCP Client" and returns to
-            // http://localhost:<port>/oauth/callback (official documentation). The return address
-            // of gemini.google.com is not documented: a web connection stays in Other.
+            // http://localhost:<port>/oauth/callback (official documentation).
             Kind::Gemini
         } else if name.starts_with("visual studio code") || name.starts_with("vs code") {
             Kind::VsCode
@@ -172,12 +178,36 @@ fn last_use(used: Option<i64>) -> String {
 /// Claude, ChatGPT and the web modes of Mistral and Gemini call from their own servers:
 /// they need a public https address, on port 443.
 fn reachable_from_outside(address: &str) -> bool {
-    let Some(host) = address.strip_prefix("https://").and_then(|rest| rest.split('/').next()) else { return false };
-    let host = host.strip_suffix(":443").unwrap_or(host);
+    if address.len() > 2000
+        || address.contains('#')
+        || address.chars().any(|c| c.is_whitespace() || c.is_control() || c == '\\')
+    {
+        return false;
+    }
+    let Ok(parsed) = url::Url::parse(address) else { return false };
+    if parsed.scheme() != "https"
+        || !parsed.username().is_empty()
+        || parsed.password().is_some()
+        || parsed.port().is_some_and(|port| port != 443)
+    {
+        return false;
+    }
+    let Some(url::Host::Domain(host)) = parsed.host() else { return false };
+    let host = host.strip_suffix('.').unwrap_or(host).to_ascii_lowercase();
+    if host.is_empty()
+        || ["localhost", ".local", ".lan", ".home", ".internal", ".localhost"].iter().any(|end| {
+            host == end.trim_start_matches('.') || host.ends_with(end)
+        })
+    {
+        return false;
+    }
     host.contains('.')
-        && !host.contains(':')
-        && host.parse::<std::net::Ipv4Addr>().is_err()
-        && ![".local", ".lan", ".home", ".internal", ".localhost"].iter().any(|end| host.ends_with(end))
+        && host.split('.').all(|label| {
+            !label.is_empty()
+                && !label.starts_with('-')
+                && !label.ends_with('-')
+                && label.chars().all(|c| c.is_ascii_alphanumeric() || c == '-')
+        })
 }
 
 fn steps(items: &[String]) -> String {
@@ -199,7 +229,7 @@ fn guide(kind: Kind, base: &str) -> String {
     let authorize = "Quand Arcula s'ouvre, cochez les droits à donner, puis <strong>Autoriser</strong>.".to_string();
     if matches!(kind, Kind::Claude | Kind::ChatGpt) && !reachable_from_outside(base) {
         return format!(
-            "<p class=\"alert warn\">{} se connecte depuis internet et ne peut pas joindre <code>{shown}</code>. Ouvrez Arcula par une adresse publique en https, sans numéro de port. <a href=\"/brancher\">Voir le guide</a></p>",
+            "<p class=\"alert warn\">{} se connecte depuis internet et ne peut pas joindre <code>{shown}</code>. Ouvrez Arcula par une adresse publique en https sur le port 443. <a href=\"/brancher\">Voir le guide</a></p>",
             kind.name()
         );
     }
@@ -243,13 +273,13 @@ fn guide(kind: Kind, base: &str) -> String {
                 authorize.clone(),
                 ])
             } else {
-                format!("<p class=\"alert warn\">Le mode Work se connecte depuis internet et ne peut pas joindre <code>{shown}</code>. Ouvrez Arcula par une adresse publique en https, sans numéro de port, ou passez par la ligne de commande ci-dessous. <a href=\"/brancher\">Voir le guide</a></p>")
+                format!("<p class=\"alert warn\">Le mode Work se connecte depuis internet et ne peut pas joindre <code>{shown}</code>. Ouvrez Arcula par une adresse publique en https sur le port 443, ou passez par la ligne de commande ci-dessous. <a href=\"/brancher\">Voir le guide</a></p>")
             },
             steps(&[
                 format!("Copiez cette commande et lancez-la dans un terminal : le navigateur s'ouvre.<pre data-copy>vibe mcp add arcula --transport streamable-http --url {shown}</pre>"),
                 authorize,
             ]),
-            "<p class=\"go\"><a class=\"touch\" href=\"https://docs.mistral.ai/vibe/work/web/connectors/mcp-connectors\" target=\"_blank\" rel=\"noopener\">Documentation de Mistral<span aria-hidden=\"true\"> ↗</span><span class=\"sr\"> (nouvel onglet)</span></a></p>"
+            "<p class=\"go\"><a class=\"touch\" href=\"https://docs.mistral.ai/vibe/work/web/connectors/mcp-connectors\" target=\"_blank\" rel=\"noopener\">Documentation de Mistral<span aria-hidden=\"true\"> ↗</span><span class=\"sr\"> (nouvel onglet)</span></a> <a class=\"touch\" href=\"https://docs.mistral.ai/vibe/code/cli/mcp-servers\" target=\"_blank\" rel=\"noopener\">Documentation de Vibe CLI<span aria-hidden=\"true\"> ↗</span><span class=\"sr\"> (nouvel onglet)</span></a></p>"
         ),
         Kind::Gemini => format!(
             "<h3>Sur le web (gemini.google.com)</h3>{}<p class=\"muted small\">Les applications personnalisées sont réservées aux personnes majeures situées aux États-Unis, avec un compte Google personnel, en anglais.</p>\
@@ -262,7 +292,7 @@ fn guide(kind: Kind, base: &str) -> String {
                 authorize.clone(),
                 ])
             } else {
-                format!("<p class=\"alert warn\">Gemini se connecte depuis internet et ne peut pas joindre <code>{shown}</code>. Ouvrez Arcula par une adresse publique en https, sans numéro de port, ou passez par la ligne de commande ci-dessous. <a href=\"/brancher\">Voir le guide</a></p>")
+                format!("<p class=\"alert warn\">Gemini se connecte depuis internet et ne peut pas joindre <code>{shown}</code>. Ouvrez Arcula par une adresse publique en https sur le port 443, ou passez par la ligne de commande ci-dessous. <a href=\"/brancher\">Voir le guide</a></p>")
             },
             steps(&[
                 format!("Copiez cette commande et lancez-la dans un terminal.<pre data-copy>gemini mcp add --transport http arcula {shown}</pre>"),
@@ -439,11 +469,19 @@ mod tests {
         assert_eq!(of("Mistral", &["https://example.test/cb"]), Kind::Other);
         assert_eq!(of("Mistral", &["https://mistral.ai/cb", "https://example.test/cb"]), Kind::Other);
         assert_eq!(of("Gemini CLI MCP Client", &["http://localhost:47823/oauth/callback"]), Kind::Gemini);
-        // The return address of gemini.google.com is not documented: a web connection stays in Other.
-        assert_eq!(of("Gemini", &["https://gemini.google.com/apps/oauth/callback"]), Kind::Other);
+        assert_eq!(of("Gemini", &["https://gemini.google.com/apps/oauth/callback"]), Kind::Gemini);
+        assert_eq!(of("Gemini", &["https://gemini.google.com.example.test/cb"]), Kind::Other);
+        assert_eq!(of("Gemini", &["https://gemini.google.com@example.test/cb"]), Kind::Other);
+        assert_eq!(of("Gemini", &["https://gemini.google.com/cb", "https://example.test/cb"]), Kind::Other);
         assert_eq!(of("Gemini", &["http://127.0.0.1:1/cb"]), Kind::Other);
-        // A remote application cannot borrow the command line name.
+        // A remote application cannot borrow the command line name, including through the VS Code redirect.
         assert_eq!(of("Gemini CLI MCP Client", &["https://example.test/cb"]), Kind::Other);
+        assert_eq!(of("Vibe", &["https://vscode.dev/redirect"]), Kind::Other);
+        assert_eq!(of("Gemini CLI MCP Client", &["https://vscode.dev/redirect"]), Kind::Other);
+        assert_eq!(of("Gemini CLI MCP Client", &["http://127.0.0.1:1/cb", "https://vscode.dev/redirect"]), Kind::Other);
+        assert_eq!(of("Claude Code", &["https://vscode.dev/redirect"]), Kind::Other);
+        assert_eq!(of("Codex", &["https://vscode.dev/redirect"]), Kind::Other);
+        assert_eq!(of("Visual Studio Code", &["https://vscode.dev/redirect"]), Kind::VsCode);
         assert_eq!(of("Visual Studio Code", &["http://127.0.0.1:33418", "https://vscode.dev/redirect"]), Kind::VsCode);
         // A borrowed name, a look-alike host or a mixed list is not Claude.
         assert_eq!(of("Claude", &["https://example.test/callback"]), Kind::Other);
@@ -457,10 +495,29 @@ mod tests {
 
     #[test]
     fn only_a_public_https_address_can_be_reached_by_claude_and_chatgpt() {
-        for yes in ["https://memoire.example.org", "https://memoire.example.org:443"] {
+        for yes in [
+            "https://memoire.example.org",
+            "https://memoire.example.org:443",
+            "https://MEMOIRE.EXAMPLE.ORG",
+            "https://memoire.example.org.",
+        ] {
             assert!(reachable_from_outside(yes), "{yes}");
         }
-        for no in ["http://memoire.example.org", "https://memoire.example.org:8443", "https://localhost", "https://192.0.2.4", "https://maison.local", "https://[::1]"] {
+        for no in [
+            "http://memoire.example.org",
+            "https://memoire.example.org:8443",
+            "https://localhost",
+            "https://192.0.2.4",
+            "https://127.1",
+            "https://0x7f.0.0.1",
+            "https://maison.local",
+            "https://maison.local.",
+            "https://example.org@127.0.0.1",
+            "https://memoire.example.org\\@127.0.0.1",
+            "https://memoire..example.org",
+            "https://-memoire.example.org",
+            "https://[::1]",
+        ] {
             assert!(!reachable_from_outside(no), "{no}");
         }
     }
