@@ -1052,6 +1052,9 @@ mod tests {
             "http://[::1]@evil/cb",
             "http://127.0.0.1.evil/cb",
             "http://localhost\\@evil/cb",
+            "http://localhost:80\\evil/cb",
+            "http://127.0.0.1:80\\evil/cb",
+            "http://[::1]:80\\evil/cb",
         ] {
             assert!(loopback_parts(bad).is_none(), "{bad}");
         }
@@ -1062,6 +1065,24 @@ mod tests {
         ] {
             assert!(loopback_parts(good).is_some(), "{good}");
         }
+    }
+
+    #[test]
+    fn redirect_matches_rejects_userinfo_and_backslash() {
+        let registered = vec![
+            "http://127.0.0.1:8080/cb".to_string(),
+            "http://[::1]:8080/cb".to_string(),
+        ];
+        for bad in [
+            "http://127.0.0.1:80@evil/cb",
+            "http://127.0.0.1:80\\evil/cb",
+            "http://[::1]:80@evil/cb",
+            "http://[::1]:80\\evil/cb",
+        ] {
+            assert!(!redirect_matches(&registered, bad), "{bad}");
+        }
+        assert!(redirect_matches(&registered, "http://127.0.0.1:9090/cb"));
+        assert!(redirect_matches(&registered, "http://[::1]:9090/cb"));
     }
 
     #[test]
