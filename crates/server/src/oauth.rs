@@ -422,7 +422,7 @@ fn login_page(request: &Request, message: &str, csrf: &str) -> Response {
         format!("<p class=\"warn\"><strong>{}</strong></p>", escape(message))
     };
     let body = format!(
-        r#"<h1>Connexion à Arcula</h1>
+        r#"<h1>Connexion à Loculus Mem</h1>
 <p class="muted"><strong>{client}</strong> demande l'accès à votre mémoire.</p>
 {error}
 {loculus}
@@ -540,7 +540,7 @@ fn consent_page(app: &App, account: &str, request: &Request, message: &str, csrf
         r#"<h1>Autoriser l'accès</h1>
 <p><strong>{client}</strong> demande l'accès à votre mémoire{who}.</p>
 <p class="muted">Après votre choix, vous reviendrez dans <strong>{client}</strong>.</p>
-<p class="muted"><strong>Loculus</strong> est votre connexion unique : un seul compte pour tous vos services. <strong>Arcula</strong> est votre mémoire personnelle : vos applications et votre IA peuvent y lire ou la compléter, seulement avec votre accord.</p>
+<p class="muted"><strong>Loculus</strong> est votre connexion unique : un seul compte pour tous vos services. <strong>Loculus Mem</strong> est votre mémoire personnelle : vos applications et votre IA peuvent y lire ou la compléter, seulement avec votre accord.</p>
 {error}
 <form method="post" action="/authorize/consent">
   {hidden}
