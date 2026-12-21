@@ -1,0 +1,14 @@
+[package]
+name = "mailcp-web"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+
+[dependencies]
+axum = { workspace = true }
+tokio = { workspace = true }
+serde_json = { workspace = true }
+ureq = { version = "3", features = ["json"] }
+
+[lints]
+workspace = true
