@@ -1,0 +1,38 @@
+name: Loculus Scribe
+options:
+  bundleIdPrefix: dev.scribe
+  createIntermediateGroups: true
+  deploymentTarget:
+    macOS: "15.0"
+settings:
+  base:
+    SWIFT_VERSION: "5.0"
+    PRODUCT_NAME: Loculus Scribe
+    MARKETING_VERSION: "0.1.0"
+    CURRENT_PROJECT_VERSION: "0"
+targets:
+  Loculus Scribe:
+    type: application
+    platform: macOS
+    sources:
+      - Sources
+    settings:
+      base:
+        SWIFT_OBJC_BRIDGING_HEADER: Sources/Bridge.h
+        GENERATE_INFOPLIST_FILE: true
+        PRODUCT_BUNDLE_IDENTIFIER: dev.scribe.loculus-scribe
+        INFOPLIST_KEY_CFBundleDisplayName: Loculus Scribe
+        INFOPLIST_KEY_LSApplicationCategoryType: public.app-category.productivity
+        MACOSX_DEPLOYMENT_TARGET: "15.0"
+        OTHER_LDFLAGS: "$(PROJECT_DIR)/../../target/release/libbridge_ffi.a"
+        DEAD_CODE_STRIPPING: false
+        DEFINES_MODULE: false
+schemes:
+  Loculus Scribe:
+    build:
+      targets:
+        Loculus Scribe: all
+    run:
+      config: Debug
+    archive:
+      config: Release
