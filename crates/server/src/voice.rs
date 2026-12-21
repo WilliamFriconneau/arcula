@@ -100,7 +100,7 @@ fn task_status_json(task: &VoiceTask) -> Value {
         "size_bytes": task.size_bytes,
         "chunk_size": task.chunk_size,
         "chunks_done": task.chunks_done,
-        "received_bytes": task.chunks_done * task.chunk_size,
+        "received_bytes": (task.chunks_done * task.chunk_size).min(task.size_bytes),
         "engine": task.engine,
         "error": task.error,
         "note_id": task.note_id,
@@ -223,6 +223,11 @@ pub async fn upload_chunk(
     }
     let path = task_dir(&app, &auth.account, &id).join("part.bin");
     let Ok(mut file) = std::fs::OpenOptions::new().create(true).append(true).open(&path) else {
+        return err(StatusCode::INTERNAL_SERVER_ERROR, "internal", "écriture impossible");
+    };
+    // Un envoi repris au même offset ne doit pas dupliquer d octets : on
+    // repart de la taille attendue avant d ajouter le morceau.
+    if file.set_len(expected as u64).is_err() {
         return err(StatusCode::INTERNAL_SERVER_ERROR, "internal", "écriture impossible");
     };
     if file.write_all(&body).is_err() {
@@ -580,7 +585,7 @@ fn transcribe_local(
     let mut field = |name: &str, value: &str| {
         body.extend_from_slice(format!("--{boundary}\r\nContent-Disposition: form-data; name=\"{name}\"\r\n\r\n{value}\r\n").as_bytes());
     };
-    field("response_format", "json");
+    field("response_format", "verbose_json");
     if let Some(l) = language.filter(|l: &&str| *l != "auto") {
         field("language", l);
     }
@@ -819,12 +824,12 @@ fn run_one(app: &App) -> Result<bool, String> {
         replaces: None,
     };
     let payload = serde_json::to_value(payload).map_err(|e| e.to_string())?;
-    let note_id = {
+    let created = {
         let mut store = app.store.lock().unwrap_or_else(|e| e.into_inner());
         store.append(&task.account, &task.space, arcula_core::EventKind::NoteCreated, "voice", payload)
     };
-    match note_id {
-        Ok(_) => {}
+    let note_id = match created {
+        Ok(event) => event.id,
         Err(e) => {
             app.store
                 .lock()
@@ -833,11 +838,11 @@ fn run_one(app: &App) -> Result<bool, String> {
                 .map_err(|e| e.to_string())?;
             return Ok(true);
         }
-    }
+    };
     app.store
         .lock()
         .unwrap_or_else(|e| e.into_inner())
-        .voice_task_set_status(&task.id, "done", None, None)
+        .voice_task_set_status(&task.id, "done", None, Some(&note_id))
         .map_err(|e| e.to_string())?;
     if !task.keep_audio {
         let _ = std::fs::remove_dir_all(&dir);
