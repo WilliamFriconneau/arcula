@@ -83,7 +83,7 @@ try {
     ]);
     assert.equal(response.status(), 200, name);
     assert.equal(await page.locator("h1").innerText(), expected.title, name);
-    assert.equal(await page.title(), `${expected.title} — Loculus Mem`, name);
+    assert.equal(await page.title(), `${expected.title} — Loculus Scribe`, name);
     assert.equal(await page.locator("html").getAttribute("lang"), expected.code, name);
     const headers = await response.allHeaders();
     assert.equal(headers["content-language"], expected.code, name);
