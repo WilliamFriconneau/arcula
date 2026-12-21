@@ -57,10 +57,33 @@ fn auth(app: &App, headers: &HeaderMap) -> Option<KeyAuth> {
     // vérification est branchable : sans VOICE_VERIFY_URL, ce serveur n en a
     // pas, et ses propres clés suffisent ; le service de comptes ne sert que
     // dans le déploiement qui le configure.
-    if key.starts_with("lv_") && voice_key_active(key) {
-        return Some(KeyAuth::local("compte-voix"));
+    if key.starts_with("lv_") {
+        // Une clé tenue par ce serveur se vérifie chez lui, sans appel externe,
+        // et résout vers son propriétaire : ses réglages de transcription sont
+        // les siens.
+        let owner = {
+            let store = app.store.read();
+            store.voice_key_local_active(key).unwrap_or(None)
+        };
+        if let Some(owner) = owner {
+            return Some(KeyAuth::local(&owner));
+        }
+        // Tant que la bascule n'est pas faite, une clé inconnue localement
+        // reste vérifiée par le service de comptes qui l'a émise.
+        if voice_key_active(key) {
+            return Some(KeyAuth::local("compte-voix"));
+        }
     }
     None
+}
+
+/// La clé portée par l'en-tête, sans interprétation : les endpoints de
+/// gestion distinguent une clé lv_ (qui transcrit, elle ne gère pas) d'une
+/// clé du serveur.
+fn bearer(headers: &HeaderMap) -> Option<String> {
+    let value = headers.get(header::AUTHORIZATION)?.to_str().ok()?;
+    let key = value.strip_prefix("Bearer ").or_else(|| value.strip_prefix("bearer "))?.trim();
+    Some(key.to_string())
 }
 
 /// Vérifie une clé `lv_` auprès du service compte, comme le relais Python.
@@ -355,6 +378,76 @@ pub async fn task_cancel(
 }
 
 // Réglages du compte ------------------------------------------------------
+
+/// Les clés vocales `lv_` du compte : liste sans hash ni clé en clair.
+/// Une clé lv_ elle-même n'y a pas accès : elle transcrit, elle ne gère pas.
+pub async fn keys_list(State(app): State<App>, headers: HeaderMap) -> Response {
+    let Some(auth) = auth(&app, &headers) else {
+        return err(StatusCode::UNAUTHORIZED, "unauthorized", "clé API absente, invalide, expirée ou révoquée");
+    };
+    if bearer(&headers).as_deref().map(|k| k.starts_with("lv_")) == Some(true) {
+        return err(StatusCode::FORBIDDEN, "forbidden", "une clé vocale transcrit, elle ne gère pas les clés");
+    }
+    let keys = {
+        let store = app.store.read();
+        match store.voice_keys_list(&auth.account) {
+            Ok(keys) => keys,
+            Err(e) => return err(StatusCode::INTERNAL_SERVER_ERROR, "store_error", &e.to_string()),
+        }
+    };
+    Json(json!({ "keys": keys })).into_response()
+}
+
+/// Crée une clé vocale `lv_` : la clé en clair est renvoyée une seule fois.
+/// `days` absent : la clé n'expire pas.
+pub async fn keys_create(
+    State(app): State<App>,
+    headers: HeaderMap,
+    axum::Json(body): axum::Json<Value>,
+) -> Response {
+    let Some(auth) = auth(&app, &headers) else {
+        return err(StatusCode::UNAUTHORIZED, "unauthorized", "clé API absente, invalide, expirée ou révoquée");
+    };
+    if bearer(&headers).as_deref().map(|k| k.starts_with("lv_")) == Some(true) {
+        return err(StatusCode::FORBIDDEN, "forbidden", "une clé vocale transcrit, elle ne gère pas les clés");
+    }
+    let name = body.get("name").and_then(Value::as_str).unwrap_or("cle vocale");
+    let days = body.get("days").and_then(Value::as_i64);
+    let key = {
+        let mut store = app.store.lock().unwrap_or_else(|e| e.into_inner());
+        match store.voice_key_create(&auth.account, name, days) {
+            Ok(key) => key,
+            Err(e) => return err(StatusCode::INTERNAL_SERVER_ERROR, "store_error", &e.to_string()),
+        }
+    };
+    Json(json!({ "key": key, "shown_once": true })).into_response()
+}
+
+/// Révoque une clé vocale : elle cesse immédiatement de transcrire.
+pub async fn keys_revoke(
+    State(app): State<App>,
+    headers: HeaderMap,
+    axum::extract::Path(id): axum::extract::Path<i64>,
+) -> Response {
+    let Some(auth) = auth(&app, &headers) else {
+        return err(StatusCode::UNAUTHORIZED, "unauthorized", "clé API absente, invalide, expirée ou révoquée");
+    };
+    if bearer(&headers).as_deref().map(|k| k.starts_with("lv_")) == Some(true) {
+        return err(StatusCode::FORBIDDEN, "forbidden", "une clé vocale transcrit, elle ne gère pas les clés");
+    }
+    let revoked = {
+        let mut store = app.store.lock().unwrap_or_else(|e| e.into_inner());
+        match store.voice_key_revoke(&auth.account, id) {
+            Ok(revoked) => revoked,
+            Err(e) => return err(StatusCode::INTERNAL_SERVER_ERROR, "store_error", &e.to_string()),
+        }
+    };
+    if revoked {
+        Json(json!({ "revoked": true })).into_response()
+    } else {
+        err(StatusCode::NOT_FOUND, "not_found", "clé vocale inconnue ou déjà révoquée")
+    }
+}
 
 pub async fn settings_get(State(app): State<App>, headers: HeaderMap) -> Response {
     let Some(auth) = auth(&app, &headers) else {
@@ -880,6 +973,8 @@ pub fn routes() -> axum::Router<App> {
         .route("/voice/tasks", get(task_list))
         .route("/voice/task/{id}/cancel", post(task_cancel))
         .route("/voice/settings", get(settings_get).post(settings_set))
+        .route("/voice/keys", get(keys_list).post(keys_create))
+        .route("/voice/keys/{id}/revoke", post(keys_revoke))
         .route("/v1/models", get(models))
         .route(
             "/v1/audio/transcriptions",

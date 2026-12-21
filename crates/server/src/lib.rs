@@ -310,6 +310,8 @@ pub fn router_with_app(app: App) -> Router {
         .route("/aide", get(site::help_page))
         .route("/voice", get(site::voice_page))
         .route("/voice/settings/web", post(site::voice_save_web))
+        .route("/voice/keys/web", post(site::voice_key_new_web))
+        .route("/voice/keys/revoke/web", post(site::voice_key_revoke_web))
         .merge(voice::routes())
         .route("/account", get(site::account_page))
         .route("/account/email", post(site::account_email))

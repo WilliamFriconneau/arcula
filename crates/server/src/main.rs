@@ -33,6 +33,18 @@ enum Command {
         #[command(subcommand)]
         cmd: KeyCmd,
     },
+    /// Import voice keys (lv_) from an account-service database, hashes as they are.
+    ImportVoiceKeys {
+        /// Path of the source SQLite database (its voice_keys table).
+        #[arg(long)]
+        from: String,
+        /// Owner written on the imported keys (the account that will manage them here).
+        #[arg(long)]
+        owner: String,
+        /// Count what would be imported, change nothing.
+        #[arg(long)]
+        dry_run: bool,
+    },
     /// Run the HTTP server: site and /mcp.
     Serve {
         /// Address(es) to listen on, comma-separated.
@@ -309,7 +321,56 @@ async fn run(cli: Cli) -> Result<(), Box<dyn std::error::Error>> {
                 }
             }
         }
-        Command::Key { cmd } => {
+        Command::ImportVoiceKeys { from, owner, dry_run } => {
+        let store = Store::open(&path)?;
+        let source = rusqlite::Connection::open(&from)
+            .map_err(|e| format!("base source illisible ({from}) : {e}"))?;
+        let mut statement = source
+            .prepare(
+                "SELECT name, key_hash, created, expires, revoked, last_used FROM voice_keys",
+            )
+            .map_err(|e| format!("table voice_keys introuvable : {e}"))?;
+        let rows = statement
+            .query_map([], |row| {
+                Ok(arcula_core::store::VoiceKeyImport {
+                    owner: owner.clone(),
+                    name: row.get::<_, Option<String>>(0)?.unwrap_or_else(|| "cle vocale".into()),
+                    key_hash: row.get::<_, String>(1)?,
+                    created_at: row.get::<_, i64>(2)?,
+                    expires_at: row.get::<_, Option<i64>>(3)?,
+                    revoked_at: row.get::<_, Option<i64>>(4)?,
+                    last_used_at: row.get::<_, Option<i64>>(5)?,
+                })
+            })?
+            .collect::<Result<Vec<_>, _>>()
+            .map_err(|e| format!("lecture des cles : {e}"))?;
+        let now = arcula_core::now();
+        let actives = rows
+            .iter()
+            .filter(|r| r.revoked_at.is_none() && r.expires_at.map_or(true, |e| e > now))
+            .count();
+        let revoquees = rows.iter().filter(|r| r.revoked_at.is_some()).count();
+        let expirees = rows
+            .iter()
+            .filter(|r| r.revoked_at.is_none() && r.expires_at.map_or(false, |e| e <= now))
+            .count();
+        println!("source : {} cles ({} actives, {} revoquees, {} expirees)", rows.len(), actives, revoquees, expirees);
+        if dry_run {
+            println!("essai : rien n'est ecrit");
+            return Ok(());
+        }
+        let (imported, skipped) = store.voice_keys_import(&rows)?;
+        let liste = store.voice_keys_list(&owner)?;
+        let apres_actives = liste
+            .iter()
+            .filter(|k| k.revoked_at.is_none() && k.expires_at.map_or(true, |e| e > now))
+            .count();
+        println!(
+            "cible : {} importees, {} ignorees (deja presentes) ; {} cles au total pour ce proprietaire, {} actives",
+            imported, skipped, liste.len(), apres_actives
+        );
+    }
+    Command::Key { cmd } => {
             let store = Store::open(&path)?;
             match cmd {
                 KeyCmd::Create { account, label, spaces, scope, expires_days, workouts } => {
