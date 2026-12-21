@@ -193,6 +193,12 @@ opencode mcp list</pre>
   <p>If your tool supports remote MCP servers, give it the address above. If it cannot open the authorization page, create a key under <span lang="fr"><a href="/connexions#cles-api">Connexions</a> → « Clés pour vos assistants »</span> (Connections → Keys for your assistants), then add the header <code>Authorization: Bearer your-key</code>. The key is shown only once. Keep it private.</p>
 </div>
 
+<div class="card">
+  <h3>Voice dictation</h3>
+  <p>Your server can also transcribe your voice. Open <span lang="fr"><a href="/voice">Transcription</a></span>, then <strong lang="fr">Clés de dictée</strong> (Dictation keys): name the key, choose how long it lasts, then <strong lang="fr">Créer la clé</strong> (Create the key). The key starts with <code>lv_</code> and is shown only once: copy it into your dictation app right away.</p>
+  <p>The app sends it like any other key (<code>Authorization: Bearer lv_…</code>) to <code>https://scribe.example.com/v1/audio/transcriptions</code>, in the OpenAI format. This key transcribes and grants no other right: it neither reads nor writes your notes. To stop it, use <strong lang="fr">Révoquer</strong> (Revoke) on the same page. A revoked or expired key is refused at once.</p>
+</div>
+
 <h2 id="acces">4. What your AI can do and how to revoke access</h2>
 <div class="card">
   <ul>

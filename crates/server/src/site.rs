@@ -6801,6 +6801,7 @@ pub async fn voice_page(State(app): State<App>, headers: HeaderMap) -> Response 
     let lang = settings.language.clone().unwrap_or_else(|| "fr".into());
     let vocab = settings.vocabulary.clone().unwrap_or_default();
     let remote_base = settings.remote_base.clone().unwrap_or_default();
+    let keys_section = voice_keys_section(&app, &account);
     let body = format!(
         r#"{saved_line}
 <h1>Transcription</h1>
@@ -6830,7 +6831,26 @@ supprime apres transcription, sauf si vous demandez de le garder.</p>
   </label>
   <label><input type="checkbox" name="keep_audio" value="1"{keep}> Garder l audio apres transcription</label>
   <button type="submit">Enregistrer</button>
-</form>"#,
+</form>
+<h2>Clés de dictée</h2>
+<p>Une clé de dictée permet à un assistant de transcrire sur ce serveur : la
+transcription seule, aucun autre droit. La clé n'est affichée qu'une seule
+fois, au moment de sa création.</p>
+<form method="post" action="/voice/keys/web" class="card">
+  <label>Nom
+    <input name="name" placeholder="téléphone, tour de voix..." required>
+  </label>
+  <label>Durée
+    <select name="days">
+      <option value="">Illimitée</option>
+      <option value="30">30 jours</option>
+      <option value="90">90 jours</option>
+      <option value="365">1 an</option>
+    </select>
+  </label>
+  <button type="submit">Créer la clé</button>
+</form>
+{keys_section}"#,
         saved_line = saved_line,
         engine_local = engine_local,
         engine_remote = engine_remote,
@@ -6840,6 +6860,7 @@ supprime apres transcription, sauf si vous demandez de le garder.</p>
         vocab = escape(&vocab),
         threads = settings.threads,
         keep = keep,
+        keys_section = keys_section,
     );
     let mut response = memory_page(language, "Transcription", &body);
     if saved {
@@ -6851,6 +6872,143 @@ supprime apres transcription, sauf si vous demandez de le garder.</p>
         }
     }
     response
+}
+
+/// La section des clés de dictée du compte : liste lisible (jamais le hash),
+/// création avec durée au choix, révocation d'un clic.
+fn voice_keys_section(app: &App, account: &str) -> String {
+    let keys = app
+        .store
+        .lock()
+        .ok()
+        .and_then(|store| store.voice_keys_list(account).ok())
+        .unwrap_or_default();
+    let now = arcula_core::now();
+    let mut list = String::new();
+    for key in &keys {
+        let active = key.revoked_at.is_none() && key.expires_at.map_or(true, |e| e > now);
+        let etat = if key.revoked_at.is_some() {
+            "révoquée"
+        } else if active {
+            "active"
+        } else {
+            "expirée"
+        };
+        let expire = key
+            .expires_at
+            .map(|e| date_fr(e))
+            .unwrap_or_else(|| "jamais".into());
+        let utilisée = key
+            .last_used_at
+            .map(|u| format!(", utilisée le {}", date_fr(u)))
+            .unwrap_or_default();
+        let action = if active {
+            format!(
+                r#"<form method="post" action="/voice/keys/revoke/web"><input type="hidden" name="id" value="{}"><button class="second" type="submit">Révoquer</button></form>"#,
+                key.id
+            )
+        } else {
+            String::new()
+        };
+        list.push_str(&format!(
+            r#"<li><strong>{}</strong><br><span class="hint">Créée le {} · expire : {}{} · état : {}</span>{}</li>"#,
+            escape(&key.name),
+            date_fr(key.created_at),
+            expire,
+            utilisée,
+            etat,
+            action
+        ));
+    }
+    if list.is_empty() {
+        "<p>Aucune clé de dictée pour l'instant.</p>".to_string()
+    } else {
+        format!("<ul>{list}</ul>")
+    }
+}
+
+fn date_fr(epoch: i64) -> String {
+    // Une date lisible, sans dépendance : jours écoulés depuis l'epoch UTC.
+    let days = epoch.div_euclid(86400);
+    let (y, m, d) = civil_from_days(days);
+    format!("{d:02}/{m:02}/{y}")
+}
+
+fn civil_from_days(z: i64) -> (i64, i64, i64) {
+    let z = z + 719468;
+    let era = z.div_euclid(146097);
+    let doe = z.rem_euclid(146097);
+    let yoe = (doe - doe / 1460 + doe / 36524 - doe / 146096) / 365;
+    let y = yoe + era * 400;
+    let doy = doe - (365 * yoe + yoe / 4 - yoe / 100);
+    let mp = (5 * doy + 2) / 153;
+    let d = doy - (153 * mp + 2) / 5 + 1;
+    let m = if mp < 10 { mp + 3 } else { mp - 9 };
+    (if m <= 2 { y + 1 } else { y }, m, d)
+}
+
+#[derive(serde::Deserialize)]
+pub struct VoiceKeyNewForm {
+    #[serde(default)]
+    pub name: String,
+    #[serde(default)]
+    pub days: String,
+}
+
+#[derive(serde::Deserialize)]
+pub struct VoiceKeyRevokeForm {
+    pub id: i64,
+}
+
+/// Crée une clé de dictée depuis l'écran : la clé en clair est affichée une
+/// seule fois, dans la réponse même, jamais stockée ni journalisée.
+pub async fn voice_key_new_web(
+    State(app): State<App>,
+    headers: HeaderMap,
+    form: axum::Form<VoiceKeyNewForm>,
+) -> Response {
+    let Some(account) = current_account(&app, &headers) else {
+        return Redirect::to("/").into_response();
+    };
+    let days: Option<i64> = form.days.trim().parse().ok();
+    let key = {
+        let Ok(mut store) = app.store.lock() else {
+            return Redirect::to("/voice").into_response();
+        };
+        match store.voice_key_create(&account, form.name.trim(), days) {
+            Ok(key) => key,
+            Err(_) => return Redirect::to("/voice").into_response(),
+        }
+    };
+    let language = Language::negotiate(&headers);
+    let keys_section = voice_keys_section(&app, &account);
+    let body = format!(
+        r#"<h1>Transcription</h1>
+<h2>Clé créée</h2>
+<p>La voici, affichée une seule fois :</p>
+<p><code class="key">{key}</code></p>
+<p>Copiez-la maintenant dans votre assistant. Elle transcrit, elle ne fait rien d'autre.</p>
+<h2>Clés de dictée</h2>
+{keys_section}"#,
+        key = escape(&key),
+        keys_section = keys_section,
+    );
+    memory_page(language, "Transcription", &body)
+}
+
+/// Révoque une clé de dictée depuis l'écran.
+pub async fn voice_key_revoke_web(
+    State(app): State<App>,
+    headers: HeaderMap,
+    form: axum::Form<VoiceKeyRevokeForm>,
+) -> Response {
+    let Some(account) = current_account(&app, &headers) else {
+        return Redirect::to("/").into_response();
+    };
+    if let Ok(mut store) = app.store.lock() {
+        let _ = store.voice_key_revoke(&account, form.id);
+    }
+    flash_to(&app, "voice-saved", "/voice")
 }
 
 #[derive(serde::Deserialize)]

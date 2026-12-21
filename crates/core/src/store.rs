@@ -38,6 +38,16 @@ CREATE TABLE IF NOT EXISTS api_keys (
     spaces TEXT,
     workouts INTEGER NOT NULL DEFAULT 0
 );
+CREATE TABLE IF NOT EXISTS voice_keys (
+    id INTEGER PRIMARY KEY,
+    owner TEXT NOT NULL,
+    name TEXT NOT NULL,
+    key_hash TEXT UNIQUE NOT NULL,
+    created_at INTEGER NOT NULL,
+    expires_at INTEGER,
+    revoked_at INTEGER,
+    last_used_at INTEGER
+);
 CREATE TABLE IF NOT EXISTS proposals (
     id TEXT PRIMARY KEY,
     account TEXT NOT NULL,
@@ -326,6 +336,7 @@ fn test_delay(path: &str) {
 enum UseKind {
     Key,
     Token,
+    VoiceKey,
 }
 
 /// Dernieres utilisations de cles/jetons, gardees en memoire : l'authentification n'ecrit jamais
@@ -705,6 +716,30 @@ pub struct KeyInfo {
     pub spaces: Option<String>,
     /// The added right of a health key to deposit workouts.
     pub workouts: bool,
+}
+
+/// Une cle vocale `lv_` telle qu'elle est listee : jamais le hash ni la cle.
+#[derive(Clone, Debug, serde::Serialize)]
+pub struct VoiceKeyInfo {
+    pub id: i64,
+    pub name: String,
+    pub created_at: i64,
+    pub expires_at: Option<i64>,
+    pub revoked_at: Option<i64>,
+    pub last_used_at: Option<i64>,
+}
+
+/// Une cle vocale a importer depuis un service de comptes externe : le hash
+/// deja calcule (SHA-256 hexa) voyage tel quel, la cle en clair n'existe plus.
+#[derive(Clone, Debug)]
+pub struct VoiceKeyImport {
+    pub owner: String,
+    pub name: String,
+    pub key_hash: String,
+    pub created_at: i64,
+    pub expires_at: Option<i64>,
+    pub revoked_at: Option<i64>,
+    pub last_used_at: Option<i64>,
 }
 
 /// One event to insert in a bulk import.
@@ -1478,6 +1513,10 @@ impl Store {
                     "UPDATE oauth_tokens SET last_used_at = ?2
                      WHERE token_hash = ?1 AND (last_used_at IS NULL OR last_used_at < ?2)"
                 }
+                UseKind::VoiceKey => {
+                    "UPDATE voice_keys SET last_used_at = ?2
+                     WHERE key_hash = ?1 AND (last_used_at IS NULL OR last_used_at < ?2)"
+                }
             };
             self.conn.execute(sql, params![hash, at])?;
         }
@@ -1557,6 +1596,133 @@ impl Store {
             })
         })?;
         rows.collect::<rusqlite::Result<Vec<_>>>().map_err(Error::from)
+    }
+
+    /// Cree une cle vocale `lv_` : seul le hash SHA-256 est stocke, la cle en
+    /// clair est renvoyee une seule fois. `days` a None : la cle n'expire pas.
+    pub fn voice_key_create(&self, owner: &str, name: &str, days: Option<i64>) -> Result<String> {
+        let name = name.trim();
+        let name = if name.is_empty() { "cle vocale" } else { name };
+        let key = format!("lv_{}", uuid::Uuid::new_v4().simple());
+        let expires_at = days.map(|days| now() + days * 86400);
+        self.conn.execute(
+            "INSERT INTO voice_keys (owner, name, key_hash, created_at, expires_at)
+             VALUES (?1, ?2, ?3, ?4, ?5)",
+            params![owner, name, hash_key(&key), now(), expires_at],
+        )?;
+        Ok(key)
+    }
+
+    /// Les cles vocales d'un proprietaire, sans le hash ni la cle.
+    pub fn voice_keys_list(&self, owner: &str) -> Result<Vec<VoiceKeyInfo>> {
+        let mut statement = self.conn.prepare(
+            "SELECT id, name, created_at, expires_at, revoked_at, last_used_at
+             FROM voice_keys WHERE owner = ?1 ORDER BY id DESC",
+        )?;
+        let rows = statement.query_map(params![owner], |row| {
+            Ok(VoiceKeyInfo {
+                id: row.get(0)?,
+                name: row.get(1)?,
+                created_at: row.get(2)?,
+                expires_at: row.get(3)?,
+                revoked_at: row.get(4)?,
+                last_used_at: row.get(5)?,
+            })
+        })?;
+        rows.collect::<rusqlite::Result<Vec<_>>>().map_err(Error::from)
+    }
+
+    /// Revoque une cle vocale : une cle revoquee ou deja expiree reste refusee.
+    pub fn voice_key_revoke(&self, owner: &str, id: i64) -> Result<bool> {
+        let changed = self.conn.execute(
+            "UPDATE voice_keys SET revoked_at = ?3 WHERE owner = ?1 AND id = ?2 AND revoked_at IS NULL",
+            params![owner, id, now()],
+        )?;
+        Ok(changed > 0)
+    }
+
+    /// Verifie une cle vocale localement : active si le hash existe et qu'elle
+    /// n'est ni revoquee ni expiree. Renvoie son proprietaire, note la derniere
+    /// utilisation. Jamais la cle ni le hash hors de la base.
+    pub fn voice_key_local_active(&self, key: &str) -> Result<Option<String>> {
+        if !key.starts_with("lv_") || key.len() > 80 {
+            return Ok(None);
+        }
+        let hash = hash_key(key);
+        let owner: Option<String> = self
+            .conn
+            .query_row(
+                "SELECT owner FROM voice_keys WHERE key_hash = ?1
+                   AND revoked_at IS NULL AND (expires_at IS NULL OR expires_at > ?2)",
+                params![hash, now()],
+                |row| row.get(0),
+            )
+            .optional()?;
+        // La derniere utilisation est notee en memoire, ecrite en lot : ce
+        // chemin passe par un lecteur en lecture seule, il n ecrit jamais.
+        if owner.is_some() {
+            note_use(UseKind::VoiceKey, &hash);
+        }
+        Ok(owner)
+    }
+
+    /// Une cle vocale connue de cette base, active ou non : revoquee ou expiree ici, elle ne doit pas
+    /// repasser par le service de comptes (qui ignore la revocation faite ici).
+    pub fn voice_key_known(&self, key: &str) -> Result<bool> {
+        if !key.starts_with("lv_") || key.len() > 80 {
+            return Ok(false);
+        }
+        let found: Option<i64> = self
+            .conn
+            .query_row(
+                "SELECT id FROM voice_keys WHERE key_hash = ?1",
+                params![hash_key(key)],
+                |row| row.get(0),
+            )
+            .optional()?;
+        Ok(found.is_some())
+    }
+
+    /// Importe des cles vocales depuis un service de comptes externe, hash par
+    /// hash : les cles valables restent valables, les revoquees et expirees
+    /// restent refusees. Idempotent : une cle deja presente est ignoree.
+    /// Renvoie (importees, ignorees).
+    pub fn voice_keys_import(&self, rows: &[VoiceKeyImport]) -> Result<(usize, usize)> {
+        let mut imported = 0;
+        let mut skipped = 0;
+        for row in rows {
+            if row.key_hash.trim().is_empty() {
+                skipped += 1;
+                continue;
+            }
+            let exists: Option<i64> = self
+                .conn
+                .query_row(
+                    "SELECT id FROM voice_keys WHERE key_hash = ?1",
+                    params![row.key_hash],
+                    |r| r.get(0),
+                )
+                .optional()?;
+            if exists.is_some() {
+                skipped += 1;
+                continue;
+            }
+            self.conn.execute(
+                "INSERT INTO voice_keys (owner, name, key_hash, created_at, expires_at, revoked_at, last_used_at)
+                 VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7)",
+                params![
+                    row.owner,
+                    row.name,
+                    row.key_hash,
+                    row.created_at,
+                    row.expires_at,
+                    row.revoked_at,
+                    row.last_used_at
+                ],
+            )?;
+            imported += 1;
+        }
+        Ok((imported, skipped))
     }
 
     pub fn active_admin_keys(&self, account: &str) -> Result<i64> {
