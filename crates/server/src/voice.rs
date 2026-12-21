@@ -751,6 +751,12 @@ pub fn spawn_worker(app: App) {
         .expect("thread voix");
 }
 
+/// Un pas du travailleur, exposé pour les tests et le CLI : traite une tâche
+/// de la file, ou rend la main (false) quand il ny en a pas.
+pub fn worker_step(app: &App) -> Result<bool, String> {
+    run_one(app)
+}
+
 /// Traite une tâche, ou rend la main quand la file est vide.
 fn run_one(app: &App) -> Result<bool, String> {
     let next = app.store.read().voice_task_next().map_err(|e| e.to_string())?;
