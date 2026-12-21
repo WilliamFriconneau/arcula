@@ -1,44 +1,65 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 //! The Rust core of the Loculus Scribe macOS app. Swift wraps it; anything
-//! that decides or computes lives here (the shape of the archived
-//! hemcp-bridge, whose outbox and 24 MB cutting this keeps).
+//! that decides or computes lives here.
 //!
 //! First slice: keep an audio in an offline outbox, then deposit it to a
-//! Scribe server by its own `/voice/upload` route.
+//! Scribe server by its own `/voice/upload` route. A deposit starts where it
+//! stopped (the task id and the server's offset are kept), a network failure
+//! or the server's own failure never counts against the item, and nothing is
+//! ever given up for good: change the key, flush again, it goes.
 
 pub mod outbox;
 pub mod upload;
 
-pub use outbox::{Entry, Outbox};
-pub use upload::{Deposit, DepositError, Scribe};
+use std::path::Path;
 
-/// The biggest audio one deposit takes: a longer one is cut by the app into
-/// numbered parts (hemcp-bridge's own limit, kept so no deposit changes size).
-pub const MAX_AUDIO: u64 = 24 * 1024 * 1024;
+pub use outbox::{Entry, Outbox};
+pub use upload::{DepositError, Reason, Scribe};
+
+/// An item the server keeps refusing this many times is marked `refused` in
+/// the outbox: shown to the person, tried again anyway on the next flush (the
+/// key may have changed).
+pub(crate) const ATTEMPTS: u32 = 5;
 
 /// A connection to one Scribe server, and the folder where what waits lives.
 /// The key is read from the Keychain by the caller; it is never written here.
-#[derive(Clone, Debug)]
 pub struct Config {
-    /// The server's address: `https://scribe.example.net`, no trailing slash.
+    /// The server's address: `https://scribe.example.net`.
     pub server: String,
     pub key: String,
     /// A folder of its own, where only what waits lives.
     pub outbox: std::path::PathBuf,
 }
 
+impl std::fmt::Debug for Config {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("Config")
+            .field("server", &self.server)
+            .field("key", &"***")
+            .field("outbox", &self.outbox)
+            .finish()
+    }
+}
+
 impl Config {
     /// Keeps an audio file in the outbox, whatever the server's state is.
-    /// Returns the outbox entry's id: the file is safe before anything is sent.
-    pub fn keep_audio(&self, path: &std::path::Path, title: &str, now: i64) -> std::io::Result<Entry> {
+    /// An empty file is refused: it is not an audio. Returns the outbox
+    /// entry's id: the file is safe before anything is sent.
+    pub fn keep_audio(&self, path: &Path, title: &str, now: i64) -> std::io::Result<Entry> {
         let bytes = std::fs::read(path)?;
+        if bytes.is_empty() {
+            return Err(std::io::Error::new(
+                std::io::ErrorKind::InvalidInput,
+                "the file is empty",
+            ));
+        }
         let source_name = path
             .file_name()
             .map(|n| n.to_string_lossy().to_string())
             .unwrap_or_else(|| "audio.wav".into());
         let mime = mime_of(&source_name);
         let title = if title.trim().is_empty() {
-            source_name.trim_end_matches(".wav").trim_end_matches(".m4a").to_string()
+            source_name.rsplit_once('.').map_or(source_name.as_str(), |(s, _)| s).to_string()
         } else {
             title.trim().to_string()
         };
@@ -47,62 +68,103 @@ impl Config {
     }
 
     /// Tries to send everything that waits, once, without waiting around.
-    /// Returns what still waits. An item the server refused for good
-    /// (`refused`) stays in the outbox, marked, and is not tried again.
+    /// One item's failure never stops the next. Returns what still waits,
+    /// the items the server keeps refusing included: they are not given up.
     pub fn flush(&self, now: i64) -> std::io::Result<usize> {
         let outbox = Outbox::open(&self.outbox)?;
-        let scribe = Scribe {
-            base: self.server.clone(),
-            key: self.key.clone(),
+        let _lock = match outbox.acquire_flush()? {
+            Some(lock) => lock,
+            None => return Ok(outbox.queued().len()),
         };
+        let scribe = Scribe::new(&self.server, &self.key).map_err(|e| {
+            std::io::Error::new(std::io::ErrorKind::InvalidInput, e.to_string())
+        })?;
         for entry in outbox.queued() {
-            if entry.state == "refused" {
-                continue;
-            }
-            let bytes = outbox.bytes_of(&entry)?;
-            match deposit_all_parts(&scribe, &entry, &bytes) {
-                Ok(()) => {
-                    outbox.mark_sent(&entry, now)?;
-                }
+            let bytes = match outbox.bytes_of(&entry) {
+                Ok(bytes) => bytes,
                 Err(e) => {
-                    outbox.mark_failed(&entry, &e.to_string())?;
+                    // An item whose bytes are gone must not hide the others.
+                    let _ = outbox.mark_failed(&entry, &format!("unreadable file: {e}"), false);
+                    continue;
+                }
+            };
+            match self.deposit_one(&scribe, &outbox, &entry, &bytes) {
+                Ok(()) => outbox.mark_sent(&entry, now)?,
+                Err(e) => {
+                    outbox.mark_failed(&entry, &e.to_string(), e.harmless())?;
                 }
             }
         }
-        Ok(outbox.queued().into_iter().filter(|e| e.state == "queued").count())
+        Ok(outbox.queued().len())
     }
-}
 
-/// Deposits one outbox item, whole or in numbered parts of at most
-/// [`MAX_AUDIO`] bytes: a long recording is never one oversized deposit.
-/// The parts are named like the recordings of the old app:
-/// `<title>-part-i-of-n`.
-fn deposit_all_parts(scribe: &Scribe, entry: &Entry, bytes: &[u8]) -> Result<(), DepositError> {
-    let max = MAX_AUDIO as usize;
-    if bytes.len() as u64 <= MAX_AUDIO {
-        scribe.deposit(&entry.title, &entry.source_name, &entry.mime, bytes)?;
-        return Ok(());
-    }
-    let parts = bytes.len().div_ceil(max);
-    for (index, piece) in bytes.chunks(max).enumerate() {
-        let title = format!("{}-part-{}-of-{}", entry.title, index + 1, parts);
-        let name = match name_parts(entry.source_name.as_str()) {
-            Some((stem, ext)) => format!("{stem}-part-{}-of-{parts}.{ext}", index + 1),
-            None => format!("{}-part-{}-of-{}", entry.source_name, index + 1, parts),
+    /// One item: deposit it whole, resuming where it stopped when it has a
+    /// task id the server still knows.
+    fn deposit_one(
+        &self,
+        scribe: &Scribe,
+        outbox: &Outbox,
+        entry: &Entry,
+        bytes: &[u8],
+    ) -> Result<(), DepositError> {
+        // The step of a resumed deposit is the one the server chose when the
+        // task opened, kept beside the task id; the fallback covers an item
+        // from before the step was kept. A fresh one uses what start said.
+        const DEFAULT_CHUNK: usize = 4 * 1024 * 1024;
+        let (task_id, pas, mut offset) = match &entry.task_id {
+            Some(task) => match scribe.status(task)? {
+                // The server forgot it: start over, without a duplicate.
+                None => {
+                    let (task, pas) = start_task(scribe, outbox, entry, bytes)?;
+                    (task, pas, 0)
+                }
+                Some((status, next_offset)) => {
+                    if status != "uploading" {
+                        // Done or being treated: nothing left to push.
+                        return Ok(());
+                    }
+                    let pas = entry.chunk.map_or(DEFAULT_CHUNK, |c| c as usize);
+                    (task.clone(), pas, next_offset)
+                }
+            },
+            None => {
+                let (task, pas) = start_task(scribe, outbox, entry, bytes)?;
+                (task, pas, 0)
+            }
         };
-        scribe.deposit(&title, &name, &entry.mime, piece)?;
+        // An offset the server never asked for means its count jumped past
+        // the audio's end: everything it holds already, finish is all that
+        // is left.
+        if offset >= bytes.len() {
+            return scribe.finish(&task_id);
+        }
+        while offset < bytes.len() {
+            let fin = (offset + pas).min(bytes.len());
+            scribe.put_chunk(&task_id, offset, &bytes[offset..fin])?;
+            offset = fin;
+        }
+        scribe.finish(&task_id)
     }
-    Ok(())
 }
 
-/// Splits `reunion.m4a` into (`reunion`, `m4a`); `None` when the name has no
-/// extension.
-fn name_parts(name: &str) -> Option<(&str, &str)> {
-    let position = name.rfind('.')?;
-    if position == 0 {
-        return None;
-    }
-    Some((&name[..position], &name[position + 1..]))
+/// A fresh start: the server opens the task, the outbox remembers its id
+/// before anything heavy is pushed (a crash resumes, it does not duplicate).
+fn start_task(
+    scribe: &Scribe,
+    outbox: &Outbox,
+    entry: &Entry,
+    bytes: &[u8],
+) -> Result<(String, usize), DepositError> {
+    let (task_id, chunk_size) =
+        scribe.start(&entry.title, &entry.source_name, &entry.mime, bytes.len() as u64)?;
+    // The task id must reach the disk before anything heavy is pushed: a
+    // crash resumes, it does not duplicate. A disk that refuses is not the
+    // item's fault.
+    outbox.set_task(entry, &task_id, chunk_size).map_err(|e| DepositError {
+        reason: Reason::Network,
+        message: format!("the outbox could not remember the task: {e}"),
+    })?;
+    Ok((task_id, chunk_size))
 }
 
 /// The mime type of the audios the app takes; unknown files go as `audio/*`.
@@ -125,16 +187,19 @@ mod tests {
     use super::*;
 
     #[test]
-    fn a_long_name_is_split_into_stem_and_extension() {
-        assert_eq!(name_parts("reunion.m4a"), Some(("reunion", "m4a")));
-        assert_eq!(name_parts("sans-extension"), None);
-        assert_eq!(name_parts(".cache"), None);
-    }
-
-    #[test]
     fn the_mime_type_of_the_audios_the_app_takes() {
         assert_eq!(mime_of("a.WAV"), "audio/wav");
         assert_eq!(mime_of("a.opus"), "audio/ogg");
         assert_eq!(mime_of("a.xyz"), "audio/*");
+    }
+
+    #[test]
+    fn a_plain_http_address_is_refused_except_on_this_machine() {
+        assert!(Scribe::new("http://scribe.example.net", "k").is_err());
+        assert!(Scribe::new("ftp://x", "k").is_err());
+        assert!(Scribe::new("http://127.0.0.1:8791", "k").is_ok());
+        assert!(Scribe::new("http://localhost:8791", "k").is_ok());
+        assert!(Scribe::new("http://[::1]:8791", "k").is_ok());
+        assert!(Scribe::new("https://scribe.example.net", "k").is_ok());
     }
 }
