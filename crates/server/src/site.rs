@@ -165,6 +165,32 @@ pub(crate) fn is_private(address: IpAddr) -> bool {
 /// generated address is https even when the proxy hop itself is plain http;
 /// only a direct connection without proxy headers stays plain http, for local
 /// and private-network visitors.
+/// Base address advertised by the OAuth discovery metadata. The instance is
+/// reachable under several public hosts: the request host wins when it is one
+/// of the allowed ones, and any other host (or `ARCULA_PUBLIC_URL`) falls back
+/// to the default address. Access tokens are opaque and carry no issuer, so a
+/// token issued through one host stays valid on the other.
+pub(crate) fn oauth_base(app: &App, headers: &HeaderMap) -> String {
+    match allowed_oauth_host(headers.get(header::HOST).and_then(|value| value.to_str().ok())) {
+        Some(host) => format!("https://{host}"),
+        None => external_base(app, headers),
+    }
+}
+
+/// The public host the OAuth metadata must advertise, when the request host is
+/// one of the allowed ones. The port is ignored and the comparison ignores
+/// case; any other host gives `None` and the caller falls back to the default
+/// address.
+fn allowed_oauth_host(raw: Option<&str>) -> Option<String> {
+    const HOSTS: [&str; 2] = ["arcula.loculus.dev", "scribe.loculus.dev"];
+    let host = raw?
+        .rsplit_once(':')
+        .map(|(host, _)| host)
+        .unwrap_or(raw?);
+    let host = host.to_ascii_lowercase();
+    HOSTS.contains(&host.as_str()).then_some(host)
+}
+
 pub(crate) fn external_base(app: &App, headers: &HeaderMap) -> String {
     if let Ok(base) = std::env::var("ARCULA_PUBLIC_URL") {
         let base = base.trim().trim_end_matches('/').to_string();
@@ -896,7 +922,7 @@ const SHELL_CSS: &str = r#"
 
 fn shell(title: &str, body: &str, nav: bool, language: Language) -> Html<String> {
     let public_header = format!(
-        "<header class=\"top\"><div class=\"bar\"><span class=\"brand\">{}Loculus Mem</span></div></header>",
+        "<header class=\"top\"><div class=\"bar\"><span class=\"brand\">{}Loculus Scribe</span></div></header>",
         crate::ui::LOGO
     );
     let tabs = if nav { crate::ui::NAV_MARKER } else { public_header.as_str() };
@@ -905,7 +931,7 @@ fn shell(title: &str, body: &str, nav: bool, language: Language) -> Html<String>
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
-<title>@@TITLE@@ — Loculus Mem</title>
+<title>@@TITLE@@ — Loculus Scribe</title>
 <link rel="icon" type="image/svg+xml" href="/logo.svg">
 <link rel="icon" type="image/png" sizes="32x32" href="/favicon-32.png">
 <link rel="apple-touch-icon" sizes="180x180" href="/apple-touch-icon.png">
@@ -1022,7 +1048,7 @@ pub async fn index(
         let title = language.text(i18n::INSTALLATION);
         if !onboarding_allowed(&app, &peer, &headers) {
             let body = format!(
-                r#"<h1>Loculus Mem</h1>
+                r#"<h1>Loculus Scribe</h1>
 <p>{}</p>
 <p class="warn"><strong>{}</strong> {}</p>{}"#,
                 language.text(i18n::PUBLIC_INSTALL_REACHABLE),
@@ -1033,7 +1059,7 @@ pub async fn index(
             return localized_page(language, title, &body, false);
         }
         let body = format!(
-            r#"<h1>Loculus Mem</h1>
+            r#"<h1>Loculus Scribe</h1>
 <p class="muted">{subtitle}</p>
 
 <div class="card">
@@ -6362,7 +6388,7 @@ sudo systemctl disable --now arcula</pre>
 
 <div class="card">
   <h2>Version</h2>
-  <p>Loculus Mem {version}</p>
+  <p>Loculus Scribe {version}</p>
 </div>"#,
         heading = language.text(i18n::SETTINGS_HEADING),
         access = language.text(i18n::SETTINGS_ACCESS),
@@ -6703,5 +6729,24 @@ mod feed_filter_tests {
         assert_eq!(FeedView::parse(Some("n'importe quoi")).query(), "");
         assert!(FeedView::Mine.shows(FeedGroup::Mine) && !FeedView::Mine.shows(FeedGroup::Agents));
         assert!(FeedView::All.shows(FeedGroup::Work));
+    }
+
+    #[test]
+    fn oauth_metadata_host_follows_the_allowed_hosts() {
+        assert_eq!(
+            allowed_oauth_host(Some("scribe.loculus.dev")),
+            Some("scribe.loculus.dev".to_string())
+        );
+        assert_eq!(
+            allowed_oauth_host(Some("SCRIBE.loculus.dev:443")),
+            Some("scribe.loculus.dev".to_string())
+        );
+        assert_eq!(
+            allowed_oauth_host(Some("arcula.loculus.dev")),
+            Some("arcula.loculus.dev".to_string())
+        );
+        assert_eq!(allowed_oauth_host(Some("mechant.example")), None);
+        assert_eq!(allowed_oauth_host(Some("127.0.0.1:8791")), None);
+        assert_eq!(allowed_oauth_host(None), None);
     }
 }

@@ -22,7 +22,7 @@ pub async fn describe(State(app): State<App>, headers: HeaderMap) -> Json<Value>
         "endpoint": "/mcp",
         "auth": "OAuth 2.1 (page de connexion) ou Bearer <clé API>",
         "oauth": crate::oauth::challenge(&app, &headers),
-        "resource_metadata": format!("{}/.well-known/oauth-protected-resource", crate::site::external_base(&app, &headers))
+        "resource_metadata": format!("{}/.well-known/oauth-protected-resource", crate::site::oauth_base(&app, &headers))
     }))
 }
 

@@ -17,7 +17,7 @@ use serde_json::{json, Value};
 use sha2::{Digest, Sha256};
 
 use arcula_core::EventKind;
-use crate::site::{self, csrf_ok, csrf_token, current_account, escape, external_base};
+use crate::site::{self, csrf_ok, csrf_token, current_account, escape, oauth_base};
 use crate::App;
 
 const ACCESS_TTL: i64 = 3600;
@@ -51,14 +51,14 @@ fn clean_scopes(raw: &str) -> Vec<String> {
 
 /// `WWW-Authenticate` value that points clients at the resource metadata.
 pub fn challenge(app: &App, headers: &HeaderMap) -> String {
-    let base = external_base(app, headers);
+    let base = oauth_base(app, headers);
     format!(
         "Bearer realm=\"arcula\", resource_metadata=\"{base}/.well-known/oauth-protected-resource\""
     )
 }
 
 pub async fn protected_resource(State(app): State<App>, headers: HeaderMap) -> Json<Value> {
-    let base = external_base(&app, &headers);
+    let base = oauth_base(&app, &headers);
     Json(json!({
         "resource": format!("{base}/mcp"),
         "authorization_servers": [base],
@@ -70,7 +70,7 @@ pub async fn protected_resource(State(app): State<App>, headers: HeaderMap) -> J
 }
 
 pub async fn authorization_server(State(app): State<App>, headers: HeaderMap) -> Json<Value> {
-    let base = external_base(&app, &headers);
+    let base = oauth_base(&app, &headers);
     Json(json!({
         "issuer": base,
         "authorization_endpoint": format!("{base}/authorize"),
@@ -422,7 +422,7 @@ fn login_page(request: &Request, message: &str, csrf: &str) -> Response {
         format!("<p class=\"warn\"><strong>{}</strong></p>", escape(message))
     };
     let body = format!(
-        r#"<h1>Connexion à Loculus Mem</h1>
+        r#"<h1>Connexion à Loculus Scribe</h1>
 <p class="muted"><strong>{client}</strong> demande l'accès à votre mémoire.</p>
 {error}
 {loculus}
@@ -540,7 +540,7 @@ fn consent_page(app: &App, account: &str, request: &Request, message: &str, csrf
         r#"<h1>Autoriser l'accès</h1>
 <p><strong>{client}</strong> demande l'accès à votre mémoire{who}.</p>
 <p class="muted">Après votre choix, vous reviendrez dans <strong>{client}</strong>.</p>
-<p class="muted"><strong>Loculus</strong> est votre connexion unique : un seul compte pour tous vos services. <strong>Loculus Mem</strong> est votre mémoire personnelle : vos applications et votre IA peuvent y lire ou la compléter, seulement avec votre accord.</p>
+<p class="muted"><strong>Loculus</strong> est votre connexion unique : un seul compte pour tous vos services. <strong>Loculus Scribe</strong> est votre mémoire personnelle : vos applications et votre IA peuvent y lire ou la compléter, seulement avec votre accord.</p>
 {error}
 <form method="post" action="/authorize/consent">
   {hidden}
