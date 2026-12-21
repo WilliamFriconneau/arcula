@@ -4764,43 +4764,61 @@ pub async fn dashboards_page(State(app): State<App>, headers: HeaderMap) -> Resp
 }
 
 pub async fn help_page(State(app): State<App>, headers: HeaderMap) -> Response {
+    let language = Language::negotiate(&headers);
     let admin = current_account(&app, &headers).is_some_and(|account| is_owner(&app, &account));
     let version = env!("CARGO_PKG_VERSION");
     let (storage, available) = match app.store.lock() {
         Ok(store) => (crate::admin::storage_name(&store), store.state().is_ok()),
-        Err(_) => ("inconnu".to_string(), false),
+        Err(_) => (language.text(i18n::HELP_UNKNOWN).to_string(), false),
     };
-    let state = if available { "disponible" } else { "verrouillée" };
+    let state = language.text(if available {
+        i18n::HELP_AVAILABLE
+    } else {
+        i18n::HELP_LOCKED
+    });
     let mut guides = String::new();
     for guide in arcula_core::HELP_GUIDES {
         if !admin && guide.id != "nouvel-appareil" {
             continue;
         }
+        let (title, steps) = match language {
+            Language::French => (guide.title, guide.steps),
+            Language::English => (guide.title_en, guide.steps_en),
+        };
         guides.push_str(&format!(
             "<div class=\"card\"><h2>{title}</h2><ol>{steps}</ol></div>",
-            title = escape(guide.title),
-            steps = guide
-                .steps
+            title = escape(title),
+            steps = steps
                 .iter()
                 .map(|step| format!("<li>{}</li>", escape(step)))
                 .collect::<String>()
         ));
     }
+    let admin_note = if admin {
+        String::new()
+    } else {
+        format!(" {}", language.text(i18n::HELP_ADMIN_ONLY))
+    };
+    let title = language.text(i18n::HELP_TITLE);
     let body = format!(
-        r#"<h1>Aide</h1>
-<p>Version {version} · stockage <strong>{storage}</strong> · état <strong>{state}</strong></p>
+        r#"<h1>{title}</h1>
+<p>Version {version} · {storage_label} <strong>{storage}</strong> · {state_label} <strong>{state}</strong></p>
 <div class="card">
-  <h2>Brancher un assistant</h2>
-  <p>Les étapes pour relier Claude, ChatGPT ou un autre assistant à votre mémoire sont dans le tutoriel <a href="/brancher">Brancher Arcula à votre IA</a>.</p>
+  <h2>{branch_heading}</h2>
+  <p>{branch_text} <a href="/brancher">{branch_link}</a>.</p>
 </div>
 {guides}
-<p class="muted">Tout reste sur cette instance. Aucun secret n'apparaît sur cette page.{admin_note}</p>"#,
+<p class="muted">{footer}{admin_note}</p>"#,
         storage = escape(&storage),
-        admin_note = if admin { "" } else { " Les guides d'administration (sauvegarde, mise à jour, migration) sont réservés aux administrateurs." },
+        storage_label = language.text(i18n::HELP_STORAGE_LABEL),
+        state_label = language.text(i18n::HELP_STATE_LABEL),
+        branch_heading = language.text(i18n::HELP_BRANCH_HEADING),
+        branch_text = language.text(i18n::HELP_BRANCH_TEXT),
+        branch_link = language.text(i18n::HELP_BRANCH_LINK),
+        footer = language.text(i18n::HELP_FOOTER),
     );
-    page("Aide", &body).into_response()
+    memory_page(language, title, &body)
 }
-
 
 // ---------------------------------------------------------------------------
 // Passkeys (WebAuthn)
