@@ -13,4 +13,6 @@ jobs:
       RUST_TEST_THREADS: "4"
     steps:
       - uses: actions/checkout@34e114876b0b11c390a56381ad16ebd13914f8d5
+      - name: ffmpeg for the voice deposit test
+        run: sudo apt-get update -qq && sudo apt-get install -y -qq ffmpeg
       - run: scripts/check.sh
