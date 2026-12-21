@@ -20,7 +20,37 @@ sudo tailscale serve --bg 8791
 tailscale serve status
 ```
 
-Tailscale affiche alors une adresse HTTPS propre à ton tailnet, avec son certificat.
+Tailscale affiche alors une adresse HTTPS propre à ton tailnet, avec son certificat,
+qui se termine par `ts.net` (active d'abord les certificats
+HTTPS dans la console d'administration Tailscale).
+
+## Dire son adresse à Scribe
+
+Sous Linux, avec le service du script d'installation :
+
+```sh
+sudo systemctl edit arcula.service
+# ajouter :
+# [Service]
+# Environment=ARCULA_PUBLIC_URL=<adresse affichée>
+# Environment=ARCULA_PUBLIC=true
+sudo systemctl restart arcula
+```
+
+Sous macOS ou Windows, ou en lançant à la main, définis ces deux variables
+d'environnement avant `arcula serve`.
+
+## Adresse à coller dans le client MCP
+
+```
+<adresse affichée>/mcp
+```
+
+Seuls tes appareils Tailscale joignent cette adresse : Claude Code, Codex,
+VS Code et les autres outils installés sur ces appareils fonctionnent. Les
+assistants en ligne (Claude, ChatGPT, Gemini, Mistral), qui appellent depuis
+leurs propres serveurs, ne peuvent pas l'atteindre : pour eux, il faut une
+adresse publique, voir [Avec un nom de domaine](domaine.md).
 
 ## Funnel, et pourquoi il est déconseillé par défaut
 

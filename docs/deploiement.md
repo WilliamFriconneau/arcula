@@ -84,7 +84,10 @@ curl -sS -o /dev/null -w '%{http_code}\n' http://127.0.0.1:8791/healthz
 
 ## Après la mise en service
 
-- Taguer et publier : `git tag v<version> <sha>` puis `gh release create`.
+- Taguer : `git tag v<version> <sha>` puis `git push origin v<version>`. Le workflow
+  `Release` crée la release GitHub et y joint les programmes prêts à l'emploi
+  (Linux, macOS, Windows) avec leurs sommes de contrôle ; vérifier qu'ils y sont,
+  puis compléter les notes avec `gh release edit`.
   Une version en service doit toujours avoir son tag, sinon la prochaine
   personne ne sait plus quel code tourne.
 - Noter la version, l'horodatage et le dossier de sauvegarde dans la todo du

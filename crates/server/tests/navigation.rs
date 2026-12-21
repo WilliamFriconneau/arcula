@@ -444,7 +444,7 @@ async fn the_connections_page_explains_both_ways_in() {
         assert!(html.contains(&format!("<dialog class=\"sheet\" id=\"connecter-{assistant}\"")), "window of {assistant}");
     }
     assert!(!html.contains("Connecté</span>"), "nothing is connected yet");
-    assert!(html.contains("https://claude.ai/customize/connectors?modal=add-custom-connector&amp;connectorName=Arcula&amp;connectorUrl=https%3A%2F%2Fmemoire.example.org%2Fmcp"));
+    assert!(html.contains("https://claude.ai/customize/connectors?modal=add-custom-connector&amp;connectorName=Scribe&amp;connectorUrl=https%3A%2F%2Fmemoire.example.org%2Fmcp"));
     assert!(html.contains("href=\"vscode:mcp/install?%7B"));
     assert!(html.contains("<pre data-copy>") && html.contains("createElement(\"button\")"), "every address has its copy button");
     assert!(html.contains("Clés pour vos assistants"));

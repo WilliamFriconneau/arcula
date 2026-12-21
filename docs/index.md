@@ -1,13 +1,15 @@
 ---
-title: Arcula
+title: Scribe
 ---
 
-# Arcula
+# Scribe
 
 Mémoire personnelle, sur votre serveur. Un journal d'événements est l'unique
 source ; les stockages (SQLite, Markdown, Drive) en sont des copies.
 
 - [Installer sous Linux](install-linux.md)
+- [Installer sur macOS ou Windows](install-desktop.md)
+- [Avec un nom de domaine](domaine.md)
 - [Se connecter en local](local.md)
 - [Se connecter avec Tailscale](tailscale.md)
 - [Brancher un assistant](connect-assistant.md)

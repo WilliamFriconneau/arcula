@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: AGPL-3.0-only
-// Bout en bout du tutoriel « Brancher Arcula à votre IA », ordinateur et téléphone, données inventées.
+// Bout en bout du tutoriel « Brancher Scribe à votre IA », ordinateur et téléphone, données inventées.
 //
 //   node brancher.mjs ../../target/debug/arcula      (SHOTS=dossier garde des captures)
 import { spawn, execFileSync } from "node:child_process";
@@ -38,27 +38,27 @@ try {
   const languages = {
     "en-GB": {
       code: "en",
-      title: "Connect Arcula to your AI",
+      title: "Connect Scribe to your AI",
       steps: [
-        "1. Set up an Arcula memory",
+        "1. Set up a Scribe memory",
         "2. Add your data",
         "3. Connect your assistant",
         "4. What your AI can do and how to revoke access",
       ],
       instruction: "Sign in, check the application's name",
-      imageNames: ["Arcula's Authorize access screen", "Window of a connected assistant"],
+      imageNames: ["Scribe's Authorize access screen", "Window of a connected assistant"],
     },
     "fr-FR": {
       code: "fr",
-      title: "Brancher Arcula à votre IA",
+      title: "Brancher Scribe à votre IA",
       steps: [
-        "1. Avoir une mémoire Arcula",
+        "1. Avoir une mémoire Scribe",
         "2. Y faire entrer des données",
         "3. Brancher votre assistant",
         "4. Ce que l'IA peut faire, et comment l'arrêter",
       ],
       instruction: "Connectez-vous, vérifiez le nom de l'application",
-      imageNames: ["Écran Arcula « Autoriser l'accès »", "Fenêtre d'un assistant connecté"],
+      imageNames: ["Écran Scribe « Autoriser l'accès »", "Fenêtre d'un assistant connecté"],
     },
   };
   const views = [

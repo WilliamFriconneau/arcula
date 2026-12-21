@@ -43,6 +43,9 @@ jobs:
         shell: bash
     steps:
       - uses: actions/checkout@34e114876b0b11c390a56381ad16ebd13914f8d5
+      - name: Use Strawberry Perl to build the vendored OpenSSL (Git for Windows ships a Perl it cannot use)
+        if: runner.os == Windows
+        run: echo "OPENSSL_SRC_PERL=C:/Strawberry/perl/bin/perl.exe" >> "$GITHUB_ENV"
       - name: Build
         run: cargo build --release --locked -p arcula-server --bin arcula
       - name: Smoke test the binary (create a memory, start the server, ask for its health)
@@ -51,6 +54,7 @@ jobs:
           exe=target/release/arcula
           [ -f "$exe.exe" ] && exe="$exe.exe"
           "$exe" --version
+          "$exe" service print || true
           export ARCULA_DATA_DIR="$RUNNER_TEMP/arcula-smoke"
           mkdir -p "$ARCULA_DATA_DIR"
           export ARCULA_DB="$ARCULA_DATA_DIR/arcula.db"
@@ -73,6 +77,7 @@ jobs:
           exe=target/release/arcula
           [ -f "$exe.exe" ] && exe="$exe.exe"
           cp "$exe" LICENSE "$name"/
+          if [ "${{ matrix.target }}" = x86_64-linux ]; then cp scripts/install-linux.sh "$name"/; fi
           if [ "${{ matrix.ext }}" = zip ]; then
             7z a -tzip "$name.zip" "$name" >/dev/null
           else
