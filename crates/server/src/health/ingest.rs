@@ -16,6 +16,69 @@ use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
 /// Most records one call may carry (also the schema limit of the tool).
 pub(super) const MAX_RECORDS: usize = 500;
 
+/// Most rows one health base may hold: beyond it, a new row is refused with an explicit
+/// `row_cap` error, so one source cannot grow a base without limit.
+pub(super) const MAX_ROWS_PER_BASE: usize = 20_000;
+
+/// The rows of one base, read once per call and indexed by (row key, source), so a big base
+/// is not cloned again for every group.
+struct BaseIndex {
+    rows: usize,
+    by_key: HashMap<(String, String), Map<String, Value>>,
+}
+
+impl BaseIndex {
+    fn key_column(target: Target) -> &'static str {
+        match target {
+            Target::Daily => "date",
+            Target::Activity => "id_seance",
+            Target::Symptom => "id_entree",
+        }
+    }
+
+    fn new(base: Option<&Base>, target: Target) -> Self {
+        let Some(base) = base else {
+            return Self { rows: 0, by_key: HashMap::new() };
+        };
+        let column = Self::key_column(target);
+        let table = Table::from_base(base);
+        let mut index = Self { rows: 0, by_key: HashMap::new() };
+        for row in table.rows() {
+            index.rows += 1;
+            if let (Some(key), Some(source)) = (
+                row.get(column).and_then(Value::as_str),
+                row.get("source").and_then(Value::as_str),
+            ) {
+                index
+                    .by_key
+                    .insert((key.to_owned(), source.to_owned()), row);
+            }
+        }
+        index
+    }
+
+    /// The row this source already holds for the key, if any.
+    fn stored(&self, key: &str, source: &str) -> Option<&Map<String, Value>> {
+        self.by_key.get(&(key.to_owned(), source.to_owned()))
+    }
+
+    /// Whether the row exists, without cloning the key.
+    fn holds(&self, key: &str, source: &str) -> bool {
+        self.by_key.contains_key(&(key.to_owned(), source.to_owned()))
+    }
+}
+
+/// The explicit refusal written in the summary when a base is full.
+fn row_cap_entry(name: &str, key: &str, rows: usize) -> Value {
+    json!({
+        "reason": "row_cap",
+        "base": name,
+        "key": key,
+        "cap": MAX_ROWS_PER_BASE,
+        "rows": rows,
+    })
+}
+
 #[derive(Deserialize)]
 pub(super) struct Record {
     pub kind: String,
@@ -288,21 +351,39 @@ fn run_model(
         groups[position].merge(delta, index, repeat);
     }
 
-    // Read before any write: what the bases held when the call started.
+    // Read before any write: what the bases held when the call started. Each base is read
+    // once and indexed, whatever the number of groups.
     let found_daily = find_base(ctx.state, ctx.account, ctx.space, DAILY);
     let found_activities = find_base(ctx.state, ctx.account, ctx.space, ACTIVITIES);
     let found_symptoms = find_base(ctx.state, ctx.account, ctx.space, SYMPTOMS);
+    // Each base is indexed only when the call touches it.
+    let daily_index = groups.iter().any(|group| group.target == Target::Daily)
+        .then(|| BaseIndex::new(found_daily.as_ref(), Target::Daily));
+    let activities_index = groups.iter().any(|group| group.target == Target::Activity)
+        .then(|| BaseIndex::new(found_activities.as_ref(), Target::Activity));
+    let symptoms_index = groups.iter().any(|group| group.target == Target::Symptom)
+        .then(|| BaseIndex::new(found_symptoms.as_ref(), Target::Symptom));
+    let index = |target: Target| match target {
+        Target::Daily => daily_index.as_ref().unwrap(),
+        Target::Activity => activities_index.as_ref().unwrap(),
+        Target::Symptom => symptoms_index.as_ref().unwrap(),
+    };
     for group in &mut groups {
-        let base = match group.target {
-            Target::Daily => found_daily.as_ref(),
-            Target::Activity => found_activities.as_ref(),
-            Target::Symptom => found_symptoms.as_ref(),
-        };
-        let stored = base.and_then(|base| stored_row(base, group, ctx.source));
-        group.stats = group.analyze(stored.as_ref(), records);
+        let stored = index(group.target).stored(&group.key, ctx.source);
+        group.stats = group.analyze(stored, records);
     }
     if dry_run {
         for group in &mut groups {
+            let index = index(group.target);
+            if !index.holds(&group.key, ctx.source) && index.rows >= MAX_ROWS_PER_BASE {
+                let name = match group.target {
+                    Target::Daily => DAILY,
+                    Target::Activity => ACTIVITIES,
+                    Target::Symptom => SYMPTOMS,
+                };
+                summary.fail("row_cap", row_cap_entry(name, &group.key, index.rows));
+                continue;
+            }
             summary.take(std::mem::take(&mut group.stats));
         }
         return Ok(Written::default());
@@ -314,21 +395,42 @@ fn run_model(
     let mut activities: Option<Table> = None;
     let mut symptoms: Option<Table> = None;
     let mut dates = BTreeSet::new();
+    // New rows of this call, per base, on top of the rows the base already held.
+    let mut created_daily = 0usize;
+    let mut created_activities = 0usize;
+    let mut created_symptoms = 0usize;
     for slice in groups.chunks_mut(GROUP_SLICE) {
         for group in slice {
-            let (slot, name, model_columns, key_column) = match group.target {
-                Target::Daily => (&mut daily, DAILY, DAILY_COLUMNS, "date"),
-                Target::Activity => (&mut activities, ACTIVITIES, ACTIVITY_COLUMNS, "id_seance"),
-                Target::Symptom => (&mut symptoms, SYMPTOMS, SYMPTOM_COLUMNS, "id_entree"),
+            let (slot, name, model_columns, index_rows, created) = match group.target {
+                Target::Daily => (
+                    &mut daily, DAILY, DAILY_COLUMNS, daily_index.as_ref().unwrap().rows, &mut created_daily,
+                ),
+                Target::Activity => (
+                    &mut activities, ACTIVITIES, ACTIVITY_COLUMNS, activities_index.as_ref().unwrap().rows,
+                    &mut created_activities,
+                ),
+                Target::Symptom => (
+                    &mut symptoms, SYMPTOMS, SYMPTOM_COLUMNS, symptoms_index.as_ref().unwrap().rows,
+                    &mut created_symptoms,
+                ),
             };
+            // A new row is refused once the base holds the cap, with an explicit error.
+            let held = index(group.target).holds(&group.key, ctx.source);
+            if !held && index_rows + *created >= MAX_ROWS_PER_BASE {
+                summary.fail("row_cap", row_cap_entry(name, &group.key, index_rows + *created));
+                continue;
+            }
             let table = lazy(slot, ctx, name, model_columns)?;
             let change = table.upsert(
                 |row| {
-                    row.get(key_column).and_then(Value::as_str) == Some(group.key.as_str())
+                    row.get(BaseIndex::key_column(group.target)).and_then(Value::as_str) == Some(group.key.as_str())
                         && row.get("source").and_then(Value::as_str) == Some(ctx.source)
                 },
                 |existing| group.apply(existing, ctx.source),
             );
+            if let Change::Created = change {
+                *created += 1;
+            }
             written.rows.tally(change);
             summary.take(std::mem::take(&mut group.stats));
             if group.target == Target::Daily {
@@ -374,21 +476,6 @@ pub(super) fn flush(ctx: &mut Context<'_>, table: Option<&mut Table>) -> Result<
         .append_batch(events)
         .map_err(|_| WriteError::Internal)?;
     Ok(())
-}
-
-/// The row this source already holds for the group, if any.
-fn stored_row(base: &Base, group: &Group, source: &str) -> Option<Map<String, Value>> {
-    let column = match group.target {
-        Target::Daily => "date",
-        Target::Activity => "id_seance",
-        Target::Symptom => "id_entree",
-    };
-    let table = Table::from_base(base);
-    let found = table.rows().find(|row| {
-        row.get(column).and_then(Value::as_str) == Some(group.key.as_str())
-            && row.get("source").and_then(Value::as_str) == Some(source)
-    });
-    found
 }
 
 /// What one group adds to the summary, held back until the group is known to be kept.

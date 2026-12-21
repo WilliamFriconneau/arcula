@@ -78,8 +78,16 @@ data. Replays are safe; a changed record supersedes its row. The answer counts c
 errors_total, and lists the first errors.";
 
 const HEALTH_INGEST_NOTES_SUMMARY: &str = "For imports: read the notes of a space shaped \"[import-sante] <kind> <id>: <json>\" and \
-ingest them like health_ingest. dry_run (default true) writes nothing and reports what a write would do. Notes are never \
+ingest them like health_ingest. Every health kind is read, including symptom (an entry is replaced whole); the kinds \
+of the journals and the status periods too. dry_run (default true) writes nothing and reports what a write would do. Notes are never \
 changed. Rows are written by slices of 500: after an error, run it again, replays are safe.";
+
+/// The description a health key sees: it may only send vitals days and symptoms, so its
+/// description names those two kinds and not the full list.
+pub const HEALTH_INGEST_HEALTH_KEY_SUMMARY: &str = "For import programs: store raw health records (1 to 500 of {kind, id, data}) in the health \
+bases of a space. kinds: vitals_day, symptom (data {at (ISO 8601 with offset), category [a-z0-9_]{1,40}, \
+intensity absent|leger|modere|severe, label?, note?}). No null in data. Replays are safe; a changed record supersedes \
+its row. The answer counts stored and errors_total, and lists the first errors.";
 
 pub const COMMANDS: &[CommandSpec] = &[
     CommandSpec {
