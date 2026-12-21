@@ -68,6 +68,15 @@ fn auth(app: &App, headers: &HeaderMap) -> Option<KeyAuth> {
         if let Some(owner) = owner {
             return Some(KeyAuth::local(&owner));
         }
+        // Une clé connue ici mais refusée (révoquée, expirée) le reste : le service de comptes
+        // ignore la révocation faite ici et ne doit pas la rouvrir.
+        let known = {
+            let store = app.store.read();
+            store.voice_key_known(key).unwrap_or(false)
+        };
+        if known {
+            return None;
+        }
         // Tant que la bascule n'est pas faite, une clé inconnue localement
         // reste vérifiée par le service de comptes qui l'a émise.
         if voice_key_active(key) {

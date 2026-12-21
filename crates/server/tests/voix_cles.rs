@@ -251,6 +251,14 @@ async fn cles_invalides_absentes_expirees_refusees() {
     let (statut, _) = transcription(&router, &lv).await;
     assert_eq!(statut, axum::http::StatusCode::UNAUTHORIZED);
 
+    // Connue ici, donc jamais renvoyée au service de comptes une fois refusée (la révocation faite
+    // ici y est ignorée) ; une clé inconnue, elle, peut encore y être vérifiée.
+    {
+        let store = app.store.lock().unwrap_or_else(|e| e.into_inner());
+        assert!(store.voice_key_known(&lv).unwrap());
+        assert!(!store.voice_key_known("lv_nimportequoi").unwrap());
+    }
+
     // Une clé lv_ active ne gère pas les clés : refus. Une clé expirée,
     // elle, est refusée avant même la garde (401).
     let (statut, corps) = appel(&router, Some(&clé), "POST", "/voice/keys", json!({ "name": "active" })).await;

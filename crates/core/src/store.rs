@@ -1666,6 +1666,23 @@ impl Store {
         Ok(owner)
     }
 
+    /// Une cle vocale connue de cette base, active ou non : revoquee ou expiree ici, elle ne doit pas
+    /// repasser par le service de comptes (qui ignore la revocation faite ici).
+    pub fn voice_key_known(&self, key: &str) -> Result<bool> {
+        if !key.starts_with("lv_") || key.len() > 80 {
+            return Ok(false);
+        }
+        let found: Option<i64> = self
+            .conn
+            .query_row(
+                "SELECT id FROM voice_keys WHERE key_hash = ?1",
+                params![hash_key(key)],
+                |row| row.get(0),
+            )
+            .optional()?;
+        Ok(found.is_some())
+    }
+
     /// Importe des cles vocales depuis un service de comptes externe, hash par
     /// hash : les cles valables restent valables, les revoquees et expirees
     /// restent refusees. Idempotent : une cle deja presente est ignoree.
