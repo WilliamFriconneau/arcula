@@ -812,6 +812,15 @@ fn run_one(app: &App) -> Result<bool, String> {
             return Ok(true);
         }
     };
+    let segments = segments_nettoyes(&segments);
+    if segments.is_empty() {
+        app.store
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .voice_task_set_status(&task.id, "error", Some("aucune parole détectée"), None)
+            .map_err(|e| e.to_string())?;
+        return Ok(true);
+    }
     let body = note_body(&task, &segments, &engine_label);
     let payload = NotePayload {
         note_id: None,
@@ -874,9 +883,135 @@ pub fn routes() -> axum::Router<App> {
         )
 }
 
+
+// Repris de l ancien MemCP (hemcp-bridge, crates/bridge/src/whisper.rs) :
+// Whisper invente du texte sur un silence ou un bruit (« Sous-titrage
+// Société Radio-Canada », amara.org). Un segment qui ne porte que ces
+// phrases, une ligne sans mot et la meme phrase repetee en boucle sont
+// ecartes avant d ecrire la note.
+
+const PARASITES: [&str; 8] = [
+    "sous-titr",
+    "amara.org",
+    "merci d'avoir regard",
+    "merci d’avoir regard",
+    "abonnez-vous",
+    "thanks for watching",
+    "sous titres réalisé",
+    "sous titres par",
+];
+
+/// Le texte n est fait que de phrases inventees : une fois chaque phrase
+/// connue (et ce qui la suit sur sa ligne) retiree, il ne reste que de la
+/// ponctuation. « Penser a verifier les sous-titres du film » est de la
+/// parole, et reste.
+fn parasite(text: &str) -> bool {
+    let low = text.to_lowercase();
+    if !PARASITES.iter().any(|p| low.contains(p)) {
+        return false;
+    }
+    low.lines().all(|line| {
+        let mut rest = line.to_string();
+        for p in PARASITES {
+            if let Some(at) = rest.find(p) {
+                rest.truncate(at);
+            }
+        }
+        rest.chars().filter(|c| c.is_alphanumeric()).count() < 3
+    })
+}
+
+/// Le texte sans ce que Whisper invente : une ligne qui n est qu une phrase
+/// inventee, une ligne sans mot (« . . . . »), et la meme phrase dite
+/// plusieurs fois de suite (une boucle du modele) gardee une fois.
+fn nettoyer(text: &str) -> String {
+    let mut out: Vec<String> = Vec::new();
+    for line in text.lines().map(str::trim) {
+        if line.chars().filter(|c| c.is_alphanumeric()).count() == 0 || parasite(line) {
+            continue;
+        }
+        let mut kept: Vec<&str> = Vec::new();
+        for phrase in line.split_inclusive(['.', '!', '?']) {
+            let same = kept.last().is_some_and(|l| {
+                l.trim().to_lowercase() == phrase.trim().to_lowercase()
+                    && phrase.chars().filter(|c| c.is_alphanumeric()).count() > 0
+            });
+            if !same {
+                kept.push(phrase);
+            }
+        }
+        let line = kept.concat().trim().to_string();
+        if out.last().is_some_and(|l| l.to_lowercase() == line.to_lowercase()) {
+            continue;
+        }
+        out.push(line);
+    }
+    out.join("
+")
+}
+
+/// Applique le nettoyage aux segments horodates avant la note.
+fn segments_nettoyes(segments: &[(f64, f64, String)]) -> Vec<(f64, f64, String)> {
+    segments
+        .iter()
+        .filter(|(_, _, t)| !parasite(t) && t.chars().filter(|c| c.is_alphanumeric()).count() > 0)
+        .cloned()
+        .collect()
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
+
+    #[test]
+    fn hallucinations_ecartees_et_boucle_gardee_une_fois() {
+        let raw = "Bonjour a tous.
+Sous-titrage ST 501
+Sous-titrage ST 501
+. . . . . .
+On commence.
+On commence.
+Merci d'avoir regarde cette video !
+Oui.";
+        assert_eq!(
+            nettoyer(raw),
+            "Bonjour a tous.
+On commence.
+Oui."
+        );
+        assert_eq!(nettoyer("Sous-titrage Societe Radio-Canada
+. . ."), "");
+        assert_eq!(
+            nettoyer("Penser a verifier les sous-titres du film"),
+            "Penser a verifier les sous-titres du film"
+        );
+    }
+
+    #[test]
+    fn phrases_inventees_distinguees_de_la_parole() {
+        for t in [
+            "Sous-titrage Societe Radio-Canada",
+            "Sous-titres realises par la communaute d'Amara.org",
+            "Merci d'avoir regarde cette video !",
+        ] {
+            assert!(parasite(t), "{t}");
+        }
+        assert!(!parasite("Acheter du pain."));
+        assert!(!parasite("Penser a verifier les sous-titres du film"));
+    }
+
+    #[test]
+    fn segments_filtres_avant_la_note() {
+        let segments = vec![
+            (0.0, 2.0, "Bonjour.".to_string()),
+            (2.0, 4.0, "Sous-titrage Societe Radio-Canada".to_string()),
+            (4.0, 6.0, "...".to_string()),
+        ];
+        let kept = segments_nettoyes(&segments);
+        assert_eq!(kept.len(), 1);
+        assert_eq!(kept[0].2, "Bonjour.");
+    }
 
     #[test]
     fn horodatage_forme_mmss() {
