@@ -939,3 +939,213 @@ mod tests {
         assert_eq!(boundary_of(&headers).as_deref(), Some("xyz"));
     }
 }
+
+// Outils MCP ---------------------------------------------------------------
+
+use arcula_core::KeyScope;
+
+fn outil(
+    name: &str,
+    description: &str,
+    properties: Value,
+    required: &[&str],
+) -> Value {
+    json!({
+        "name": name,
+        "description": description,
+        "inputSchema": { "type": "object", "properties": properties, "required": required },
+        "annotations": { "admin_only": false }
+    })
+}
+
+pub fn tools() -> Vec<Value> {
+    vec![
+        outil(
+            "voice_upload_start",
+            "Ouvre un dépôt d'audio pour transcription asynchrone (jusqu'à 2 Go). Ensuite, envoie les morceaux en HTTP brut : PUT {adresse de ce serveur MCP}/voice/upload/{task_id}/{offset} avec la même autorisation Bearer que cette connexion, morceaux de chunk_size octets à partir de 0 ; un envoi interrompu reprend à l'offset renvoyé. Puis POST .../voice/upload/{task_id}/finish. Une note markdown horodatée est déposée dans l'espace quand la transcription est finie ; l'audio est supprimé, sauf réglage du compte.",
+            json!({
+                "title": { "type": "string" }, "space": { "type": "string" },
+                "size_bytes": { "type": "integer" }, "source_name": { "type": "string" },
+                "mime": { "type": "string" }
+            }),
+            &["title", "size_bytes"],
+        ),
+        outil(
+            "voice_task",
+            "État d'un dépôt vocal : statut (uploading, queued, running, done, error, cancelled), progression, erreur éventuelle, note produite.",
+            json!({ "task_id": { "type": "string" } }),
+            &["task_id"],
+        ),
+        outil(
+            "voice_tasks",
+            "Liste les derniers dépôts vocaux du compte, du plus récent au plus ancien.",
+            json!({}),
+            &[],
+        ),
+        outil(
+            "voice_settings",
+            "Lit ou règle la transcription du compte : engine (local ou remote), model, language (code langue ou auto), vocabulary (mots propres transmis au moteur comme amorce), threads (1-8), keep_audio (garder l'audio après transcription), remote_base et remote_key (moteur distant compatible OpenAI). Sans argument : lecture. Le secret du moteur n'est jamais renvoyé.",
+            json!({
+                "engine": { "type": "string", "enum": ["local", "remote"] },
+                "model": { "type": "string" }, "language": { "type": "string" },
+                "vocabulary": { "type": "string" }, "threads": { "type": "integer" },
+                "keep_audio": { "type": "boolean" }, "remote_base": { "type": "string" },
+                "remote_key": { "type": "string" }
+            }),
+            &[],
+        ),
+    ]
+}
+
+pub fn is_write(name: &str) -> bool {
+    matches!(name, "voice_upload_start" | "voice_settings")
+}
+
+pub fn call(app: &App, auth: &KeyAuth, name: &str, args: &Value) -> Option<Result<Value, String>> {
+    match name {
+        "voice_upload_start" => Some(tool_upload_start(app, auth, args)),
+        "voice_task" => Some(tool_task(app, auth, args)),
+        "voice_tasks" => Some(tool_tasks(app, auth)),
+        "voice_settings" => Some(tool_settings(app, auth, args)),
+        _ => None,
+    }
+}
+
+fn tool_upload_start(app: &App, auth: &KeyAuth, args: &Value) -> Result<Value, String> {
+    let Some(size) = args.get("size_bytes").and_then(Value::as_i64) else {
+        return Err("size_bytes requis".to_string());
+    };
+    if size <= 0 || size > MAX_UPLOAD {
+        return Err(format!("taille refusée (maximum {MAX_UPLOAD} octets)"));
+    }
+    let title = args.get("title").and_then(Value::as_str).unwrap_or("Audio").trim().to_string();
+    let space = args.get("space").and_then(Value::as_str).unwrap_or("journal").trim().to_string();
+    let source_name = args
+        .get("source_name")
+        .and_then(Value::as_str)
+        .unwrap_or("audio.bin")
+        .to_string();
+    let mime = args
+        .get("mime")
+        .and_then(Value::as_str)
+        .unwrap_or("application/octet-stream")
+        .to_string();
+    let settings = app
+        .store
+        .read()
+        .voice_settings(&auth.account)
+        .map_err(|e| e.to_string())?;
+    let task = VoiceTask {
+        id: uuid::Uuid::new_v4().simple().to_string(),
+        account: auth.account.clone(),
+        status: "uploading".to_string(),
+        title,
+        space,
+        source_name,
+        mime,
+        size_bytes: size,
+        chunk_size: CHUNK_SIZE,
+        chunks_done: 0,
+        engine: settings.engine.clone(),
+        keep_audio: settings.keep_audio,
+        error: None,
+        note_id: None,
+        created_at: arcula_core::now(),
+        started_at: None,
+        finished_at: None,
+    };
+    let dir = task_dir(app, &auth.account, &task.id);
+    std::fs::create_dir_all(&dir).map_err(|_| "dossier de dépôt indisponible".to_string())?;
+    app.store
+        .lock()
+        .unwrap_or_else(|e| e.into_inner())
+        .voice_task_add(&task)
+        .map_err(|e| {
+            let _ = std::fs::remove_dir_all(&dir);
+            e.to_string()
+        })?;
+    Ok(json!({
+        "task_id": task.id,
+        "chunk_size": CHUNK_SIZE,
+        "upload": "PUT {adresse}/voice/upload/{task_id}/{offset} (Bearer, morceaux de chunk_size octets, offsets 0, chunk_size, 2*chunk_size...)",
+        "finish": "POST {adresse}/voice/upload/{task_id}/finish puis suivre avec voice_task",
+    }))
+}
+
+fn tool_task(app: &App, auth: &KeyAuth, args: &Value) -> Result<Value, String> {
+    let Some(id) = args.get("task_id").and_then(Value::as_str) else {
+        return Err("task_id requis".to_string());
+    };
+    let task = app
+        .store
+        .read()
+        .voice_task(id)
+        .map_err(|e| e.to_string())?
+        .ok_or_else(|| "tâche inconnue".to_string())?;
+    if task.account != auth.account && auth.scope != KeyScope::Admin {
+        return Err("tâche d'un autre compte".to_string());
+    }
+    Ok(task_status_json(&task))
+}
+
+fn tool_tasks(app: &App, auth: &KeyAuth) -> Result<Value, String> {
+    let tasks = app
+        .store
+        .read()
+        .voice_tasks(&auth.account)
+        .map_err(|e| e.to_string())?;
+    Ok(json!({ "tasks": tasks.iter().map(task_status_json).collect::<Vec<_>>() }))
+}
+
+fn tool_settings(app: &App, auth: &KeyAuth, args: &Value) -> Result<Value, String> {
+    let mut settings = app
+        .store
+        .read()
+        .voice_settings(&auth.account)
+        .map_err(|e| e.to_string())?;
+    let écrit = !args.as_object().map(|o| o.is_empty()).unwrap_or(true);
+    if écrit {
+        if let Some(engine) = args.get("engine").and_then(Value::as_str) {
+            if !matches!(engine, "local" | "remote") {
+                return Err("moteur inconnu (local ou remote)".to_string());
+            }
+            settings.engine = engine.to_string();
+        }
+        for (champ, cible) in [
+            ("model", 0),
+            ("language", 1),
+            ("vocabulary", 2),
+            ("remote_base", 3),
+        ] {
+            if let Some(v) = args.get(champ) {
+                let value = v.as_str().map(|s| s.trim().to_string()).filter(|s| !s.is_empty());
+                match cible {
+                    0 => settings.model = value,
+                    1 => settings.language = value,
+                    2 => settings.vocabulary = value,
+                    _ => settings.remote_base = value,
+                }
+            }
+        }
+        if let Some(v) = args.get("remote_key") {
+            settings.remote_key = v.as_str().map(|s| s.trim().to_string()).filter(|s| !s.is_empty());
+        }
+        if let Some(threads) = args.get("threads").and_then(Value::as_i64) {
+            settings.threads = threads.clamp(1, 8);
+        }
+        if let Some(keep) = args.get("keep_audio").and_then(Value::as_bool) {
+            settings.keep_audio = keep;
+        }
+        if settings.engine == "remote" && settings.remote_base.is_none() {
+            return Err("moteur distant : remote_base requis".to_string());
+        }
+        app.store
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .voice_settings_set(&auth.account, &settings)
+            .map_err(|e| e.to_string())?;
+    }
+    let mut value = settings_json(&settings);
+    value["engine_effectif"] = json!(if settings.engine == "remote" { "remote" } else { "local" });
+    Ok(value)
+}
