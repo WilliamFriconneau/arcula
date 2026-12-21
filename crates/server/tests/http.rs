@@ -3490,3 +3490,95 @@ async fn the_day_read_lists_the_distinct_workouts_of_the_day() {
     assert_eq!(reply["seances"].as_array().unwrap().len(), 1, "the twin session is left out: {reply}");
     assert_eq!(h.rows(ACTIVITIES_BASE).len(), 2, "both stay stored");
 }
+
+// ---------------------------------------------------------------------------
+// Durcissements 2026-12-20 : plafond de lignes par base, description réduite
+// de la clé health, et « symptom » documenté pour health_ingest_notes.
+// Every value is fictitious.
+// ---------------------------------------------------------------------------
+
+/// The cap is reached with 40 calls of 500 symptoms; the run doubles as the measurement
+/// on 20 000 lines asked by the mission (elapsed time, printed with --nocapture).
+#[tokio::test]
+async fn a_health_base_refuses_new_rows_beyond_the_cap() {
+    let h = health_setup().await;
+    let started = std::time::Instant::now();
+    let mut last = serde_json::Value::Null;
+    for slice in 0..40 {
+        let records: Vec<Value> = (0..500)
+            .map(|i| {
+                let n = slice * 500 + i;
+                json!({ "kind": "symptom", "id": format!("s{n}"), "data": {
+                    "at": "2026-01-05T08:30:00+01:00", "category": "douleur", "intensity": "leger" } })
+            })
+            .collect();
+        let (error, reply) = tool(
+            &h.app,
+            &h.admin,
+            "health_ingest",
+            json!({ "space": "health", "source": "apple-sante", "records": records }),
+        )
+        .await;
+        assert!(!error, "{reply}");
+        last = reply;
+    }
+    eprintln!("20 000 lignes en {:?} (40 appels de 500)", started.elapsed());
+    assert_eq!(last["created"], 500, "{last}");
+    assert_eq!(h.rows("Sympt\u{f4}mes").len(), 20_000);
+
+    // Beyond the cap, a new row is refused with an explicit row_cap error, and nothing moves.
+    let one = json!([{ "kind": "symptom", "id": "s20000", "data": {
+        "at": "2026-01-05T09:00:00+01:00", "category": "fatigue", "intensity": "leger" } }]);
+    let (error, reply) = tool(
+        &h.app,
+        &h.admin,
+        "health_ingest",
+        json!({ "space": "health", "source": "apple-sante", "records": one }),
+    )
+    .await;
+    assert!(!error, "the refusal is a summary error, not a call failure: {reply}");
+    assert_eq!(reply["errors_by_kind"], json!({ "row_cap": 1 }), "{reply}");
+    assert_eq!(reply["errors"][0]["reason"], "row_cap", "{reply}");
+    assert_eq!(reply["errors"][0]["cap"], 20_000, "{reply}");
+    assert_eq!(h.rows("Sympt\u{f4}mes").len(), 20_000, "nothing was written past the cap");
+}
+
+#[tokio::test]
+async fn a_health_key_sees_a_reduced_description_and_the_notes_one_names_symptom() {
+    let h = health_setup().await;
+    let meta = arcula_core::Store::open(h.dir.join("arcula.db")).unwrap();
+    let (key, _) = meta
+        .create_key_full("alice", "client-sante", "health", None, Some("health"))
+        .unwrap();
+    let (_, listed) = call(
+        h.app.clone(),
+        &key,
+        json!({ "jsonrpc": "2.0", "id": 1, "method": "tools/list" }),
+    )
+    .await;
+    let tools = listed["result"]["tools"].as_array().unwrap();
+    let ingest = tools.iter().find(|tool| tool["name"] == "health_ingest").unwrap();
+    let description = ingest["description"].as_str().unwrap();
+    assert!(description.contains("vitals_day") && description.contains("symptom"), "{description}");
+    assert!(
+        !description.contains("sleep_night") && !description.contains("workout") && !description.contains("mood"),
+        "{description}"
+    );
+
+    // A memory or admin key keeps the full description, and health_ingest_notes now names symptom.
+    let (_, listed) = call(
+        h.app.clone(),
+        &h.admin,
+        json!({ "jsonrpc": "2.0", "id": 2, "method": "tools/list" }),
+    )
+    .await;
+    let tools = listed["result"]["tools"].as_array().unwrap();
+    let find = |name: &str| tools.iter().find(|tool| tool["name"] == name).unwrap().clone();
+    assert!(find("health_ingest")["description"].as_str().unwrap().contains("sleep_night"));
+    let notes = find("health_ingest_notes");
+    assert!(
+        notes["description"].as_str().unwrap().contains("symptom"),
+        "{}",
+        notes["description"]
+    );
+}

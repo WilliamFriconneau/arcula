@@ -256,11 +256,21 @@ fn annotate(tool: &mut Value) {
 
 fn tools_unannotated(auth: &KeyAuth) -> Vec<Value> {
     if auth.scope == arcula_core::KeyScope::Health {
-        // The targets tool is offered, like it is callable, only with a space list.
-        return commands::COMMANDS
+        // The health key only sends vitals days and symptoms: its description names those
+        // two kinds, not the full list, so the tool stays small and says what it accepts.
+        let mut tools: Vec<Value> = commands::COMMANDS
             .iter()
             .filter(|spec| spec.name == "health_ingest")
             .map(commands::tool_json)
+            .collect();
+        for tool in &mut tools {
+            if tool["name"] == "health_ingest" {
+                tool["description"] = json!(commands::HEALTH_INGEST_HEALTH_KEY_SUMMARY);
+            }
+        }
+        // The targets tool is offered, like it is callable, only with a space list.
+        return tools
+            .into_iter()
             .chain(auth.spaces.is_some().then(crate::health::targets_tool))
             .chain(auth.spaces.is_some().then(crate::health::status_tool))
             .chain(auth.spaces.is_some().then(crate::health::raw_put_tool))
