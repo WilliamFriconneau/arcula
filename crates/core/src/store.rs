@@ -155,6 +155,39 @@ CREATE TABLE IF NOT EXISTS identities (
     email TEXT,
     created_at INTEGER NOT NULL
 );
+
+CREATE TABLE IF NOT EXISTS voice_tasks (
+    id TEXT PRIMARY KEY,
+    account TEXT NOT NULL,
+    status TEXT NOT NULL,
+    title TEXT NOT NULL DEFAULT '',
+    space TEXT NOT NULL DEFAULT 'journal',
+    source_name TEXT NOT NULL DEFAULT '',
+    mime TEXT NOT NULL DEFAULT '',
+    size_bytes INTEGER NOT NULL DEFAULT 0,
+    chunk_size INTEGER NOT NULL DEFAULT 0,
+    chunks_done INTEGER NOT NULL DEFAULT 0,
+    engine TEXT NOT NULL DEFAULT 'local',
+    keep_audio INTEGER NOT NULL DEFAULT 0,
+    error TEXT,
+    note_id TEXT,
+    created_at INTEGER NOT NULL,
+    started_at INTEGER,
+    finished_at INTEGER
+);
+CREATE INDEX IF NOT EXISTS voice_tasks_queue ON voice_tasks (status, created_at);
+CREATE TABLE IF NOT EXISTS voice_settings (
+    account TEXT PRIMARY KEY,
+    engine TEXT NOT NULL DEFAULT 'local',
+    model TEXT,
+    language TEXT,
+    vocabulary TEXT,
+    threads INTEGER NOT NULL DEFAULT 4,
+    keep_audio INTEGER NOT NULL DEFAULT 0,
+    remote_base TEXT,
+    remote_key TEXT
+);
+
 CREATE TABLE IF NOT EXISTS anomaly_tips (
     account TEXT PRIMARY KEY,
     seq INTEGER NOT NULL,
@@ -508,6 +541,65 @@ pub struct KeyAuth {
     pub rights: Option<String>,
     /// A health key that may also deposit workouts. Off unless granted to that very key.
     pub workouts: bool,
+}
+
+/// Réglages de transcription d'un compte. Le vocabulaire personnel vit ici,
+/// en base, jamais dans une ligne de commande ni dans le code.
+#[derive(Clone, Debug, Default, serde::Serialize)]
+pub struct VoiceSettings {
+    pub engine: String,
+    pub model: Option<String>,
+    pub language: Option<String>,
+    pub vocabulary: Option<String>,
+    pub threads: i64,
+    pub keep_audio: bool,
+    pub remote_base: Option<String>,
+    /// Secret du moteur distant : jamais journalisé, jamais renvoyé tel quel.
+    pub remote_key: Option<String>,
+}
+
+/// Une tâche de transcription asynchrone.
+#[derive(Clone, Debug, serde::Serialize)]
+pub struct VoiceTask {
+    pub id: String,
+    pub account: String,
+    pub status: String,
+    pub title: String,
+    pub space: String,
+    pub source_name: String,
+    pub mime: String,
+    pub size_bytes: i64,
+    pub chunk_size: i64,
+    pub chunks_done: i64,
+    pub engine: String,
+    pub keep_audio: bool,
+    pub error: Option<String>,
+    pub note_id: Option<String>,
+    pub created_at: i64,
+    pub started_at: Option<i64>,
+    pub finished_at: Option<i64>,
+}
+
+fn voice_task_row(r: &rusqlite::Row) -> rusqlite::Result<VoiceTask> {
+    Ok(VoiceTask {
+        id: r.get(0)?,
+        account: r.get(1)?,
+        status: r.get(2)?,
+        title: r.get(3)?,
+        space: r.get(4)?,
+        source_name: r.get(5)?,
+        mime: r.get(6)?,
+        size_bytes: r.get(7)?,
+        chunk_size: r.get(8)?,
+        chunks_done: r.get(9)?,
+        engine: r.get(10)?,
+        keep_audio: r.get::<_, i64>(11)? != 0,
+        error: r.get(12)?,
+        note_id: r.get(13)?,
+        created_at: r.get(14)?,
+        started_at: r.get(15)?,
+        finished_at: r.get(16)?,
+    })
 }
 
 impl KeyAuth {
@@ -2044,6 +2136,166 @@ impl Store {
 
     /// The writes of one note, oldest first: time, actor and body of each
     /// creation or update event that carries this note id.
+    // Voix : réglages de transcription et file de tâches, persistés en base.
+
+    pub fn voice_settings(&self, account: &str) -> Result<VoiceSettings> {
+        let row = self
+            .conn
+            .query_row(
+                "SELECT engine, model, language, vocabulary, threads, keep_audio, remote_base,
+                        remote_key
+                 FROM voice_settings WHERE account = ?1",
+                params![account],
+                |r| {
+                    Ok(VoiceSettings {
+                        engine: r.get(0)?,
+                        model: r.get(1)?,
+                        language: r.get(2)?,
+                        vocabulary: r.get(3)?,
+                        threads: r.get(4)?,
+                        keep_audio: r.get::<_, i64>(5)? != 0,
+                        remote_base: r.get(6)?,
+                        remote_key: r.get(7)?,
+                    })
+                },
+            )
+            .optional()?;
+        Ok(row.unwrap_or_default())
+    }
+
+    pub fn voice_settings_set(&self, account: &str, s: &VoiceSettings) -> Result<()> {
+        self.conn.execute(
+            "INSERT INTO voice_settings
+                (account, engine, model, language, vocabulary, threads, keep_audio,
+                 remote_base, remote_key)
+             VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9)
+             ON CONFLICT(account) DO UPDATE SET
+                engine = ?2, model = ?3, language = ?4, vocabulary = ?5, threads = ?6,
+                keep_audio = ?7, remote_base = ?8, remote_key = ?9",
+            params![
+                account,
+                s.engine,
+                s.model,
+                s.language,
+                s.vocabulary,
+                s.threads,
+                s.keep_audio as i64,
+                s.remote_base,
+                s.remote_key
+            ],
+        )?;
+        Ok(())
+    }
+
+    pub fn voice_task_add(&self, t: &VoiceTask) -> Result<()> {
+        self.conn.execute(
+            "INSERT INTO voice_tasks
+                (id, account, status, title, space, source_name, mime, size_bytes, chunk_size,
+                 engine, keep_audio, created_at)
+             VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12)",
+            params![
+                t.id,
+                t.account,
+                t.status,
+                t.title,
+                t.space,
+                t.source_name,
+                t.mime,
+                t.size_bytes,
+                t.chunk_size,
+                t.engine,
+                t.keep_audio as i64,
+                t.created_at
+            ],
+        )?;
+        Ok(())
+    }
+
+    pub fn voice_task(&self, id: &str) -> Result<Option<VoiceTask>> {
+        self.conn
+            .query_row(
+                "SELECT id, account, status, title, space, source_name, mime, size_bytes,
+                        chunk_size, chunks_done, engine, keep_audio, error, note_id,
+                        created_at, started_at, finished_at
+                 FROM voice_tasks WHERE id = ?1",
+                params![id],
+                voice_task_row,
+            )
+            .optional()
+            .map_err(Into::into)
+    }
+
+    pub fn voice_task_set_status(
+        &self,
+        id: &str,
+        status: &str,
+        error: Option<&str>,
+        note_id: Option<&str>,
+    ) -> Result<()> {
+        let stamp = match status {
+            "running" => Some(now()),
+            "done" | "error" | "cancelled" => Some(now()),
+            _ => None,
+        };
+        match status {
+            "running" => {
+                self.conn.execute(
+                    "UPDATE voice_tasks SET status = ?2, error = ?3, started_at = ?4 WHERE id = ?1",
+                    params![id, status, error, stamp],
+                )?;
+            }
+            "done" | "error" | "cancelled" => {
+                self.conn.execute(
+                    "UPDATE voice_tasks SET status = ?2, error = ?3, note_id = ?4,
+                            finished_at = ?5
+                     WHERE id = ?1",
+                    params![id, status, error, note_id, stamp],
+                )?;
+            }
+            _ => {
+                self.conn
+                    .execute("UPDATE voice_tasks SET status = ?2 WHERE id = ?1", params![id, status])?;
+            }
+        }
+        Ok(())
+    }
+
+    pub fn voice_task_progress(&self, id: &str, chunks_done: i64) -> Result<()> {
+        self.conn.execute(
+            "UPDATE voice_tasks SET chunks_done = ?2 WHERE id = ?1",
+            params![id, chunks_done],
+        )?;
+        Ok(())
+    }
+
+    /// La plus ancienne tâche en file, ou rien.
+    pub fn voice_task_next(&self) -> Result<Option<VoiceTask>> {
+        self.conn
+            .query_row(
+                "SELECT id, account, status, title, space, source_name, mime, size_bytes,
+                        chunk_size, chunks_done, engine, keep_audio, error, note_id,
+                        created_at, started_at, finished_at
+                 FROM voice_tasks WHERE status = 'queued' ORDER BY created_at LIMIT 1",
+                [],
+                voice_task_row,
+            )
+            .optional()
+            .map_err(Into::into)
+    }
+
+    pub fn voice_tasks(&self, account: &str) -> Result<Vec<VoiceTask>> {
+        let mut stmt = self.conn.prepare(
+            "SELECT id, account, status, title, space, source_name, mime, size_bytes,
+                    chunk_size, chunks_done, engine, keep_audio, error, note_id,
+                    created_at, started_at, finished_at
+             FROM voice_tasks WHERE account = ?1 ORDER BY created_at DESC LIMIT 100",
+        )?;
+        let rows = stmt
+            .query_map(params![account], voice_task_row)?
+            .collect::<std::result::Result<Vec<_>, _>>()?;
+        Ok(rows)
+    }
+
     pub fn note_writes(&self, account: &str, space: &str, note_id: &str) -> Result<Vec<(i64, String, String)>> {
         let needle = format!("\"{note_id}\"");
         let mut statement = self.conn.prepare(

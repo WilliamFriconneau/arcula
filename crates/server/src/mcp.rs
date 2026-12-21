@@ -292,6 +292,7 @@ fn tools_unannotated(auth: &KeyAuth) -> Vec<Value> {
         .chain(crate::daily::tools(auth))
         .chain(crate::rules::tools(auth))
         .chain(crate::files::tools())
+        .chain(crate::voice::tools())
         .chain(crate::bases::tools())
         .chain(crate::dashboards::tools())
         .chain(crate::health::statuses::agent_tools())
@@ -378,7 +379,7 @@ fn call_tool(app: &App, auth: &KeyAuth, params: &Value) -> Value {
     let name = resolved_params.get("name").and_then(Value::as_str).unwrap_or("");
     let writes = crate::compat::is_write(name)
         || crate::daily::is_write(name)
-        || crate::files::is_write(name)
+        || crate::files::is_write(name) || crate::voice::is_write(name)
         || crate::bases::is_write(name)
         || crate::rules::is_write(name)
         || crate::health::statuses::is_write(name)
@@ -512,6 +513,12 @@ fn call_tool_inner(app: &App, auth: &KeyAuth, params: &Value) -> Value {
         if let Ok(meta) = app.store.lock() {
             let _ = meta.set_setting("janitor_last_activity", &arcula_core::now().to_string());
         }
+    }
+    if let Some(outcome) = crate::voice::call(app, auth, name, &args) {
+        return match outcome {
+            Ok(value) => text(value, false),
+            Err(detail) => text(json!({ "error": { "code": "tool_error", "detail": detail, "help_url": "/aide" } }), true),
+        };
     }
     if let Some(outcome) = crate::files::call(app, auth, name, &args)
         .or_else(|| crate::bases::call(app, auth, name, &args))

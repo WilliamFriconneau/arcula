@@ -1715,7 +1715,7 @@ pub async fn account_oauth_revoke(
     let Some(account) = current_account(&app, &headers) else {
         return Redirect::to("/").into_response();
     };
-    if let Ok(store) = app.store.lock() {
+    if let Ok(mut store) = app.store.lock() {
         let _ = store.oauth_revoke_client(&account, &form.client_id);
     }
     flash_to(&app, "oauth", "/connexions")
@@ -1738,7 +1738,7 @@ pub async fn password_ack(State(app): State<App>, headers: HeaderMap, Form(form)
         return Redirect::to("/").into_response();
     };
     if form.ack.as_deref() == Some("yes") {
-        if let Ok(store) = app.store.lock() {
+        if let Ok(mut store) = app.store.lock() {
             let _ = store.set_setting(&format!("recovery_acked:{account}"), "yes");
         }
     }
@@ -1747,7 +1747,7 @@ pub async fn password_ack(State(app): State<App>, headers: HeaderMap, Form(form)
 
 pub async fn logout(State(app): State<App>, headers: HeaderMap) -> Response {
     if let Some(token) = session_token(&headers) {
-        if let Ok(store) = app.store.lock() {
+        if let Ok(mut store) = app.store.lock() {
             let _ = store.delete_session(&token);
         }
     }
@@ -3365,7 +3365,7 @@ pub async fn key_expiry(
             Err(_) => None,
         }
     };
-    if let Ok(store) = app.store.lock() {
+    if let Ok(mut store) = app.store.lock() {
         if !store.set_key_expiry(&account, &form.key_id, expires_at).unwrap_or(false) {
             drop(store);
             return bad_request("Clé introuvable.");
@@ -3451,7 +3451,7 @@ pub async fn two_factor_page(State(app): State<App>, headers: HeaderMap) -> Resp
         Some(secret) => secret,
         None => {
             let secret = new_totp_secret();
-            if let Ok(store) = app.store.lock() {
+            if let Ok(mut store) = app.store.lock() {
                 let _ = store.set_totp_secret(&account, &secret);
             }
             secret
@@ -3521,7 +3521,7 @@ pub async fn two_factor_confirm(
     if !ok {
         return bad_request("Code invalide. Vérifiez l'heure de votre appareil et réessayez.");
     }
-    if let Ok(store) = app.store.lock() {
+    if let Ok(mut store) = app.store.lock() {
         let _ = store.confirm_totp(&account);
     }
     Redirect::to("/account").into_response()
@@ -3644,7 +3644,7 @@ pub async fn setup_save(
     };
     match form.storage.as_str() {
         "sqlite" => {
-            if let Ok(store) = app.store.lock() {
+            if let Ok(mut store) = app.store.lock() {
                 let _ = store.set_setting("storage", "sqlite");
             }
             Redirect::to("/import").into_response()
@@ -3704,7 +3704,7 @@ pub async fn setup_save(
             if let Ok(mut keys) = app.unlock_keys.lock() {
                 keys.insert(account.clone(), db_key.clone());
             }
-            if let Ok(store) = app.store.lock() {
+            if let Ok(mut store) = app.store.lock() {
                 let _ = store.set_setting("storage", "sqlcipher");
             }
             let positions = challenge_positions();
@@ -3915,7 +3915,7 @@ pub async fn recovery_ack(
             .into_response();
     }
     if form.ack.as_deref() == Some("yes") {
-        if let Ok(store) = app.store.lock() {
+        if let Ok(mut store) = app.store.lock() {
             let _ = store.set_setting(&format!("recovery_key_acked:{account}"), "yes");
         }
     }
@@ -4091,7 +4091,7 @@ pub async fn storage_convert(
     if let Ok(mut keys) = app.unlock_keys.lock() {
         keys.remove(&account);
     }
-    if let Ok(store) = app.store.lock() {
+    if let Ok(mut store) = app.store.lock() {
         let _ = store.set_setting("storage", "sqlite");
     }
     Redirect::to("/storage").into_response()
@@ -4919,7 +4919,7 @@ fn passkey_user_id(app: &App, account: &str) -> uuid::Uuid {
         return id;
     }
     let id = uuid::Uuid::new_v4();
-    if let Ok(store) = app.store.lock() {
+    if let Ok(mut store) = app.store.lock() {
         let _ = store.set_setting(&key, &id.to_string());
     }
     id
@@ -5751,7 +5751,7 @@ pub async fn providers_test(
     let outcome = tokio::task::spawn_blocking(move || crate::providers::test(&base_url, &secret))
         .await
         .unwrap_or_else(|_| Err("vérification interrompue".to_string()));
-    if let Ok(store) = app.store.lock() {
+    if let Ok(mut store) = app.store.lock() {
         match &outcome {
             Ok(_) => {
                 let _ = store.set_provider_state(&form.id, "connecté", None);
@@ -5783,7 +5783,7 @@ pub async fn providers_delete(
     if let Err(response) = provider_owner(&app, &headers, &form.csrf, language) {
         return response;
     }
-    if let Ok(store) = app.store.lock() {
+    if let Ok(mut store) = app.store.lock() {
         let _ = store.delete_provider(&form.id);
     }
     Redirect::to("/providers").into_response()
@@ -5919,7 +5919,7 @@ pub async fn janitor_settings(
     if !is_owner(&app, &account) {
         return StatusCode::FORBIDDEN.into_response();
     }
-    if let Ok(store) = app.store.lock() {
+    if let Ok(mut store) = app.store.lock() {
         let _ = store.set_setting(
             "janitor_enabled",
             if form.enabled.as_deref() == Some("yes") { "1" } else { "0" },
@@ -5967,7 +5967,7 @@ pub async fn janitor_run_web(
     }
     let auth = arcula_core::KeyAuth::local(&account);
     let report = crate::janitor::propose(&app, &auth).unwrap_or_else(|_| json!({}));
-    if let Ok(store) = app.store.lock() {
+    if let Ok(mut store) = app.store.lock() {
         let _ = store.set_setting("janitor_last_run", &arcula_core::now().to_string());
     }
     let _ = report;
@@ -6310,13 +6310,13 @@ pub async fn storage_markdown(
                 return bad_request("Ce dossier n'existe pas sur le serveur.");
             }
             if form.action == "enable" {
-                if let Ok(store) = app.store.lock() {
+                if let Ok(mut store) = app.store.lock() {
                     let _ = store.set_setting("markdown_dir", &root);
                     let _ = store.set_setting("markdown_active", "1");
                 }
             }
             let report = crate::markdown::sync(&app, &account, &path);
-            if let Ok(store) = app.store.lock() {
+            if let Ok(mut store) = app.store.lock() {
                 let _ = store.set_setting("markdown_last_sync", &report.at.to_string());
                 if let Ok(text) = serde_json::to_string(&report) {
                     let _ = store.set_setting("markdown_last_report", &text);
@@ -6328,7 +6328,7 @@ pub async fn storage_markdown(
             Redirect::to("/storage").into_response()
         }
         "disable" => {
-            if let Ok(store) = app.store.lock() {
+            if let Ok(mut store) = app.store.lock() {
                 let _ = store.set_setting("markdown_active", "0");
             }
             Redirect::to("/storage").into_response()
@@ -6432,7 +6432,7 @@ pub async fn settings_window(
     if !is_owner(&app, &account) {
         return StatusCode::FORBIDDEN.into_response();
     }
-    if let Ok(store) = app.store.lock() {
+    if let Ok(mut store) = app.store.lock() {
         let _ = store.open_onboarding_window(15);
     }
     Redirect::to("/settings").into_response()
@@ -6748,5 +6748,147 @@ mod feed_filter_tests {
         assert_eq!(allowed_oauth_host(Some("mechant.example")), None);
         assert_eq!(allowed_oauth_host(Some("127.0.0.1:8791")), None);
         assert_eq!(allowed_oauth_host(None), None);
+    }
+}
+
+/// Page web Transcription : reglages voix du compte (moteur, langue,
+/// vocabulaire, fils, conservation de l audio), un formulaire simple.
+pub async fn voice_page(State(app): State<App>, headers: HeaderMap) -> Response {
+    let Some(account) = current_account(&app, &headers) else {
+        return Redirect::to("/").into_response();
+    };
+    let language = Language::negotiate(&headers);
+    let settings = app
+        .store
+        .lock()
+        .ok()
+        .and_then(|store| store.voice_settings(&account).ok())
+        .unwrap_or_default();
+    let saved = headers
+        .get(header::COOKIE)
+        .and_then(|value| value.to_str().ok())
+        .map(|cookies| {
+            cookies
+                .split(';')
+                .any(|part| part.trim() == format!("{FLASH_COOKIE}=voice-saved"))
+        })
+        .unwrap_or(false);
+    let saved_line = if saved {
+        "<p>Reglages de transcription enregistres.</p>"
+    } else {
+        ""
+    };
+    let engine_local = if settings.engine == "remote" { "" } else { " selected" };
+    let engine_remote = if settings.engine == "remote" { " selected" } else { "" };
+    let keep = if settings.keep_audio { " checked" } else { "" };
+    let model = settings.model.clone().unwrap_or_default();
+    let lang = settings.language.clone().unwrap_or_else(|| "fr".into());
+    let vocab = settings.vocabulary.clone().unwrap_or_default();
+    let remote_base = settings.remote_base.clone().unwrap_or_default();
+    let body = format!(
+        r#"{saved_line}
+<h1>Transcription</h1>
+<p>Chaque depot d audio devient une note markdown horodatee. L audio est
+supprime apres transcription, sauf si vous demandez de le garder.</p>
+<form method="post" action="/voice/settings/web" class="card">
+  <label>Moteur
+    <select name="engine">
+      <option value="local"{engine_local}>Local (whisper sur ce serveur)</option>
+      <option value="remote"{engine_remote}>Distant (compatible OpenAI)</option>
+    </select>
+  </label>
+  <label>Adresse du moteur distant
+    <input name="remote_base" value="{remote_base}" placeholder="https://...">
+  </label>
+  <label>Modele distant
+    <input name="model" value="{model}" placeholder="whisper-1">
+  </label>
+  <label>Langue (code, ou auto)
+    <input name="language" value="{lang}">
+  </label>
+  <label>Vocabulaire personnel (mots separes par des virgules)
+    <textarea name="vocabulary" rows="3">{vocab}</textarea>
+  </label>
+  <label>Fils de calcul
+    <input name="threads" type="number" min="1" max="16" value="{threads}">
+  </label>
+  <label><input type="checkbox" name="keep_audio" value="1"{keep}> Garder l audio apres transcription</label>
+  <button type="submit">Enregistrer</button>
+</form>"#,
+        saved_line = saved_line,
+        engine_local = engine_local,
+        engine_remote = engine_remote,
+        remote_base = escape(&remote_base),
+        model = escape(&model),
+        lang = escape(&lang),
+        vocab = escape(&vocab),
+        threads = settings.threads,
+        keep = keep,
+    );
+    let mut response = memory_page(language, "Transcription", &body);
+    if saved {
+        if let Ok(value) = header::HeaderValue::from_str(&format!(
+            "{}=; HttpOnly; SameSite=Strict; Path=/voice; Max-Age=0",
+            FLASH_COOKIE
+        )) {
+            response.headers_mut().append(header::SET_COOKIE, value);
+        }
+    }
+    response
+}
+
+#[derive(serde::Deserialize)]
+pub struct VoiceSettingsForm {
+    pub engine: String,
+    #[serde(default)]
+    pub remote_base: String,
+    #[serde(default)]
+    pub model: String,
+    #[serde(default)]
+    pub language: String,
+    #[serde(default)]
+    pub vocabulary: String,
+    #[serde(default)]
+    pub threads: Option<i64>,
+    #[serde(default)]
+    pub keep_audio: Option<String>,
+}
+
+pub async fn voice_save_web(
+    State(app): State<App>,
+    headers: HeaderMap,
+    form: axum::Form<VoiceSettingsForm>,
+) -> Response {
+    let Some(account) = current_account(&app, &headers) else {
+        return Redirect::to("/").into_response();
+    };
+    let engine = if form.engine == "remote" { "remote" } else { "local" }.to_string();
+    let mut settings = app
+        .store
+        .lock()
+        .ok()
+        .and_then(|store| store.voice_settings(&account).ok())
+        .unwrap_or_default();
+    settings.engine = engine;
+    settings.remote_base = clean_option(&form.remote_base);
+    settings.model = clean_option(&form.model);
+    settings.language = clean_option(&form.language);
+    settings.vocabulary = clean_option(&form.vocabulary);
+    settings.threads = form.threads.unwrap_or(settings.threads).clamp(1, 16);
+    settings.keep_audio = form.keep_audio.as_deref() == Some("1");
+    if let Ok(mut store) = app.store.lock() {
+        if let Err(e) = store.voice_settings_set(&account, &settings) {
+            tracing::warn!("reglages de transcription non enregistres : {e}");
+        }
+    }
+    flash_to(&app, "voice-saved", "/voice")
+}
+
+fn clean_option(value: &str) -> Option<String> {
+    let trimmed = value.trim();
+    if trimmed.is_empty() {
+        None
+    } else {
+        Some(trimmed.to_string())
     }
 }
