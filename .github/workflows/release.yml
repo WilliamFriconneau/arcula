@@ -1,0 +1,89 @@
+name: Release
+# Builds the ready-to-use binaries (Linux, macOS, Windows) and attaches them, with their checksums,
+# to the GitHub release of the tag. Run by hand (workflow_dispatch) it only builds and tests the
+# binaries, without publishing anything.
+on:
+  push:
+    tags: ["v*"]
+    branches: [feat/release-binaries]
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  release:
+    runs-on: ubuntu-24.04
+    if: github.ref_type == 'tag'
+    permissions:
+      contents: write
+    steps:
+      - name: Create the release if it does not exist yet
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          gh release view "$GITHUB_REF_NAME" --repo "$GITHUB_REPOSITORY" >/dev/null 2>&1 \
+            || gh release create "$GITHUB_REF_NAME" --repo "$GITHUB_REPOSITORY" --verify-tag \
+                 --title "${GITHUB_REF_NAME#v}" --notes "Ready-to-use binaries are attached below."
+  binaries:
+    needs: [release]
+    # Runs even by hand, where the release job is skipped.
+    if: ${{ !cancelled() && (needs.release.result == 'success' || needs.release.result == 'skipped') }}
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - { os: ubuntu-24.04, target: x86_64-linux, ext: tar.gz }
+          - { os: macos-latest, target: aarch64-macos, ext: tar.gz }
+          - { os: windows-latest, target: x86_64-windows, ext: zip }
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 60
+    permissions:
+      contents: write
+    defaults:
+      run:
+        shell: bash
+    steps:
+      - uses: actions/checkout@34e114876b0b11c390a56381ad16ebd13914f8d5
+      - name: Build
+        run: cargo build --release --locked -p arcula-server --bin arcula
+      - name: Smoke test the binary (create a memory, start the server, ask for its health)
+        run: |
+          set -eu
+          exe=target/release/arcula
+          [ -f "$exe.exe" ] && exe="$exe.exe"
+          "$exe" --version
+          export ARCULA_DATA_DIR="$RUNNER_TEMP/arcula-smoke"
+          mkdir -p "$ARCULA_DATA_DIR"
+          export ARCULA_DB="$ARCULA_DATA_DIR/arcula.db"
+          "$exe" init
+          "$exe" serve --bind 127.0.0.1:18791 &
+          pid=$!
+          ok=0
+          for _ in $(seq 1 30); do
+            if curl -fsS http://127.0.0.1:18791/healthz >/dev/null 2>&1; then ok=1; break; fi
+            sleep 1
+          done
+          kill "$pid" 2>/dev/null || true
+          [ "$ok" = 1 ] || { echo "the server did not answer"; exit 1; }
+      - name: Package
+        run: |
+          set -eu
+          version="$(grep -m1 '^version' Cargo.toml | sed -E 's/.*"([^"]+)".*/\1/')"
+          name="scribe-${version}-${{ matrix.target }}"
+          mkdir "$name"
+          exe=target/release/arcula
+          [ -f "$exe.exe" ] && exe="$exe.exe"
+          cp "$exe" LICENSE "$name"/
+          if [ "${{ matrix.ext }}" = zip ]; then
+            7z a -tzip "$name.zip" "$name" >/dev/null
+          else
+            tar -czf "$name.tar.gz" "$name"
+          fi
+          if command -v sha256sum >/dev/null 2>&1; then sha256sum "$name.${{ matrix.ext }}" > "$name.${{ matrix.ext }}.sha256"
+          else shasum -a 256 "$name.${{ matrix.ext }}" > "$name.${{ matrix.ext }}.sha256"; fi
+          echo "ASSET=$name.${{ matrix.ext }}" >> "$GITHUB_ENV"
+      - name: Attach to the release
+        if: github.ref_type == 'tag'
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          gh release upload "$GITHUB_REF_NAME" "$ASSET" "$ASSET.sha256" --clobber --repo "$GITHUB_REPOSITORY"
