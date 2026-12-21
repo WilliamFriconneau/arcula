@@ -747,6 +747,7 @@ async fn serve(
         }
     }
     arcula_server::watchdog::spawn_runtime_tick();
+    arcula_server::voice::spawn_worker(app.clone());
     let flusher = app.clone();
     tokio::spawn(async move {
         let mut interval = tokio::time::interval(std::time::Duration::from_secs(30));
