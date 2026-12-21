@@ -44,7 +44,7 @@ jobs:
     steps:
       - uses: actions/checkout@34e114876b0b11c390a56381ad16ebd13914f8d5
       - name: Use Strawberry Perl to build the vendored OpenSSL (Git for Windows ships a Perl it cannot use)
-        if: runner.os == Windows
+        if: runner.os == 'Windows'
         run: echo "OPENSSL_SRC_PERL=C:/Strawberry/perl/bin/perl.exe" >> "$GITHUB_ENV"
       - name: Build
         run: cargo build --release --locked -p arcula-server --bin arcula
