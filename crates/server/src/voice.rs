@@ -541,11 +541,9 @@ pub async fn transcriptions(
 /// Convertit en 16 kHz mono avec ffmpeg, hors réseau et plafonné en durée.
 fn convert(src: &std::path::Path) -> Result<PathBuf, String> {
     let dst = src.with_extension("convert-16k.wav");
-    let output = std::process::Command::new("nice")
+    // La priorite est reglee par le service (Nice=10) : nice plantait sous le bac a sable systemd.
+    let output = std::process::Command::new("ffmpeg")
         .args([
-            "-n",
-            "10",
-            "ffmpeg",
             "-nostdin",
             "-v",
             "error",
