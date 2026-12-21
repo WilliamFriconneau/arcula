@@ -166,35 +166,44 @@ pub(crate) fn is_private(address: IpAddr) -> bool {
 /// only a direct connection without proxy headers stays plain http, for local
 /// and private-network visitors.
 /// Base address advertised by the OAuth discovery metadata. The instance is
-/// reachable under several public hosts: the request host wins when it is one
-/// of the allowed ones, and any other host (or `ARCULA_PUBLIC_URL`) falls back
-/// to the default address. Access tokens are opaque and carry no issuer, so a
-/// token issued through one host stays valid on the other.
+/// reachable under several public hosts (`ARCULA_PUBLIC_URL`, comma separated):
+/// the request host wins when it is one of them, any other host falls back to
+/// the first address. Access tokens are opaque and carry no issuer, so a token
+/// issued through one host stays valid on the other.
 pub(crate) fn oauth_base(app: &App, headers: &HeaderMap) -> String {
-    match allowed_oauth_host(headers.get(header::HOST).and_then(|value| value.to_str().ok())) {
-        Some(host) => format!("https://{host}"),
-        None => external_base(app, headers),
-    }
+    external_base(app, headers)
 }
 
-/// The public host the OAuth metadata must advertise, when the request host is
-/// one of the allowed ones. The port is ignored and the comparison ignores
-/// case; any other host gives `None` and the caller falls back to the default
-/// address.
-fn allowed_oauth_host(raw: Option<&str>) -> Option<String> {
-    const HOSTS: [&str; 2] = ["arcula.loculus.dev", "scribe.loculus.dev"];
-    let host = raw?
-        .rsplit_once(':')
-        .map(|(host, _)| host)
-        .unwrap_or(raw?);
-    let host = host.to_ascii_lowercase();
-    HOSTS.contains(&host.as_str()).then_some(host)
+/// Host part of an address or of a `Host` header: scheme, path and port removed, lower case.
+fn host_of(raw: &str) -> String {
+    let raw = raw.trim();
+    let raw = raw.split_once("://").map(|(_, rest)| rest).unwrap_or(raw);
+    let raw = raw.split('/').next().unwrap_or(raw);
+    let raw = raw.rsplit_once(':').map(|(host, _)| host).unwrap_or(raw);
+    raw.to_ascii_lowercase()
+}
+
+/// Public address to use for a request. `list` is the value of `ARCULA_PUBLIC_URL`: one address
+/// or several separated by commas. The address whose host is the request host wins; any other
+/// host falls back to the first address. `None` when the list holds no address.
+pub(crate) fn pick_public_base(list: &str, request_host: Option<&str>) -> Option<String> {
+    let bases: Vec<String> = list
+        .split(',')
+        .map(|part| part.trim().trim_end_matches('/').to_string())
+        .filter(|part| !part.is_empty())
+        .collect();
+    if let Some(host) = request_host.map(host_of) {
+        if let Some(found) = bases.iter().find(|base| host_of(base) == host) {
+            return Some(found.clone());
+        }
+    }
+    bases.into_iter().next()
 }
 
 pub(crate) fn external_base(app: &App, headers: &HeaderMap) -> String {
-    if let Ok(base) = std::env::var("ARCULA_PUBLIC_URL") {
-        let base = base.trim().trim_end_matches('/').to_string();
-        if !base.is_empty() {
+    if let Ok(list) = std::env::var("ARCULA_PUBLIC_URL") {
+        let request_host = headers.get(header::HOST).and_then(|value| value.to_str().ok());
+        if let Some(base) = pick_public_base(&list, request_host) {
             return base;
         }
     }
@@ -6732,22 +6741,29 @@ mod feed_filter_tests {
     }
 
     #[test]
-    fn oauth_metadata_host_follows_the_allowed_hosts() {
+    fn public_base_follows_the_request_host_among_several_addresses() {
+        let list = "https://one.example.test, https://two.example.test/";
         assert_eq!(
-            allowed_oauth_host(Some("scribe.loculus.dev")),
-            Some("scribe.loculus.dev".to_string())
+            pick_public_base(list, Some("two.example.test")),
+            Some("https://two.example.test".to_string())
         );
         assert_eq!(
-            allowed_oauth_host(Some("SCRIBE.loculus.dev:443")),
-            Some("scribe.loculus.dev".to_string())
+            pick_public_base(list, Some("ONE.example.test:443")),
+            Some("https://one.example.test".to_string())
         );
+        // Unknown host, missing host: the first address.
         assert_eq!(
-            allowed_oauth_host(Some("arcula.loculus.dev")),
-            Some("arcula.loculus.dev".to_string())
+            pick_public_base(list, Some("other.example.test")),
+            Some("https://one.example.test".to_string())
         );
-        assert_eq!(allowed_oauth_host(Some("mechant.example")), None);
-        assert_eq!(allowed_oauth_host(Some("127.0.0.1:8791")), None);
-        assert_eq!(allowed_oauth_host(None), None);
+        assert_eq!(pick_public_base(list, None), Some("https://one.example.test".to_string()));
+        // A single address behaves as before; an empty list gives nothing.
+        assert_eq!(
+            pick_public_base("https://solo.example.test/", Some("x.test")),
+            Some("https://solo.example.test".to_string())
+        );
+        assert_eq!(pick_public_base("  , ", Some("x.test")), None);
+        assert_eq!(pick_public_base("", None), None);
     }
 }
 
