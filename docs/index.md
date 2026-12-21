@@ -14,6 +14,7 @@ source ; les stockages (SQLite, Markdown, Drive) en sont des copies.
 - [Se connecter avec Tailscale](tailscale.md)
 - [Brancher un assistant](connect-assistant.md)
 - [Ligne de commande](cli.md)
+- [Dictée vocale](voice.md)
 - [Stockages](storage.md)
 - [Clés et récupération](keys-recovery.md)
 - [Janitor](janitor.md)
