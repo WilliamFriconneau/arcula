@@ -17,8 +17,9 @@ if [ "$(id -u)" -ne 0 ]; then
 fi
 
 if [ ! -x "$BIN" ] && ! command -v "$BIN" >/dev/null 2>&1; then
-  say "Binaire introuvable. Compile-le d'abord : cargo build --release"
-  say "Puis : sudo ARCULA_BIN=./target/release/arcula sh scripts/install-linux.sh"
+  say "Binaire introuvable. Télécharge l'archive Linux de la page des versions (Releases), décompresse-la,"
+  say "puis, depuis son dossier : sudo ARCULA_BIN=./arcula sh install-linux.sh"
+  say "(En développement : cargo build --release, puis ARCULA_BIN=./target/release/arcula.)"
   exit 1
 fi
 

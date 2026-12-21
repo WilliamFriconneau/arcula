@@ -1,27 +1,67 @@
-<h1>Connect Arcula to your AI</h1>
+<h1>Connect Scribe to your AI</h1>
 <p>Four steps: set up a memory, add your data, connect your assistant and manage its access.</p>
 <p><a href="#compte">1. Your memory</a> · <a href="#donnees">2. Your data</a> · <a href="#assistant">3. Your assistant</a> · <a href="#acces">4. Access</a></p>
 
-<h2 id="compte">1. Set up an Arcula memory</h2>
+<h2 id="compte">1. Set up a Scribe memory</h2>
 <div class="card">
   <h3>With a Loculus account</h3>
   <p>Loculus accounts are <strong>by invitation only</strong>. If you received an invitation link, open it and follow the instructions. If you already have an account, choose <strong>Sign in with Loculus</strong> on the <a href="/">sign-in page</a>.</p>
 </div>
 <div class="card">
   <h3>On your own server</h3>
-  <p>Arcula is free and open-source software. You need a Linux computer that stays on, with Git and Rust installed.</p>
-  <pre data-copy>git clone &lt;Arcula repository URL&gt;
-cd arcula
-cargo build --release
-sudo ARCULA_BIN=./target/release/arcula sh scripts/install-linux.sh</pre>
+  <p>Scribe is free and open-source software. Ready-to-use programs are published for Linux, macOS and Windows: there is no Git or Rust to install. You need a computer that stays on.</p>
+  <ol>
+    <li>On the software repository's Releases page, download the archive for your system: <code>x86_64-linux.tar.gz</code>, <code>aarch64-macos.tar.gz</code> (Apple silicon Mac) or <code>x86_64-windows.zip</code>. The <code>.sha256</code> file with the same name lets you check the download.</li>
+    <li>Unpack the archive, open a terminal in the resulting folder and run:</li>
+  </ol>
+  <pre data-copy>./arcula init
+./arcula serve</pre>
+  <p class="muted">On Windows, in PowerShell: <code>.\arcula.exe init</code>, then <code>.\arcula.exe serve</code>. If macOS refuses to open the program, run <code>xattr -d com.apple.quarantine ./arcula</code>; if Windows shows a warning, choose “More info”, then “Run anyway”.</p>
   <p>Then open <code>http://127.0.0.1:8791</code> on that computer and create the first account.</p>
-  <p class="muted">By default, only that computer can connect. Tools installed on it, such as Claude Code and Codex, can use Arcula. Online assistants (Claude, ChatGPT, Gemini and Mistral) need a public HTTPS address. The examples below use the address of the server you are reading this on. Substitute your own address as needed.</p>
+  <p class="muted">On Linux, for a service that starts with the computer: <code>sudo ARCULA_BIN=./arcula sh install-linux.sh</code> (the script is in the archive).</p>
+  <p class="muted">By default, only that computer can connect. Tools installed on it, such as Claude Code and Codex, can use Scribe. Online assistants (Claude, ChatGPT, Gemini and Mistral) need a public HTTPS address: see the two options below, which need no Loculus account.</p>
+</div>
+<div class="card">
+  <h3>Without a Loculus account: your own domain name</h3>
+  <p>For online assistants, which must reach your server from the Internet over HTTPS.</p>
+  <ol>
+    <li>Pick a domain name and, at its registrar, create a DNS record (A, or AAAA for IPv6) <code>scribe.example.com</code> pointing to your server's public address. Forward ports 80 and 443 on your router or firewall to that computer.</li>
+    <li>Install a reverse proxy that obtains the HTTPS certificate by itself, such as Caddy. Its <code>Caddyfile</code>:
+<pre data-copy>scribe.example.com {
+    reverse_proxy 127.0.0.1:8791
+}</pre></li>
+    <li>Tell Scribe its public address. On Linux, with the service set up by the install script:
+<pre data-copy>sudo systemctl edit arcula.service
+# add these lines:
+# [Service]
+# Environment=ARCULA_PUBLIC_URL=https://scribe.example.com
+# Environment=ARCULA_PUBLIC=true
+sudo systemctl restart arcula</pre>
+On macOS or Windows, or when you start it by hand, set these two environment variables before <code>arcula serve</code>.</li>
+    <li>The address to paste into your assistant (MCP client):
+<pre data-copy>https://scribe.example.com/mcp</pre></li>
+  </ol>
+</div>
+<div class="card">
+  <h3>Without a Loculus account: Tailscale, private access</h3>
+  <p>No domain name and no open port: only your own devices, signed in to the same Tailscale account, can reach the server.</p>
+  <ol>
+    <li>Install Tailscale on the server and on each of your devices, and sign them in to the same account. In the Tailscale admin console, enable HTTPS certificates.</li>
+    <li>On the server:
+<pre data-copy>sudo tailscale serve --bg 8791
+tailscale serve status</pre>
+The second command shows the server's HTTPS address, which ends in <code>ts.net</code>; note it down.</li>
+    <li>Give that address to Scribe, as above: <code>Environment=ARCULA_PUBLIC_URL=&lt;displayed address&gt;</code> and <code>Environment=ARCULA_PUBLIC=true</code>, then restart the service.</li>
+    <li>The address to paste into your assistant (MCP client):
+<pre data-copy>&lt;displayed address&gt;/mcp</pre></li>
+  </ol>
+  <p class="muted">This address is visible only to your Tailscale devices: Claude Code, Codex, VS Code and other tools installed on those devices work; online assistants, which call from their own servers, cannot reach it. Do not enable <code>tailscale funnel</code>: it would open the server to the whole Internet.</p>
 </div>
 
 <h2 id="donnees">2. Add your data</h2>
 <div class="card">
   <ul>
-    <li><strong>Notes:</strong> Write in the <a href="/journal">Journal</a>, or, once your assistant is connected, ask it to “Note in Arcula that the bike service is due in March.”</li>
+    <li><strong>Notes:</strong> Write in the <a href="/journal">Journal</a>, or, once your assistant is connected, ask it to “Note in Scribe that the bike service is due in March.”</li>
     <li><strong>Files:</strong> Open <a href="/app/files" lang="fr">Fichiers</a> (Files), choose a space, then select <strong lang="fr">Ajouter un fichier</strong> (Add a file) (PDF, CSV, OFX, image or spreadsheet, up to 8 MB). The space must already exist. Writing a first note creates it.</li>
     <li><strong>A previous memory:</strong> Only the server owner can restore an export placed on the server. Uploading a ZIP file from the browser is not yet possible.</li>
     <li><strong>iPhone records (activity, sleep):</strong> The app that sends these records is not publicly available yet.</li>
@@ -31,20 +71,20 @@ sudo ARCULA_BIN=./target/release/arcula sh scripts/install-linux.sh</pre>
 <h2 id="assistant">3. Connect your assistant</h2>
 <p>Give your assistant this address for its MCP server connection:</p>
 <pre data-copy>@@URL@@</pre>
-<p>The first time you connect, Arcula opens a page. Sign in, check the application's name, select the permissions you want to grant, then choose <strong lang="fr">Autoriser</strong> (Authorize).</p>
-<p><img src="/brancher/autorisation.png" alt="Arcula's Authorize access screen with checkboxes for reading, writing and submitting notes" style="max-width:100%;border:1px solid var(--line);border-radius:12px"></p>
-<p class="muted">The screenshots show the French interface on a test server with a fictional account. Claude Code and Codex were tested end to end with Arcula. The other steps come from each vendor's official documentation, consulted on 10 December 2026. Adapt the example questions to your needs.</p>
+<p>The first time you connect, Scribe opens a page. Sign in, check the application's name, select the permissions you want to grant, then choose <strong lang="fr">Autoriser</strong> (Authorize).</p>
+<p><img src="/brancher/autorisation.png" alt="Scribe's Authorize access screen with checkboxes for reading, writing and submitting notes" style="max-width:100%;border:1px solid var(--line);border-radius:12px"></p>
+<p class="muted">The screenshots show the French interface on a test server with a fictional account. Claude Code and Codex were tested end to end with Scribe. The other steps come from each vendor's official documentation, consulted on 10 December 2026. Adapt the example questions to your needs.</p>
 
 <div class="card">
   <h3>Claude (web and desktop)</h3>
   <ol>
     <li><a class="btn" href="@@CLAUDE@@" target="_blank" rel="noopener">Add to Claude</a></li>
     <li>Claude opens its form already filled in. Check the address, then choose <strong>Continue</strong>. Keep the detected settings.</li>
-    <li>Choose <strong>Add</strong>, then <strong>Connect</strong> and grant access on the Arcula page.</li>
+    <li>Choose <strong>Add</strong>, then <strong>Connect</strong> and grant access on the Scribe page.</li>
   </ol>
   <p class="muted">If the form does not open: <code>claude.ai/customize/connectors</code>, <strong>Add</strong>, <strong>Add custom connector</strong>, then paste the address.</p>
   <p class="muted">The free plan allows one custom connector. On Team and Enterprise plans, an owner adds it for the organization first.</p>
-  <p><strong>Try asking:</strong> “What is on my to-do list in Arcula?”</p>
+  <p><strong>Try asking:</strong> “What is on my to-do list in Scribe?”</p>
   <p class="muted"><a href="https://claude.com/docs/connectors/custom/add-unlisted">Official documentation</a></p>
 </div>
 
@@ -58,7 +98,7 @@ claude mcp get arcula</pre>
 arcula:
   Status: ✔ Connected
   Type: http</pre>
-  <p><strong>Try asking:</strong> “Search Arcula for my notes about this project.”</p>
+  <p><strong>Try asking:</strong> “Search Scribe for my notes about this project.”</p>
   <p class="muted"><a href="https://code.claude.com/docs/en/mcp">Official documentation</a></p>
 </div>
 
@@ -72,7 +112,7 @@ arcula:
     <li>Install the plugin, then call it with <code>@</code> in the message box.</li>
   </ol>
   <p class="muted">ChatGPT asks for confirmation before writing. The documentation consulted does not specify which plans include this feature.</p>
-  <p><strong>Try asking:</strong> “@Arcula, summarize my notes from this week.”</p>
+  <p><strong>Try asking:</strong> “@Scribe, summarize my notes from this week.”</p>
   <p class="muted"><a href="https://developers.openai.com/api/docs/guides/custom-mcp-server">Official documentation</a></p>
 </div>
 
@@ -80,11 +120,11 @@ arcula:
   <h3>Codex CLI (tested)</h3>
   <pre data-copy>codex mcp add arcula --url @@URL@@
 codex mcp list</pre>
-  <p>Adding Arcula automatically opens the authorization page. Output from the test server:</p>
+  <p>Adding Scribe automatically opens the authorization page. Output from the test server:</p>
   <pre>Successfully logged in.
 Name    Url                 Bearer Token Env Var  Status   Auth
 arcula  @@URL@@  -  enabled  OAuth</pre>
-  <p><strong>Try asking:</strong> “Add a note in Arcula summarizing what we just decided.”</p>
+  <p><strong>Try asking:</strong> “Add a note in Scribe summarizing what we just decided.”</p>
   <p class="muted"><a href="https://learn.chatgpt.com/docs/extend/mcp?surface=cli">Official documentation</a></p>
 </div>
 
@@ -96,7 +136,7 @@ arcula  @@URL@@  -  enabled  OAuth</pre>
     <li>Under <strong>Custom apps</strong>, choose <strong>Add a custom app</strong>.</li>
     <li>Paste the address, choose <strong>Next</strong> and follow the instructions on screen.</li>
   </ol>
-  <p><strong>Try asking:</strong> “What is on my to-do list in Arcula?”</p>
+  <p><strong>Try asking:</strong> “What is on my to-do list in Scribe?”</p>
   <p class="muted"><a href="https://support.google.com/gemini/answer/17209137?hl=en">Official documentation</a></p>
 </div>
 
@@ -105,7 +145,7 @@ arcula  @@URL@@  -  enabled  OAuth</pre>
   <pre data-copy>gemini mcp add --transport http arcula @@URL@@</pre>
   <p>Then, in Gemini CLI:</p>
   <pre data-copy>/mcp auth arcula</pre>
-  <p><strong>Try asking:</strong> “List the spaces in my Arcula memory.”</p>
+  <p><strong>Try asking:</strong> “List the spaces in my Scribe memory.”</p>
   <p class="muted"><a href="https://github.com/google-gemini/gemini-cli/blob/main/docs/tools/mcp-server.md">Official documentation</a></p>
 </div>
 
@@ -114,17 +154,17 @@ arcula  @@URL@@  -  enabled  OAuth</pre>
   <ol>
     <li>Open the <strong>Connectors</strong> page, choose <strong>+ Add Connector</strong>, then open the <strong>Custom MCP Connector</strong> tab.</li>
     <li>Enter a name without spaces (<code>arcula</code>) and paste the address into <strong>Server URL</strong>.</li>
-    <li>Choose <strong>Connect</strong>, then grant access on the Arcula page.</li>
+    <li>Choose <strong>Connect</strong>, then grant access on the Scribe page.</li>
   </ol>
   <p class="muted">Only administrators can add connectors. On the Free and Pro plans, the account holder is the administrator by default.</p>
-  <p><strong>Try asking:</strong> “Find my notes about home in Arcula.”</p>
+  <p><strong>Try asking:</strong> “Find my notes about home in Scribe.”</p>
   <p class="muted"><a href="https://docs.mistral.ai/vibe/work/web/connectors/mcp-connectors">Official documentation</a></p>
 </div>
 
 <div class="card">
   <h3>Mistral Vibe CLI</h3>
   <pre data-copy>vibe mcp add arcula --transport streamable-http --url @@URL@@</pre>
-  <p><strong>Try asking:</strong> “What decisions have I recorded in Arcula for this project?”</p>
+  <p><strong>Try asking:</strong> “What decisions have I recorded in Scribe for this project?”</p>
   <p class="muted"><a href="https://docs.mistral.ai/vibe/code/cli/mcp-servers">Official documentation</a></p>
 </div>
 
@@ -133,9 +173,9 @@ arcula  @@URL@@  -  enabled  OAuth</pre>
   <ol>
     <li>Open the Command Palette and run <strong>MCP: Add Server</strong>.</li>
     <li>Choose <strong>HTTP</strong>, paste the address, then enter <code>arcula</code> as the name.</li>
-    <li>Accept the trust prompt and grant access on the Arcula page.</li>
+    <li>Accept the trust prompt and grant access on the Scribe page.</li>
   </ol>
-  <p><strong>Try asking:</strong> “Search Arcula for notes about this repository.”</p>
+  <p><strong>Try asking:</strong> “Search Scribe for notes about this repository.”</p>
   <p class="muted"><a href="https://code.visualstudio.com/docs/agent-customization/mcp-servers">Official documentation</a></p>
 </div>
 
@@ -144,7 +184,7 @@ arcula  @@URL@@  -  enabled  OAuth</pre>
   <pre data-copy>opencode mcp add arcula --url @@URL@@
 opencode mcp auth arcula
 opencode mcp list</pre>
-  <p><strong>Try asking:</strong> “Read my Arcula to-do list.”</p>
+  <p><strong>Try asking:</strong> “Read my Scribe to-do list.”</p>
   <p class="muted"><a href="https://opencode.ai/docs/mcp-servers/">Official documentation</a></p>
 </div>
 

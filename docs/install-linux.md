@@ -1,17 +1,29 @@
 # Installer sous Linux
 
+Sous macOS et Windows, voir [Installer sur macOS ou Windows](install-desktop.md).
+
 ## Ce que c'est
 
-Arcula est un serveur : l'ordinateur qui l'héberge doit rester allumé pour que
+Scribe (le programme s'appelle `arcula`) est un serveur : l'ordinateur qui l'héberge doit rester allumé pour que
 la mémoire soit disponible. L'installation par défaut n'ouvre aucun port vers
 l'extérieur ; le serveur écoute sur `127.0.0.1`.
 
-## Compiler et installer
+## Télécharger et installer
+
+Des programmes prêts à l'emploi sont publiés pour Linux, macOS et Windows : ni
+Git ni Rust à installer. Sur la page des versions (Releases) du dépôt, prends
+l'archive `scribe-<version>-x86_64-linux.tar.gz` (le fichier `.sha256` de même
+nom permet de vérifier le téléchargement), puis :
 
 ```sh
-cargo build --release
-sudo ARCULA_BIN=./target/release/arcula sh scripts/install-linux.sh
+sha256sum -c scribe-<version>-x86_64-linux.tar.gz.sha256
+tar -xzf scribe-<version>-x86_64-linux.tar.gz
+cd scribe-<version>-x86_64-linux
+sudo ARCULA_BIN=./arcula sh install-linux.sh
 ```
+
+Pour compiler toi-même (développement) : `cargo build --release`, puis
+`sudo ARCULA_BIN=./target/release/arcula sh scripts/install-linux.sh`.
 
 Le script :
 
@@ -50,6 +62,12 @@ sudo systemctl daemon-reload && sudo systemctl restart arcula
 
 Ne fais cela que sur un réseau de confiance : le site et `/mcp` n'ont alors que
 la protection de la clé.
+
+## Donner une adresse publique
+
+Pour que les assistants en ligne joignent le serveur, il lui faut une adresse
+HTTPS : voir [Avec un nom de domaine](domaine.md) ou
+[Avec Tailscale](tailscale.md), qui ne demandent pas de compte Loculus.
 
 ## Vérifier
 

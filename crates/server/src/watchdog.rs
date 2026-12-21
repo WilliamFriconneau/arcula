@@ -7,6 +7,7 @@
 //! Le delai reste strict : aucune tolerance pour un travail de fond ni pour la charge de l'hote.
 //! Sans `NOTIFY_SOCKET` (tests, lancement a la main), tout est inerte.
 
+#[cfg(unix)]
 use std::os::unix::net::UnixDatagram;
 use std::sync::atomic::{AtomicBool, AtomicU64, AtomicUsize, Ordering};
 use std::sync::{Arc, OnceLock};
@@ -60,17 +61,32 @@ pub fn probe(db: &Db, read_limit: Duration, runtime_limit: Duration) -> Result<D
     Ok(waited)
 }
 
-/// Envoie un message au socket de notification de systemd (`@` = espace abstrait).
+/// Envoie un message au socket de notification de systemd (`@` = espace abstrait, Linux).
+#[cfg(unix)]
 pub fn notify_to(socket: &str, message: &str) -> std::io::Result<()> {
     let datagram = UnixDatagram::unbound()?;
     if let Some(name) = socket.strip_prefix('@') {
-        use std::os::linux::net::SocketAddrExt;
-        let address = std::os::unix::net::SocketAddr::from_abstract_name(name.as_bytes())?;
-        datagram.send_to_addr(message.as_bytes(), &address)?;
+        #[cfg(target_os = "linux")]
+        {
+            use std::os::linux::net::SocketAddrExt;
+            let address = std::os::unix::net::SocketAddr::from_abstract_name(name.as_bytes())?;
+            datagram.send_to_addr(message.as_bytes(), &address)?;
+        }
+        #[cfg(not(target_os = "linux"))]
+        {
+            let _ = name;
+            return Err(std::io::Error::from(std::io::ErrorKind::Unsupported));
+        }
     } else {
         datagram.send_to(message.as_bytes(), socket)?;
     }
     Ok(())
+}
+
+/// Sans systemd (macOS, Windows) il n'y a rien a notifier.
+#[cfg(not(unix))]
+pub fn notify_to(_socket: &str, _message: &str) -> std::io::Result<()> {
+    Err(std::io::Error::from(std::io::ErrorKind::Unsupported))
 }
 
 fn notify(message: &str) {
@@ -176,7 +192,7 @@ pub fn report() -> serde_json::Value {
     })
 }
 
-#[cfg(test)]
+#[cfg(all(test, target_os = "linux"))]
 mod tests {
     use super::*;
 
