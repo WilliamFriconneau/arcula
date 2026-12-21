@@ -950,3 +950,27 @@ pub(crate) const LOCULUS_RETURN_LATER: Label = Label(
     "Vous pouvez revenir quand vous le souhaitez : votre compte Loculus reste intact.",
     "You can come back at any time using your Loculus account.",
 );
+
+// --- Aide ---
+pub(crate) const HELP_TITLE: Label = Label("Aide", "Help");
+pub(crate) const HELP_STORAGE_LABEL: Label = Label("stockage", "storage");
+pub(crate) const HELP_STATE_LABEL: Label = Label("état", "state");
+pub(crate) const HELP_AVAILABLE: Label = Label("disponible", "available");
+pub(crate) const HELP_LOCKED: Label = Label("verrouillée", "locked");
+pub(crate) const HELP_UNKNOWN: Label = Label("inconnu", "unknown");
+pub(crate) const HELP_BRANCH_HEADING: Label =
+    Label("Brancher un assistant", "Connecting an assistant");
+pub(crate) const HELP_BRANCH_TEXT: Label = Label(
+    "Les étapes pour relier Claude, ChatGPT ou un autre assistant à votre mémoire sont dans le tutoriel",
+    "The steps to connect Claude, ChatGPT or another assistant to your memory are in the tutorial",
+);
+pub(crate) const HELP_BRANCH_LINK: Label =
+    Label("Brancher Arcula à votre IA", "Connect Arcula to your AI");
+pub(crate) const HELP_FOOTER: Label = Label(
+    "Tout reste sur cette instance. Aucun secret n'apparaît sur cette page.",
+    "Everything stays on this instance. No secret appears on this page.",
+);
+pub(crate) const HELP_ADMIN_ONLY: Label = Label(
+    "Les guides d'administration (sauvegarde, mise à jour, migration) sont réservés aux administrateurs.",
+    "Administration guides (backup, update, migration) are reserved for administrators.",
+);

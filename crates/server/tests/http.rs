@@ -569,6 +569,75 @@ async fn app_pages_keep_the_navigation() {
     assert!(text.contains("nav class=\"tabs\""));
 }
 
+// La page Aide suit la langue de la requête, comme le tutoriel /brancher : un lecteur
+// anglophone ne doit pas tomber sur des guides en français.
+#[tokio::test]
+async fn help_page_speaks_the_language_of_the_request() {
+    let store = arcula_core::Store::in_memory().unwrap();
+    store.create_account("alice", None).unwrap();
+    let token = store.create_session("alice", 3600).unwrap();
+    let app = arcula_server::router_with(store, true);
+    let mut bodies = Vec::new();
+    for (accept, lang, heading, guide, step) in [
+        (
+            "en-US",
+            "en",
+            "Help",
+            "Connecting a new device",
+            "Open the Account page and create a key for this device.",
+        ),
+        (
+            "fr-FR",
+            "fr",
+            "Aide",
+            "Brancher un nouvel appareil",
+            "Ouvrez la page Compte et créez une clé pour cet appareil.",
+        ),
+    ] {
+        let response = app
+            .clone()
+            .oneshot(
+                Request::get("/aide")
+                    .header("cookie", format!("arcula_session={token}; arcula_csrf=good"))
+                    .header("accept-language", accept)
+                    .body(Body::empty())
+                    .unwrap(),
+            )
+            .await
+            .unwrap();
+        assert_eq!(response.status(), StatusCode::OK, "{accept}");
+        assert_eq!(
+            response
+                .headers()
+                .get("content-language")
+                .and_then(|value| value.to_str().ok()),
+            Some(lang),
+            "{accept}: wrong content language"
+        );
+        let bytes = response.into_body().collect().await.unwrap().to_bytes();
+        let html = String::from_utf8(bytes.to_vec()).unwrap();
+        assert!(
+            html.contains(&format!("<html lang=\"{lang}\"")),
+            "{accept}: wrong document language"
+        );
+        assert!(
+            html.contains(&format!("<h1>{heading}</h1>")),
+            "{accept}: wrong heading"
+        );
+        assert!(html.contains(guide), "{accept}: guide not translated");
+        assert!(html.contains(step), "{accept}: step not translated");
+        bodies.push(html);
+    }
+    assert!(
+        !bodies[0].contains("Brancher un nouvel appareil"),
+        "the English help page still shows a French guide"
+    );
+    assert!(
+        !bodies[1].contains("Connecting a new device"),
+        "the French help page shows an English guide"
+    );
+}
+
 #[tokio::test]
 async fn pages_offer_a_skip_link_and_a_visible_focus_ring() {
     let store = arcula_core::Store::in_memory().unwrap();
