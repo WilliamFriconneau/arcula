@@ -95,9 +95,10 @@ impl Kind {
             return Kind::ChatGpt;
         }
         // Mistral Vibe on the web calls from Mistral's own servers; its command line returns to this computer.
-        // The exact web callback is not officially documented: only the host of the tested path is
-        // accepted, so that a look-alike subdomain cannot borrow the displayed name.
-        let mistral_host = |host: &str| host == "chat.mistral.ai";
+        // The web callbacks seen in practice come from two exact hosts (the chat and the integrations
+        // callback, the latter registered by the client named "mistral-mcp-client"): only these hosts
+        // are accepted, so that a look-alike subdomain cannot borrow the displayed name.
+        let mistral_host = |host: &str| matches!(host, "chat.mistral.ai" | "callback.mistral.ai");
         if !redirects.is_empty()
             && redirects.iter().all(|uri| {
                 uri.strip_prefix("https://").and_then(|rest| rest.split(['/', '?', '#']).next()).is_some_and(mistral_host)
@@ -458,6 +459,12 @@ mod tests {
         assert_eq!(of("Claude Code (arcula)", &["http://localhost:4000/callback"]), Kind::ClaudeCode);
         assert_eq!(of("Codex", &["http://127.0.0.1:4000/callback"]), Kind::Codex);
         assert_eq!(of("Mistral Vibe", &["https://chat.mistral.ai/connectors/oauth/callback"]), Kind::Mistral);
+        assert_eq!(
+            of("mistral-mcp-client", &["https://callback.mistral.ai/v1/integrations_auth/oauth2_callback"]),
+            Kind::Mistral
+        );
+        assert_eq!(of("Mistral", &["https://x.callback.mistral.ai/cb"]), Kind::Other);
+        assert_eq!(of("Mistral", &["https://callback.mistral.ai.example.test/cb"]), Kind::Other);
         assert_eq!(of("Vibe", &["http://127.0.0.1:47823/callback"]), Kind::Mistral);
         // Only the tested host is accepted: the bare domain and any other subdomain stay in Other.
         assert_eq!(of("Mistral", &["https://mistral.ai/cb"]), Kind::Other);

@@ -27,9 +27,17 @@ struct Cfg {
     backend: String,
     client_id: String,
     client_secret: String,
-    redirect_uri: String,
+    /// Public address list (`ARCULA_PUBLIC_URL`): one address or several, separated by commas.
+    public: String,
     compte_url: String,
     compte_key: String,
+}
+
+/// Return address registered at the identity provider, for the host the visitor came through.
+/// The same value is sent when the sign-in starts and when the code is exchanged.
+fn callback_uri(list: &str, request_host: Option<&str>) -> Option<String> {
+    let base = crate::site::pick_public_base(list, request_host)?;
+    Some(format!("{base}/auth/loculus/callback"))
 }
 
 fn cfg() -> Option<&'static Cfg> {
@@ -38,9 +46,10 @@ fn cfg() -> Option<&'static Cfg> {
         let issuer = std::env::var("ARCULA_LOCULUS_ISSUER").ok()?;
         let read = |var: &str| std::fs::read_to_string(std::env::var(var).ok()?).ok().map(|s| s.trim().to_string());
         let public = std::env::var("ARCULA_PUBLIC_URL").ok()?;
+        callback_uri(&public, None)?;
         Some(Cfg {
             backend: std::env::var("ARCULA_LOCULUS_BACKEND").unwrap_or_else(|_| issuer.clone()),
-            redirect_uri: format!("{}/auth/loculus/callback", public.trim_end_matches('/')),
+            public,
             client_id: read("ARCULA_LOCULUS_CLIENT_ID_FILE")?,
             client_secret: read("ARCULA_LOCULUS_CLIENT_SECRET_FILE")?,
             compte_url: std::env::var("ARCULA_LOCULUS_COMPTE_URL").ok()?,
@@ -94,6 +103,8 @@ pub(crate) fn button_html_in_language(next: &str, language: crate::i18n::Languag
 struct Pending {
     nonce: String,
     verifier: String,
+    /// Return address sent at the start: the code exchange must send the very same one.
+    redirect_uri: String,
     next: String,
     expires: i64,
 }
@@ -243,6 +254,39 @@ fn clean_app_name(raw: &str) -> String {
 }
 
 #[cfg(test)]
+mod callback_tests {
+    use super::callback_uri;
+
+    #[test]
+    fn callback_follows_the_host_among_several_addresses() {
+        let list = "https://one.example.test,https://two.example.test";
+        assert_eq!(
+            callback_uri(list, Some("two.example.test")).as_deref(),
+            Some("https://two.example.test/auth/loculus/callback")
+        );
+        assert_eq!(
+            callback_uri(list, Some("one.example.test")).as_deref(),
+            Some("https://one.example.test/auth/loculus/callback")
+        );
+        // Unknown host or no host: the first address, never the whole list.
+        assert_eq!(
+            callback_uri(list, Some("elsewhere.example.test")).as_deref(),
+            Some("https://one.example.test/auth/loculus/callback")
+        );
+        assert_eq!(
+            callback_uri(list, None).as_deref(),
+            Some("https://one.example.test/auth/loculus/callback")
+        );
+        assert!(!callback_uri(list, None).unwrap().contains(','));
+        assert_eq!(
+            callback_uri("https://solo.example.test/", None).as_deref(),
+            Some("https://solo.example.test/auth/loculus/callback")
+        );
+        assert_eq!(callback_uri("", None), None);
+    }
+}
+
+#[cfg(test)]
 mod app_name_tests {
     use super::clean_app_name;
 
@@ -267,6 +311,10 @@ pub async fn start(
     let Some(c) = cfg() else {
         return problem(language, language.text(i18n::LOCULUS_DISABLED));
     };
+    let request_host = headers.get(header::HOST).and_then(|value| value.to_str().ok());
+    let Some(redirect_uri) = callback_uri(&c.public, request_host) else {
+        return problem(language, language.text(i18n::LOCULUS_DISABLED));
+    };
     let state = random();
     let nonce = random();
     let verifier = random();
@@ -280,7 +328,7 @@ pub async fn start(
         }
         p.insert(
             state.clone(),
-            Pending { nonce: nonce.clone(), verifier, next: safe_next(q.get("next").map(String::as_str).unwrap_or("/app")), expires: t + 600 },
+            Pending { nonce: nonce.clone(), verifier, redirect_uri: redirect_uri.clone(), next: safe_next(q.get("next").map(String::as_str).unwrap_or("/app")), expires: t + 600 },
         );
     }
     let app_name = clean_app_name(q.get("app").map(String::as_str).unwrap_or(""));
@@ -288,7 +336,7 @@ pub async fn start(
         "{}/oauth/v2/authorize?client_id={}&redirect_uri={}&response_type=code&scope={}&state={}&nonce={}&code_challenge={}&code_challenge_method=S256{}",
         c.issuer,
         encode(&c.client_id),
-        encode(&c.redirect_uri),
+        encode(&redirect_uri),
         encode("openid profile email"),
         state,
         nonce,
@@ -317,7 +365,7 @@ struct Identity {
     email: String,
 }
 
-fn exchange(c: &Cfg, code: &str, verifier: &str, nonce: &str) -> Result<Identity, String> {
+fn exchange(c: &Cfg, code: &str, verifier: &str, nonce: &str, redirect_uri: &str) -> Result<Identity, String> {
     let basic = base64::engine::general_purpose::STANDARD.encode(format!("{}:{}", encode(&c.client_id), encode(&c.client_secret)));
     let host = c.issuer.trim_start_matches("https://").trim_start_matches("http://").to_string();
     let mut response = agent().post(&format!("{}/oauth/v2/token", c.backend))
@@ -326,7 +374,7 @@ fn exchange(c: &Cfg, code: &str, verifier: &str, nonce: &str) -> Result<Identity
         .send_form([
             ("grant_type", "authorization_code"),
             ("code", code),
-            ("redirect_uri", &c.redirect_uri),
+            ("redirect_uri", redirect_uri),
             ("code_verifier", verifier),
         ])
         .map_err(|e| format!("jeton refusé ({e})"))?;
@@ -507,7 +555,7 @@ pub async fn callback(State(app): State<App>, headers: HeaderMap, Query(q): Quer
     let code = code.clone();
     let app2 = app.clone();
     let result = tokio::task::spawn_blocking(move || -> Result<Done, String> {
-        let who = exchange(c, &code, &p.verifier, &p.nonce)?;
+        let who = exchange(c, &code, &p.verifier, &p.nonce, &p.redirect_uri)?;
         match resolve_account(&app2, c, &who)? {
             Resolved::Account(account) => {
                 let token = {
