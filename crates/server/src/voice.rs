@@ -51,9 +51,12 @@ fn auth(app: &App, headers: &HeaderMap) -> Option<KeyAuth> {
             return Some(auth);
         }
     }
-    // Une clé voix du service compte (`lv_`, montée ce matin pour le relais)
-    // garde le droit de transcrire : la parité avec le client existant ne casse pas.
-    // Elle ne dépose pas : la transcription seule, jamais d'écriture.
+    // Une clé voix d un service de comptes externe (`lv_`) garde le droit de
+    // transcrire : la parité avec le client existant ne casse pas. Elle ne
+    // dépose pas : la transcription seule, jamais d'écriture. Le mécanisme de
+    // vérification est branchable : sans VOICE_VERIFY_URL, ce serveur n en a
+    // pas, et ses propres clés suffisent ; le service de comptes ne sert que
+    // dans le déploiement qui le configure.
     if key.starts_with("lv_") && voice_key_active(key) {
         return Some(KeyAuth::local("compte-voix"));
     }
@@ -63,8 +66,15 @@ fn auth(app: &App, headers: &HeaderMap) -> Option<KeyAuth> {
 /// Vérifie une clé `lv_` auprès du service compte, comme le relais Python.
 /// La clé et les en-têtes ne sont jamais journalisés.
 fn voice_key_active(key: &str) -> bool {
-    let url = std::env::var("VOICE_VERIFY_URL")
-        .unwrap_or_else(|_| "http://127.0.0.1:8095/internal/voice/verify".to_string());
+    // Sans adresse configurée, ce serveur ne connaît aucun service de
+    // comptes externe : les clés lv_ sont refusées, les siennes suffisent.
+    let Ok(url) = std::env::var("VOICE_VERIFY_URL") else {
+        return false;
+    };
+    let url = url.trim().to_string();
+    if url.is_empty() {
+        return false;
+    }
     let internal = std::fs::read_to_string(
         std::env::var("VOICE_INTERNAL_KEY_FILE").unwrap_or_else(|_| {
             std::env::var("HOME")
