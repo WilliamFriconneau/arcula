@@ -308,6 +308,8 @@ pub fn router_with_app(app: App) -> Router {
         .route("/app/new", get(site::new_note_page).post(site::new_note_save))
         .route("/app/validate", get(setup::setup_page).post(setup::setup_save))
         .route("/aide", get(site::help_page))
+        .route("/voice", get(site::voice_page))
+        .route("/voice/settings/web", post(site::voice_save_web))
         .merge(voice::routes())
         .route("/account", get(site::account_page))
         .route("/account/email", post(site::account_email))
