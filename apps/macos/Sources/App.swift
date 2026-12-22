@@ -63,7 +63,9 @@ enum Vie {
 @MainActor
 final class Veille: NSObject, NSApplicationDelegate {
     private static var fenêtreFermée = false
-    private static var occupée: Bool { Vie.envoi.part || Vie.dossier.enCours > 0 }
+    /// Shortcuts that wait for their answer.
+    static var raccourcis = 0
+    private static var occupée: Bool { raccourcis > 0 || Vie.envoi.part || Vie.dossier.enCours > 0 }
 
     func applicationShouldTerminateAfterLastWindowClosed(_ application: NSApplication) -> Bool {
         Self.fenêtreFermée = Self.occupée

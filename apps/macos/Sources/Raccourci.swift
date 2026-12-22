@@ -20,6 +20,9 @@ struct DeposerAudio: AppIntent {
 
     @MainActor
     func perform() async throws -> some IntentResult & ProvidesDialog {
+        // Quitting now would stop the shortcut without its answer.
+        Veille.raccourcis += 1
+        defer { Veille.raccourcis -= 1 }
         let texte = try await déposer()
         return .result(dialog: IntentDialog("\(texte)"))
     }
