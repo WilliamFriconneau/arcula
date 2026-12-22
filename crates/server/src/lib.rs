@@ -370,6 +370,7 @@ pub fn router_with_app(app: App) -> Router {
         .route("/app/files/{space}/api", post(apps::files_api).layer(axum::extract::DefaultBodyLimit::max(apps::MAX_BODY)))
         .fallback(site::not_found)
         .layer(axum::middleware::from_fn_with_state(app.clone(), ui::nav_middleware))
+        .layer(axum::middleware::from_fn_with_state(app.clone(), site::keep_asked_page))
         .layer(axum::middleware::from_fn_with_state(
             app.clone(),
             ensure_csrf_cookie,
