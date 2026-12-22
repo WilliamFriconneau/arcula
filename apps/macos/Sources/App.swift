@@ -58,13 +58,24 @@ enum Vie {
     static let dossier = Dossier()
 }
 
-/// An app of one window quits with it. Not while a file leaves or is being
-/// transcribed: the app stays in the Dock, and its window comes back from
-/// there.
+/// An app of one window quits with it. A file on its way leaves first: the app
+/// stays in the Dock until then, and quits by itself.
 @MainActor
 final class Veille: NSObject, NSApplicationDelegate {
+    private static var fenêtreFermée = false
+    private static var occupée: Bool { Vie.envoi.part || Vie.dossier.enCours > 0 }
+
     func applicationShouldTerminateAfterLastWindowClosed(_ application: NSApplication) -> Bool {
-        !Vie.envoi.travaille && Vie.dossier.enCours == 0
+        Self.fenêtreFermée = Self.occupée
+        return !Self.occupée
+    }
+
+    /// Called when a file has left: nothing keeps an app without its window.
+    /// Never for a shortcut, which has no window to close.
+    static func partir() {
+        guard fenêtreFermée, !occupée else { return }
+        fenêtreFermée = false
+        if !NSApp.windows.contains(where: { $0.isVisible && $0.canBecomeMain }) { NSApp.terminate(nil) }
     }
 }
 

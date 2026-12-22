@@ -78,6 +78,7 @@ final class Dossier: ObservableObject {
             }
             DispatchQueue.main.async {
                 self.enCours -= 1
+                Veille.partir()
                 self.échec = échecs.isEmpty ? nil : échecs.joined(separator: "\n")
                 self.rafraîchir()
             }

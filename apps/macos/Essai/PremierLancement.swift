@@ -105,7 +105,12 @@ final class PremierLancement: Essai {
             garderÉcran("safari-connexion", safari)
             XCTFail("la page de connexion ne s'est pas ouverte")
         }
-        capture("2b-navigateur")
+        // The field is known before the page is drawn.
+        sleep(2)
+        let connexion = XCTAttachment(screenshot: XCUIScreen.main.screenshot())
+        connexion.name = "2b-navigateur"
+        connexion.lifetime = .keepAlways
+        add(connexion)
         let compte = page.textFields.firstMatch
         compte.click()
         compte.typeText(try variable("SCRIBE_LOGIN"))
@@ -113,7 +118,7 @@ final class PremierLancement: Essai {
         motDePasse.typeText(try variable("SCRIBE_PASSWORD"))
         motDePasse.typeKey(.return, modifierFlags: [])
         // Safari may offer to keep the password.
-        let refuser = safari.buttons.matching(NSPredicate(format: "title IN %@", ["Not Now", "Never for This Website", "Plus tard"])).firstMatch
+        let refuser = safari.windows.buttons.matching(NSPredicate(format: "title IN %@", ["Not Now", "Never for This Website", "Plus tard"])).firstMatch
         if refuser.waitForExistence(timeout: 5) { refuser.click() }
         let autoriser = page.buttons.matching(NSPredicate(format: "label IN %@ OR title IN %@", ["Autoriser", "Allow"], ["Autoriser", "Allow"])).firstMatch
         if !autoriser.waitForExistence(timeout: 30) {
