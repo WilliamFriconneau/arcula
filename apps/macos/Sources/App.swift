@@ -14,6 +14,17 @@ struct ScribeApp: App {
     @StateObject private var envoi = Vie.envoi
     @StateObject private var dossier = Vie.dossier
 
+    init() {
+        #if DEBUG
+        // Each trial starts as a first launch, whatever the one before left.
+        if CommandLine.arguments.contains("-comme-neuve") {
+            Trousseau.effacer()
+            Réglages.recommencer()
+            try? FileManager.default.removeItem(atPath: Endroit.outbox)
+        }
+        #endif
+    }
+
     var body: some Scene {
         Window("Loculus Scribe", id: "principale") {
             RootView()

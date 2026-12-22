@@ -81,12 +81,13 @@ struct Accueil: View {
 /// A failure, in words and with a symbol: never by colour alone.
 struct MotifPanne: View {
     let texte: String
+    var côté = Alignment.center
 
     var body: some View {
         Label(texte, systemImage: "exclamationmark.triangle.fill")
             .symbolRenderingMode(.multicolor)
             .fixedSize(horizontal: false, vertical: true)
-            .frame(maxWidth: 420)
+            .frame(maxWidth: 420, alignment: côté)
     }
 }
 
@@ -113,7 +114,7 @@ struct AutreMéthode: View {
                         if let page = pageDesClés {
                             Link("Créer une clé sur \(page.host() ?? "")", destination: page)
                         }
-                        if let échec { MotifPanne(texte: échec.texte(saisie)) }
+                        if let échec { MotifPanne(texte: échec.texte(saisie), côté: .leading) }
                     }
                 }
             }
@@ -131,7 +132,8 @@ struct AutreMéthode: View {
                     .keyboardShortcut(.defaultAction)
                     .disabled(saisie.isEmpty || session.enCours)
             }
-            .padding([.horizontal, .bottom], 20)
+            .padding(.horizontal, 20)
+            .padding(.vertical, 14)
         }
         .frame(width: 480)
         .fixedSize(horizontal: false, vertical: true)

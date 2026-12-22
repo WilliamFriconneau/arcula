@@ -28,15 +28,21 @@ class Essai: XCTestCase {
             "-apparence", sombre ? "sombre" : "clair",
             "-serveur-par-defaut", try variable("SCRIBE_BASE"),
         ]
+        // The next launches of the same trial keep what this one leaves.
+        let habituels = app.launchArguments
+        app.launchArguments.append("-comme-neuve")
         app.launch()
+        app.launchArguments = habituels
     }
 
     func mot(_ français: String, _ anglaisMot: String) -> String {
         anglais ? anglaisMot : français
     }
 
+    /// In a window or its sheets: the Touch Bar repeats some buttons, and those
+    /// cannot be clicked.
     func bouton(_ français: String, _ anglaisMot: String) -> XCUIElement {
-        app.buttons[mot(français, anglaisMot)].firstMatch
+        app.windows.buttons[mot(français, anglaisMot)].firstMatch
     }
 
     /// A button drawn as a link is a link for the system.
@@ -75,8 +81,9 @@ class Essai: XCTestCase {
         app.typeKey(.return, modifierFlags: [])
     }
 
-    /// The window that shows `élément`, or the front one.
-    func capture(_ nom: String, _ élément: XCUIElement? = nil) {
+    /// The window that shows `élément`, or the front one; `seul` for a sheet
+    /// larger than its window.
+    func capture(_ nom: String, _ élément: XCUIElement? = nil, seul: XCUIElement? = nil) {
         var fenêtre = app.windows.firstMatch
         if let élément {
             for candidate in app.windows.allElementsBoundByIndex
@@ -85,6 +92,7 @@ class Essai: XCTestCase {
                 break
             }
         }
+        if let seul, seul.exists { fenêtre = seul }
         // A window that just came has not finished to appear.
         usleep(600_000)
         let image = XCTAttachment(screenshot: fenêtre.exists ? fenêtre.screenshot() : XCUIScreen.main.screenshot())
