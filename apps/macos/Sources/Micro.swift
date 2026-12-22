@@ -7,7 +7,6 @@
 
 import SwiftUI
 import AVFoundation
-import AudioToolbox
 import AppKit
 
 /// Where the sound is written while it is recorded, and what a crash left
@@ -44,12 +43,11 @@ final class SourceMicro: SourceSon {
 
     func demarrer(vers: URL) throws {
         // Linear PCM in a CAF: the format is the sound, the container is the
-        // file (kAudioFileCAFType, which AVAudioRecorder also infers from
-        // the .caf name); a CAF takes a data chunk of unknown length, so a
-        // recording stopped by a crash stays readable.
+        // file, which AVAudioRecorder infers from the .caf name; a CAF takes
+        // a data chunk of unknown length, so a recording stopped by a crash
+        // stays readable.
         let réglages: [String: Any] = [
             AVFormatIDKey: kAudioFormatLinearPCM,
-            AVFileTypeKey: kAudioFileCAFType,
             AVSampleRateKey: 16_000,
             AVNumberOfChannelsKey: 1,
             AVLinearPCMBitDepthKey: 16,
