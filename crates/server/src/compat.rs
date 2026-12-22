@@ -707,11 +707,8 @@ fn run(app: &App, auth: &KeyAuth, name: &str, args: &Value) -> Result<Value, Fai
                 "expires_at": auth.expires_at,
                 "version": env!("CARGO_PKG_VERSION"),
             });
-            let rules_all = crate::rules::load(app, &account);
             access_result["regles_administration"] = crate::rules::overview(app, &account, |s| auth.allows_space(s) && !state.is_retired(&account, s));
-            if !rules_all.is_empty() {
-                crate::rules::attach_debt(app, &state, auth, None, &mut access_result);
-            }
+            crate::rules::attach_debt(app, &state, auth, None, &mut access_result);
             Ok(access_result)
         },
         "start" => {
@@ -908,11 +905,8 @@ fn run(app: &App, auth: &KeyAuth, name: &str, args: &Value) -> Result<Value, Fai
                     result = build(&short_todo, &short, &journal, &for_agent);
                 }
             }
-            let rules_all = crate::rules::load(app, &account);
             result["regles_administration"] = crate::rules::overview(app, &account, |s| auth.allows_space(s) && !state.is_retired(&account, s));
-            if !rules_all.is_empty() {
-                crate::rules::attach_debt(app, &state, auth, None, &mut result);
-            }
+            crate::rules::attach_debt(app, &state, auth, None, &mut result);
             Ok(result)
         },
         "spaces" => {
@@ -1233,6 +1227,39 @@ fn run(app: &App, auth: &KeyAuth, name: &str, args: &Value) -> Result<Value, Fai
             let mut results = Vec::new();
             let registry = crate::dedup::Registry::load(app, &account);
             let rules_cfg = crate::rules::load(app, &account);
+            // The engine's built-in task rule needs its base: the first note tagged demande creates
+            // it before the batch, so the note and its task row land in one call.
+            let builtin = crate::rules::builtin();
+            let state = if auth.allows_space(&space)
+                && items
+                    .iter()
+                    .any(|item| builtin.matches_tags(&tags_arg(item, "tags").unwrap_or_default()))
+                && crate::rules::resolve_base(&state, &account, &space, &builtin.base).is_none()
+            {
+                let columns = ["projet", "responsable", "etat"]
+                    .into_iter()
+                    .map(|name| arcula_core::BaseColumn { name: name.to_string(), kind: "text".to_string(), required: false })
+                    .collect::<Vec<_>>();
+                let payload = json!({
+                    "id": new_id(),
+                    "name": builtin.base,
+                    "columns": columns.iter().map(|column| json!({"name": column.name, "kind": column.kind, "required": column.required})).collect::<Vec<_>>(),
+                    "created_at": now,
+                });
+                store
+                    .append_batch(vec![arcula_core::NewEvent {
+                        account: account.clone(),
+                        space: space.clone(),
+                        kind: EventKind::BaseCreated,
+                        at: now,
+                        actor: "mcp".to_string(),
+                        payload,
+                    }])
+                    .map_err(internal)?;
+                store.state().map_err(internal)?
+            } else {
+                state
+            };
             let mut tag_book = crate::dedup::TagBook::build(&state, &account, &registry);
             let general_rules = crate::rules::load_general(app, &account);
             let mut forced_log: Vec<(String, &str)> = Vec::new();
@@ -1329,7 +1356,8 @@ fn run(app: &App, auth: &KeyAuth, name: &str, args: &Value) -> Result<Value, Fai
                 // Write rules of the space: the row of the note is written in the same batch, or the call fails.
                 let specs = crate::rules::specs_of(item);
                 let mut consumed = vec![false; specs.len()];
-                let space_rules = if auth.allows_space(&space) { rules_cfg.get(&space) } else { None };
+                let space_rules = if auth.allows_space(&space) { Some(crate::rules::effective(&rules_cfg, &space)) } else { None };
+                let space_rules = space_rules.as_ref();
                 let row_plan = crate::rules::plan(
                     &state,
                     auth,

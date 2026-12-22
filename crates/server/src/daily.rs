@@ -818,7 +818,7 @@ pub fn save_with_rows(app: &App, auth: &KeyAuth, date: &str, edit: Edit, specs: 
         // A new block in a space with write rules needs its row; an edited block already had its note.
         if current.is_none() && auth.allows_space(&want.space) {
             let row_plan = crate::rules::plan(
-                &state, auth, &want.space, rules_cfg.get(&want.space), &want.tags, specs, &mut consumed, false,
+                &state, auth, &want.space, Some(&crate::rules::effective(&rules_cfg, &want.space)), &want.tags, specs, &mut consumed, false,
                 &note_id, None, now, now,
             )?;
             batch.extend(row_plan.events);

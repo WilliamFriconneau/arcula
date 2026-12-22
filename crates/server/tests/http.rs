@@ -3654,3 +3654,174 @@ async fn a_health_key_sees_a_reduced_description_and_the_notes_one_names_symptom
         notes["description"]
     );
 }
+
+// ---------------------------------------------------------------------------------------------
+// Built-in task rule: a request noted for the person must be tracked as a task
+
+async fn suivi_setup() -> (axum::Router, String, tempfile::TempDir) {
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("arcula.db");
+    let store = arcula_core::Store::open(&path).unwrap();
+    store.create_account("alice", None).unwrap();
+    let key = store.create_key("alice", None).unwrap();
+    let app = arcula_server::router_at(store, false, path);
+    let (error, _) = tool(&app, &key, "space_create", json!({ "name": "projets", "label": "Projets" })).await;
+    assert!(!error);
+    (app, key, dir)
+}
+
+#[tokio::test]
+async fn a_request_note_without_its_task_is_refused_and_the_task_path_is_shown() {
+    let (app, key, _dir) = suivi_setup().await;
+    let (_, refused) = call(
+        app.clone(),
+        &key,
+        json!({ "jsonrpc": "2.0", "id": 1, "method": "tools/call",
+            "params": { "name": "remember", "arguments": {
+                "space": "projets", "text": "Ajouter une page Recettes au site", "tags": ["demande"]
+            }}}),
+    )
+    .await;
+    assert_eq!(refused["result"]["isError"], true);
+    let message = refused["result"]["content"][0]["text"].as_str().unwrap();
+    assert!(message.contains("demandes"), "{message}");
+    assert!(message.contains("taches"), "{message}");
+    assert!(message.contains("NOT written"), "{message}");
+    // Nothing was kept: the request is not in the space.
+    let (_, listed) = tool(&app, &key, "list", json!({ "space": "projets" })).await;
+    assert!(!listed.to_string().contains("Recettes"));
+}
+
+#[tokio::test]
+async fn a_request_note_with_its_row_creates_the_task_and_the_base() {
+    let (app, key, _dir) = suivi_setup().await;
+    let (error, written) = tool(&app, &key, "remember", json!({
+        "space": "projets", "text": "Ajouter une page Recettes au site", "tags": ["demande"],
+        "row": { "base": "taches", "values": { "projet": "site", "responsable": "assistant", "etat": "a faire" } }
+    }))
+    .await;
+    assert!(!error, "{written}");
+    assert!(written.to_string().contains("created"), "{written}");
+    // The base of the built-in rule was created by the call.
+    let (error, bases) = tool(&app, &key, "base_list", json!({ "space": "projets" })).await;
+    assert!(!error);
+    let bases = bases.to_string();
+    assert!(bases.contains("taches"), "{bases}");
+    assert!(bases.contains("projet"), "{bases}");
+    // The task row is there, linked to its note.
+    let (error, rows) = tool(&app, &key, "base_rows", json!({ "base": "taches" })).await;
+    assert!(!error);
+    let rows = rows.to_string();
+    assert!(rows.contains("a faire"), "{rows}");
+    assert!(rows.contains("note"), "{rows}");
+}
+
+#[tokio::test]
+async fn a_plain_note_needs_no_task() {
+    let (app, key, _dir) = suivi_setup().await;
+    let (error, written) = tool(&app, &key, "remember", json!({
+        "space": "projets", "text": "Le Portugal a pour capitale Lisbonne."
+    }))
+    .await;
+    assert!(!error, "{written}");
+    // No task base was created for a note that is not a request.
+    let (error, bases) = tool(&app, &key, "base_list", json!({ "space": "projets" })).await;
+    assert!(!error);
+    assert!(!bases.to_string().contains("taches"), "{bases}");
+}
+
+#[tokio::test]
+async fn several_requests_in_one_call_give_several_tasks() {
+    let (app, key, _dir) = suivi_setup().await;
+    let (error, many) = tool(&app, &key, "remember_many", json!({
+        "space": "projets",
+        "notes": [
+            { "text": "Réserver le restaurant pour vendredi", "tags": ["demande"],
+              "row": { "base": "taches", "values": { "projet": "sorties", "responsable": "assistant", "etat": "a faire" } } },
+            { "text": "Acheter un filtre à café", "tags": ["demande"],
+              "row": { "base": "taches", "values": { "projet": "maison", "responsable": "assistant", "etat": "a faire" } } }
+        ]
+    }))
+    .await;
+    assert!(!error, "{many}");
+    let (error, rows) = tool(&app, &key, "base_rows", json!({ "base": "taches" })).await;
+    assert!(!error);
+    let rows = rows.to_string();
+    assert!(rows.contains("sorties"), "{rows}");
+    assert!(rows.contains("maison"), "{rows}");
+}
+
+#[tokio::test]
+async fn the_same_request_sent_again_with_the_same_origin_does_not_duplicate_the_task() {
+    let (app, key, _dir) = suivi_setup().await;
+    let first = json!({
+        "space": "projets", "text": "Réserver le restaurant pour vendredi", "tags": ["demande"], "origin": ["app", "r1"],
+        "row": { "base": "taches", "values": { "projet": "sorties", "responsable": "assistant", "etat": "a faire" } }
+    });
+    let (error, written) = tool(&app, &key, "remember", first.clone()).await;
+    assert!(!error, "{written}");
+    let (error, replayed) = tool(&app, &key, "remember", first).await;
+    assert!(!error, "{replayed}");
+    assert!(replayed.to_string().contains("replayed"), "{replayed}");
+    let (error, rows) = tool(&app, &key, "base_rows", json!({ "base": "taches" })).await;
+    assert!(!error);
+    let rows = rows.to_string();
+    assert_eq!(rows.matches("sorties").count(), 1, "{rows}");
+}
+
+#[tokio::test]
+async fn a_request_written_without_the_tag_is_flagged_as_debt_at_start() {
+    let (app, key, _dir) = suivi_setup().await;
+    let (error, written) = tool(&app, &key, "remember", json!({
+        "space": "projets", "text": "Peux-tu vérifier la porte du garage ?"
+    }))
+    .await;
+    assert!(!error, "{written}");
+    let (error, started) = tool(&app, &key, "start", json!({})).await;
+    assert!(!error, "{started}");
+    let started = started.to_string();
+    assert!(started.contains("write_debt"), "{started}");
+    assert!(started.contains("demandes"), "{started}");
+    assert!(started.contains("garage"), "{started}");
+}
+
+#[tokio::test]
+async fn a_stored_rule_with_the_same_id_replaces_the_builtin() {
+    let (app, key, _dir) = suivi_setup().await;
+    let (error, _) = tool(&app, &key, "base_create", json!({
+        "space": "projets", "name": "travaux",
+        "columns": [ { "name": "projet", "kind": "text" } ]
+    }))
+    .await;
+    assert!(!error);
+    let (error, changed) = tool(&app, &key, "regles_modifier", json!({
+        "space": "projets", "reason": "suivre les demandes dans la base travaux",
+        "rules": [ { "id": "demandes", "label": "demandes", "triggers": ["demande"], "base": "travaux", "required": ["projet"], "example": { "projet": "site" } } ]
+    }))
+    .await;
+    assert!(!error, "{changed}");
+    // The rule in force is the stored one: base travaux, only projet required.
+    let (error, rules) = tool(&app, &key, "regles_lire", json!({ "space": "projets" })).await;
+    assert!(!error);
+    let rules = rules.to_string();
+    assert!(rules.contains("travaux"), "{rules}");
+    let (_, refused) = call(
+        app.clone(),
+        &key,
+        json!({ "jsonrpc": "2.0", "id": 2, "method": "tools/call",
+            "params": { "name": "remember", "arguments": {
+                "space": "projets", "text": "Ajouter une page Recettes au site", "tags": ["demande"]
+            }}}),
+    )
+    .await;
+    assert_eq!(refused["result"]["isError"], true);
+    let message = refused["result"]["content"][0]["text"].as_str().unwrap();
+    assert!(message.contains("travaux"), "{message}");
+    assert!(!message.contains("\"taches\""), "{message}");
+    let (error, written) = tool(&app, &key, "remember", json!({
+        "space": "projets", "text": "Ajouter une page Recettes au site", "tags": ["demande"],
+        "row": { "base": "travaux", "values": { "projet": "site" } }
+    }))
+    .await;
+    assert!(!error, "{written}");
+}

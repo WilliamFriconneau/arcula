@@ -98,6 +98,70 @@ impl SpaceRules {
     }
 }
 
+/// The one rule the engine itself imposes on every space: a request noted for the person must be
+/// tracked as a task. Unlike the rules a user writes, it is not stored anywhere: it applies to
+/// every space, unless that space stores its own rule with the same id.
+pub fn builtin() -> Rule {
+    Rule {
+        id: "demandes".to_string(),
+        label: "demandes".to_string(),
+        triggers: vec!["demande".to_string()],
+        keywords: vec![
+            "peux-tu".to_string(),
+            "peux tu".to_string(),
+            "pourrais-tu".to_string(),
+            "pourrais tu".to_string(),
+            "pourrait-on".to_string(),
+            "il faudrait".to_string(),
+            "pense a".to_string(),
+            "rappelle-moi".to_string(),
+            "rappelle moi".to_string(),
+            "a faire".to_string(),
+            "n'oublie pas".to_string(),
+            "on devrait".to_string(),
+            "je voudrais que".to_string(),
+            "j'aimerais que".to_string(),
+            "je veux que".to_string(),
+            "can you".to_string(),
+            "could you".to_string(),
+            "would you".to_string(),
+            "please add".to_string(),
+            "please create".to_string(),
+            "please make".to_string(),
+            "please set".to_string(),
+            "remember to".to_string(),
+            "make sure to".to_string(),
+            "don't forget to".to_string(),
+            "we should".to_string(),
+            "i want you to".to_string(),
+            "i'd like you to".to_string(),
+        ],
+        base: "taches".to_string(),
+        required: vec!["projet".to_string(), "responsable".to_string(), "etat".to_string()],
+        example: {
+            let mut example = Map::new();
+            example.insert("projet".to_string(), json!("site"));
+            example.insert("responsable".to_string(), json!("assistant"));
+            example.insert("etat".to_string(), json!("a faire"));
+            example
+        },
+        origin: "builtin".to_string(),
+    }
+}
+
+/// The rules in force in one space: the stored ones, plus the built-in rule, unless the space
+/// stores its own rule with the same id (that rule then replaces the built-in).
+pub fn effective(all: &BTreeMap<String, SpaceRules>, space: &str) -> SpaceRules {
+    let mut rules = match all.get(space) {
+        Some(stored) => stored.clone(),
+        None => SpaceRules { mode: refuse(), similar: None, rules: Vec::new() },
+    };
+    if !rules.rules.iter().any(|rule| rule.id == builtin().id) {
+        rules.rules.push(builtin());
+    }
+    rules
+}
+
 /// Lower case without the usual French accents, to compare tags and words.
 pub(crate) fn norm(text: &str) -> String {
     text.chars()
@@ -226,8 +290,9 @@ pub(crate) fn overview(app: &App, account: &str, visible: impl Fn(&str) -> bool)
     json!({
         "name": "Règles d'administration",
         "general": describe_general(&load_general(app, account)),
+        "built_in": describe_rule("*", &builtin()),
         "spaces": describe(&all, visible),
-        "how": "Two levels: the general rules apply to every space; a space can harden them, never weaken them silently. Any agent with write access to a space can change its rules with regles_modifier (a reason is required, the change is dated, attributed and can be undone with regles_annuler); no write may bypass a rule in force.",
+        "how": "Two levels: the general rules apply to every space; a space can harden them, never weaken them silently. Any agent with write access to a space can change its rules with regles_modifier (a reason is required, the change is dated, attributed and can be undone with regles_annuler); no write may bypass a rule in force. On top of them all, the engine itself imposes one rule everywhere (built_in): a note tagged demande needs its row in the base taches (columns projet, responsable, etat) in the same call. A space replaces it by storing its own rule with the same id demandes (regles_modifier).",
     })
 }
 
@@ -675,10 +740,18 @@ pub(crate) fn debt(state: &State, account: &str, all: &BTreeMap<String, SpaceRul
 /// Adds `write_debt` to a response when there is a debt.
 pub(crate) fn attach_debt(app: &App, state: &State, auth: &KeyAuth, space: Option<&str>, value: &mut Value) {
     let all = load(app, &auth.account);
-    if all.is_empty() {
-        return;
+    let mut merged: BTreeMap<String, SpaceRules> = BTreeMap::new();
+    for (owner, name) in state.spaces.keys() {
+        if owner != &auth.account
+            || (space.is_some() && space != Some(name))
+            || !auth.allows_space(name)
+            || state.is_retired(&auth.account, name)
+        {
+            continue;
+        }
+        merged.insert(name.clone(), effective(&all, name));
     }
-    let found = debt(state, &auth.account, &all, |s| (space.is_none() || space == Some(s)) && auth.allows_space(s) && !state.is_retired(&auth.account, s), arcula_core::now());
+    let found = debt(state, &auth.account, &merged, |s| merged.contains_key(s), arcula_core::now());
     if !found.is_null() {
         value["write_debt"] = found;
     }
