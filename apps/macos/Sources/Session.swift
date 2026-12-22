@@ -85,11 +85,18 @@ final class Session: ObservableObject {
     private static let schéma = "dev.scribe.loculus-scribe"
     private static let retour = "dev.scribe.loculus-scribe:/connexion"
 
+    /// An address as a person says it: without `https://`.
+    static func nom(_ adresse: String) -> String {
+        adresse.replacing(#/^https?:///#, with: "")
+    }
+
     @Published private(set) var accès: Accès?
     /// The server ended the access: the person has to sign in again. What
     /// waits stays.
     @Published private(set) var finie = false
     @Published private(set) var enCours = false
+    /// Which sign-in is under way: the answer to one given up is not kept.
+    private var essai = 0
 
     init() {
         accès = Trousseau.lire().flatMap(Accès.init)
@@ -105,8 +112,8 @@ final class Session: ObservableObject {
             let pending: String?
             let error: String?
         }
-        enCours = true
-        defer { enCours = false }
+        let mien = commencer()
+        defer { finir(mien) }
         let retour = Self.retour
         guard let début = await Cœur.lire(Début.self, { scribe_sign_in_start(serveur, retour) }) else {
             return .code("")
@@ -114,22 +121,40 @@ final class Session: ObservableObject {
         guard let page = début.url.flatMap({ URL(string: $0) }), let demande = début.pending else {
             return .code(début.error ?? "")
         }
+        guard mien == essai else { return nil }
         let réponse: URL
         do {
             réponse = try await navigateur.authenticate(using: page, callbackURLScheme: Self.schéma)
         } catch let erreur as ASWebAuthenticationSessionError where erreur.code == .canceledLogin {
             return nil
         } catch {
-            return .navigateur
+            return mien == essai ? .navigateur : nil
         }
+        guard mien == essai else { return nil }
         let adresse = réponse.absoluteString
-        return garder(await Cœur.lire(Réponse.self) { scribe_sign_in_finish(demande, adresse) })
+        return garder(await Cœur.lire(Réponse.self) { scribe_sign_in_finish(demande, adresse) }, mien)
     }
 
     func parClé(_ serveur: String, _ clé: String) async -> Panne? {
+        let mien = commencer()
+        defer { finir(mien) }
+        return garder(await Cœur.lire(Réponse.self) { scribe_key_access(serveur, clé) }, mien)
+    }
+
+    /// The person gives up: whatever still comes back is not kept.
+    func annuler() {
+        essai += 1
+        enCours = false
+    }
+
+    private func commencer() -> Int {
+        essai += 1
         enCours = true
-        defer { enCours = false }
-        return garder(await Cœur.lire(Réponse.self) { scribe_key_access(serveur, clé) })
+        return essai
+    }
+
+    private func finir(_ mien: Int) {
+        if mien == essai { enCours = false }
     }
 
     /// Before anything is sent: an access about to end is renewed. False when
@@ -163,6 +188,15 @@ final class Session: ObservableObject {
     private struct Réponse: Decodable {
         let access: String?
         let error: String?
+    }
+
+    /// What a sign-in brought, unless it was given up meanwhile.
+    private func garder(_ réponse: Réponse?, _ mien: Int) -> Panne? {
+        guard mien == essai else {
+            if let texte = réponse?.access { Task.detached { scribe_sign_out(texte) } }
+            return nil
+        }
+        return garder(réponse)
     }
 
     private func garder(_ réponse: Réponse?) -> Panne? {

@@ -35,6 +35,32 @@ class Essai: XCTestCase {
         app.launchArguments = habituels
     }
 
+    /// Signs in with the key, up to the main screen.
+    func entrerAvecLaClé() throws {
+        let autre = lien("Autre serveur ou clé…", "Another Server or Key…")
+        attendre(autre)
+        autre.click()
+        let clé = app.secureTextFields.firstMatch
+        attendre(clé)
+        écrire(clé, try variable("SCRIBE_KEY"))
+        app.typeKey(.return, modifierFlags: [])
+        let continuer = bouton("Continuer", "Continue")
+        attendre(continuer)
+        continuer.click()
+        attendre(bouton("Choisir un fichier…", "Choose File…"))
+    }
+
+    /// The app again, with something added for this launch only.
+    func relancer(_ arguments: [String] = [], montrer fichiers: String? = nil) {
+        app.terminate()
+        let habituels = app.launchArguments
+        app.launchArguments += arguments
+        app.launchEnvironment["SCRIBE_FICHIERS_MONTRES"] = fichiers
+        app.launch()
+        app.launchArguments = habituels
+        app.launchEnvironment["SCRIBE_FICHIERS_MONTRES"] = nil
+    }
+
     func mot(_ français: String, _ anglaisMot: String) -> String {
         anglais ? anglaisMot : français
     }

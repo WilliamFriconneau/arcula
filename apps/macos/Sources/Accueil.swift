@@ -12,6 +12,7 @@ struct Accueil: View {
     @Environment(\.webAuthenticationSession) private var navigateur
     @State private var échec: Panne?
     @State private var autreMéthode = false
+    @State private var connexion: Task<Void, Never>?
 
     var body: some View {
         VStack(spacing: 12) {
@@ -50,6 +51,11 @@ struct Accueil: View {
             ProgressView().controlSize(.small)
             Text("Terminez la connexion dans la fenêtre du navigateur.")
                 .foregroundStyle(.secondary)
+            Button("Annuler", role: .cancel) {
+                session.annuler()
+                connexion?.cancel()
+            }
+            .keyboardShortcut(.cancelAction)
         } else {
             if let échec {
                 MotifPanne(texte: échec.texte(Session.adresseParDéfaut))
@@ -58,27 +64,34 @@ struct Accueil: View {
                 .buttonStyle(.borderedProminent)
                 .controlSize(.large)
                 .keyboardShortcut(.defaultAction)
+            Text("Serveur : \(Session.nom(Session.adresseParDéfaut))")
+                .font(.callout)
+                .foregroundStyle(.secondary)
             HStack(spacing: 20) {
                 Button("Utiliser un dossier sur ce Mac…") {
                     if let choisi = Dossier.choisir() { Réglages.utiliserDossier(choisi) }
                 }
-                Button("Autre méthode…") {
+                Button("Autre serveur ou clé…") {
                     échec = nil
                     autreMéthode = true
                 }
             }
             .buttonStyle(.link)
             .padding(.top, 8)
+            Text("Dans un dossier, vos audios sont rangés sans être transcrits.")
+                .font(.callout)
+                .foregroundStyle(.secondary)
         }
     }
 
     private func connecter() {
         échec = nil
-        Task { échec = await session.parNavigateur(Session.adresseParDéfaut, navigateur) }
+        connexion = Task { échec = await session.parNavigateur(Session.adresseParDéfaut, navigateur) }
     }
 }
 
-/// A failure, in words and with a symbol: never by colour alone.
+/// A failure, in words and with a symbol: never by colour alone, and said to
+/// who does not see it come.
 struct MotifPanne: View {
     let texte: String
     var côté = Alignment.center
@@ -88,6 +101,14 @@ struct MotifPanne: View {
             .symbolRenderingMode(.multicolor)
             .fixedSize(horizontal: false, vertical: true)
             .frame(maxWidth: 420, alignment: côté)
+            .onAppear { Annonce.dire(texte) }
+    }
+}
+
+/// What changes on its own is said by VoiceOver too.
+enum Annonce {
+    static func dire(_ texte: String) {
+        AccessibilityNotification.Announcement(texte).post()
     }
 }
 
@@ -99,6 +120,7 @@ struct AutreMéthode: View {
     @State var adresse: String
     @State private var clé = ""
     @State private var échec: Panne?
+    @State private var connexion: Task<Void, Never>?
 
     var body: some View {
         VStack(spacing: 0) {
@@ -106,15 +128,15 @@ struct AutreMéthode: View {
                 Section {
                     TextField("Adresse du serveur", text: $adresse, prompt: Text(verbatim: "https://scribe.example.net"))
                     SecureField("Clé (facultative)", text: $clé)
+                    if let échec { MotifPanne(texte: échec.texte(saisie), côté: .leading) }
                 } header: {
-                    Text("Autre méthode de connexion")
+                    Text("Autre serveur ou clé")
                 } footer: {
                     VStack(alignment: .leading, spacing: 6) {
                         Text("Sans clé, la connexion se fait dans le navigateur. Avec une clé, choisissez « dictée et dépôt de notes » en la créant.")
                         if let page = pageDesClés {
                             Link("Créer une clé sur \(page.host() ?? "")", destination: page)
                         }
-                        if let échec { MotifPanne(texte: échec.texte(saisie), côté: .leading) }
                     }
                 }
             }
@@ -126,7 +148,11 @@ struct AutreMéthode: View {
                     if clé.isEmpty { Text("Terminez la connexion dans le navigateur.").foregroundStyle(.secondary) }
                 }
                 Spacer()
-                Button("Annuler", role: .cancel) { fermer() }
+                Button("Annuler", role: .cancel) {
+                    session.annuler()
+                    connexion?.cancel()
+                    fermer()
+                }
                     .keyboardShortcut(.cancelAction)
                 Button("Se connecter") { connecter() }
                     .keyboardShortcut(.defaultAction)
@@ -151,12 +177,12 @@ struct AutreMéthode: View {
 
     private func connecter() {
         échec = nil
-        Task {
+        connexion = Task {
             let secret = clé.trimmingCharacters(in: .whitespacesAndNewlines)
             échec = secret.isEmpty
                 ? await session.parNavigateur(saisie, navigateur)
                 : await session.parClé(saisie, secret)
-            if échec == nil, session.accès != nil, !session.finie { fermer() }
+            if !Task.isCancelled, échec == nil, session.accès != nil, !session.finie { fermer() }
         }
     }
 }

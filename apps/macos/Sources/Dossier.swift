@@ -25,6 +25,10 @@ final class Dossier: ObservableObject {
     @Published private(set) var notes: [NoteDuDossier]? = []
     @Published private(set) var enCours = 0
     @Published var échec: String?
+    /// The notes picked in the list: the menu bar acts on them too.
+    @Published var choix = Set<NoteDuDossier.ID>()
+
+    var choisies: [NoteDuDossier] { (notes ?? []).filter { choix.contains($0.id) } }
 
     /// The folder's path, from the panel: the person points at it, nothing is
     /// ever typed or guessed.
@@ -65,6 +69,10 @@ final class Dossier: ObservableObject {
         DispatchQueue.global(qos: .userInitiated).async {
             var échecs: [String] = []
             for url in urls {
+                if let refus = Audio.refus(url) {
+                    échecs.append(refus)
+                    continue
+                }
                 let titre = url.deletingPathExtension().lastPathComponent
                 if let raison = Self.raison(scribe_folder_keep(dossier, url.path, titre), titre) { échecs.append(raison) }
             }
@@ -109,12 +117,11 @@ final class Dossier: ObservableObject {
     }
 }
 
-/// The folder's notes, newest first: a double click opens one, a right click
-/// gives the rest.
+/// The folder's notes, newest first: its button or a double click opens one,
+/// a right click gives the rest.
 struct DossierView: View {
     @EnvironmentObject private var dossier: Dossier
     @AppStorage(Réglages.dossierMarkdown) private var chemin = ""
-    @State private var choix = Set<NoteDuDossier.ID>()
 
     var body: some View {
         contenu
@@ -136,13 +143,8 @@ struct DossierView: View {
                     }
                 }
             }
-            .dropDestination(for: URL.self) { urls, _ in
-                let audios = urls.filter(Audio.est)
-                guard dossier.notes != nil, !audios.isEmpty else { return false }
-                dossier.garder(audios)
-                return true
-            }
-            .alert("Une note n'a pas été écrite", isPresented: échoué) {
+            .modifier(Dépôt(actif: dossier.notes != nil) { dossier.garder($0) })
+            .alert("Un fichier n'a pas été pris", isPresented: échoué) {
                 Button("OK", role: .cancel) {}
             } message: {
                 Text(dossier.échec ?? "")
@@ -159,7 +161,7 @@ struct DossierView: View {
     private var contenu: some View {
         if let notes = dossier.notes {
             if notes.isEmpty {
-                ChoisirUnFichier(suite: String(localized: "L'audio et sa note seront écrits dans « \(nom) ».")) { déposer() }
+                ChoisirUnFichier(suite: String(localized: "L'audio sera rangé dans « \(nom) » avec une note à compléter, sans transcription.")) { déposer() }
             } else {
                 liste(notes)
             }
@@ -178,17 +180,22 @@ struct DossierView: View {
     }
 
     private func liste(_ notes: [NoteDuDossier]) -> some View {
-        List(notes, selection: $choix) { note in
-            VStack(alignment: .leading, spacing: 2) {
-                Text(note.title).lineLimit(1)
-                HStack(spacing: 8) {
-                    Text(note.date, format: .dateTime.day().month().year().hour().minute())
-                    if note.audio == nil {
-                        Label("Audio absent", systemImage: "speaker.slash")
+        List(notes, selection: $dossier.choix) { note in
+            HStack(spacing: 10) {
+                VStack(alignment: .leading, spacing: 2) {
+                    Text(note.title).lineLimit(1).truncationMode(.middle)
+                    HStack(spacing: 8) {
+                        Text(note.date, format: .dateTime.day().month().year().hour().minute())
+                        if note.audio == nil {
+                            Label("Audio absent", systemImage: "speaker.slash")
+                        }
                     }
+                    .font(.callout)
+                    .foregroundStyle(.secondary)
                 }
-                .font(.callout)
-                .foregroundStyle(.secondary)
+                Spacer(minLength: 8)
+                Button("Ouvrir la note") { dossier.ouvrir(note.fichier) }
+                    .accessibilityLabel("Ouvrir la note de \(note.title)")
             }
             .padding(.vertical, 2)
         }
