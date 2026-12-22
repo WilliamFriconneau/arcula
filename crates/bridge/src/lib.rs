@@ -86,7 +86,7 @@ impl Config {
         let scribe = Scribe::new(&self.server, &self.key).map_err(|e| {
             std::io::Error::new(std::io::ErrorKind::InvalidInput, e.to_string())
         })?;
-        for entry in outbox.queued() {
+        for mut entry in outbox.queued() {
             lock.refresh();
             let bytes = match outbox.bytes_of(&entry) {
                 Ok(bytes) => bytes,
@@ -96,7 +96,7 @@ impl Config {
                     continue;
                 }
             };
-            match self.deposit_one(&scribe, &outbox, &lock, &entry, &bytes) {
+            match self.deposit_one(&scribe, &outbox, &lock, &mut entry, &bytes) {
                 // A record that cannot be written is said by the item's
                 // staying: the next flush marks it sent again.
                 Ok(()) => {
@@ -111,21 +111,23 @@ impl Config {
     }
 
     /// One item: deposit it whole, resuming where it stopped when it has a
-    /// task id the server still knows.
+    /// task id the server still knows. `entry` follows what the server said:
+    /// the task it opened, or none any more once that task is dead, so what
+    /// is written after a failure never brings an older task id back.
     fn deposit_one(
         &self,
         scribe: &Scribe,
         outbox: &Outbox,
         lock: &outbox::Guard,
-        entry: &Entry,
+        entry: &mut Entry,
         bytes: &[u8],
     ) -> Result<(), DepositError> {
         // The step of a resumed deposit is the one the server chose when the
         // task opened, kept beside the task id; the fallback covers an item
         // from before the step was kept. A fresh one uses what start said.
         const DEFAULT_CHUNK: usize = 4 * 1024 * 1024;
-        let (task_id, pas, mut offset) = match &entry.task_id {
-            Some(task) => match scribe.status(task)? {
+        let (task_id, pas, mut offset) = match entry.task_id.clone() {
+            Some(task) => match scribe.status(&task)? {
                 // The server forgot it: start over, without a duplicate.
                 None => {
                     let (task, pas) = start_task(scribe, outbox, entry, bytes)?;
@@ -140,7 +142,16 @@ impl Config {
                     if status != "uploading" {
                         // `error`, `cancelled`, or nothing the app knows:
                         // not a success. The audio stays here, whole, and
-                        // the failure is counted.
+                        // the failure is counted. A task that ended never
+                        // starts again on the server: it is forgotten, and
+                        // the next flush opens a new one. A status the app
+                        // does not know may be one that works: it gets the
+                        // usual attempts before it is given up on.
+                        let ended = matches!(status.as_str(), "error" | "cancelled");
+                        if ended || entry.attempts + 1 >= ATTEMPTS {
+                            entry.task_id = None;
+                            entry.chunk = None;
+                        }
                         return Err(DepositError {
                             reason: Reason::Dead,
                             message: format!(
@@ -149,7 +160,7 @@ impl Config {
                         });
                     }
                     let pas = entry.chunk.map_or(DEFAULT_CHUNK, |c| c as usize);
-                    (task.clone(), pas, next_offset)
+                    (task, pas, next_offset)
                 }
             },
             None => {
@@ -180,7 +191,7 @@ impl Config {
 fn start_task(
     scribe: &Scribe,
     outbox: &Outbox,
-    entry: &Entry,
+    entry: &mut Entry,
     bytes: &[u8],
 ) -> Result<(String, usize), DepositError> {
     let (task_id, chunk_size) =
@@ -193,6 +204,8 @@ fn start_task(
         reason: Reason::Local,
         message: format!("the task could not be remembered: {e}"),
     })?;
+    entry.task_id = Some(task_id.clone());
+    entry.chunk = Some(chunk_size as u64);
     Ok((task_id, chunk_size))
 }
 

@@ -4,6 +4,8 @@
 //! real TCP. Every rule of the core has its proof here.
 
 use std::net::SocketAddr;
+use std::sync::Arc;
+use std::sync::atomic::{AtomicUsize, Ordering};
 
 use arcula_core::Store;
 use bridge::{Config, Outbox, Scribe};
@@ -403,16 +405,116 @@ fn une_tache_que_le_serveur_n_a_pas_finie_est_gardee() {
         "nothing is lost"
     );
     assert!(attente.sent().is_empty(), "nothing is marked sent");
-    // The engine is fixed, the task is treated: now the deposit is done.
-    app.store
-        .lock()
-        .unwrap_or_else(|e| e.into_inner())
-        .voice_task_set_status(&task, "done", None, Some("note"))
-        .unwrap();
-    assert_eq!(config.flush(1_800_000_020).unwrap(), 0);
+    assert_eq!(queued[0].task_id, None, "a dead task is forgotten");
+    // The engine is fixed. The dead task stays dead on the server, so the
+    // next flush opens a new one and the whole audio goes.
+    assert_eq!(config.flush(1_800_000_020).unwrap(), 0, "the audio leaves again");
     let attente = Outbox::open(&config.outbox).unwrap();
     assert!(attente.queued().is_empty());
     assert_eq!(attente.sent().len(), 1);
+    let store = app.store.read();
+    let tasks = store.voice_tasks("alice").unwrap();
+    drop(store);
+    assert_eq!(tasks.len(), 2, "one dead task, one new task");
+    let neuve = tasks.iter().find(|t| t.id != task).unwrap();
+    assert_eq!(neuve.status, "queued");
+    assert_eq!(octets_du_serveur(&app, &neuve.id), audio);
+}
+
+/// A server that takes no byte: every start opens a new task, every status
+/// is `statut`, every chunk meets a failing disk.
+/// Returns its address and how many tasks it opened.
+fn serveur_qui_repond(statut: &'static str) -> (String, Arc<AtomicUsize>) {
+    let ouvertes = Arc::new(AtomicUsize::new(0));
+    let compteur = ouvertes.clone();
+    let app = axum::Router::new()
+        .route(
+            "/voice/upload/start",
+            axum::routing::post(move || {
+                let n = compteur.fetch_add(1, Ordering::SeqCst) + 1;
+                async move {
+                    axum::Json(serde_json::json!({
+                        "task_id": format!("t{n}"),
+                        "chunk_size": 4 * 1024 * 1024,
+                    }))
+                }
+            }),
+        )
+        .route(
+            "/voice/upload/{id}",
+            axum::routing::get(move || async move {
+                axum::Json(serde_json::json!({ "status": statut, "next_offset": 0 }))
+            }),
+        )
+        .route(
+            "/voice/upload/{id}/{offset}",
+            axum::routing::put(|| async { axum::http::StatusCode::INTERNAL_SERVER_ERROR }),
+        );
+    (spawn_local(app), ouvertes)
+}
+
+/// One audio waiting in a fresh outbox, for the server at `base`.
+fn un_audio_en_attente(base: String) -> (tempfile::TempDir, Config) {
+    let dossiers = tempfile::tempdir().unwrap();
+    let config = Config {
+        server: base,
+        key: "k".into(),
+        outbox: dossiers.path().join("outbox"),
+    };
+    let chemin = dossiers.path().join("dictee.wav");
+    std::fs::write(&chemin, wav_fictif(1)).unwrap();
+    config.keep_audio(&chemin, "Dictee", 1_800_000_000).unwrap();
+    (dossiers, config)
+}
+
+#[test]
+fn un_envoi_coupe_garde_sa_tache() {
+    // The task opens, then the chunk fails: the item must keep the task it
+    // was given, or every cut would leave one more task on the server.
+    let (base, ouvertes) = serveur_qui_repond("uploading");
+    let (_dossiers, config) = un_audio_en_attente(base);
+    for _ in 0..3 {
+        assert_eq!(config.flush(1_800_000_001).unwrap(), 1);
+    }
+    let queued = Outbox::open(&config.outbox).unwrap().queued();
+    assert_eq!(queued[0].task_id.as_deref(), Some("t1"));
+    assert_eq!(queued[0].attempts, 0, "the server's own failure is not the item's fault");
+    assert_eq!(ouvertes.load(Ordering::SeqCst), 1, "one audio, one task");
+}
+
+#[test]
+fn des_taches_qui_meurent_toujours_finissent_par_se_dire() {
+    // A new task at most every other flush, each dead one counted: after
+    // five the item is shown as refused, and the audio is still there.
+    let (base, ouvertes) = serveur_qui_repond("error");
+    let (_dossiers, config) = un_audio_en_attente(base);
+    for _ in 0..10 {
+        assert_eq!(config.flush(1_800_000_001).unwrap(), 1);
+    }
+    let attente = Outbox::open(&config.outbox).unwrap();
+    let queued = attente.queued();
+    assert_eq!(ouvertes.load(Ordering::SeqCst), 5);
+    assert_eq!(queued[0].attempts, 5);
+    assert_eq!(queued[0].state, "refused");
+    assert_eq!(attente.bytes_of(&queued[0]).unwrap(), wav_fictif(1));
+}
+
+#[test]
+fn un_statut_inconnu_a_ses_essais_avant_d_etre_oublie() {
+    // A newer server may have a word this app does not know: the task is
+    // kept while it has attempts left, then a new one is opened.
+    let (base, ouvertes) = serveur_qui_repond("paused");
+    let (_dossiers, config) = un_audio_en_attente(base);
+    // The first flush opens the task, the four next ones ask about it.
+    for _ in 0..5 {
+        assert_eq!(config.flush(1_800_000_001).unwrap(), 1);
+    }
+    let outbox = Outbox::open(&config.outbox).unwrap();
+    assert_eq!(outbox.queued()[0].task_id.as_deref(), Some("t1"));
+    assert_eq!(config.flush(1_800_000_002).unwrap(), 1);
+    assert_eq!(outbox.queued()[0].task_id, None, "five times is enough");
+    assert_eq!(config.flush(1_800_000_003).unwrap(), 1);
+    assert_eq!(ouvertes.load(Ordering::SeqCst), 2);
 }
 
 #[test]
