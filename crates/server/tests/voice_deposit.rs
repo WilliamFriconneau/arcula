@@ -429,6 +429,41 @@ async fn la_note_annoncee_souvre_pour_son_seul_proprietaire() {
     }
 }
 
+/// La note annoncée garde son adresse quand la base est rouverte : l'id sans
+/// note_id propre est celui de l'événement de création (pas un tirage au
+/// hasard à chaque relecture), donc la tâche vocale et la note restent
+/// d'accord après un redémarrage du serveur.
+#[tokio::test]
+async fn la_note_annoncee_survit_a_la_reouverture_de_la_base() {
+    let (dir, app, router, clé) = instance();
+    let (port, _) = moteur_factice().await;
+    moteur_du_compte(&router, &clé, port).await;
+    let alice = session(&app, "alice");
+
+    let tâche = deposer(&router, &clé, "Réunion").await;
+    assert!(arcula_server::voice::worker_step(&app).unwrap(), "tâche traitée");
+    let adresse = adresse_de_la_note(&router, &clé, &tâche).await;
+
+    // Avant réouverture : l'adresse annoncée ouvre la note.
+    let (statut, html) = page(&router, Some(&alice), &adresse).await;
+    assert_eq!(statut, axum::http::StatusCode::OK, "{adresse}");
+    assert!(html.contains(PAROLE), "{html}");
+
+    // Réouverture : le serveur relit toute la base, l'état se reconstruit
+    // événement par événement, et l'adresse annoncée doit rester la bonne.
+    let path = dir.path().join("arcula.db");
+    let store = Store::open(&path).unwrap();
+    let app_reouverte = arcula_server::app_at(store, false, path);
+    let router_reouvert = arcula_server::router_with_app(app_reouverte.clone())
+        .layer(axum::Extension(axum::extract::connect_info::ConnectInfo(
+            std::net::SocketAddr::from(([127, 0, 0, 1], 4242)),
+        )));
+    let alice_reouverte = session(&app_reouverte, "alice");
+    let (statut, html) = page(&router_reouvert, Some(&alice_reouverte), &adresse).await;
+    assert_eq!(statut, axum::http::StatusCode::OK, "après réouverture : {adresse}");
+    assert!(html.contains(PAROLE), "{html}");
+}
+
 /// Une mémoire chiffrée encore verrouillée garde son dépôt en file, sans
 /// retarder les autres comptes ni rien écrire en clair ; il part une fois
 /// la mémoire déverrouillée.
