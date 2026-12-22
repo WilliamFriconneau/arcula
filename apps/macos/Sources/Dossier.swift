@@ -34,8 +34,8 @@ final class Dossier: ObservableObject {
         panneau.canChooseDirectories = true
         panneau.canCreateDirectories = true
         panneau.allowsMultipleSelection = false
-        panneau.message = "Choisissez le dossier où vos notes seront écrites."
-        panneau.prompt = "Choisir"
+        panneau.message = String(localized: "Chaque audio y sera copié avec sa note, sans serveur ni transcription.")
+        panneau.prompt = String(localized: "Choisir")
         guard panneau.runModal() == .OK else { return nil }
         return panneau.url?.path
     }
@@ -66,14 +66,7 @@ final class Dossier: ObservableObject {
             var échecs: [String] = []
             for url in urls {
                 let titre = url.deletingPathExtension().lastPathComponent
-                let code = dossier.withCString { dossier in
-                    url.path.withCString { fichier in
-                        titre.withCString { nom in
-                            scribe_folder_keep(dossier, fichier, nom)
-                        }
-                    }
-                }
-                if let raison = Self.raison(code) { échecs.append("« \(titre) » : \(raison)") }
+                if let raison = Self.raison(scribe_folder_keep(dossier, url.path, titre), titre) { échecs.append(raison) }
             }
             DispatchQueue.main.async {
                 self.enCours -= 1
@@ -91,18 +84,16 @@ final class Dossier: ObservableObject {
     }
 
     private nonisolated static func lire(_ dossier: String) -> [NoteDuDossier]? {
-        guard let texte = dossier.withCString({ scribe_folder_notes($0) }) else { return nil }
-        defer { scribe_text_free(texte) }
-        return try? JSONDecoder().decode([NoteDuDossier].self, from: Data(String(cString: texte).utf8))
+        Cœur.lireIci([NoteDuDossier].self) { scribe_folder_notes(dossier) }
     }
 
-    private nonisolated static func raison(_ code: Int32) -> String? {
+    private nonisolated static func raison(_ code: Int32, _ titre: String) -> String? {
         switch code {
         case 0: return nil
-        case 1: return "ce fichier est vide, ce n'est pas un audio."
-        case 4: return "le dossier est introuvable."
-        case 5: return "le dossier est en lecture seule."
-        default: return "la note n'a pas pu être écrite."
+        case 1: return String(localized: "« \(titre) » est vide : ce n'est pas un audio.")
+        case 4: return String(localized: "« \(titre) » n'a pas été gardé : le dossier est introuvable.")
+        case 5: return String(localized: "« \(titre) » n'a pas été gardé : le dossier est en lecture seule.")
+        default: return String(localized: "« \(titre) » n'a pas pu être lu ou copié. Vérifiez le fichier et la place sur le disque.")
         }
     }
 }
@@ -116,7 +107,7 @@ struct DossierView: View {
 
     var body: some View {
         contenu
-            .frame(minWidth: 500, maxWidth: .infinity, minHeight: 380, maxHeight: .infinity)
+            .frame(maxWidth: .infinity, maxHeight: .infinity)
             .toolbar {
                 ToolbarItemGroup(placement: .primaryAction) {
                     if dossier.enCours > 0 {
@@ -127,12 +118,15 @@ struct DossierView: View {
                     }
                     .help("Ouvrir le dossier dans le Finder")
                     .disabled(dossier.notes == nil)
-                    Button("Déposer un fichier audio…", systemImage: "plus") { déposer() }
-                        .help("Déposer un fichier audio")
+                    if dossier.notes?.isEmpty == false {
+                        // The microphone's button comes beside this one.
+                        Button("Choisir un fichier…", systemImage: "plus") { déposer() }
+                            .help("Choisir un fichier audio")
+                    }
                 }
             }
             .dropDestination(for: URL.self) { urls, _ in
-                let audios = urls.filter(estAudio)
+                let audios = urls.filter(Audio.est)
                 guard dossier.notes != nil, !audios.isEmpty else { return false }
                 dossier.garder(audios)
                 return true
@@ -154,14 +148,7 @@ struct DossierView: View {
     private var contenu: some View {
         if let notes = dossier.notes {
             if notes.isEmpty {
-                ContentUnavailableView {
-                    Label("Déposez un fichier audio", systemImage: "waveform")
-                } description: {
-                    Text("Une note Markdown et son audio seront écrits dans « \(nom) ».")
-                } actions: {
-                    Button("Déposer un fichier audio…") { déposer() }
-                        .buttonStyle(.borderedProminent)
-                }
+                ChoisirUnFichier(suite: String(localized: "L'audio et sa note seront écrits dans « \(nom) ».")) { déposer() }
             } else {
                 liste(notes)
             }
@@ -169,10 +156,12 @@ struct DossierView: View {
             ContentUnavailableView {
                 Label("Dossier introuvable", systemImage: "questionmark.folder")
             } description: {
-                Text("« \(nom) » a été déplacé, ou son disque n'est pas branché. Rien n'a été supprimé par l'app.")
+                Text("« \(nom) » a été déplacé, ou son disque n'est pas branché. Scribe n'y a rien supprimé.")
             } actions: {
                 Button("Réessayer") { dossier.rafraîchir() }
-                SettingsLink { Text("Choisir un autre dossier…") }
+                Button("Choisir un autre dossier…") {
+                    if let choisi = Dossier.choisir() { chemin = choisi }
+                }
             }
         }
     }
@@ -218,6 +207,7 @@ struct DossierView: View {
     }
 
     private func déposer() {
-        if let url = choisirAudio() { dossier.garder([url]) }
+        let audios = Audio.choisir()
+        if !audios.isEmpty { dossier.garder(audios) }
     }
 }

@@ -185,18 +185,29 @@ pub extern "C" fn scribe_access_renew(access: *const c_char, force: c_int) -> *m
     })
 }
 
-/// Leaves the server: the access ends there too when it answers, and the
-/// outbox keeps only what waits. It goes to the network.
+/// Ends the access on the server too, when it answers. It goes to the
+/// network; whatever comes back, the person is out.
 #[no_mangle]
-pub extern "C" fn scribe_sign_out(outbox: *const c_char, access: *const c_char) {
+pub extern "C" fn scribe_sign_out(access: *const c_char) {
     let _ = catch_unwind(AssertUnwindSafe(|| {
-        if let Some(outbox) = texte(outbox).and_then(|o| bridge::Outbox::open(PathBuf::from(o)).ok()) {
-            let _ = outbox.leave();
-        }
         if let Some(access) = texte(access).and_then(|a| serde_json::from_str(&a).ok()) {
             connexion::revoke(&access);
         }
     }));
+}
+
+/// The outbox after the server is left: only what waits, whole. 0 when done.
+#[no_mangle]
+pub extern "C" fn scribe_outbox_leave(outbox: *const c_char) -> c_int {
+    let outcome = catch_unwind(AssertUnwindSafe(|| {
+        let Some(outbox) = texte(outbox) else {
+            return 1;
+        };
+        bridge::Outbox::open(PathBuf::from(outbox))
+            .and_then(|o| o.leave())
+            .map_or(1, |()| 0)
+    }));
+    outcome.unwrap_or(1)
 }
 
 /// `access` travels as a text of its own: Swift keeps it whole, without
@@ -361,7 +372,8 @@ mod tests {
         assert_eq!(lire(scribe_access_renew(accès.as_ptr(), 0)), json!({}));
         assert_eq!(lire(scribe_access_renew(accès.as_ptr(), 1)), json!({ "error": "ended" }));
         assert!(scribe_access_renew(clé.as_ptr(), 0).is_null());
-        scribe_sign_out(std::ptr::null(), std::ptr::null());
+        scribe_sign_out(std::ptr::null());
+        assert_eq!(scribe_outbox_leave(std::ptr::null()), 1);
     }
 
     #[test]

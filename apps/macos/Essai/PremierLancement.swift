@@ -1,89 +1,117 @@
 // SPDX-License-Identifier: AGPL-3.0-only
-// The app as anyone meets it: first launch, settings, one audio deposited.
-// It talks to a Scribe server that runs on the same machine
-// (crates/bridge/examples/banc.rs); `essai.sh` starts it, then checks that
-// the note is there.
+// The app as anyone meets it: first launch, signing in, one audio followed
+// to its note, the settings, and out again. It talks to a Scribe server that
+// runs on the same machine (crates/bridge/examples/banc.rs); `essai.sh`
+// starts it, then checks that the note is there.
 
 import XCTest
 
-final class PremierLancement: XCTestCase {
-    func testUnAudioPartDèsLePremierLancement() throws {
-        continueAfterFailure = false
-        let monde = ProcessInfo.processInfo.environment
-        let base = try XCTUnwrap(monde["SCRIBE_BASE"])
-        let clé = try XCTUnwrap(monde["SCRIBE_KEY"])
-        let audio = try XCTUnwrap(monde["SCRIBE_AUDIO"])
+final class PremierLancement: Essai {
+    func testFrançaisClair() throws { try parcours(parNavigateur: true) }
+    func testFrançaisSombre() throws { try parcours(sombre: true) }
+    func testAnglaisClair() throws { try parcours(anglais: true) }
+    func testAnglaisSombre() throws { try parcours(anglais: true, sombre: true) }
 
-        let app = XCUIApplication()
-        app.launch()
+    private func parcours(anglais: Bool = false, sombre: Bool = false, parNavigateur: Bool = false) throws {
+        try lancer(anglais: anglais, sombre: sombre)
 
-        // First launch: nothing is set, so nothing can be finished yet.
-        let réglé = app.buttons["C'est réglé"]
-        XCTAssertTrue(réglé.waitForExistence(timeout: 20))
-        XCTAssertFalse(réglé.isEnabled)
-        capture(app, "1-premier-lancement")
+        // First launch: what it is for, and one thing to do.
+        let connecter = bouton("Se connecter", "Sign In")
+        attendre(connecter)
+        capture("1-premier-lancement")
 
-        // A wrong key is said, and still does not open the app.
-        écrire(app.textFields.firstMatch, base)
-        écrire(app.secureTextFields.firstMatch, "mauvaise")
-        app.buttons["Connexion"].click()
-        XCTAssertTrue(texte(app, "refusée").waitForExistence(timeout: 20))
-        XCTAssertFalse(réglé.isEnabled)
+        // A wrong key is said, and does not open the app.
+        bouton("Autre méthode…", "Another Way…").click()
+        let clé = app.secureTextFields.firstMatch
+        attendre(clé)
+        écrire(clé, "mauvaise")
+        app.typeKey(.return, modifierFlags: [])
+        attendre(texte(mot("n'est pas reconnue", "is not recognized")))
+        capture("2-connexion-refusee")
 
-        écrire(app.secureTextFields.firstMatch, clé)
-        app.buttons["Connexion"].click()
-        XCTAssertTrue(texte(app, "Connecté").waitForExistence(timeout: 20))
-        capture(app, "2-connecte")
+        if parNavigateur {
+            bouton("Annuler", "Cancel").click()
+            attendre(connecter)
+            connecter.click()
+            try autoriserDansSafari()
+        } else {
+            écrire(clé, try variable("SCRIBE_KEY"))
+            app.typeKey(.return, modifierFlags: [])
+        }
+        attendre(texte(mot("Connecté à", "Connected to")))
+        capture("3-connexion-reussie")
 
         // The main screen takes its place at once, without a restart.
-        réglé.click()
-        let déposer = app.buttons["Déposer un fichier audio…"]
-        XCTAssertTrue(déposer.waitForExistence(timeout: 10))
-        capture(app, "3-ecran-principal")
+        bouton("Continuer", "Continue").click()
+        let choisir = bouton("Choisir un fichier…", "Choose File…")
+        attendre(choisir)
+        capture("4-ecran-principal")
 
-        // The deposit leaves on its own.
-        déposer.click()
-        XCTAssertTrue(app.dialogs.firstMatch.waitForExistence(timeout: 10))
-        app.typeKey("g", modifierFlags: [.command, .shift])
-        sleep(2)
-        app.typeText(audio)
-        sleep(1)
-        app.typeKey(.return, modifierFlags: [])
-        sleep(2)
-        app.typeKey(.return, modifierFlags: [])
-        XCTAssertTrue(texte(app, "Tout est parti").waitForExistence(timeout: 30))
-        XCTAssertTrue(texte(app, "1 envoyé").exists)
-        capture(app, "4-audio-parti")
+        // The audio leaves on its own, and is followed to its note.
+        choisir.click()
+        désigner(try variable("SCRIBE_AUDIO"))
+        attendre(texte(mot("Envoi en cours", "Sending")))
+        capture("5-envoi-en-cours")
+        attendre(texte(mot("Transcription en cours", "Transcribing")), 60)
+        capture("6-transcription-en-cours")
+        attendre(bouton("Ouvrir la note", "Open Note"), 60)
+        XCTAssertTrue(texte("reunion.wav").exists)
+        capture("7-note-prete")
 
-        // The settings stay within reach afterwards.
+        // The settings say where the app is connected.
         app.typeKey(",", modifierFlags: .command)
-        XCTAssertTrue(app.buttons["Connexion"].waitForExistence(timeout: 10))
-        // The system's own words follow the app's language.
-        XCTAssertTrue(app.windows.matching(NSPredicate(format: "title CONTAINS %@", "Réglages")).firstMatch.exists)
-        capture(app, "5-reglages")
+        let quitter = bouton("Se déconnecter…", "Sign Out…")
+        attendre(quitter)
+        capture("8-reglages", quitter)
 
-        // The next launch opens on the main screen.
+        // The next launch opens on the main screen, with its list.
         app.terminate()
         app.launch()
-        XCTAssertTrue(déposer.waitForExistence(timeout: 20))
+        attendre(texte("reunion.wav"))
+
+        // Out: the first screen comes back.
+        app.typeKey(",", modifierFlags: .command)
+        attendre(quitter)
+        quitter.click()
+        let confirmer = bouton("Se déconnecter", "Sign Out")
+        attendre(confirmer)
+        capture("9-se-deconnecter", confirmer)
+        confirmer.click()
+        attendre(connecter)
     }
 
-    private func écrire(_ champ: XCUIElement, _ valeur: String) {
-        champ.click()
-        champ.typeKey("a", modifierFlags: .command)
-        champ.typeText(valeur)
+    /// The server's own page, in the window the system opens for it.
+    private func autoriserDansSafari() throws {
+        let safari = XCUIApplication(bundleIdentifier: "com.apple.Safari")
+        let page = safari.webViews.firstMatch
+        let motDePasse = page.secureTextFields.firstMatch
+        if !motDePasse.waitForExistence(timeout: 60) {
+            garderÉcran("safari-connexion", safari)
+            XCTFail("la page de connexion ne s'est pas ouverte")
+        }
+        capture("2b-navigateur")
+        let compte = page.textFields.firstMatch
+        compte.click()
+        compte.typeText(try variable("SCRIBE_LOGIN"))
+        motDePasse.click()
+        motDePasse.typeText(try variable("SCRIBE_PASSWORD"))
+        motDePasse.typeKey(.return, modifierFlags: [])
+        let autoriser = page.buttons.matching(NSPredicate(format: "label IN %@ OR title IN %@", ["Autoriser", "Allow"], ["Autoriser", "Allow"])).firstMatch
+        if !autoriser.waitForExistence(timeout: 30) {
+            garderÉcran("safari-autorisation", safari)
+            XCTFail("la page d'autorisation ne s'est pas ouverte")
+        }
+        autoriser.click()
     }
 
-    private func texte(_ app: XCUIApplication, _ morceau: String) -> XCUIElement {
-        app.staticTexts.matching(
-            NSPredicate(format: "value CONTAINS %@ OR label CONTAINS %@", morceau, morceau)
-        ).firstMatch
-    }
-
-    private func capture(_ app: XCUIApplication, _ nom: String) {
-        let image = XCTAttachment(screenshot: app.windows.firstMatch.screenshot())
+    private func garderÉcran(_ nom: String, _ safari: XCUIApplication) {
+        let image = XCTAttachment(screenshot: XCUIScreen.main.screenshot())
         image.name = nom
         image.lifetime = .keepAlways
         add(image)
+        let arbre = XCTAttachment(string: safari.debugDescription)
+        arbre.name = nom + "-arbre"
+        arbre.lifetime = .keepAlways
+        add(arbre)
     }
 }

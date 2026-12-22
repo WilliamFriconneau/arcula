@@ -1,0 +1,949 @@
+{
+  "sourceLanguage": "fr",
+  "strings": {
+    "%@ a un problème. Réessayez dans quelques minutes.": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "%@ has a problem. Try again in a few minutes."
+          }
+        }
+      }
+    },
+    "%@ ne répond pas. Vérifiez votre connexion à Internet, puis réessayez.": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "%@ is not answering. Check your Internet connection, then try again."
+          }
+        }
+      }
+    },
+    "%@ répond, mais ce n'est pas un serveur Scribe. Vérifiez l'adresse.": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "%@ answers, but it is not a Scribe server. Check the address."
+          }
+        }
+      }
+    },
+    "Adresse du serveur": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Server address"
+          }
+        }
+      }
+    },
+    "Afficher dans le Finder": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Show in Finder"
+          }
+        }
+      }
+    },
+    "Annuler": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Cancel"
+          }
+        }
+      }
+    },
+    "Audio absent": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Audio missing"
+          }
+        }
+      }
+    },
+    "Autre méthode de connexion": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Another way to sign in"
+          }
+        }
+      }
+    },
+    "Autre méthode…": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Another Way…"
+          }
+        }
+      }
+    },
+    "Avec une clé": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "With a key"
+          }
+        }
+      }
+    },
+    "Cette adresse n'est pas valable : elle doit commencer par https://.": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "This address is not valid: it must start with https://."
+          }
+        }
+      }
+    },
+    "Cette clé n'est pas reconnue. Copiez-la de nouveau, ou créez-en une autre.": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "This key is not recognized. Copy it again, or create another one."
+          }
+        }
+      }
+    },
+    "Cette clé ne permet que la dictée. Donnez-lui aussi le droit de déposer des notes, ou créez-en une autre.": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "This key only allows dictation. Let it deposit notes too, or create another one."
+          }
+        }
+      }
+    },
+    "Changer le droit de la clé": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Change the Key’s Rights"
+          }
+        }
+      }
+    },
+    "Changer…": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Change…"
+          }
+        }
+      }
+    },
+    "Chaque audio y sera copié avec sa note, sans serveur ni transcription.": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Each audio file will be copied there with its note, without a server or a transcription."
+          }
+        }
+      }
+    },
+    "Choisir": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Choose"
+          }
+        }
+      }
+    },
+    "Choisir un autre dossier…": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Choose Another Folder…"
+          }
+        }
+      }
+    },
+    "Choisir un fichier audio": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Choose an audio file"
+          }
+        }
+      }
+    },
+    "Choisir un fichier…": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Choose File…"
+          }
+        }
+      }
+    },
+    "Clé (facultative)": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Key (optional)"
+          }
+        }
+      }
+    },
+    "Connecté à %@": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Connected to %@"
+          }
+        }
+      }
+    },
+    "Connexion à %@ expirée": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Session expired on %@"
+          }
+        }
+      }
+    },
+    "Continuer": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Continue"
+          }
+        }
+      }
+    },
+    "Créer une clé sur %@": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Create a key on %@"
+          }
+        }
+      }
+    },
+    "Dossier des notes": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Notes folder"
+          }
+        }
+      }
+    },
+    "Dossier introuvable": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Folder Not Found"
+          }
+        }
+      }
+    },
+    "Déposez un fichier audio": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Drop an Audio File"
+          }
+        }
+      }
+    },
+    "En attente : ce Mac n'a plus la place d'écrire. Libérez de l'espace, puis réessayez.": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Waiting: this Mac has no space left. Free some space, then try again."
+          }
+        }
+      }
+    },
+    "En attente : la connexion a expiré.": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Waiting: your session has expired."
+          }
+        }
+      }
+    },
+    "En attente : le serveur a un problème. L'envoi reprendra tout seul.": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Waiting: the server has a problem. Sending will resume on its own."
+          }
+        }
+      }
+    },
+    "En attente : le serveur ne répond pas. L'envoi reprendra tout seul.": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Waiting: the server is not answering. Sending will resume on its own."
+          }
+        }
+      }
+    },
+    "En attente d'envoi": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Waiting to be sent"
+          }
+        }
+      }
+    },
+    "Envoi": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Sending"
+          }
+        }
+      }
+    },
+    "Envoi en cours": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Sending"
+          }
+        }
+      }
+    },
+    "Envoyer maintenant": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Send Now"
+          }
+        }
+      }
+    },
+    "Fichiers qui attendent un serveur : %lld. Ils partiront à la prochaine connexion.": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Files waiting for a server: %lld. They will be sent the next time you sign in."
+          }
+        }
+      }
+    },
+    "Il manque le droit d'ajouter des notes. Réessayez et laissez cette case cochée.": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "The right to add notes is missing. Try again and leave that box ticked."
+          }
+        }
+      }
+    },
+    "Illisible : la copie gardée sur ce Mac est abîmée. Supprimez-la, puis déposez le fichier de nouveau.": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Unreadable: the copy kept on this Mac is damaged. Delete it, then add the file again."
+          }
+        }
+      }
+    },
+    "L'accès a été refusé dans le navigateur. Réessayez et choisissez « Autoriser ».": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Access was denied in the browser. Try again and choose “Allow”."
+          }
+        }
+      }
+    },
+    "L'audio et sa note seront écrits dans « %@ ».": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "The audio and its note will be written in “%@”."
+          }
+        }
+      }
+    },
+    "La connexion a expiré. Vos fichiers restent gardés ici.": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Your session has expired. Your files are kept here."
+          }
+        }
+      }
+    },
+    "La connexion n'a pas abouti. Réessayez.": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Sign-in did not finish. Try again."
+          }
+        }
+      }
+    },
+    "La page de connexion n'a pas pu s'ouvrir. Vérifiez votre navigateur par défaut, puis réessayez.": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "The sign-in page could not open. Check your default browser, then try again."
+          }
+        }
+      }
+    },
+    "La transcription prend plus de temps que prévu. Elle continue sur le serveur.": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "The transcription is taking longer than expected. It continues on the server."
+          }
+        }
+      }
+    },
+    "Le serveur n'a pas pu prendre ce fichier. L'envoi reprendra tout seul.": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "The server could not take this file. Sending will resume on its own."
+          }
+        }
+      }
+    },
+    "Le serveur ne retrouve plus cet envoi. Déposez le fichier de nouveau.": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "The server can no longer find this file. Add it again."
+          }
+        }
+      }
+    },
+    "Le trousseau du Mac n'a pas pu garder la connexion. Déverrouillez-le, puis réessayez.": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "The Mac’s keychain could not keep the session. Unlock it, then try again."
+          }
+        }
+      }
+    },
+    "Loculus Scribe": {
+      "shouldTranslate": false
+    },
+    "MP3, M4A, AAC, WAV, AIFF, FLAC, OGG, OPUS, CAF ou AMR": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "MP3, M4A, AAC, WAV, AIFF, FLAC, OGG, OPUS, CAF or AMR"
+          }
+        }
+      }
+    },
+    "Note prête": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Note ready"
+          }
+        }
+      }
+    },
+    "Ouvrir Loculus Scribe": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Open Loculus Scribe"
+          }
+        }
+      }
+    },
+    "Ouvrir la note": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Open Note"
+          }
+        }
+      }
+    },
+    "Ouvrir le dossier": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Open Folder"
+          }
+        }
+      }
+    },
+    "Ouvrir le dossier dans le Finder": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Open the folder in the Finder"
+          }
+        }
+      }
+    },
+    "Par le navigateur": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Through the browser"
+          }
+        }
+      }
+    },
+    "Pas de note : aucune parole dans cet enregistrement.": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "No note: there is no speech in this recording."
+          }
+        }
+      }
+    },
+    "Pas de note : le serveur n'a pas pu transcrire ce fichier. Vérifiez qu'il s'écoute bien, puis déposez-le de nouveau.": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "No note: the server could not transcribe this file. Check that it plays, then add it again."
+          }
+        }
+      }
+    },
+    "Pas encore connecté": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Not connected yet"
+          }
+        }
+      }
+    },
+    "Passer à un serveur Scribe ?": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Switch to a Scribe Server?"
+          }
+        }
+      }
+    },
+    "Refusé : le fichier dépasse la taille acceptée par le serveur.": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Refused: the file is larger than the server accepts."
+          }
+        }
+      }
+    },
+    "Refusé : votre clé ne permet que la dictée.": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Refused: your key only allows dictation."
+          }
+        }
+      }
+    },
+    "Retirer de la liste": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Remove from List"
+          }
+        }
+      }
+    },
+    "Réessayer": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Try Again"
+          }
+        }
+      }
+    },
+    "Sans clé, la connexion se fait dans le navigateur. Avec une clé, choisissez « dictée et dépôt de notes » en la créant.": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Without a key, you sign in with the browser. With a key, choose “Dictation and note deposit” when you create it."
+          }
+        }
+      }
+    },
+    "Scribe en fera une note écrite, à ouvrir ici dès qu'elle est prête.": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Scribe will turn it into a written note, to open here as soon as it is ready."
+          }
+        }
+      }
+    },
+    "Se connecter": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Sign In"
+          }
+        }
+      }
+    },
+    "Se connecter…": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Sign In…"
+          }
+        }
+      }
+    },
+    "Se déconnecter": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Sign Out"
+          }
+        }
+      }
+    },
+    "Se déconnecter de %@ ?": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Sign Out of %@?"
+          }
+        }
+      }
+    },
+    "Se déconnecter…": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Sign Out…"
+          }
+        }
+      }
+    },
+    "Se reconnecter": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Sign In Again"
+          }
+        }
+      }
+    },
+    "Supprimer": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Delete"
+          }
+        }
+      }
+    },
+    "Supprimer cet envoi ?": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Delete This Waiting File?"
+          }
+        }
+      }
+    },
+    "Supprimer l'envoi…": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Delete…"
+          }
+        }
+      }
+    },
+    "Supprimer…": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Delete…"
+          }
+        }
+      }
+    },
+    "Terminez la connexion dans la fenêtre du navigateur.": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Finish signing in in the browser window."
+          }
+        }
+      }
+    },
+    "Terminez la connexion dans le navigateur.": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Finish signing in in the browser."
+          }
+        }
+      }
+    },
+    "Transcription en cours": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Transcribing"
+          }
+        }
+      }
+    },
+    "Transforme vos enregistrements audio en notes écrites.": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Turns your audio recordings into written notes."
+          }
+        }
+      }
+    },
+    "Un fichier n'a pas été pris": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "A File Was Not Added"
+          }
+        }
+      }
+    },
+    "Une note n'a pas été écrite": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "A Note Was Not Written"
+          }
+        }
+      }
+    },
+    "Utiliser un dossier sur ce Mac…": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Use a Folder on This Mac…"
+          }
+        }
+      }
+    },
+    "Utiliser un serveur Scribe": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Use a Scribe server"
+          }
+        }
+      }
+    },
+    "Vos notes restent dans leur dossier. Les prochains fichiers iront sur le serveur.": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Your notes stay in their folder. The next files will go to the server."
+          }
+        }
+      }
+    },
+    "Vos notes restent sur le serveur.": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Your notes stay on the server."
+          }
+        }
+      }
+    },
+    "Vos notes restent sur le serveur. Les fichiers en attente (%lld) restent sur ce Mac et partiront à la prochaine connexion.": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Your notes stay on the server. Waiting files (%lld) stay on this Mac and will be sent the next time you sign in."
+          }
+        }
+      }
+    },
+    "« %@ » a été déplacé, ou son disque n'est pas branché. Scribe n'y a rien supprimé.": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "“%@” was moved, or its disk is not connected. Scribe deleted nothing in it."
+          }
+        }
+      }
+    },
+    "« %@ » est vide : ce n'est pas un audio.": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "“%@” is empty: it is not an audio file."
+          }
+        }
+      }
+    },
+    "« %@ » n'a pas pu être lu ou copié. Vérifiez le fichier et la place sur le disque.": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "“%@” could not be read or copied. Check the file and the space on the disk."
+          }
+        }
+      }
+    },
+    "« %@ » n'a pas pu être retiré.": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "“%@” could not be removed."
+          }
+        }
+      }
+    },
+    "« %@ » n'a pas été gardé : le dossier est en lecture seule.": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "“%@” was not kept: the folder is read-only."
+          }
+        }
+      }
+    },
+    "« %@ » n'a pas été gardé : le dossier est introuvable.": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "“%@” was not kept: the folder cannot be found."
+          }
+        }
+      }
+    },
+    "« %@ » ne partira pas. Votre fichier d'origine n'est pas touché.": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "“%@” will not be sent. Your original file is not touched."
+          }
+        }
+      }
+    },
+    "Écouter l'audio": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Play Audio"
+          }
+        }
+      }
+    }
+  },
+  "version": "1.0"
+}

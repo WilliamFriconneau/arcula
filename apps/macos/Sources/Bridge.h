@@ -28,8 +28,10 @@ char *scribe_key_access(const char *server, const char *key);
 /// {"access"} to keep in place of the old one, {} when the old one still
 /// does, or {"error"}.
 char *scribe_access_renew(const char *access, int force);
-/// Leaves the server; what waits stays in the outbox.
-void scribe_sign_out(const char *outbox, const char *access);
+/// Leaves the server: the access ends there, then the outbox keeps only what
+/// waits.
+void scribe_sign_out(const char *access);
+int scribe_outbox_leave(const char *outbox);
 /// Writes an audio and its note in a folder, without a server. 0 when both
 /// are there, 1 when the file is empty, 2 on any other failure, 3 on a panic
 /// in the core, 4 when the folder is not there, 5 when it is read-only.

@@ -3,8 +3,12 @@
 //! engine that always answers the same sentence. Everything lives in a
 //! temporary folder and stays on this machine.
 //!
-//! `cargo run -p bridge --example banc -- <file>` writes the address and the
-//! key in `<file>`, as shell variables, then serves until it is stopped.
+//! It takes its time to receive and to transcribe, so that each step can be
+//! seen.
+//!
+//! `cargo run -p bridge --example banc -- <file>` writes the address, the key
+//! and the way to sign in to `<file>`, as shell variables, then serves until it
+//! is stopped.
 
 use std::net::SocketAddr;
 use std::time::Duration;
@@ -24,14 +28,27 @@ fn main() {
     let hash = arcula_server::site::hash_password(MOT_DE_PASSE).unwrap();
     store.set_password("alice", &hash).unwrap();
     let app = arcula_server::app_at(store, false, base);
-    let scribe = servir(arcula_server::router_with_app(app.clone()).layer(axum::Extension(
-        axum::extract::connect_info::ConnectInfo(SocketAddr::from(([127, 0, 0, 1], 0))),
-    )));
+    let scribe = servir(
+        arcula_server::router_with_app(app.clone())
+            .layer(axum::Extension(axum::extract::connect_info::ConnectInfo(SocketAddr::from((
+                [127, 0, 0, 1],
+                0,
+            )))))
+            .layer(axum::middleware::from_fn(
+                |request: axum::extract::Request, next: axum::middleware::Next| async {
+                    if request.method() == axum::http::Method::PUT {
+                        tokio::time::sleep(Duration::from_secs(1)).await;
+                    }
+                    next.run(request).await
+                },
+            )),
+    );
     let moteur = servir(
         axum::Router::new()
             .route(
                 "/v1/audio/transcriptions",
                 axum::routing::post(|_: axum::body::Bytes| async {
+                    tokio::time::sleep(Duration::from_secs(5)).await;
                     axum::Json(serde_json::json!({
                         "text": PHRASE,
                         "segments": [{ "start": 0.0, "end": 2.5, "text": PHRASE }],
@@ -49,7 +66,7 @@ fn main() {
             "language": "fr",
         }))
         .expect("the engine is set");
-    std::fs::write(&sortie, format!("SCRIBE_BASE={scribe}\nSCRIBE_KEY={key}\n")).unwrap();
+    std::fs::write(&sortie, format!("SCRIBE_BASE={scribe}\nSCRIBE_KEY={key}\nSCRIBE_LOGIN=alice\nSCRIBE_PASSWORD={MOT_DE_PASSE}\n")).unwrap();
     loop {
         match arcula_server::voice::worker_step(&app) {
             Ok(true) => {}
