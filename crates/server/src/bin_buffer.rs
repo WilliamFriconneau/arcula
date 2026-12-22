@@ -7,7 +7,7 @@ use arcula_server::buffer::{router, Buffer, Config};
 use clap::Parser;
 
 #[derive(Parser)]
-#[command(name = "arcula-buffer", about = "Tampon frontal d'Arcula : met les ecritures en attente quand Arcula est indisponible")]
+#[command(name = "arcula-buffer", about = "Tampon frontal de Loculus Scribe : met les ecritures en attente quand Loculus Scribe est indisponible")]
 struct Args {
     /// Adresses d'ecoute, separees par des virgules.
     #[arg(long, env = "ARCULA_BUFFER_LISTEN", default_value = "127.0.0.1:8791")]

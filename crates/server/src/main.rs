@@ -9,7 +9,7 @@ use tracing_subscriber::EnvFilter;
 mod paths;
 
 #[derive(Parser)]
-#[command(name = "arcula", version, about = "Arcula — personal memory server")]
+#[command(name = "arcula", version, about = "Loculus Scribe — personal memory server")]
 struct Cli {
     /// Database file. Defaults to the data directory of this OS.
     #[arg(long, global = true, env = "ARCULA_DB")]
@@ -62,7 +62,7 @@ enum Command {
     },
     /// Check the journal hash chain.
     Verify,
-    /// Connect this machine to an Arcula instance.
+    /// Connect this machine to a Loculus Scribe instance.
     Login {
         url: String,
         /// API key; asked on the terminal when omitted.
@@ -98,7 +98,7 @@ enum Command {
         #[arg(long)]
         json: bool,
     },
-    /// Import an Arcula export (folder) into an account.
+    /// Import a Loculus Scribe export (folder) into an account.
     Import {
         path: PathBuf,
         #[arg(long)]
@@ -837,7 +837,7 @@ async fn serve(
     let mut handles = Vec::new();
     for address in &addresses {
         let listener = tokio::net::TcpListener::bind(address).await?;
-        println!("Arcula listening on http://{address}");
+        println!("Loculus Scribe listening on http://{address}");
         let router = arcula_server::router_with_app(app.clone());
         handles.push(tokio::spawn(async move {
             axum::serve(

@@ -97,7 +97,7 @@ async fn registration_challenge_is_prepared_for_the_session() {
     let value: Value = serde_json::from_slice(&bytes).unwrap();
     assert!(value["ceremony"].as_str().unwrap().len() > 10);
     assert!(value["options"]["publicKey"]["challenge"].is_string());
-    assert_eq!(value["options"]["publicKey"]["rp"]["name"], "Arcula");
+    assert_eq!(value["options"]["publicKey"]["rp"]["name"], "Loculus Scribe");
 
     // An unknown ceremony cannot be finished.
     let finished = app

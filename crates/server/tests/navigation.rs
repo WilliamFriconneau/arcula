@@ -197,7 +197,7 @@ async fn account_settings_and_setup_follow_the_browser_language() {
         ("/account", f.admin.as_str(), "Identity and password", "Identité et mot de passe"),
         ("/settings", f.admin.as_str(), "Server settings", "Paramètres du serveur"),
         ("/setup", f.admin.as_str(), "Choose where to store your memory.", "Choisissez où vit votre mémoire."),
-        ("/", "", "Connect Arcula to your AI", "Brancher Arcula à votre IA"),
+        ("/", "", "Connect Loculus Scribe to your AI", "Brancher Loculus Scribe à votre IA"),
     ] {
         for (requested, lang, label) in [
             (Some("en-GB"), "en", english),

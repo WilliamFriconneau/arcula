@@ -677,7 +677,7 @@ fn composition(date: &str, statuses: &[Map<String, Value>]) -> Value {
         "status": "preliminary",
         "type": { "coding": [{ "system": "http://loinc.org", "code": "34133-9", "display": "Summary of Episode Note" }] },
         "date": date,
-        "author": [{ "display": "Arcula" }],
+        "author": [{ "display": "Loculus Scribe" }],
         "title": format!("Journée santé {date}"),
     });
     if !statuses.is_empty() {

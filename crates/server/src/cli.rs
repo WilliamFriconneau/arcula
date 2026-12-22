@@ -6,7 +6,7 @@ use clap::{Parser, Subcommand};
 use serde_json::{json, Value};
 
 #[derive(Parser)]
-#[command(name = "arcula", version, about = "Arcula — personal memory server")]
+#[command(name = "arcula", version, about = "Loculus Scribe — personal memory server")]
 pub struct Cli {
     /// Database file. Defaults to the data directory of this OS.
     #[arg(long, global = true, env = "ARCULA_DB")]
