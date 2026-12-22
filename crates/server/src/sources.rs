@@ -244,7 +244,7 @@ fn render(mut cards: [Card; 3]) -> String {
 </style>
 <div class="sources">
 <h1>Sources</h1>
-<p>Ce qu’Arcula lit pour vous. Retrouvez les assistants dans <a href="/connexions">Connexions</a>.</p>"#,
+<p>Ce que Scribe lit pour vous. Retrouvez les assistants dans <a href="/connexions">Connexions</a>.</p>"#,
     );
 
     for card in &cards {
@@ -287,7 +287,7 @@ fn render(mut cards: [Card; 3]) -> String {
     let _ = write!(
         body,
         r#"<section class="card"><h2>Quelle source compte ?</h2>
-<p>Arcula choisit une seule source par groupe de mesures, selon le rang et les relevés disponibles.</p>
+<p>Scribe choisit une seule source par groupe de mesures, selon le rang et les relevés disponibles.</p>
 <p>Pour le sommeil, la première source avec des phases et au moins {complete} % de la nuit la plus longue est prioritaire. Pour les pas, la première source qui atteint {complete} % du plus grand total est prioritaire.</p>
 </section></div>"#
     );
