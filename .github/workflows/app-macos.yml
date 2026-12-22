@@ -31,10 +31,10 @@ jobs:
           name: Ecrans
           path: apps/macos/build/captures
           if-no-files-found: ignore
-          retention-days: 14
+          retention-days: 3
       - name: Hand the app over
         uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
         with:
           name: Loculus Scribe
           path: apps/macos/build/Build/Products/Release/Loculus Scribe.app
-          retention-days: 14
+          retention-days: 3
