@@ -19,6 +19,16 @@ struct ScribeApp: App {
     @StateObject private var modèle = Vie.modèle
     @AppStorage(Préférences.clefBarre) private var barre = true
 
+    /// Read as the rest of the app reads it: what a launch argument says is a
+    /// text, which `@AppStorage` takes for its default. The icon would stay and
+    /// keep an app that believes it has none.
+    private var icône: Binding<Bool> {
+        let gardée = $barre
+        // Read here too: a change in the settings redraws the scene.
+        _ = barre
+        return Binding(get: { Préférences.barre }, set: { gardée.wrappedValue = $0 })
+    }
+
     init() {
         #if DEBUG
         // Each trial starts as a first launch, whatever the one before left.
@@ -59,7 +69,7 @@ struct ScribeApp: App {
             }
         }
 
-        MenuBarExtra(isInserted: $barre) {
+        MenuBarExtra(isInserted: icône) {
             MenuDeLaBarre(réunion: réunion, appels: appels)
         } label: {
             // The state in words too: an icon alone says nothing to VoiceOver.
