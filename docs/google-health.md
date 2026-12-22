@@ -1,6 +1,6 @@
 # Google Health
 
-Arcula can read the measures of a Fitbit or Google tracker from the Google Health API (v4), from server to server. The phone still sends the tracker to Google; Arcula then needs no phone, no bridge and no other account.
+Scribe can read the measures of a Fitbit or Google tracker from the Google Health API (v4), from server to server. The phone still sends the tracker to Google; Scribe then needs no phone, no bridge and no other account.
 
 Off unless the two secret files below exist. It is made for one person: one connection per server, opened by the owner.
 
@@ -14,7 +14,7 @@ Off unless the two secret files below exist. It is made for one person: one conn
 
 In the Google Cloud project: enable the Google Health API, add the three read-only scopes `googlehealth.activity_and_fitness.readonly`, `googlehealth.health_metrics_and_measurements.readonly` and `googlehealth.sleep.readonly`, then create a « Web application » client whose redirect address is `<ARCULA_PUBLIC_URL>/sources/google-health/callback`.
 
-Add the standard `openid` and `email` scopes to the consent configuration. [Google’s authorization endpoint](https://developers.google.com/identity/openid-connect/reference#authorization-endpoint) requires `openid` and either `email` or `profile`. Arcula requests `email` for that contract and discards it. It checks the ID token received directly from Google over TLS and stores only a hash of the stable subject identifier. The first verified Google account remains bound to the source after disconnection. A different account, or an existing link with history but no verified identity, cannot be bound automatically.
+Add the standard `openid` and `email` scopes to the consent configuration. [Google’s authorization endpoint](https://developers.google.com/identity/openid-connect/reference#authorization-endpoint) requires `openid` and either `email` or `profile`. Scribe requests `email` for that contract and discards it. It checks the ID token received directly from Google over TLS and stores only a hash of the stable subject identifier. The first verified Google account remains bound to the source after disconnection. A different account, or an existing link with history but no verified identity, cannot be bound automatically.
 
 An « External » project left in « Testing » gives an authorization that ends after 7 days ([Google](https://developers.google.com/identity/protocols/oauth2#expiration)).
 
