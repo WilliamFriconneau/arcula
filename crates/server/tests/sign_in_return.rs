@@ -65,6 +65,26 @@ async fn the_sign_in_page_carries_a_local_return_address_to_loculus() {
     assert!(html.contains("Sign in with Loculus"));
     assert!(html.contains(r#"href="/auth/loculus/start?next=%2Fapps%2Fseance%2F""#));
 
+    // The same for every other page, query string included: the dictation settings, a note, a search.
+    for (route, kept) in [
+        ("/voice", "%2Fvoice"),
+        ("/account", "%2Faccount"),
+        ("/app/search?q=velo", "%2Fapp%2Fsearch%3Fq%3Dvelo"),
+    ] {
+        let (status, _, location) = get(&app, route).await;
+        assert_eq!((status, location.as_deref()), (303, Some(format!("/?next={kept}").as_str())), "{route}");
+        let (_, html, _) = get(&app, &location.unwrap()).await;
+        assert!(html.contains(&format!(r#"href="/auth/loculus/start?next={kept}""#)), "{route}");
+    }
+
+    // A form sent without a session is not an address to come back to.
+    let sent = app
+        .clone()
+        .oneshot(Request::post("/account/email").body(Body::empty()).unwrap())
+        .await
+        .unwrap();
+    assert!(!sent.headers().get("location").is_some_and(|to| to.to_str().unwrap().contains("next=")));
+
     // Without it, or with anything but a local path, the button keeps the default.
     for route in ["/", "/?next=%2F%2Fexemple.test", "/?next=https%3A%2F%2Fexemple.test", "/?next=%2F%5Cx", "/?next=javascript%3Aalert(1)"] {
         let (_, html, _) = get(&app, route).await;

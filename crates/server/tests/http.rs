@@ -1691,7 +1691,9 @@ async fn memory_key_does_not_open_the_web_account() {
             .await
             .unwrap();
         assert_eq!(page.status(), StatusCode::SEE_OTHER, "route {route}");
-        assert_eq!(page.headers().get("location").unwrap(), "/", "route {route}");
+        // Sent to the sign-in page, which keeps the address that was asked for.
+        let kept = format!("/?next={}", route.replace('/', "%2F"));
+        assert_eq!(page.headers().get("location").unwrap(), kept.as_str(), "route {route}");
     }
 }
 

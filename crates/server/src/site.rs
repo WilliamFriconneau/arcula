@@ -93,6 +93,33 @@ pub(crate) fn current_account(app: &App, headers: &HeaderMap) -> Option<String> 
     store.account_for_session(&token).ok().flatten()
 }
 
+/// A page opened without a session answers with a plain redirect to the sign-in
+/// page. Add the address that was asked for, so the person lands on it once
+/// signed in, and not on the memory. One place for every page, present and
+/// future: `/?next=` is checked again by `loculus::safe_next` when it is read.
+pub(crate) async fn keep_asked_page(
+    State(app): State<App>,
+    request: axum::extract::Request,
+    next: axum::middleware::Next,
+) -> Response {
+    let asked = (request.method() == axum::http::Method::GET)
+        .then(|| request.uri().path_and_query().map(|p| p.as_str().to_string()))
+        .flatten()
+        .filter(|p| !matches!(p.split('?').next(), Some("/")) && !p.starts_with("/auth/"));
+    let headers = asked.is_some().then(|| request.headers().clone());
+    let mut response = next.run(request).await;
+    let (Some(asked), Some(headers)) = (asked, headers) else { return response };
+    let to_sign_in = response.status() == StatusCode::SEE_OTHER
+        && response.headers().get(header::LOCATION).is_some_and(|to| to == "/");
+    if to_sign_in && current_account(&app, &headers).is_none() {
+        let target = format!("/?next={}", crate::loculus::encode(&asked));
+        if let Ok(target) = target.parse() {
+            response.headers_mut().insert(header::LOCATION, target);
+        }
+    }
+    response
+}
+
 /// The owner account may be created only from the machine itself, the local
 /// network or the tailnet. Any proxy header, and any instance flagged public,
 /// makes the request public even when it comes from 127.0.0.1.
