@@ -20,6 +20,16 @@ jobs:
         run: cargo test --locked -p bridge
       - name: Build the app
         run: sh apps/macos/build-app.sh
+      - name: First launch to the note, in the app itself
+        run: sh apps/macos/essai.sh
+      - name: The screens of that trial
+        if: always()
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        with:
+          name: Ecrans
+          path: apps/macos/build/captures
+          if-no-files-found: ignore
+          retention-days: 14
       - name: Hand the app over
         uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
         with:
