@@ -27,13 +27,70 @@ struct Fichier: Decodable, Identifiable, Equatable {
     var attend: Bool { [.waiting, .sending, .refused].contains(state) }
 }
 
+/// Where it stands, in words: on its line, and said when it changes.
+extension Fichier {
+    var explication: String {
+        switch state {
+        case .sending:
+            return String(localized: "Envoi en cours")
+        case .waiting:
+            switch reason {
+            case "unreachable":
+                return String(localized: "En attente : le serveur ne répond pas. L'envoi reprendra tout seul.")
+            case "server":
+                return String(localized: "En attente : le serveur a un problème. L'envoi reprendra tout seul.")
+            default:
+                return String(localized: "En attente d'envoi")
+            }
+        case .refused:
+            switch reason {
+            case "unauthorized":
+                return String(localized: "En attente : la connexion a expiré.")
+            case "dictation_only":
+                return String(localized: "Refusé : votre clé ne permet que la dictée.")
+            case "too_large":
+                return String(localized: "Refusé : le fichier dépasse la taille acceptée par le serveur.")
+            case "unreadable":
+                return String(localized: "Illisible : la copie gardée sur ce Mac est abîmée. Supprimez-la, puis déposez le fichier de nouveau.")
+            case "local":
+                return String(localized: "En attente : ce Mac n'a plus la place d'écrire. Libérez de l'espace, puis réessayez.")
+            default:
+                return String(localized: "Le serveur n'a pas pu prendre ce fichier. L'envoi reprendra tout seul.")
+            }
+        case .transcribing:
+            return Date().timeIntervalSince1970 - sent_at < 30 * 60
+                ? String(localized: "Transcription en cours")
+                : String(localized: "La transcription prend plus de temps que prévu. Elle continue sur le serveur.")
+        case .ready:
+            return String(localized: "Note prête")
+        case .failed:
+            switch reason {
+            case "no_speech":
+                return String(localized: "Pas de note : aucune parole dans cet enregistrement.")
+            case "forgotten":
+                return String(localized: "Le serveur ne retrouve plus cet envoi. Déposez le fichier de nouveau.")
+            default:
+                return String(localized: "Pas de note : le serveur n'a pas pu transcrire ce fichier. Vérifiez qu'il s'écoute bien, puis déposez-le de nouveau.")
+            }
+        }
+    }
+}
+
 @MainActor
 final class Envoi: ObservableObject {
     @Published private(set) var fichiers: [Fichier] = []
     @Published private(set) var enCours = false
     @Published var échec: String?
+    /// The lines picked in the list: the menu bar acts on them too.
+    @Published var choix = Set<Fichier.ID>()
 
     var attente: Int { fichiers.filter(\.attend).count }
+    var choisis: [Fichier] { fichiers.filter { choix.contains($0.id) } }
+    /// A file leaves or is being transcribed: closing the window must not
+    /// stop it.
+    var travaille: Bool {
+        !session.finie && (enCours || fichiers.contains { $0.state == .transcribing })
+    }
 
     private static let premierDélai: TimeInterval = 60
     private static let délaiMax: TimeInterval = 30 * 60
@@ -42,6 +99,8 @@ final class Envoi: ObservableObject {
     private var prochainEnvoi = Date.distantPast
     private var débutSuivi = Date.distantPast
     private var réveil: Task<Void, Never>?
+    /// What was last said of each file: once is enough.
+    private var dit: [Fichier.ID: String]?
     /// Something came in while a round was running: that round did not see it.
     private var encore = false
     /// The outbox has one hand at a time.
@@ -74,6 +133,7 @@ final class Envoi: ObservableObject {
             // Not the send's queue: an audio is safe even while another leaves.
             let échecs = await Task.detached(priority: .userInitiated) {
                 urls.compactMap { url -> String? in
+                    if let refus = Audio.refus(url) { return refus }
                     let titre = url.deletingPathExtension().lastPathComponent
                     switch scribe_keep_audio(outbox, url.path, titre) {
                     case 0: return nil
@@ -114,7 +174,36 @@ final class Envoi: ObservableObject {
     func rafraîchir() {
         let outbox = Endroit.outbox
         let lus = Cœur.lireIci([Fichier].self) { scribe_outbox_items(outbox) }
-        if let lus, lus != fichiers { fichiers = lus }
+        #if DEBUG
+        if let montrés = Self.montrés {
+            fichiers = montrés
+            return
+        }
+        #endif
+        guard let lus else { return }
+        annoncer(lus)
+        if lus != fichiers {
+            fichiers = lus
+            choix.formIntersection(lus.map(\.id))
+        }
+    }
+
+    #if DEBUG
+    /// The trial shows the states a healthy server never gives.
+    private static let montrés = ProcessInfo.processInfo.environment["SCRIBE_FICHIERS_MONTRES"]
+        .flatMap { try? JSONDecoder().decode([Fichier].self, from: Data($0.utf8)) }
+    #endif
+
+    /// A note is ready, or a file needs the person: said once, never for what
+    /// was already there at launch.
+    private func annoncer(_ lus: [Fichier]) {
+        let finis = lus.filter { [.ready, .failed, .refused].contains($0.state) }
+        for fichier in finis where dit != nil && dit?[fichier.id] != fichier.explication {
+            Annonce.dire("\(fichier.source_name). \(fichier.explication)")
+        }
+        var suite = (dit ?? [:]).filter { ancien in lus.contains { $0.id == ancien.key } }
+        for fichier in finis { suite[fichier.id] = fichier.explication }
+        dit = suite
     }
 
     /// One round: send what waits, then ask about what was sent.
@@ -199,19 +288,25 @@ struct ServeurView: View {
     @EnvironmentObject private var session: Session
     @EnvironmentObject private var envoi: Envoi
     @Environment(\.webAuthenticationSession) private var navigateur
-    @State private var àSupprimer: Fichier?
+    @State private var àSupprimer: [Fichier] = []
     @State private var reconnexion = false
     @State private var panne: Panne?
+    @State private var connexion: Task<Void, Never>?
 
     var body: some View {
         Group {
             if envoi.fichiers.isEmpty {
-                ChoisirUnFichier(suite: String(localized: "Scribe en fera une note écrite, à ouvrir ici dès qu'elle est prête.")) { choisir() }
+                ChoisirUnFichier(suite: String(localized: "Scribe en fera une note écrite, à ouvrir ici dès qu'elle est prête."), principale: !session.finie) { choisir() }
             } else {
-                List(envoi.fichiers) { fichier in
-                    LigneFichier(fichier: fichier, supprimer: { retirer(fichier) })
-                        .contextMenu { menu(fichier) }
+                List(envoi.fichiers, selection: $envoi.choix) { fichier in
+                    LigneFichier(fichier: fichier, supprimer: { retirer([fichier]) })
                 }
+                .contextMenu(forSelectionType: Fichier.ID.self) { ids in
+                    menu(envoi.fichiers.filter { ids.contains($0.id) })
+                } primaryAction: { ids in
+                    envoi.fichiers.filter { ids.contains($0.id) }.forEach(envoi.ouvrir)
+                }
+                .onDeleteCommand { retirer(envoi.choisis) }
             }
         }
         .safeAreaInset(edge: .top, spacing: 0) {
@@ -226,22 +321,21 @@ struct ServeurView: View {
                 }
             }
         }
-        .dropDestination(for: URL.self) { urls, _ in
-            let audios = urls.filter(Audio.est)
-            guard !audios.isEmpty else { return false }
-            envoi.garder(audios)
-            return true
-        }
+        .modifier(Dépôt { envoi.garder($0) })
         .alert("Un fichier n'a pas été pris", isPresented: échoué) {
             Button("OK", role: .cancel) {}
         } message: {
             Text(envoi.échec ?? "")
         }
-        .confirmationDialog("Supprimer cet envoi ?", isPresented: suppression, presenting: àSupprimer) { fichier in
-            Button("Supprimer", role: .destructive) { envoi.retirer(fichier) }
+        .confirmationDialog("Supprimer l'envoi ?", isPresented: suppression, presenting: àSupprimer) { fichiers in
+            Button("Supprimer", role: .destructive) { fichiers.forEach(envoi.retirer) }
             Button("Annuler", role: .cancel) {}
-        } message: { fichier in
-            Text("« \(fichier.title) » ne partira pas. Votre fichier d'origine n'est pas touché.")
+        } message: { fichiers in
+            if fichiers.count == 1 {
+                Text("« \(fichiers[0].title) » ne partira pas. Votre fichier d'origine n'est pas touché.")
+            } else {
+                Text("Ces fichiers ne partiront pas : \(fichiers.count). Vos fichiers d'origine ne sont pas touchés.")
+            }
         }
         .sheet(isPresented: $reconnexion) {
             AutreMéthode(adresse: session.accès?.serveur ?? Session.adresseParDéfaut)
@@ -261,7 +355,15 @@ struct ServeurView: View {
                 Spacer()
                 if session.enCours {
                     ProgressView().controlSize(.small)
+                    Button("Annuler", role: .cancel) {
+                        session.annuler()
+                        connexion?.cancel()
+                    }
                 } else {
+                    // Which server it was may be lost with the access.
+                    if session.accès == nil {
+                        Button("Autre serveur ou clé…") { reconnexion = true }
+                    }
                     Button("Se reconnecter") { reconnecter() }
                         .buttonStyle(.borderedProminent)
                 }
@@ -279,28 +381,29 @@ struct ServeurView: View {
         if session.accès?.parClé == true {
             reconnexion = true
         } else {
-            Task { panne = await session.parNavigateur(adresse, navigateur) }
+            connexion = Task { panne = await session.parNavigateur(adresse, navigateur) }
         }
     }
 
     @ViewBuilder
-    private func menu(_ fichier: Fichier) -> some View {
-        if fichier.note != nil {
-            Button("Ouvrir la note") { envoi.ouvrir(fichier) }
+    private func menu(_ fichiers: [Fichier]) -> some View {
+        if fichiers.contains(where: { $0.note != nil }) {
+            Button("Ouvrir la note") { fichiers.forEach(envoi.ouvrir) }
         }
-        if fichier.attend {
+        if fichiers.contains(where: \.attend) {
             Button("Envoyer maintenant") { envoi.relancer() }
                 .disabled(envoi.enCours)
-            Button("Supprimer l'envoi…", role: .destructive) { retirer(fichier) }
-                .disabled(fichier.state == .sending)
-        } else {
-            Button("Retirer de la liste") { retirer(fichier) }
+            Button("Supprimer l'envoi…", role: .destructive) { retirer(fichiers) }
+                .disabled(fichiers.allSatisfy { $0.state == .sending })
+        } else if !fichiers.isEmpty {
+            Button("Retirer de la liste") { retirer(fichiers) }
         }
     }
 
     /// What never left is asked about; the line of a sent one just goes.
-    private func retirer(_ fichier: Fichier) {
-        if fichier.attend { àSupprimer = fichier } else { envoi.retirer(fichier) }
+    private func retirer(_ fichiers: [Fichier]) {
+        fichiers.filter { !$0.attend }.forEach(envoi.retirer)
+        àSupprimer = fichiers.filter { $0.attend && $0.state != .sending }
     }
 
     private func choisir() {
@@ -313,7 +416,7 @@ struct ServeurView: View {
     }
 
     private var suppression: Binding<Bool> {
-        Binding(get: { àSupprimer != nil }, set: { if !$0 { àSupprimer = nil } })
+        Binding(get: { !àSupprimer.isEmpty }, set: { if !$0 { àSupprimer = [] } })
     }
 }
 
@@ -332,7 +435,7 @@ struct LigneFichier: View {
                 Text(fichier.source_name)
                     .lineLimit(1)
                     .truncationMode(.middle)
-                Text(état)
+                Text(fichier.explication)
                     .font(.callout)
                     .foregroundStyle(.secondary)
                     .fixedSize(horizontal: false, vertical: true)
@@ -369,63 +472,21 @@ struct LigneFichier: View {
         switch (fichier.state, fichier.reason) {
         case (.ready, _):
             Button("Ouvrir la note") { envoi.ouvrir(fichier) }
+                .accessibilityLabel("Ouvrir la note de \(fichier.source_name)")
+                .accessibilityIdentifier("ouvrir-la-note")
         case (.refused, "dictation_only"):
             if let page = session.accès?.page("/voice") {
                 Link("Changer le droit de la clé", destination: page)
             }
         case (.refused, "too_large"), (.refused, "unreadable"):
             Button("Supprimer…", action: supprimer)
+                .accessibilityLabel("Supprimer l'envoi de \(fichier.source_name)")
         case (.waiting, let raison) where !raison.isEmpty && !session.finie, (.refused, let raison) where !session.finie && raison != "unauthorized":
             Button("Réessayer") { envoi.relancer() }
                 .disabled(envoi.enCours)
+                .accessibilityLabel("Réessayer l'envoi de \(fichier.source_name)")
         default:
             EmptyView()
-        }
-    }
-
-    private var état: String {
-        switch fichier.state {
-        case .sending:
-            return String(localized: "Envoi en cours")
-        case .waiting:
-            switch fichier.reason {
-            case "unreachable":
-                return String(localized: "En attente : le serveur ne répond pas. L'envoi reprendra tout seul.")
-            case "server":
-                return String(localized: "En attente : le serveur a un problème. L'envoi reprendra tout seul.")
-            default:
-                return String(localized: "En attente d'envoi")
-            }
-        case .refused:
-            switch fichier.reason {
-            case "unauthorized":
-                return String(localized: "En attente : la connexion a expiré.")
-            case "dictation_only":
-                return String(localized: "Refusé : votre clé ne permet que la dictée.")
-            case "too_large":
-                return String(localized: "Refusé : le fichier dépasse la taille acceptée par le serveur.")
-            case "unreadable":
-                return String(localized: "Illisible : la copie gardée sur ce Mac est abîmée. Supprimez-la, puis déposez le fichier de nouveau.")
-            case "local":
-                return String(localized: "En attente : ce Mac n'a plus la place d'écrire. Libérez de l'espace, puis réessayez.")
-            default:
-                return String(localized: "Le serveur n'a pas pu prendre ce fichier. L'envoi reprendra tout seul.")
-            }
-        case .transcribing:
-            return Date().timeIntervalSince1970 - fichier.sent_at < 30 * 60
-                ? String(localized: "Transcription en cours")
-                : String(localized: "La transcription prend plus de temps que prévu. Elle continue sur le serveur.")
-        case .ready:
-            return String(localized: "Note prête")
-        case .failed:
-            switch fichier.reason {
-            case "no_speech":
-                return String(localized: "Pas de note : aucune parole dans cet enregistrement.")
-            case "forgotten":
-                return String(localized: "Le serveur ne retrouve plus cet envoi. Déposez le fichier de nouveau.")
-            default:
-                return String(localized: "Pas de note : le serveur n'a pas pu transcrire ce fichier. Vérifiez qu'il s'écoute bien, puis déposez-le de nouveau.")
-            }
         }
     }
 }

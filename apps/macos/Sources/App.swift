@@ -10,9 +10,10 @@ import UniformTypeIdentifiers
 
 @main
 struct ScribeApp: App {
-    @StateObject private var session: Session
-    @StateObject private var envoi: Envoi
-    @StateObject private var dossier = Dossier()
+    @NSApplicationDelegateAdaptor private var veille: Veille
+    @StateObject private var session = Vie.session
+    @StateObject private var envoi = Vie.envoi
+    @StateObject private var dossier = Vie.dossier
 
     init() {
         #if DEBUG
@@ -23,9 +24,6 @@ struct ScribeApp: App {
             try? FileManager.default.removeItem(atPath: Endroit.outbox)
         }
         #endif
-        let session = Session()
-        _session = StateObject(wrappedValue: session)
-        _envoi = StateObject(wrappedValue: Envoi(session: session))
     }
 
     var body: some Scene {
@@ -39,7 +37,7 @@ struct ScribeApp: App {
         .defaultSize(width: 560, height: 460)
         .commands {
             CommandGroup(replacing: .newItem) {
-                CommandeChoisir(session: session, envoi: envoi, dossier: dossier)
+                CommandesFichier(session: session, envoi: envoi, dossier: dossier)
             }
         }
 
@@ -48,6 +46,25 @@ struct ScribeApp: App {
                 .environmentObject(session)
                 .environmentObject(envoi)
         }
+    }
+}
+
+/// One of each for the whole app: the window, the menu bar and the closing
+/// share them.
+@MainActor
+enum Vie {
+    static let session = Session()
+    static let envoi = Envoi(session: session)
+    static let dossier = Dossier()
+}
+
+/// An app of one window quits with it. Not while a file leaves or is being
+/// transcribed: the app stays in the Dock, and its window comes back from
+/// there.
+@MainActor
+final class Veille: NSObject, NSApplicationDelegate {
+    func applicationShouldTerminateAfterLastWindowClosed(_ application: NSApplication) -> Bool {
+        !Vie.envoi.travaille && Vie.dossier.enCours == 0
     }
 }
 
@@ -122,6 +139,11 @@ enum Audio {
         return autres.contains(suffixe)
             || UTType(filenameExtension: suffixe)?.conforms(to: .audio) == true
     }
+
+    /// Why a dropped file is left aside, by its name: never in silence.
+    static func refus(_ url: URL) -> String? {
+        est(url) ? nil : String(localized: "« \(url.lastPathComponent) » n'est pas un fichier audio.")
+    }
 }
 
 /// The screen follows the settings, without a restart.
@@ -151,8 +173,35 @@ struct RootView: View {
     }
 }
 
-/// File > choose: the window's main action is in the menu bar too.
-struct CommandeChoisir: View {
+/// Audios dropped on the window, which shows that it takes them.
+struct Dépôt: ViewModifier {
+    var actif = true
+    let prendre: ([URL]) -> Void
+    @State private var survol = false
+
+    func body(content: Content) -> some View {
+        content
+            .dropDestination(for: URL.self) { urls, _ in
+                guard actif, !urls.isEmpty else { return false }
+                prendre(urls)
+                return true
+            } isTargeted: {
+                survol = $0
+            }
+            .overlay {
+                if survol, actif {
+                    RoundedRectangle(cornerRadius: 8)
+                        .strokeBorder(.tint, lineWidth: 3)
+                        .padding(4)
+                        .allowsHitTesting(false)
+                }
+            }
+    }
+}
+
+/// The File menu: what the window does, for the keyboard and for who looks
+/// there first. Edit > Delete takes a line away.
+struct CommandesFichier: View {
     @ObservedObject var session: Session
     @ObservedObject var envoi: Envoi
     @ObservedObject var dossier: Dossier
@@ -167,12 +216,27 @@ struct CommandeChoisir: View {
         }
         .keyboardShortcut("o")
         .disabled(!faits || (dossierSeul && dossier.notes == nil))
+        Button("Ouvrir la note") {
+            if dossierSeul {
+                dossier.choisies.forEach { dossier.ouvrir($0.fichier) }
+            } else {
+                envoi.choisis.forEach(envoi.ouvrir)
+            }
+        }
+        .keyboardShortcut(.downArrow)
+        .disabled(dossierSeul ? dossier.choisies.isEmpty : !envoi.choisis.contains { $0.note != nil })
+        if !dossierSeul {
+            Button("Envoyer maintenant") { envoi.relancer() }
+                .disabled(envoi.attente == 0 || envoi.enCours || session.finie)
+        }
     }
 }
 
 /// The empty screen of both modes: one thing to do, and what it takes.
 struct ChoisirUnFichier: View {
     let suite: String
+    /// One main action at a time: not when something else comes first.
+    var principale = true
     let choisir: () -> Void
 
     var body: some View {
@@ -189,9 +253,14 @@ struct ChoisirUnFichier: View {
                 .font(.callout)
         } actions: {
             // The microphone's button comes beside this one.
-            Button("Choisir un fichier…", action: choisir)
-                .buttonStyle(.borderedProminent)
-                .controlSize(.large)
+            if principale {
+                Button("Choisir un fichier…", action: choisir)
+                    .buttonStyle(.borderedProminent)
+                    .controlSize(.large)
+            } else {
+                Button("Choisir un fichier…", action: choisir)
+                    .controlSize(.large)
+            }
         }
     }
 }

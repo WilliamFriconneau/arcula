@@ -71,22 +71,22 @@
         }
       }
     },
-    "Autre méthode de connexion": {
+    "Autre serveur ou clé": {
       "localizations": {
         "en": {
           "stringUnit": {
             "state": "translated",
-            "value": "Another way to sign in"
+            "value": "Another server or key"
           }
         }
       }
     },
-    "Autre méthode…": {
+    "Autre serveur ou clé…": {
       "localizations": {
         "en": {
           "stringUnit": {
             "state": "translated",
-            "value": "Another Way…"
+            "value": "Another Server or Key…"
           }
         }
       }
@@ -97,6 +97,16 @@
           "stringUnit": {
             "state": "translated",
             "value": "With a key"
+          }
+        }
+      }
+    },
+    "Ces fichiers ne partiront pas : %lld. Vos fichiers d'origine ne sont pas touchés.": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Files that will not be sent: %lld. Your original files are not touched."
           }
         }
       }
@@ -251,6 +261,16 @@
         }
       }
     },
+    "Dans un dossier, vos audios sont rangés sans être transcrits.": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "In a folder, your audio files are kept without being transcribed."
+          }
+        }
+      }
+    },
     "Dossier des notes": {
       "localizations": {
         "en": {
@@ -401,12 +421,12 @@
         }
       }
     },
-    "L'audio et sa note seront écrits dans « %@ ».": {
+    "L'audio sera rangé dans « %@ » avec une note à compléter, sans transcription.": {
       "localizations": {
         "en": {
           "stringUnit": {
             "state": "translated",
-            "value": "The audio and its note will be written in “%@”."
+            "value": "The audio will be kept in “%@” with a note for you to fill in, without a transcription."
           }
         }
       }
@@ -524,6 +544,16 @@
         }
       }
     },
+    "Ouvrir la note de %@": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Open the note for %@"
+          }
+        }
+      }
+    },
     "Ouvrir le dossier": {
       "localizations": {
         "en": {
@@ -634,6 +664,16 @@
         }
       }
     },
+    "Réessayer l'envoi de %@": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Try sending %@ again"
+          }
+        }
+      }
+    },
     "Sans clé, la connexion se fait dans le navigateur. Avec une clé, choisissez « dictée et dépôt de notes » en la créant.": {
       "localizations": {
         "en": {
@@ -714,6 +754,16 @@
         }
       }
     },
+    "Serveur : %@": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Server: %@"
+          }
+        }
+      }
+    },
     "Supprimer": {
       "localizations": {
         "en": {
@@ -724,12 +774,22 @@
         }
       }
     },
-    "Supprimer cet envoi ?": {
+    "Supprimer l'envoi ?": {
       "localizations": {
         "en": {
           "stringUnit": {
             "state": "translated",
-            "value": "Delete This Waiting File?"
+            "value": "Delete This Upload?"
+          }
+        }
+      }
+    },
+    "Supprimer l'envoi de %@": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Delete the upload of %@"
           }
         }
       }
@@ -759,7 +819,7 @@
         "en": {
           "stringUnit": {
             "state": "translated",
-            "value": "Finish signing in in the browser window."
+            "value": "Finish signing in using your browser."
           }
         }
       }
@@ -769,7 +829,7 @@
         "en": {
           "stringUnit": {
             "state": "translated",
-            "value": "Finish signing in in the browser."
+            "value": "Finish signing in using your browser."
           }
         }
       }
@@ -800,16 +860,6 @@
           "stringUnit": {
             "state": "translated",
             "value": "A File Was Not Added"
-          }
-        }
-      }
-    },
-    "Une note n'a pas été écrite": {
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "A Note Was Not Written"
           }
         }
       }
@@ -920,6 +970,16 @@
           "stringUnit": {
             "state": "translated",
             "value": "“%@” was not kept: the folder cannot be found."
+          }
+        }
+      }
+    },
+    "« %@ » n'est pas un fichier audio.": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "“%@” is not an audio file."
           }
         }
       }

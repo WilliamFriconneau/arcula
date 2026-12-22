@@ -21,7 +21,7 @@ final class PremierLancement: Essai {
         capture("1-premier-lancement")
 
         // A wrong key is said, and does not open the app.
-        lien("Autre méthode…", "Another Way…").click()
+        lien("Autre serveur ou clé…", "Another Server or Key…").click()
         let clé = app.secureTextFields.firstMatch
         attendre(clé)
         écrire(clé, "mauvaise")
@@ -33,6 +33,9 @@ final class PremierLancement: Essai {
             bouton("Annuler", "Cancel").click()
             attendre(connecter)
             connecter.click()
+            let renoncer = bouton("Annuler", "Cancel")
+            attendre(renoncer)
+            capture("2a-connexion-en-cours")
             try autoriserDansSafari()
         } else {
             écrire(clé, try variable("SCRIBE_KEY"))
@@ -58,7 +61,7 @@ final class PremierLancement: Essai {
         capture("5-envoi-en-cours")
         attendre(texte(mot("Transcription en cours", "Transcribing")), 60)
         capture("6-transcription-en-cours")
-        attendre(bouton("Ouvrir la note", "Open Note"), 60)
+        attendre(app.windows.buttons["ouvrir-la-note"].firstMatch, 60)
         XCTAssertTrue(texte("reunion.wav").exists)
         capture("7-note-prete")
 
