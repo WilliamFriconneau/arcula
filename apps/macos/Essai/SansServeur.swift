@@ -19,7 +19,7 @@ final class SansServeur: XCTestCase {
         let réglé = app.buttons["C'est réglé"]
         let premier = réglé.waitForExistence(timeout: 5)
         if !premier { app.typeKey(",", modifierFlags: .command) }
-        let mode = app.popUpButtons.firstMatch
+        let mode = app.windows.popUpButtons.firstMatch
         XCTAssertTrue(mode.waitForExistence(timeout: 10))
         mode.click()
         app.menuItems["Dossier Markdown"].click()
