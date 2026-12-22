@@ -590,18 +590,24 @@ fn preview(cards: &[Value]) -> (String, bool) {
 }
 
 /// The home of the dashboards: one tile each.
-pub(crate) fn home(app: &App, account: &str, broken: &[(String, String)]) -> String {
+pub(crate) fn home(
+    app: &App,
+    account: &str,
+    broken: &[(String, String)],
+    language: crate::i18n::Language,
+) -> String {
     let auth = arcula_core::KeyAuth::local(account);
     let now = arcula_core::now();
     let mut tiles = String::new();
     for found in crate::apps::listing(app, account) {
         tiles.push_str(&format!(
-            "<a class=\"dtile\" href=\"/app/page/{}/{}\"><span class=\"dtile-head\">{}<strong>{}</strong></span><span class=\"when\">{} · application</span></a>",
+            "<a class=\"dtile\" href=\"/app/page/{}/{}\"><span class=\"dtile-head\">{}<strong>{}</strong></span><span class=\"when\">{} · {}</span></a>",
             enc(&found.space),
             enc(&found.id),
             icon(icon_for(&format!("{} {}", found.title, found.space))),
             escape(&found.title),
             escape(&words::label(&found.space)),
+            language.text(crate::i18n::DASH_APPLICATION),
         ));
     }
     for (id, space) in crate::dashboards::listing(app, account) {
@@ -609,25 +615,42 @@ pub(crate) fn home(app: &App, account: &str, broken: &[(String, String)]) -> Str
         match crate::dashboards::web_snapshot(app, &auth, &id, now) {
             Ok(WebDashboard { title, cards, updated_at, .. }) => {
                 let (shown, wide) = preview(&cards);
-                let when = words::date(&crate::civil::format_date(crate::civil::paris_today(updated_at)));
+                let when = words::localized_date(
+                    &crate::civil::format_date(crate::civil::paris_today(updated_at)),
+                    language,
+                    false,
+                );
                 tiles.push_str(&format!(
-                    "<a class=\"dtile{}\" href=\"{href}\"><span class=\"dtile-head\">{}<strong>{}</strong></span>{shown}<span class=\"when\">{} · mis à jour le {when}</span></a>",
+                    "<a class=\"dtile{}\" href=\"{href}\"><span class=\"dtile-head\">{}<strong>{}</strong></span>{shown}<span class=\"when\">{} · {}</span></a>",
                     if wide { " wide" } else { "" },
                     icon(icon_for(&format!("{title} {space}"))),
                     escape(&title),
                     escape(&words::label(&space)),
+                    language.format(crate::i18n::DASH_UPDATED, &[("date", &when)]),
                 ));
             }
-            Err(_) => tiles.push_str(&format!("<a class=\"dtile\" href=\"{href}\"><strong>Tableau de bord illisible</strong></a>")),
+            Err(_) => tiles.push_str(&format!(
+                "<a class=\"dtile\" href=\"{href}\"><strong>{}</strong></a>",
+                language.text(crate::i18n::DASH_UNREADABLE)
+            )),
         }
     }
     for (space, id) in broken {
-        tiles.push_str(&format!("<a class=\"dtile\" href=\"/app/dashboard/{}/{}\"><strong>Tableau de bord illisible</strong></a>", enc(space), enc(id)));
+        tiles.push_str(&format!(
+            "<a class=\"dtile\" href=\"/app/dashboard/{}/{}\"><strong>{}</strong></a>",
+            enc(space),
+            enc(id),
+            language.text(crate::i18n::DASH_UNREADABLE)
+        ));
     }
+    let title = language.text(crate::i18n::DASHBOARDS);
     if tiles.is_empty() {
-        return "<h1>Tableaux de bord</h1><p class=\"empty\">Aucun tableau de bord pour l'instant. Ils se créent depuis votre assistant (voir Connexions pour le brancher).</p>".to_string();
+        return format!(
+            "<h1>{title}</h1><p class=\"empty\">{}</p>",
+            language.text(crate::i18n::DASH_EMPTY)
+        );
     }
-    format!("<h1>Tableaux de bord</h1><div class=\"dhome\">{tiles}</div>")
+    format!("<h1>{title}</h1><div class=\"dhome\">{tiles}</div>")
 }
 
 #[allow(clippy::too_many_arguments)]

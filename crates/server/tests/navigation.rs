@@ -765,6 +765,21 @@ async fn key_end_dates_use_the_french_format_and_stay_visible() {
     let key_id = arcula_core::Store::open(&f.path).unwrap().list_keys("alice").unwrap().last().unwrap().key_id.clone();
     let status = post(&f, "/account/keys/expiry", &f.admin, &format!("csrf=c&key_id={key_id}&date=31%2F12%2F2031")).await;
     assert!(status.is_redirection(), "{status}");
+    // The day typed comes back as the day shown, whatever timezone this
+    // machine runs in: the stored instant is the end of that Paris day.
+    let stored = arcula_core::Store::open(&f.path)
+        .unwrap()
+        .list_keys("alice")
+        .unwrap()
+        .last()
+        .unwrap()
+        .expires_at
+        .unwrap();
+    assert_eq!(
+        arcula_server::civil::paris_today(stored),
+        arcula_server::civil::parse_date("2031-12-31").unwrap(),
+        "the end date keeps the day that was typed"
+    );
     let end = arcula_core::Store::open(&f.path).unwrap().list_keys("alice").unwrap().last().unwrap().expires_at;
     assert!(end.is_some_and(|at| at > 1_900_000_000), "{end:?}");
     // L'ancien format reste accepté.
@@ -819,4 +834,82 @@ async fn every_space_shows_in_the_tree_even_with_a_parent_cycle_and_deep_chains(
 /// The page without its header: the account bubble in the header is a `<details>` menu.
 fn main_of(html: &str) -> &str {
     html.find("<main").map_or(html, |i| &html[i..])
+}
+
+#[tokio::test]
+async fn the_pages_that_were_stuck_follow_the_browser_language() {
+    let f = fixture();
+    // Tables, dashboards, connections and transcription used to be frozen in
+    // French whatever the browser asked; the memory pages were the only ones
+    // to follow the language.
+    for (route, english, french) in [
+        (
+            "/app/bases",
+            ["Tables", "No tables yet", "see Connections to connect one"],
+            ["Tables", "Aucune base pour l'instant", "voir Connexions pour le brancher"],
+        ),
+        (
+            "/app/dashboards",
+            ["Dashboards", "No dashboards yet", "They are created from your assistant"],
+            ["Tableaux", "Aucun tableau de bord", "Ils se créent depuis votre assistant"],
+        ),
+        (
+            "/connexions",
+            [
+                "Connections",
+                "Connect an assistant so it reads and writes in your memory",
+                "Keys for your assistants",
+            ],
+            [
+                "Connexions",
+                "Connectez un assistant pour qu'il lise et écrive dans votre mémoire",
+                "Clés pour vos assistants",
+            ],
+        ),
+        (
+            "/voice",
+            ["Transcription", "Keep the audio after transcription", "words separated by commas"],
+            [
+                "Transcription",
+                "Garder l'audio après transcription",
+                "mots séparés par des virgules",
+            ],
+        ),
+    ] {
+        for (requested, lang, markers) in [
+            (Some("de, en-GB;q=0.8, fr;q=0.5"), "en", english),
+            (Some("en;q=0.5, fr-CA"), "fr", french),
+            (None, "fr", french),
+        ] {
+            let (status, headers, html) = get_language(&f, route, &f.admin, requested).await;
+            assert_eq!(status, StatusCode::OK, "{route} {requested:?}");
+            assert!(html.contains(&format!("<html lang=\"{lang}\">")), "{route} {requested:?}");
+            for marker in markers {
+                assert!(html.contains(marker), "{route} {requested:?} lacks {marker}");
+            }
+            assert_eq!(headers["content-language"], lang, "{route} {requested:?}");
+            assert!(headers.get_all("vary").iter().any(|value| {
+                value.to_str().unwrap().split(',').any(|name| name.trim().eq_ignore_ascii_case("accept-language"))
+            }), "{route} {requested:?}");
+        }
+    }
+}
+
+#[tokio::test]
+async fn the_voice_page_writes_french_with_its_accents() {
+    let f = fixture();
+    let (status, _, html) = get_language(&f, "/voice", &f.admin, Some("fr-CA")).await;
+    assert_eq!(status, StatusCode::OK);
+    for accentued in [
+        "Chaque dépôt d'audio devient une note markdown horodatée",
+        "L'audio est supprimé après transcription",
+        "Modèle distant",
+        "Vocabulaire personnel (mots séparés par des virgules)",
+        "Garder l'audio après transcription",
+    ] {
+        assert!(html.contains(accentued), "il manque : {accentued}");
+    }
+    for stripped in ["Modele distant", "mots separes par des virgules", "Garder l audio apres"] {
+        assert!(!html.contains(stripped), "le texte sans accents reste : {stripped}");
+    }
 }
