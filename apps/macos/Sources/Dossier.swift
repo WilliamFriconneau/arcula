@@ -157,7 +157,11 @@ struct DossierView: View {
             }
         } else {
             ContentUnavailableView {
-                Label("Dossier introuvable", systemImage: "questionmark.folder")
+                Label {
+                    Text("Dossier introuvable").foregroundStyle(.primary)
+                } icon: {
+                    Image(systemName: "questionmark.folder")
+                }
             } description: {
                 Text("« \(nom) » a été déplacé, ou son disque n'est pas branché. Scribe n'y a rien supprimé.")
             } actions: {
