@@ -1,6 +1,6 @@
-# Arcula
+# Scribe
 
-Mémoire personnelle, sur votre serveur. Arcula garde un journal de tout ce qui
+Mémoire personnelle, sur votre serveur. Scribe (le binaire s’appelle `arcula`) garde un journal de tout ce qui
 est écrit, expose cette mémoire à un assistant par MCP (HTTP et STDIO), et la
 montre dans une page web locale.
 

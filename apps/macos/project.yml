@@ -2,6 +2,7 @@ name: Loculus Scribe
 options:
   bundleIdPrefix: dev.scribe
   createIntermediateGroups: true
+  developmentLanguage: fr
   deploymentTarget:
     macOS: "15.0"
 settings:
@@ -27,6 +28,18 @@ targets:
         OTHER_LDFLAGS: "$(PROJECT_DIR)/../../target/release/libbridge_ffi.a"
         DEAD_CODE_STRIPPING: false
         DEFINES_MODULE: false
+  Essai:
+    type: bundle.ui-testing
+    platform: macOS
+    sources:
+      - Essai
+    dependencies:
+      - target: Loculus Scribe
+    settings:
+      base:
+        GENERATE_INFOPLIST_FILE: true
+        PRODUCT_NAME: Essai
+        PRODUCT_BUNDLE_IDENTIFIER: dev.scribe.loculus-scribe.essai
 schemes:
   Loculus Scribe:
     build:
@@ -34,5 +47,9 @@ schemes:
         Loculus Scribe: all
     run:
       config: Debug
+    test:
+      config: Debug
+      targets:
+        - Essai
     archive:
       config: Release

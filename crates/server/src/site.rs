@@ -93,6 +93,33 @@ pub(crate) fn current_account(app: &App, headers: &HeaderMap) -> Option<String> 
     store.account_for_session(&token).ok().flatten()
 }
 
+/// A page opened without a session answers with a plain redirect to the sign-in
+/// page. Add the address that was asked for, so the person lands on it once
+/// signed in, and not on the memory. One place for every page, present and
+/// future: `/?next=` is checked again by `loculus::safe_next` when it is read.
+pub(crate) async fn keep_asked_page(
+    State(app): State<App>,
+    request: axum::extract::Request,
+    next: axum::middleware::Next,
+) -> Response {
+    let asked = (request.method() == axum::http::Method::GET)
+        .then(|| request.uri().path_and_query().map(|p| p.as_str().to_string()))
+        .flatten()
+        .filter(|p| !matches!(p.split('?').next(), Some("/")) && !p.starts_with("/auth/"));
+    let headers = asked.is_some().then(|| request.headers().clone());
+    let mut response = next.run(request).await;
+    let (Some(asked), Some(headers)) = (asked, headers) else { return response };
+    let to_sign_in = response.status() == StatusCode::SEE_OTHER
+        && response.headers().get(header::LOCATION).is_some_and(|to| to == "/");
+    if to_sign_in && current_account(&app, &headers).is_none() {
+        let target = format!("/?next={}", crate::loculus::encode(&asked));
+        if let Ok(target) = target.parse() {
+            response.headers_mut().insert(header::LOCATION, target);
+        }
+    }
+    response
+}
+
 /// The owner account may be created only from the machine itself, the local
 /// network or the tailnet. Any proxy header, and any instance flagged public,
 /// makes the request public even when it comes from 127.0.0.1.
@@ -745,9 +772,10 @@ const SHELL_CSS: &str = r#"
   .mem-main > h1 { font-size: clamp(1.9rem, 1.45rem + 1.7vw, 2.75rem); line-height: 1.1; letter-spacing: -.03em; font-weight: 700; margin: 0 0 .5rem; overflow-wrap: anywhere; }
   .meta { display: inline-flex; flex-wrap: wrap; align-items: center; gap: .3rem; margin: .2rem 0 .4rem; padding: .25rem .85rem; border-radius: 999px; background: var(--soft); font-size: .88rem; line-height: 1.45; }
   .search-summary { display: inline-block; max-width: 100%; overflow-wrap: anywhere; }
-  /* Fil d'Ariane sur une ligne : le dernier niveau cède en premier, avec des points de suspension. */
+  /* Fil d'Ariane sur une ligne : le dernier niveau cède en premier, avec des points de suspension.
+     Chaque niveau reste une cible tactile : le padding épaissit la zone sans toucher à l'ellipse. */
   .crumbs.trail { display: flex; align-items: baseline; gap: .35rem; white-space: nowrap; overflow: hidden; min-width: 0; }
-  .crumbs.trail > a { flex: 0 1 auto; min-width: 1.5rem; overflow: hidden; text-overflow: ellipsis; }
+  .crumbs.trail > a { flex: 0 1 auto; min-width: 1.5rem; overflow: hidden; text-overflow: ellipsis; padding: .45rem 0; }
   .crumbs.trail > a:first-child { flex: none; }
   .crumbs.trail > a:last-child { flex-shrink: 1000; min-width: min(8rem, 40%); }
   .crumbs.trail > .sep { flex: none; }
@@ -776,7 +804,9 @@ const SHELL_CSS: &str = r#"
   .md blockquote { margin: .6rem 0; padding: .1rem 0 .1rem 1rem; border-left: 3px solid var(--line-strong); color: var(--muted); }
   .md :not(pre) > code { background: var(--soft); padding: .1em .35em; border-radius: 6px; }
   .md pre { max-width: 100%; overflow-x: auto; white-space: pre; word-break: normal; overflow-wrap: normal; }
-  .md table { display: block; max-width: 100%; overflow-x: auto; border-collapse: collapse; margin: .6rem 0; }
+  /* Un mot de tableau reste entier : le tableau défile dans son cadre. */
+  .md table { display: block; max-width: 100%; overflow-x: auto; border-collapse: collapse; margin: .6rem 0; word-break: normal; }
+  .md table, .md table code { overflow-wrap: break-word; }
   .md hr { border: 0; border-top: 1px solid var(--line); margin: 1rem 0; }
   /* Épinglées : une ligne compacte, action en icône à droite. */
   ul.pins li { align-items: center; padding-top: .6rem; padding-bottom: .6rem; }
