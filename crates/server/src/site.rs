@@ -729,9 +729,10 @@ const SHELL_CSS: &str = r#"
   .mem-main > h1 { font-size: clamp(1.9rem, 1.45rem + 1.7vw, 2.75rem); line-height: 1.1; letter-spacing: -.03em; font-weight: 700; margin: 0 0 .5rem; overflow-wrap: anywhere; }
   .meta { display: inline-flex; flex-wrap: wrap; align-items: center; gap: .3rem; margin: .2rem 0 .4rem; padding: .25rem .85rem; border-radius: 999px; background: var(--soft); font-size: .88rem; line-height: 1.45; }
   .search-summary { display: inline-block; max-width: 100%; overflow-wrap: anywhere; }
-  /* Fil d'Ariane sur une ligne : le dernier niveau cède en premier, avec des points de suspension. */
+  /* Fil d'Ariane sur une ligne : le dernier niveau cède en premier, avec des points de suspension.
+     Chaque niveau reste une cible tactile : le padding épaissit la zone sans toucher à l'ellipse. */
   .crumbs.trail { display: flex; align-items: baseline; gap: .35rem; white-space: nowrap; overflow: hidden; min-width: 0; }
-  .crumbs.trail > a { flex: 0 1 auto; min-width: 1.5rem; overflow: hidden; text-overflow: ellipsis; }
+  .crumbs.trail > a { flex: 0 1 auto; min-width: 1.5rem; overflow: hidden; text-overflow: ellipsis; padding: .45rem 0; }
   .crumbs.trail > a:first-child { flex: none; }
   .crumbs.trail > a:last-child { flex-shrink: 1000; min-width: min(8rem, 40%); }
   .crumbs.trail > .sep { flex: none; }
