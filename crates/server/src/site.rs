@@ -955,6 +955,7 @@ document.addEventListener("keydown", function (event) {
   if (event.key === "Escape") { document.querySelectorAll("details.acct[open]").forEach(function (menu) { menu.removeAttribute("open"); }); }
 });
 document.querySelectorAll("form").forEach(function (form) {
+  if ((form.getAttribute("method") || "").toLowerCase() === "get") { return; }
   if (form.querySelector("input[name=csrf]")) { return; }
   var match = document.cookie.match(/(?:^|; )arcula_csrf=([^;]+)/);
   if (!match) { return; }
