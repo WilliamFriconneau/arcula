@@ -2,6 +2,7 @@ name: Loculus Scribe
 options:
   bundleIdPrefix: dev.scribe
   createIntermediateGroups: true
+  developmentLanguage: fr
   deploymentTarget:
     macOS: "15.0"
 settings:

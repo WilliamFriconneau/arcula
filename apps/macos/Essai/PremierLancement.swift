@@ -58,6 +58,8 @@ final class PremierLancement: XCTestCase {
         // The settings stay within reach afterwards.
         app.typeKey(",", modifierFlags: .command)
         XCTAssertTrue(app.buttons["Connexion"].waitForExistence(timeout: 10))
+        // The system's own words follow the app's language.
+        XCTAssertTrue(app.windows.matching(NSPredicate(format: "title CONTAINS %@", "Réglages")).firstMatch.exists)
         capture(app, "5-reglages")
 
         // The next launch opens on the main screen.
