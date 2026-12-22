@@ -1,7 +1,7 @@
 name: App macOS
 # Builds "Loculus Scribe.app" on every change to the app or to its Rust core,
 # and hands it over as an artifact for review. Nothing is published here.
-# A branch is built once, by its pull request: macOS runners are scarce.
+# A branch is built once, by its pull request: macOS machines are scarce.
 on:
   push:
     branches: [main]
