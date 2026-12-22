@@ -11,6 +11,7 @@ use std::time::Duration;
 
 use arcula_core::Store;
 
+const MOT_DE_PASSE: &str = "correct-horse";
 const PHRASE: &str = "Bonjour la réunion de test";
 
 fn main() {
@@ -20,6 +21,8 @@ fn main() {
     let store = Store::open(&base).unwrap();
     store.create_account("alice", None).unwrap();
     let key = store.create_key("alice", None).unwrap();
+    let hash = arcula_server::site::hash_password(MOT_DE_PASSE).unwrap();
+    store.set_password("alice", &hash).unwrap();
     let app = arcula_server::app_at(store, false, base);
     let scribe = servir(arcula_server::router_with_app(app.clone()).layer(axum::Extension(
         axum::extract::connect_info::ConnectInfo(SocketAddr::from(([127, 0, 0, 1], 0))),

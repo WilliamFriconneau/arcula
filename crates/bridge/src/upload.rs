@@ -43,6 +43,20 @@ impl DepositError {
     pub fn harmless(&self) -> bool {
         matches!(self.reason, Reason::Network | Reason::Server(_))
     }
+
+    /// The failure in one word, for the app to say in the person's language.
+    pub fn code(&self) -> &'static str {
+        match self.reason {
+            Reason::Network => "unreachable",
+            Reason::Server(_) => "server",
+            Reason::Refused(401) => "unauthorized",
+            Reason::Refused(403) => "dictation_only",
+            Reason::Refused(413) => "too_large",
+            Reason::Refused(_) => "refused",
+            Reason::Local => "local",
+            Reason::Dead => "dead",
+        }
+    }
 }
 
 impl std::fmt::Display for DepositError {
@@ -62,53 +76,98 @@ pub struct Scribe {
     agent: ureq::Agent,
 }
 
+/// The server's address, as the app may use it. Typed without a scheme, it
+/// is an `https://` one.
+pub(crate) fn address(typed: &str) -> Result<String, DepositError> {
+    let base = typed.trim().trim_end_matches('/');
+    let base = if base.contains("://") || base.is_empty() {
+        base.to_string()
+    } else {
+        format!("https://{base}")
+    };
+    let refused = |message: String| DepositError { reason: Reason::Refused(0), message };
+    if let Some(rest) = base.strip_prefix("http://") {
+        let host = rest.split('/').next().unwrap_or("");
+        let hostname = match host.strip_prefix('[') {
+            Some(inside) => inside.split(']').next().unwrap_or(""),
+            None => host.rsplit_once(':').map_or(host, |(h, _)| h),
+        };
+        if !["localhost", "127.0.0.1", "::1"].contains(&hostname) {
+            return Err(refused(format!(
+                "the address {base} is not secure: https:// is required, except on this machine"
+            )));
+        }
+    } else if !base.starts_with("https://") {
+        return Err(refused(format!("the address {base} must start with https://")));
+    }
+    Ok(base)
+}
+
+pub(crate) fn agent(seconds: u64) -> ureq::Agent {
+    ureq::Agent::new_with_config(
+        ureq::config::Config::builder()
+            // The status codes come back in the answer, not as errors: the
+            // server's own words are in the body, and they are the ones to
+            // show.
+            .http_status_as_error(false)
+            .timeout_connect(Some(Duration::from_secs(10)))
+            .timeout_global(Some(Duration::from_secs(seconds)))
+            .build(),
+    )
+}
+
+/// What became of an audio the server took.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum Fate {
+    /// Waiting for the engine, or in it.
+    Working,
+    /// The note is there: `space/id`.
+    Ready(String),
+    /// It will never be a note, with the server's own words.
+    Failed(String),
+    /// The server does not know this audio.
+    Unknown,
+}
+
 impl Scribe {
     pub fn new(base: &str, key: &str) -> Result<Scribe, DepositError> {
-        let base = base.trim().trim_end_matches('/').to_string();
-        match base.strip_prefix("http://") {
-            Some(rest) => {
-                let host = rest.split('/').next().unwrap_or("");
-                let hostname = match host.strip_prefix('[') {
-                    Some(inside) => inside.split(']').next().unwrap_or(""),
-                    None => host.rsplit_once(':').map_or(host, |(h, _)| h),
-                };
-                if !["localhost", "127.0.0.1", "::1"].contains(&hostname) {
-                    return Err(DepositError {
-                        reason: Reason::Refused(0),
-                        message: format!(
-                            "the address {base} is not secure: https:// is required, except on this machine"
-                        ),
-                    });
-                }
-            }
-            None if !base.starts_with("https://") => {
-                return Err(DepositError {
-                    reason: Reason::Refused(0),
-                    message: format!("the address {base} must start with https://"),
-                });
-            }
-            None => {}
-        }
-        let agent = ureq::Agent::new_with_config(
-            ureq::config::Config::builder()
-                // The status codes come back in the answer, not as errors:
-                // the server's own words are in the body, and they are the
-                // ones to show.
-                .http_status_as_error(false)
-                .timeout_connect(Some(Duration::from_secs(10)))
-                .timeout_global(Some(Duration::from_secs(600)))
-                .build(),
-        );
         Ok(Scribe {
-            base,
+            base: address(base)?,
             key: key.to_string(),
-            agent,
+            agent: agent(600),
         })
     }
 
-    /// True when the server answers and the key is accepted.
+    /// The server answers, and this key may deposit: a route of the deposit
+    /// itself is asked, one that changes nothing.
     pub fn check(&self) -> Result<(), DepositError> {
-        self.get("/v1/models").map(|_| ())
+        let answer = self.get("/voice/tasks")?;
+        if answer.is_null() {
+            // Some other site answered with a page of its own.
+            return Err(DepositError {
+                reason: Reason::Refused(404),
+                message: "this is not a Scribe server".into(),
+            });
+        }
+        Ok(())
+    }
+
+    /// Where the transcription of an audio stands, once the server has it.
+    pub fn fate(&self, task_id: &str) -> Result<Fate, DepositError> {
+        let task = match self.get(&format!("/voice/task/{task_id}")) {
+            Ok(task) => task,
+            // Forgotten, or another account's: not this one's audio.
+            Err(DepositError { reason: Reason::Refused(403 | 404), .. }) => return Ok(Fate::Unknown),
+            Err(e) => return Err(e),
+        };
+        let text = |name: &str| task.get(name).and_then(Value::as_str).unwrap_or("");
+        Ok(match text("status") {
+            "done" if !text("note_id").is_empty() => {
+                Fate::Ready(format!("{}/{}", text("space"), text("note_id")))
+            }
+            "error" | "cancelled" | "done" => Fate::Failed(text("error").to_string()),
+            _ => Fate::Working,
+        })
     }
 
     /// Asks the server to take an audio of `size` bytes. The chunk size the

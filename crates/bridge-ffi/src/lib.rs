@@ -12,6 +12,9 @@ use std::panic::{AssertUnwindSafe, catch_unwind};
 use std::path::PathBuf;
 use std::time::{SystemTime, UNIX_EPOCH};
 
+use bridge::connexion;
+use serde_json::json;
+
 fn now() -> i64 {
     SystemTime::now()
         .duration_since(UNIX_EPOCH)
@@ -85,54 +88,135 @@ pub extern "C" fn scribe_flush(
     outcome.unwrap_or(-2)
 }
 
-/// 1 when the server answers and the key is accepted; 0 otherwise, -1 on a
-/// panic in the core.
+/// Asks the server what became of the audios it took. Returns how many it
+/// still works on, to ask again later; -1 on an error, -2 on a panic.
 #[no_mangle]
-pub extern "C" fn scribe_check(server: *const c_char, key: *const c_char) -> c_int {
+pub extern "C" fn scribe_follow(
+    outbox: *const c_char,
+    server: *const c_char,
+    key: *const c_char,
+) -> i64 {
     let outcome = catch_unwind(AssertUnwindSafe(|| {
-        let (Some(server), Some(key)) = (texte(server), texte(key)) else {
-            return 0;
+        let (Some(outbox), Some(server), Some(key)) = (texte(outbox), texte(server), texte(key))
+        else {
+            return -1;
         };
-        match bridge::Scribe::new(&server, &key) {
-            Ok(scribe) => scribe.check().is_ok().into(),
-            Err(_) => 0,
-        }
+        let config = bridge::Config {
+            server,
+            key,
+            outbox: PathBuf::from(outbox),
+        };
+        config.follow().map(|n| n as i64).unwrap_or(-1)
     }));
-    outcome.unwrap_or(-1)
+    outcome.unwrap_or(-2)
 }
 
-/// What the outbox holds: through `waiting`, `refused` and `sent`, the counts
-/// (waiting includes refused); 0 when it could be read, 1 otherwise.
+/// What the outbox holds, newest first, as a JSON array ([`bridge::Item`]).
+/// Null when it cannot be read. The text goes back to [`scribe_text_free`].
 #[no_mangle]
-pub extern "C" fn scribe_outbox_counts(
-    outbox: *const c_char,
-    waiting: *mut i64,
-    refused: *mut i64,
-    sent: *mut i64,
-) -> c_int {
+pub extern "C" fn scribe_outbox_items(outbox: *const c_char) -> *mut c_char {
+    rendre(|| {
+        let outbox = bridge::Outbox::open(PathBuf::from(texte(outbox)?)).ok()?;
+        serde_json::to_string(&bridge::items(&outbox)).ok()
+    })
+}
+
+/// Takes one item off the outbox. 0 when it is gone, 1 otherwise.
+#[no_mangle]
+pub extern "C" fn scribe_outbox_remove(outbox: *const c_char, id: *const c_char) -> c_int {
     let outcome = catch_unwind(AssertUnwindSafe(|| {
-        let Some(outbox) = texte(outbox) else {
+        let (Some(outbox), Some(id)) = (texte(outbox), texte(id)) else {
             return 1;
         };
-        let Ok(outbox) = bridge::Outbox::open(PathBuf::from(outbox)) else {
-            return 1;
-        };
-        let queued = outbox.queued();
-        let waiting_items = queued.iter().filter(|e| e.state == "queued").count() as i64;
-        let refused_items = queued.iter().filter(|e| e.state == "refused").count() as i64;
-        let sent_items = outbox.sent().len() as i64;
-        if !waiting.is_null() {
-            unsafe { *waiting = waiting_items + refused_items };
-        }
-        if !refused.is_null() {
-            unsafe { *refused = refused_items };
-        }
-        if !sent.is_null() {
-            unsafe { *sent = sent_items };
-        }
-        0
+        bridge::Outbox::open(PathBuf::from(outbox))
+            .and_then(|o| o.remove(&id))
+            .map_or(1, |()| 0)
     }));
     outcome.unwrap_or(1)
+}
+
+/// Opens a sign-in by the browser: `{"url", "pending"}`, or `{"error"}` in
+/// one word ([`bridge::connexion::Failure::code`]). `pending` goes back
+/// whole to [`scribe_sign_in_finish`]; it holds a secret of this sign-in and
+/// stays in memory.
+#[no_mangle]
+pub extern "C" fn scribe_sign_in_start(
+    server: *const c_char,
+    redirect: *const c_char,
+) -> *mut c_char {
+    rendre(|| {
+        let outcome = connexion::start(&texte(server)?, &texte(redirect)?);
+        Some(match outcome {
+            Ok(pending) => json!({ "url": pending.url, "pending": json!(pending).to_string() }),
+            Err(failure) => json!({ "error": failure.code() }),
+        }
+        .to_string())
+    })
+}
+
+/// Ends it with the address the browser came back to: `{"access"}`, to keep
+/// in the Keychain, or `{"error"}`.
+#[no_mangle]
+pub extern "C" fn scribe_sign_in_finish(
+    pending: *const c_char,
+    callback: *const c_char,
+) -> *mut c_char {
+    rendre(|| {
+        let pending: connexion::Pending = serde_json::from_str(&texte(pending)?).ok()?;
+        Some(accès(connexion::finish(&pending, &texte(callback)?, now()).map(Some)))
+    })
+}
+
+/// The other way in, with a key: `{"access"}` once the server says it may
+/// deposit, or `{"error"}`.
+#[no_mangle]
+pub extern "C" fn scribe_key_access(server: *const c_char, key: *const c_char) -> *mut c_char {
+    rendre(|| Some(accès(connexion::with_key(&texte(server)?, &texte(key)?).map(Some))))
+}
+
+/// A fresh access when the one given is about to end, or whatever its age
+/// with `force`: `{"access"}` to keep in place of the old one at once, `{}`
+/// when the old one still does, or `{"error"}`.
+#[no_mangle]
+pub extern "C" fn scribe_access_renew(access: *const c_char, force: c_int) -> *mut c_char {
+    rendre(|| {
+        let access: connexion::Access = serde_json::from_str(&texte(access)?).ok()?;
+        Some(accès(connexion::renew(&access, force != 0, now())))
+    })
+}
+
+/// Leaves the server: the access ends there too when it answers, and the
+/// outbox keeps only what waits. It goes to the network.
+#[no_mangle]
+pub extern "C" fn scribe_sign_out(outbox: *const c_char, access: *const c_char) {
+    let _ = catch_unwind(AssertUnwindSafe(|| {
+        if let Some(outbox) = texte(outbox).and_then(|o| bridge::Outbox::open(PathBuf::from(o)).ok()) {
+            let _ = outbox.leave();
+        }
+        if let Some(access) = texte(access).and_then(|a| serde_json::from_str(&a).ok()) {
+            connexion::revoke(&access);
+        }
+    }));
+}
+
+/// `access` travels as a text of its own: Swift keeps it whole, without
+/// having to know what is in it.
+fn accès(outcome: Result<Option<connexion::Access>, connexion::Failure>) -> String {
+    match outcome {
+        Ok(Some(access)) => json!({ "access": json!(access).to_string() }),
+        Ok(None) => json!({}),
+        Err(failure) => json!({ "error": failure.code() }),
+    }
+    .to_string()
+}
+
+/// Hands a text over, or null; a panic is null too.
+fn rendre(faire: impl FnOnce() -> Option<String>) -> *mut c_char {
+    catch_unwind(AssertUnwindSafe(faire))
+        .ok()
+        .flatten()
+        .and_then(|texte| CString::new(texte).ok())
+        .map_or(std::ptr::null_mut(), CString::into_raw)
 }
 
 /// Writes an audio and its note in the person's own folder, without a server.
@@ -169,14 +253,10 @@ pub extern "C" fn scribe_folder_keep(
 /// cannot be read. The caller gives the text back to [`scribe_text_free`].
 #[no_mangle]
 pub extern "C" fn scribe_folder_notes(folder: *const c_char) -> *mut c_char {
-    let outcome = catch_unwind(AssertUnwindSafe(|| {
+    rendre(|| {
         let notes = bridge::Folder::open(texte(folder)?).ok()?.notes().ok()?;
-        CString::new(serde_json::to_string(&notes).ok()?).ok()
-    }));
-    outcome
-        .ok()
-        .flatten()
-        .map_or(std::ptr::null_mut(), CString::into_raw)
+        serde_json::to_string(&notes).ok()
+    })
 }
 
 /// Frees a text this library handed out; null is fine.
@@ -238,17 +318,50 @@ mod tests {
         );
     }
 
+    fn lire(texte: *mut c_char) -> serde_json::Value {
+        assert!(!texte.is_null());
+        let lu = serde_json::from_str(unsafe { CStr::from_ptr(texte) }.to_str().unwrap()).unwrap();
+        unsafe { scribe_text_free(texte) };
+        lu
+    }
+
     #[test]
-    fn the_codes_scribe_outbox_counts_answers() {
-        assert_eq!(
-            scribe_outbox_counts(
-                std::ptr::null(),
-                std::ptr::null_mut(),
-                std::ptr::null_mut(),
-                std::ptr::null_mut()
-            ),
-            1
-        );
+    fn what_the_outbox_shows_and_lets_go() {
+        let dossiers = tempfile::tempdir().unwrap();
+        let c = |t: &str| CString::new(t).unwrap();
+        let outbox = c(dossiers.path().join("outbox").to_str().unwrap());
+        let audio = dossiers.path().join("a.wav");
+        std::fs::write(&audio, b"audio").unwrap();
+        let (chemin, titre) = (c(audio.to_str().unwrap()), c("Dictée"));
+        assert_eq!(scribe_keep_audio(outbox.as_ptr(), chemin.as_ptr(), titre.as_ptr()), 0);
+        let items = lire(scribe_outbox_items(outbox.as_ptr()));
+        assert_eq!(items[0]["title"], "Dictée");
+        assert_eq!(items[0]["state"], "waiting");
+        // Only an item of the outbox can be removed.
+        let ailleurs = c("../../a");
+        assert_eq!(scribe_outbox_remove(outbox.as_ptr(), ailleurs.as_ptr()), 1);
+        assert!(audio.exists());
+        let id = c(items[0]["id"].as_str().unwrap());
+        assert_eq!(scribe_outbox_remove(outbox.as_ptr(), id.as_ptr()), 0);
+        assert_eq!(lire(scribe_outbox_items(outbox.as_ptr())), json!([]));
+        assert!(audio.exists(), "the person's own file is never touched");
+        assert!(scribe_outbox_items(std::ptr::null()).is_null());
+    }
+
+    #[test]
+    fn the_answers_of_a_sign_in() {
+        let c = |t: &str| CString::new(t).unwrap();
+        let (loin, clé) = (c("http://scribe.example.net"), c("k"));
+        let erreur = json!({ "error": "address" });
+        assert_eq!(lire(scribe_sign_in_start(loin.as_ptr(), clé.as_ptr())), erreur);
+        assert_eq!(lire(scribe_key_access(loin.as_ptr(), clé.as_ptr())), erreur);
+        assert!(scribe_sign_in_finish(clé.as_ptr(), clé.as_ptr()).is_null());
+        // A key does not end on its own, and a refused one is over.
+        let accès = c(r#"{"server":"https://scribe.example.net","bearer":"k"}"#);
+        assert_eq!(lire(scribe_access_renew(accès.as_ptr(), 0)), json!({}));
+        assert_eq!(lire(scribe_access_renew(accès.as_ptr(), 1)), json!({ "error": "ended" }));
+        assert!(scribe_access_renew(clé.as_ptr(), 0).is_null());
+        scribe_sign_out(std::ptr::null(), std::ptr::null());
     }
 
     #[test]

@@ -426,12 +426,15 @@ dependencies = [
  "arcula-core",
  "arcula-server",
  "axum",
+ "base64 0.22.1",
  "chrono",
  "serde",
  "serde_json",
+ "sha2 0.10.9",
  "tempfile",
  "tokio",
  "ureq",
+ "url",
  "uuid",
 ]
 
