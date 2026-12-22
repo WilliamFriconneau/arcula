@@ -156,7 +156,7 @@ enum Endroit {
         if let factice = SourceFactice.libre { return factice }
         #endif
         // Asked again each time: a URL remembers its first answer.
-        try? URL(fileURLWithPath: base.path)
+        return try? URL(fileURLWithPath: base.path)
             .resourceValues(forKeys: [.volumeAvailableCapacityForImportantUsageKey])
             .volumeAvailableCapacityForImportantUsage
     }

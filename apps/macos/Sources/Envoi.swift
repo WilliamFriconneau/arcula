@@ -14,6 +14,7 @@ struct Fichier: Decodable, Identifiable, Equatable {
     }
 
     let id: String
+    let title: String
     let source_name: String
     let state: État
     let reason: String
@@ -357,9 +358,9 @@ struct ServeurView: View {
             // A recording has no original elsewhere: removing it loses it,
             // and it must be said, not implied.
             if fichiers.count == 1, fichiers[0].recording == true {
-                Text("« \(fichiers[0].title) » n’existe pas ailleurs : il sera perdu. Le serveur ne l’a pas encore pris.")
+                Text("« \(fichiers[0].nom) » n’existe pas ailleurs : il sera perdu. Le serveur ne l’a pas encore pris.")
             } else if fichiers.count == 1 {
-                Text("« \(fichiers[0].title) » ne partira pas. Votre fichier d’origine n’est pas touché.")
+                Text("« \(fichiers[0].nom) » ne partira pas. Votre fichier d’origine n’est pas touché.")
             } else if fichiers.contains(where: { $0.recording == true }) {
                 Text("Ces envois ne partiront pas : \(fichiers.count). Ceux enregistrés avec le micro n’existent pas ailleurs : ils seront perdus.")
             } else {
