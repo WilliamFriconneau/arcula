@@ -3,7 +3,7 @@
 ## Par la page de connexion (recommandé)
 
 1. Dans l'application, ajoutez un serveur MCP par son adresse : `https://<hôte>/mcp`.
-2. L'application ouvre la page de connexion d'Arcula : identifiant, mot de passe,
+2. L'application ouvre la page de connexion de Scribe : identifiant, mot de passe,
    puis le code à deux facteurs si vous l'avez activé.
 3. Choisissez les droits accordés (lire, écrire, déposer), puis **Autoriser**.
 4. L'assistant apparaît « Connecté » dans **Connexions**, où **Gérer** permet de

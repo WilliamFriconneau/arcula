@@ -111,11 +111,11 @@ fn render(app: &App, account: &str, setup: &Setup, adjust: bool) -> Response {
         };
         format!(
             "{}{}",
-            pick("arcula", "Apple Health to Arcula", setup.apple_health == Sync::Arcula),
+            pick("arcula", "Apple Health to Scribe", setup.apple_health == Sync::Arcula),
             pick("local", "Apple Health to a local folder", setup.apple_health == Sync::Local)
         )
     } else {
-        let label = if setup.apple_health == Sync::Arcula { "to Arcula" } else { "to a local folder" };
+        let label = if setup.apple_health == Sync::Arcula { "to Scribe" } else { "to a local folder" };
         format!("<li>Apple Health sync: <strong>{label}</strong></li>")
     };
     let items = format!(

@@ -35,7 +35,7 @@ l'option ne touche pas aux données.
 ## Dossier Markdown
 
 Un dossier sur le serveur reçoit une copie `.md` de chaque note. Il peut être un
-dossier synchronisé (OneDrive, Google Drive, Syncthing, iCloud) : Arcula écrit
+dossier synchronisé (OneDrive, Google Drive, Syncthing, iCloud) : Scribe écrit
 les fichiers, la synchronisation les transporte.
 
 - Chaque fichier porte un en-tête `id`, `space`, `title`, `tags`, `status`,
@@ -45,7 +45,7 @@ les fichiers, la synchronisation les transporte.
   dernière écriture gagne.
 - Un fichier `.md` sans en-tête devient une note : son premier titre sert de
   titre, son dossier sert d'espace.
-- Arcula ne supprime jamais un fichier ; supprimer une copie ne supprime pas la
+- Scribe ne supprime jamais un fichier ; supprimer une copie ne supprime pas la
   note, la copie revient à la synchronisation suivante.
 - **Stockages multiples :** n'activez qu'un seul dossier synchronisé par
   mémoire. Deux dossiers qui se recopient entre eux produiraient des

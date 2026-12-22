@@ -244,13 +244,13 @@ pub(crate) fn external_base(app: &App, headers: &HeaderMap) -> String {
 fn key_block(account: &str, key: &str, address: &str, kind: &str, language: Language) -> String {
     let now = chrono::Local::now().format("%d/%m/%Y %H:%M").to_string();
     let file_name = format!(
-        "arcula-cle-{}-{}.txt",
+        "scribe-cle-{}-{}.txt",
         account,
         chrono::Local::now().format("%Y-%m-%d")
     );
     let file_body = match language {
         Language::French => format!(
-        "Arcula — {kind}\n\
+        "Scribe — {kind}\n\
          Compte : {account}\n\
          Instance : {address}\n\
          Créée le : {now}\n\n\
@@ -259,7 +259,7 @@ fn key_block(account: &str, key: &str, address: &str, kind: &str, language: Lang
          Pour la remplacer, ouvrez la page « Mon compte » et choisissez « Renouveler ma clé ».\n"
         ),
         Language::English => format!(
-            "Arcula: {kind}\nAccount: {account}\nInstance: {address}\nCreated: {now}\n\nThis key grants access to your memory. Arcula displays it once. Keep it in a password manager.\n"
+            "Scribe: {kind}\nAccount: {account}\nInstance: {address}\nCreated: {now}\n\nThis key grants access to your memory. Scribe displays it once. Keep it in a password manager.\n"
         ),
     };
     let file_js = serde_json::to_string(&file_body).unwrap_or_else(|_| "\"\"".into());
@@ -926,8 +926,6 @@ const SHELL_CSS: &str = r#"
     .top .note-fab { padding-inline: .5rem; gap: .35rem; }
     body:has(.note-home-head) nav.tabs { background: var(--surface); }
   }
-  .rename-banner { margin: 0; padding: .55rem 1rem; background: var(--soft); color: var(--muted); font-size: .85rem; line-height: 1.35; text-align: center; border-bottom: 1px solid var(--line); overflow-wrap: anywhere; }
-  @media (max-width: 40rem) { .rename-banner { padding: .45rem .75rem; font-size: .8rem; } }
 "#;
 
 fn shell(title: &str, body: &str, nav: bool, language: Language) -> Html<String> {
@@ -947,7 +945,7 @@ fn shell(title: &str, body: &str, nav: bool, language: Language) -> Html<String>
 <link rel="apple-touch-icon" sizes="180x180" href="/apple-touch-icon.png">
 <style>@@CSS@@</style>
 </head>
-<body>@@TABS@@<aside class="rename-banner" role="note">@@BANNER@@</aside><main id="contenu" tabindex="-1"><!--arcula-side-open-->@@BODY@@<!--arcula-side-close--></main><script>
+<body>@@TABS@@<main id="contenu" tabindex="-1"><!--arcula-side-open-->@@BODY@@<!--arcula-side-close--></main><script>
 document.addEventListener("click", function (event) {
   document.querySelectorAll("details.acct[open]").forEach(function (menu) { if (!menu.contains(event.target)) { menu.removeAttribute("open"); } });
 });
@@ -1014,7 +1012,6 @@ document.querySelectorAll("[data-secret-toggle]").forEach(function (button) {
             .replace("@@TITLE@@", &escape(title))
             .replace("@@CSS@@", SHELL_CSS)
             .replace("@@TABS@@", tabs)
-            .replace("@@BANNER@@", &escape(language.text(i18n::LOCULUS_MEM_BANNER)))
             .replace("@@BODY@@", body),
     )
 }
@@ -1689,7 +1686,7 @@ pub async fn account_recovery_codes(
     var blob = new Blob([text], {{ type: "text/plain" }});
     var a = document.createElement("a");
     a.href = URL.createObjectURL(blob);
-    a.download = "arcula-codes-recuperation.txt";
+    a.download = "scribe-codes-recuperation.txt";
     document.body.appendChild(a); a.click();
     setTimeout(function () {{ URL.revokeObjectURL(a.href); a.remove(); }}, 1000);
   }}
@@ -3560,7 +3557,7 @@ pub async fn two_factor_page(State(app): State<App>, headers: HeaderMap) -> Resp
             secret
         }
     };
-    let url = format!("otpauth://totp/Arcula:{account}?secret={secret}&issuer=Arcula");
+    let url = format!("otpauth://totp/Scribe:{account}?secret={secret}&issuer=Scribe");
     let qr = qrcode::QrCode::new(url.as_bytes())
         .ok()
         .map(|code| {
@@ -3926,7 +3923,7 @@ fn recovery_panel(
     var blob = new Blob([text], {{ type: "text/plain" }});
     var a = document.createElement("a");
     a.href = URL.createObjectURL(blob);
-    a.download = "arcula-cle-recuperation.txt";
+    a.download = "scribe-cle-recuperation.txt";
     document.body.appendChild(a); a.click();
     setTimeout(function () {{ URL.revokeObjectURL(a.href); a.remove(); }}, 1000);
   }}
@@ -4996,7 +4993,7 @@ fn webauthn_for(headers: &HeaderMap) -> Option<webauthn_rs::prelude::Webauthn> {
     let origin = Url::parse(&origin).ok()?;
     WebauthnBuilder::new(&rp_id, &origin)
         .ok()?
-        .rp_name("Arcula")
+        .rp_name("Scribe")
         .build()
         .ok()
 }
@@ -6218,10 +6215,10 @@ pub async fn storage_page(State(app): State<App>, headers: HeaderMap) -> Respons
             r#"<div class="bento-card disabled"><strong>Dossier Markdown</strong><p class="muted">Inactif. Activez un dossier ci-dessous.</p></div>"#.to_string(),
             r#"<div class="card">
   <h2>Dossier Markdown</h2>
-  <p>Un dossier sur ce serveur (y compris un dossier OneDrive, Google Drive ou Syncthing synchronisé) reçoit une copie .md de chaque note. Le journal reste l'unique source ; une modification à la main revient comme un événement. Les fichiers ne sont jamais supprimés par Arcula.</p>
+  <p>Un dossier sur ce serveur (y compris un dossier OneDrive, Google Drive ou Syncthing synchronisé) reçoit une copie .md de chaque note. Le journal reste l'unique source ; une modification à la main revient comme un événement. Les fichiers ne sont jamais supprimés par Scribe.</p>
   <form method="post" action="/storage/markdown">
     <label for="markdown-path">Chemin du dossier sur le serveur</label>
-    <input type="text" id="markdown-path" name="path" placeholder="/home/alice/Arcula" required>
+    <input type="text" id="markdown-path" name="path" placeholder="/home/alice/Scribe" required>
     <p class="warn">Le dossier doit déjà exister. En cas de stockages multiples, n'activez qu'un seul dossier synchronisé par mémoire.</p>
     <button type="submit">Activer ce dossier</button>
   </form>

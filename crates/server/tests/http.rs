@@ -344,7 +344,7 @@ async fn keys_are_listed_downloadable_rotated_and_revoked() {
     )
     .unwrap();
     assert!(html.contains("Télécharger à nouveau"));
-    assert!(html.contains("arcula-cle-alice-"));
+    assert!(html.contains("scribe-cle-alice-"));
 
     let reopened = arcula_core::Store::open(&path).unwrap();
     assert!(reopened.account_for_key(&old_key).unwrap().is_some());
@@ -436,7 +436,7 @@ async fn password_login_and_recovery_codes() {
     .unwrap();
     assert_eq!(html.matches("<code>").count(), 10);
     assert!(!html.contains("<pre>"), "les codes ne doivent apparaître qu'une fois");
-    assert!(html.contains("arcula-codes-recuperation"));
+    assert!(html.contains("scribe-codes-recuperation"));
 
     let good = app
         .clone()
