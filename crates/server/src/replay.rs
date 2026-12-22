@@ -1,7 +1,7 @@
 //! Idempotence des ecritures rejouees par le tampon frontal (`arcula-buffer`).
 //!
 //! Le tampon ajoute `X-Arcula-Queue-Id` a chaque ecriture qu'il transmet, puis la rejoue avec le
-//! meme identifiant si Arcula n'a pas repondu. Ici, une requete deja appliquee (reponse 2xx
+//! meme identifiant si Scribe n'a pas repondu. Ici, une requete deja appliquee (reponse 2xx
 //! enregistree) n'est jamais executee deux fois : on renvoie la reponse d'origine. L'en-tete n'est
 //! honore que depuis une adresse de bouclage (le tampon) ; ailleurs il est ignore.
 //! Fenetre residuelle assumee : un arret du processus entre la validation de l'ecriture et

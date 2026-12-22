@@ -676,10 +676,9 @@ impl State {
             EventKind::NoteCreated | EventKind::NoteUpdated => {
                 let payload: NotePayload = serde_json::from_value(event.payload.clone())
                     .map_err(|error| Error::Invalid(format!("note payload: {error}")))?;
-                let id = payload
-                    .note_id
-                    .clone()
-                    .unwrap_or_else(|| uuid::Uuid::new_v4().to_string());
+                // Without an id of its own, a note takes the one of its creation event: a random
+                // one would give it a new address on every replay.
+                let id = payload.note_id.clone().unwrap_or_else(|| event.id.clone());
                 let key = (event.account.clone(), event.space.clone(), id.clone());
                 let note_key_id = id.clone();
                 let replaces_target = payload.replaces.clone();

@@ -312,3 +312,162 @@ async fn depot_refuse_les_abus() {
     .await;
     assert_eq!(statut, axum::http::StatusCode::FORBIDDEN);
 }
+
+/// Dépose un audio, le fait transcrire, et rend l'état final de la tâche.
+async fn deposer(router: &axum::Router, clé: &str, titre: &str) -> String {
+    let audio = wav_fictif(64 * 1024);
+    let (statut, début) = appel(
+        router,
+        clé,
+        "POST",
+        "/voice/upload/start",
+        json!({ "title": titre, "space": "journal", "size_bytes": audio.len() as i64, "source_name": "reunion.wav", "mime": "audio/wav" }),
+    )
+    .await;
+    assert_eq!(statut, axum::http::StatusCode::CREATED, "{début}");
+    let tâche = début["task_id"].as_str().unwrap().to_string();
+    let requête = axum::http::Request::builder()
+        .method("PUT")
+        .uri(format!("/voice/upload/{tâche}/0"))
+        .header("authorization", format!("Bearer {clé}"))
+        .body(axum::body::Body::from(audio))
+        .unwrap();
+    let réponse = router.clone().oneshot(requête).await.unwrap();
+    assert_eq!(réponse.status(), axum::http::StatusCode::NO_CONTENT);
+    let (statut, fin) = appel(router, clé, "POST", &format!("/voice/upload/{tâche}/finish"), Value::Null).await;
+    assert_eq!(statut, axum::http::StatusCode::OK, "{fin}");
+    tâche
+}
+
+async fn moteur_du_compte(router: &axum::Router, clé: &str, port: u16) {
+    let (statut, réglages) = appel(
+        router,
+        clé,
+        "POST",
+        "/voice/settings",
+        json!({ "engine": "remote", "remote_base": format!("http://127.0.0.1:{port}"), "remote_key": "secret-moteur" }),
+    )
+    .await;
+    assert_eq!(statut, axum::http::StatusCode::OK, "{réglages}");
+}
+
+/// L'adresse que l'app ouvre : l'espace et la note que la tâche annonce.
+async fn adresse_de_la_note(router: &axum::Router, clé: &str, tâche: &str) -> String {
+    let (statut, résultat) = appel(router, clé, "GET", &format!("/voice/task/{tâche}"), Value::Null).await;
+    assert_eq!(statut, axum::http::StatusCode::OK);
+    assert_eq!(résultat["status"], "done", "{résultat}");
+    format!("/app/note/{}/{}", résultat["space"].as_str().unwrap(), résultat["note_id"].as_str().unwrap())
+}
+
+fn session(app: &arcula_server::App, compte: &str) -> String {
+    let store = app.store.lock().unwrap_or_else(|e| e.into_inner());
+    format!("arcula_session={}; arcula_csrf=c", store.create_session(compte, 3600).unwrap())
+}
+
+async fn page(router: &axum::Router, cookie: Option<&str>, adresse: &str) -> (axum::http::StatusCode, String) {
+    let mut requête = axum::http::Request::get(adresse);
+    if let Some(cookie) = cookie {
+        requête = requête.header("cookie", cookie);
+    }
+    let réponse = router.clone().oneshot(requête.body(axum::body::Body::empty()).unwrap()).await.unwrap();
+    let statut = réponse.status();
+    let corps = réponse.into_body().collect().await.unwrap().to_bytes();
+    (statut, String::from_utf8_lossy(&corps).into_owned())
+}
+
+const PAROLE: &str = "Bonjour la réunion de test";
+
+/// La note annoncée s'ouvre dans le navigateur de son propriétaire, que sa
+/// mémoire soit neuve ou déjà utilisée ; personne d'autre ne la lit.
+#[tokio::test]
+async fn la_note_annoncee_souvre_pour_son_seul_proprietaire() {
+    for déjà_utilisée in [false, true] {
+        let (_dir, app, router, clé) = instance();
+        let (port, _) = moteur_factice().await;
+        moteur_du_compte(&router, &clé, port).await;
+        let alice = session(&app, "alice");
+        if déjà_utilisée {
+            let (statut, réponse) = appel(
+                &router,
+                &clé,
+                "POST",
+                "/mcp",
+                json!({
+                    "jsonrpc": "2.0",
+                    "id": 1,
+                    "method": "tools/call",
+                    "params": { "name": "space_create", "arguments": { "name": "journal" } }
+                }),
+            )
+            .await;
+            assert_eq!(statut, axum::http::StatusCode::OK);
+            assert_ne!(réponse["result"]["isError"], true, "{réponse}");
+        }
+        let tâche = deposer(&router, &clé, "Réunion").await;
+        assert!(arcula_server::voice::worker_step(&app).unwrap());
+        let adresse = adresse_de_la_note(&router, &clé, &tâche).await;
+
+        let (statut, html) = page(&router, Some(&alice), &adresse).await;
+        assert_eq!(statut, axum::http::StatusCode::OK, "mémoire déjà utilisée : {déjà_utilisée}, {adresse}");
+        assert!(html.contains(PAROLE), "{html}");
+
+        // Un autre compte du même serveur ne trouve rien à cette adresse.
+        app.store.lock().unwrap_or_else(|e| e.into_inner()).create_account("bob", None).unwrap();
+        let bob = session(&app, "bob");
+        let (statut, html) = page(&router, Some(&bob), &adresse).await;
+        assert_eq!(statut, axum::http::StatusCode::NOT_FOUND);
+        assert!(!html.contains(PAROLE));
+
+        // Sans session, retour à la connexion.
+        let (statut, html) = page(&router, None, &adresse).await;
+        assert!(statut.is_redirection(), "{statut}");
+        assert!(!html.contains(PAROLE));
+
+        // La note vit dans la mémoire du compte, jamais dans la base commune.
+        let commune = app.store.read().events().unwrap();
+        assert!(!commune.iter().any(|e| e.payload.to_string().contains(PAROLE)));
+    }
+}
+
+/// Une mémoire chiffrée encore verrouillée garde son dépôt en file, sans
+/// retarder les autres comptes ni rien écrire en clair ; il part une fois
+/// la mémoire déverrouillée.
+#[tokio::test]
+async fn une_memoire_verrouillee_attend_sans_bloquer_la_file() {
+    let (dir, app, router, alice) = instance();
+    let (port, _) = moteur_factice().await;
+    moteur_du_compte(&router, &alice, port).await;
+    let bob = {
+        let store = app.store.lock().unwrap_or_else(|e| e.into_inner());
+        store.create_account("bob", None).unwrap();
+        store.create_key("bob", None).unwrap()
+    };
+    moteur_du_compte(&router, &bob, port).await;
+
+    // La mémoire d'alice est chiffrée, sa clé n'est pas chargée.
+    let compte = dir.path().join("accounts").join("alice");
+    let (trousseau, clé_base) =
+        arcula_server::keyring::Keyring::create("phrase de passe fictive", "recuperation-fictive").unwrap();
+    app.memory("alice").unwrap().export_encrypted(compte.join("chiffree.db"), &clé_base).unwrap();
+    std::fs::rename(compte.join("chiffree.db"), compte.join("arcula.db")).unwrap();
+    for reste in ["arcula.db-wal", "arcula.db-shm"] {
+        let _ = std::fs::remove_file(compte.join(reste));
+    }
+    trousseau.save(&compte).unwrap();
+    assert!(app.memory("alice").is_none());
+
+    let verrouillée = deposer(&router, &alice, "Réunion").await;
+    let suivante = deposer(&router, &bob, "Réunion").await;
+    assert!(arcula_server::voice::worker_step(&app).unwrap(), "le dépôt de bob passe");
+    adresse_de_la_note(&router, &bob, &suivante).await;
+    assert!(!arcula_server::voice::worker_step(&app).unwrap(), "rien d'autre à faire");
+    let (_, attente) = appel(&router, &alice, "GET", &format!("/voice/task/{verrouillée}"), Value::Null).await;
+    assert_eq!(attente["status"], "queued", "{attente}");
+
+    app.unlock_keys.lock().unwrap().insert("alice".into(), clé_base);
+    assert!(arcula_server::voice::worker_step(&app).unwrap());
+    let adresse = adresse_de_la_note(&router, &alice, &verrouillée).await;
+    let (statut, html) = page(&router, Some(&session(&app, "alice")), &adresse).await;
+    assert_eq!(statut, axum::http::StatusCode::OK);
+    assert!(html.contains(PAROLE));
+}

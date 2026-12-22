@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Prepare the Arcula exercise bank from local JSON snapshots, without writing to Arcula."""
+"""Prepare the Scribe exercise bank from local JSON snapshots, without writing to Scribe."""
 # SPDX-License-Identifier: AGPL-3.0-only
 
 import argparse
