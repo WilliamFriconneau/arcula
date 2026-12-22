@@ -7,6 +7,7 @@
 
 import SwiftUI
 import AVFoundation
+import AudioToolbox
 import AppKit
 
 /// Where the sound is written while it is recorded, and what a crash left
