@@ -31,6 +31,16 @@
         }
       }
     },
+    "%lld min %lld s": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "%lld min %lld s"
+          }
+        }
+      }
+    },
     "Adresse du serveur": {
       "localizations": {
         "en": {
@@ -57,6 +67,26 @@
           "stringUnit": {
             "state": "translated",
             "value": "Cancel"
+          }
+        }
+      }
+    },
+    "Arrêter": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Stop"
+          }
+        }
+      }
+    },
+    "Arrêter l'enregistrement": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Stop Recording"
           }
         }
       }
@@ -97,6 +127,16 @@
           "stringUnit": {
             "state": "translated",
             "value": "With a key"
+          }
+        }
+      }
+    },
+    "Ces envois ne partiront pas : %lld. Ceux enregistrés avec le micro n'existent pas ailleurs : ils seront perdus.": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "These sends will not go: %lld. The ones recorded with the microphone do not exist anywhere else: they will be lost."
           }
         }
       }
@@ -341,6 +381,36 @@
         }
       }
     },
+    "Enregistrement du %@ à %@": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Recording from %@ at %@"
+          }
+        }
+      }
+    },
+    "Enregistrer": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Record"
+          }
+        }
+      }
+    },
+    "Enregistrer avec le micro de ce Mac": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Record with this Mac's microphone"
+          }
+        }
+      }
+    },
     "Envoi": {
       "localizations": {
         "en": {
@@ -401,6 +471,16 @@
         }
       }
     },
+    "InfoPlist.NSMicrophoneUsageDescription": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "To turn what you dictate into a written note, Loculus Scribe records this Mac's microphone."
+          }
+        }
+      }
+    },
     "L'accès a été refusé dans le navigateur. Réessayez et choisissez « Autoriser ».": {
       "localizations": {
         "en": {
@@ -417,6 +497,36 @@
           "stringUnit": {
             "state": "translated",
             "value": "The audio will be kept in “%@” with a note for you to fill in, without a transcription."
+          }
+        }
+      }
+    },
+    "L'enregistrement est vide : il n'a pas été gardé.": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "The recording is empty: it was not kept."
+          }
+        }
+      }
+    },
+    "L'enregistrement n'a pas pu être gardé. Vérifiez la place sur le disque, puis réessayez.": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "The recording could not be kept. Check the space on the disk, then try again."
+          }
+        }
+      }
+    },
+    "L'enregistrement n'a pas été gardé": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "The recording was not kept"
           }
         }
       }
@@ -461,6 +571,26 @@
         }
       }
     },
+    "Le micro est refusé": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Microphone Access Denied"
+          }
+        }
+      }
+    },
+    "Le micro n'a pas pu être ouvert. Réessayez, et si cela persiste, vérifiez le micro de ce Mac.": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "The microphone could not be opened. Try again, and if it persists, check this Mac's microphone."
+          }
+        }
+      }
+    },
     "Le serveur n'a pas pu prendre ce fichier. L'envoi reprendra tout seul.": {
       "localizations": {
         "en": {
@@ -491,6 +621,16 @@
         }
       }
     },
+    "Les enregistrements laissés par un arrêt brutal sont repris…": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Recordings left by a sudden stop are picked back up…"
+          }
+        }
+      }
+    },
     "Loculus Scribe": {
       "shouldTranslate": false
     },
@@ -500,6 +640,16 @@
           "stringUnit": {
             "state": "translated",
             "value": "MP3, M4A, AAC, WAV, AIFF, FLAC, OGG, OPUS, CAF or AMR"
+          }
+        }
+      }
+    },
+    "Micro refusé": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Microphone Access Denied"
           }
         }
       }
@@ -520,6 +670,16 @@
           "stringUnit": {
             "state": "translated",
             "value": "Note ready"
+          }
+        }
+      }
+    },
+    "OK": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "OK"
           }
         }
       }
@@ -574,6 +734,26 @@
         }
       }
     },
+    "Ouvrir les Réglages Système": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Open System Settings"
+          }
+        }
+      }
+    },
+    "Ouvrir les Réglages Système, à la ligne du micro": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Open System Settings, at the microphone's line"
+          }
+        }
+      }
+    },
     "Par le navigateur": {
       "localizations": {
         "en": {
@@ -620,6 +800,16 @@
           "stringUnit": {
             "state": "translated",
             "value": "Switch to a Scribe Server?"
+          }
+        }
+      }
+    },
+    "Pour enregistrer, autorisez « Loculus Scribe » à utiliser le micro, dans les Réglages Système, puis réessayez.": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "To record, allow “Loculus Scribe” to use the microphone in System Settings, then try again."
           }
         }
       }
@@ -1000,6 +1190,16 @@
           "stringUnit": {
             "state": "translated",
             "value": "“%@” is not an audio file."
+          }
+        }
+      }
+    },
+    "« %@ » n'existe pas ailleurs : il sera perdu. Le serveur ne l'a pas encore pris.": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "“%@” does not exist anywhere else: it will be lost. The server has not taken it yet."
           }
         }
       }

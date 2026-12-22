@@ -14,6 +14,7 @@ struct ScribeApp: App {
     @StateObject private var session = Vie.session
     @StateObject private var envoi = Vie.envoi
     @StateObject private var dossier = Vie.dossier
+    @StateObject private var micro = Vie.micro
 
     init() {
         #if DEBUG
@@ -34,12 +35,13 @@ struct ScribeApp: App {
                 .environmentObject(session)
                 .environmentObject(envoi)
                 .environmentObject(dossier)
+                .environmentObject(micro)
         }
         .windowResizability(.contentMinSize)
         .defaultSize(width: 560, height: 460)
         .commands {
             CommandGroup(replacing: .newItem) {
-                CommandesFichier(session: session, envoi: envoi, dossier: dossier)
+                CommandesFichier(session: session, envoi: envoi, dossier: dossier, micro: micro)
             }
         }
 
@@ -58,6 +60,7 @@ enum Vie {
     static let session = Session()
     static let envoi = Envoi(session: session)
     static let dossier = Dossier()
+    static let micro = Micro()
 }
 
 /// An app of one window quits with it. A file on its way leaves first: the app
@@ -163,6 +166,15 @@ enum Audio {
 struct RootView: View {
     @AppStorage(Réglages.faits) private var faits = false
     @AppStorage(Réglages.modeDossierSeul) private var dossierSeul = false
+    @EnvironmentObject private var micro: Micro
+
+    private var refusé: Binding<Bool> {
+        Binding(get: { micro.état == .refusé }, set: { if !$0 { micro.redemander() } })
+    }
+
+    private var raté: Binding<Bool> {
+        Binding(get: { micro.échec != nil }, set: { if !$0 { micro.échec = nil } })
+    }
 
     var body: some View {
         Group {
@@ -173,6 +185,24 @@ struct RootView: View {
             } else {
                 ServeurView()
             }
+        }
+        .environmentObject(micro)
+        // What a crash left is taken once, at the launch, whatever the
+        // screen the person lands on.
+        .onAppear { micro.balayerAuLancement() }
+        // The microphone was refused: the way to change the answer, in words.
+        .alert("Le micro est refusé", isPresented: refusé) {
+            Button("Ouvrir les Réglages Système") { micro.ouvrirRéglages() }
+            Button("Annuler", role: .cancel) {}
+        } message: {
+            Text("Pour enregistrer, autorisez « Loculus Scribe » à utiliser le micro, dans les Réglages Système, puis réessayez.")
+        }
+        // A recording that could not be kept is never lost in silence: the
+        // file stays in the recordings folder, and it is said.
+        .alert("L'enregistrement n'a pas été gardé", isPresented: raté) {
+            Button("OK", role: .cancel) {}
+        } message: {
+            Text(micro.échec ?? "")
         }
         .frame(minWidth: 500, maxWidth: .infinity, minHeight: 420, maxHeight: .infinity)
         #if DEBUG
@@ -218,6 +248,7 @@ struct CommandesFichier: View {
     @ObservedObject var session: Session
     @ObservedObject var envoi: Envoi
     @ObservedObject var dossier: Dossier
+    @ObservedObject var micro: Micro
     @AppStorage(Réglages.faits) private var faits = false
     @AppStorage(Réglages.modeDossierSeul) private var dossierSeul = false
 
@@ -241,6 +272,18 @@ struct CommandesFichier: View {
         if !dossierSeul {
             Button("Envoyer maintenant") { envoi.relancer() }
                 .disabled(envoi.attente == 0 || envoi.enCours || session.finie)
+        }
+        // The keyboard has it too: one hand records, without the mouse.
+        if micro.état == .enregistre {
+            Button("Arrêter l'enregistrement") { micro.arrêter(
+                envoi: { envoi.rafraîchir(); envoi.relancer() },
+                dossier: { dossier.rafraîchir() }
+            ) }
+            .keyboardShortcut("r")
+        } else {
+            Button("Enregistrer") { micro.démarrer() }
+                .keyboardShortcut("r")
+                .disabled(!faits || !micro.prêt)
         }
     }
 }
@@ -274,6 +317,8 @@ struct ChoisirUnFichier: View {
                 Button("Choisir un fichier…", action: choisir)
                     .controlSize(.large)
             }
+            // The microphone's button comes beside this one.
+            BoutonMicro().controlSize(.large)
         }
     }
 }
