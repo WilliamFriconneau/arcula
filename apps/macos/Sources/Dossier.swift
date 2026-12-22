@@ -13,6 +13,10 @@ struct NoteDuDossier: Decodable, Identifiable {
     let created_at: Double
     let path: String
     let audio: String?
+    /// Known once transcribed.
+    let duration: String?
+    /// Its audio is not transcribed yet.
+    let waiting: Bool
 
     var id: String { path }
     var fichier: URL { URL(fileURLWithPath: path) }
@@ -38,7 +42,7 @@ final class Dossier: ObservableObject {
         panneau.canChooseDirectories = true
         panneau.canCreateDirectories = true
         panneau.allowsMultipleSelection = false
-        panneau.message = String(localized: "Chaque audio y sera copié avec sa note, sans serveur ni transcription.")
+        panneau.message = String(localized: "Chaque audio y deviendra une note écrite, transcrite sur ce Mac.")
         panneau.prompt = String(localized: "Choisir")
         guard panneau.runModal() == .OK else { return nil }
         return panneau.url?.path
@@ -58,6 +62,7 @@ final class Dossier: ObservableObject {
                 // Another folder was chosen meanwhile: its own answer comes.
                 guard dossier == Réglages.dossier else { return }
                 self.notes = lues
+                Vie.modèle.lire()
             }
         }
     }
@@ -111,14 +116,21 @@ final class Dossier: ObservableObject {
 /// a right click gives the rest.
 struct DossierView: View {
     @EnvironmentObject private var dossier: Dossier
+    @EnvironmentObject private var modèle: Modèle
     @AppStorage(Réglages.dossierMarkdown) private var chemin = ""
 
     var body: some View {
         contenu
             .frame(maxWidth: .infinity, maxHeight: .infinity)
+            .safeAreaInset(edge: .top, spacing: 0) {
+                VStack(spacing: 0) {
+                    BandeauRéunion()
+                    if dossier.notes?.contains(where: { $0.waiting && $0.audio != nil }) == true { BandeauModèle() }
+                }
+            }
             .toolbar {
                 ToolbarItemGroup(placement: .primaryAction) {
-                    BoutonMicro()
+                    if dossier.notes?.isEmpty == false { BoutonRéunion() }
                     if dossier.enCours > 0 {
                         ProgressView().controlSize(.small)
                     }
@@ -151,7 +163,7 @@ struct DossierView: View {
     private var contenu: some View {
         if let notes = dossier.notes {
             if notes.isEmpty {
-                ChoisirUnFichier(suite: String(localized: "L'audio sera rangé dans « \(nom) » avec une note à compléter, sans transcription.")) { déposer() }
+                ChoisirUnFichier(suite: String(localized: "Scribe en fera une note écrite dans « \(nom) », sans rien envoyer hors de ce Mac.")) { déposer() }
             } else {
                 liste(notes)
             }
@@ -180,14 +192,16 @@ struct DossierView: View {
                     Text(note.title).lineLimit(1).truncationMode(.middle)
                     HStack(spacing: 8) {
                         Text(note.date, format: .dateTime.day().month().year().hour().minute())
-                        if note.audio == nil {
-                            Label("Audio absent", systemImage: "speaker.slash")
-                        }
+                        if let durée = note.duration { Text(durée) }
+                        état(de: note)
                     }
                     .font(.callout)
                     .foregroundStyle(.secondary)
                 }
                 Spacer(minLength: 8)
+                if modèle.ratées.contains(note.id) {
+                    Button("Réessayer") { modèle.réessayer(note.id) }
+                }
                 Button("Ouvrir la note") { dossier.ouvrir(note.fichier) }
                     .accessibilityLabel("Ouvrir la note de \(note.title)")
             }
@@ -207,6 +221,22 @@ struct DossierView: View {
             }
         } primaryAction: { ids in
             notes.filter { ids.contains($0.id) }.forEach { dossier.ouvrir($0.fichier) }
+        }
+    }
+
+    @ViewBuilder
+    private func état(de note: NoteDuDossier) -> some View {
+        if note.waiting {
+            if note.audio == nil {
+                Label("Audio absent", systemImage: "speaker.slash")
+            } else if modèle.lue == note.id {
+                Text("Transcription : \(modèle.avancée) %")
+            } else if modèle.ratées.contains(note.id) {
+                Label("Transcription impossible", systemImage: "exclamationmark.triangle.fill")
+                    .symbolRenderingMode(.multicolor)
+            } else {
+                Text("En attente de transcription")
+            }
         }
     }
 

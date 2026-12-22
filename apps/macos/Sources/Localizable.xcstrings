@@ -31,12 +31,12 @@
         }
       }
     },
-    "%lld min %lld s": {
+    "%lld sur %lld": {
       "localizations": {
         "en": {
           "stringUnit": {
             "state": "translated",
-            "value": "%lld min %lld s"
+            "value": "%1$lld of %2$lld"
           }
         }
       }
@@ -81,6 +81,16 @@
         }
       }
     },
+    "Afficher Scribe dans la barre des menus": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Show Scribe in the menu bar"
+          }
+        }
+      }
+    },
     "Afficher dans le Finder": {
       "localizations": {
         "en": {
@@ -101,12 +111,42 @@
         }
       }
     },
+    "Appel %@ en cours": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "%@ call in progress"
+          }
+        }
+      }
+    },
+    "Apps surveillées": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Watched apps"
+          }
+        }
+      }
+    },
     "Arrêter": {
       "localizations": {
         "en": {
           "stringUnit": {
             "state": "translated",
             "value": "Stop"
+          }
+        }
+      }
+    },
+    "Arrêter et quitter": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Stop and Quit"
           }
         }
       }
@@ -121,12 +161,42 @@
         }
       }
     },
+    "Arrêter l'enregistrement et quitter ?": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Stop recording and quit?"
+          }
+        }
+      }
+    },
     "Aucun serveur connecté": {
       "localizations": {
         "en": {
           "stringUnit": {
             "state": "translated",
             "value": "No server connected"
+          }
+        }
+      }
+    },
+    "Aucun son de l'appel pour l'instant : seul le micro est enregistré.": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "No sound from the call so far: only the microphone is being recorded."
+          }
+        }
+      }
+    },
+    "Aucune parole dans cet enregistrement.": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "No speech in this recording."
           }
         }
       }
@@ -141,22 +211,32 @@
         }
       }
     },
-    "Autre serveur ou clé": {
+    "Autoriser l'enregistrement du son dans les Réglages Système": {
       "localizations": {
         "en": {
           "stringUnit": {
             "state": "translated",
-            "value": "Another server or key"
+            "value": "Allow sound recording in System Settings"
           }
         }
       }
     },
-    "Autre serveur ou clé…": {
+    "Autoriser…": {
       "localizations": {
         "en": {
           "stringUnit": {
             "state": "translated",
-            "value": "Another Server or Key…"
+            "value": "Allow…"
+          }
+        }
+      }
+    },
+    "Avec l'icône, Scribe reste ouvert quand vous fermez sa fenêtre et remarque vos appels.": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "With the icon, Scribe stays open when you close its window and notices your calls."
           }
         }
       }
@@ -167,6 +247,16 @@
           "stringUnit": {
             "state": "translated",
             "value": "With a key"
+          }
+        }
+      }
+    },
+    "Ce qui est déjà enregistré est gardé. La note se fera à la prochaine ouverture de Scribe.": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "What is already recorded is kept. The note will be made the next time you open Scribe."
           }
         }
       }
@@ -241,16 +331,6 @@
         }
       }
     },
-    "Changer le droit de la clé": {
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Change the Key’s Rights"
-          }
-        }
-      }
-    },
     "Changer…": {
       "localizations": {
         "en": {
@@ -261,12 +341,12 @@
         }
       }
     },
-    "Chaque audio y sera copié avec sa note, sans serveur ni transcription.": {
+    "Chaque audio y deviendra une note écrite, transcrite sur ce Mac.": {
       "localizations": {
         "en": {
           "stringUnit": {
             "state": "translated",
-            "value": "Each audio file will be copied there with its note, without a server or a transcription."
+            "value": "Each audio file will become a written note there, transcribed on this Mac."
           }
         }
       }
@@ -371,42 +451,12 @@
         }
       }
     },
-    "Connecté à %@": {
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Connected to %@"
-          }
-        }
-      }
-    },
     "Connexion": {
       "localizations": {
         "en": {
           "stringUnit": {
             "state": "translated",
             "value": "Status"
-          }
-        }
-      }
-    },
-    "Connexion à %@ expirée": {
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Session expired on %@"
-          }
-        }
-      }
-    },
-    "Continuer": {
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Continue"
           }
         }
       }
@@ -421,16 +471,6 @@
         }
       }
     },
-    "Dans un dossier, vos audios sont rangés sans être transcrits.": {
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "In a folder, your audio files are kept without being transcribed."
-          }
-        }
-      }
-    },
     "Dossier : %@": {
       "localizations": {
         "en": {
@@ -441,32 +481,12 @@
         }
       }
     },
-    "Dossier des notes": {
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Notes folder"
-          }
-        }
-      }
-    },
     "Dossier introuvable": {
       "localizations": {
         "en": {
           "stringUnit": {
             "state": "translated",
             "value": "Folder Not Found"
-          }
-        }
-      }
-    },
-    "Déposez un fichier audio": {
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Drop an Audio File"
           }
         }
       }
@@ -521,12 +541,32 @@
         }
       }
     },
-    "Enregistrement du %@ à %@": {
+    "En attente de transcription": {
       "localizations": {
         "en": {
           "stringUnit": {
             "state": "translated",
-            "value": "Recording from %@ at %@"
+            "value": "Waiting for transcription"
+          }
+        }
+      }
+    },
+    "Enregistrement arrêté": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Recording stopped"
+          }
+        }
+      }
+    },
+    "Enregistrement commencé": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Recording started"
           }
         }
       }
@@ -541,12 +581,52 @@
         }
       }
     },
-    "Enregistrer avec le micro de ce Mac": {
+    "Enregistrer cette réunion pour en faire une note ?": {
       "localizations": {
         "en": {
           "stringUnit": {
             "state": "translated",
-            "value": "Record with this Mac's microphone"
+            "value": "Record this meeting to turn it into a note?"
+          }
+        }
+      }
+    },
+    "Enregistrer le micro et le son de l'appel": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Record the microphone and the call's sound"
+          }
+        }
+      }
+    },
+    "Enregistrer les appels automatiquement": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Record calls automatically"
+          }
+        }
+      }
+    },
+    "Enregistrer une réunion": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Record Meeting"
+          }
+        }
+      }
+    },
+    "Enregistrez une réunion ou déposez un audio": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Record a Meeting or Drop an Audio File"
           }
         }
       }
@@ -611,12 +691,32 @@
         }
       }
     },
+    "Garder l'audio après la transcription": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Keep the audio after transcription"
+          }
+        }
+      }
+    },
     "Gérer les clés…": {
       "localizations": {
         "en": {
           "stringUnit": {
             "state": "translated",
             "value": "Manage Keys…"
+          }
+        }
+      }
+    },
+    "Ignorer": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Ignore"
           }
         }
       }
@@ -631,22 +731,22 @@
         }
       }
     },
+    "Il reste moins de 3 Go sur ce Mac : libérez de la place avant d'enregistrer une réunion.": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Less than 3 GB is left on this Mac: free up some space before recording a meeting."
+          }
+        }
+      }
+    },
     "Illisible : la copie gardée sur ce Mac est abîmée. Supprimez-la, puis déposez le fichier de nouveau.": {
       "localizations": {
         "en": {
           "stringUnit": {
             "state": "translated",
             "value": "Unreadable: the copy kept on this Mac is damaged. Delete it, then add the file again."
-          }
-        }
-      }
-    },
-    "InfoPlist.NSMicrophoneUsageDescription": {
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "To turn what you dictate into a written note, Loculus Scribe records this Mac's microphone."
           }
         }
       }
@@ -691,12 +791,12 @@
         }
       }
     },
-    "L'audio sera rangé dans « %@ » avec une note à compléter, sans transcription.": {
+    "L'audio reste sur ce Mac et sera repris à la prochaine ouverture de Scribe.": {
       "localizations": {
         "en": {
           "stringUnit": {
             "state": "translated",
-            "value": "The audio will be kept in “%@” with a note for you to fill in, without a transcription."
+            "value": "The audio stays on this Mac and will be picked up the next time you open Scribe."
           }
         }
       }
@@ -711,16 +811,6 @@
         }
       }
     },
-    "L'enregistrement n'a pas pu être gardé. Vérifiez la place sur le disque, puis réessayez.": {
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "The recording could not be kept. Check the space on the disk, then try again."
-          }
-        }
-      }
-    },
     "L'enregistrement n'a pas été gardé": {
       "localizations": {
         "en": {
@@ -731,12 +821,12 @@
         }
       }
     },
-    "La connexion a expiré. Vos fichiers restent gardés ici.": {
+    "L'enregistrement s'est arrêté : le disque de ce Mac est plein. Ce qui a été dit avant est gardé.": {
       "localizations": {
         "en": {
           "stringUnit": {
             "state": "translated",
-            "value": "Your session has expired. Your files are kept here."
+            "value": "The recording stopped: this Mac's disk is full. What was said before is kept."
           }
         }
       }
@@ -757,6 +847,16 @@
           "stringUnit": {
             "state": "translated",
             "value": "Sign-in did not finish. Try again."
+          }
+        }
+      }
+    },
+    "La durée de conservation de l'audio se choisit dans les réglages de votre serveur.": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "How long the audio is kept is set in your server's settings."
           }
         }
       }
@@ -831,18 +931,28 @@
         }
       }
     },
-    "Les enregistrements laissés par un arrêt brutal sont repris…": {
+    "Les autres": {
       "localizations": {
         "en": {
           "stringUnit": {
             "state": "translated",
-            "value": "Recordings left by a sudden stop are picked back up…"
+            "value": "Others"
           }
         }
       }
     },
     "Loculus Scribe": {
       "shouldTranslate": false
+    },
+    "Loculus Scribe, enregistrement en cours": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Loculus Scribe, recording"
+          }
+        }
+      }
     },
     "MP3, M4A, AAC, WAV, AIFF, FLAC, OGG, OPUS, CAF ou AMR": {
       "localizations": {
@@ -854,22 +964,22 @@
         }
       }
     },
-    "Micro refusé": {
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Microphone Access Denied"
-          }
-        }
-      }
-    },
     "Modifier les droits de la clé": {
       "localizations": {
         "en": {
           "stringUnit": {
             "state": "translated",
             "value": "Change the Key’s Rights"
+          }
+        }
+      }
+    },
+    "Moi": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Me"
           }
         }
       }
@@ -924,6 +1034,16 @@
         }
       }
     },
+    "Ouvrir Scribe à l'ouverture de session": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Open Scribe at login"
+          }
+        }
+      }
+    },
     "Ouvrir la note": {
       "localizations": {
         "en": {
@@ -974,16 +1094,6 @@
         }
       }
     },
-    "Ouvrir les Réglages Système, à la ligne du micro": {
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Open System Settings, at the microphone's line"
-          }
-        }
-      }
-    },
     "Où garder vos notes ?": {
       "localizations": {
         "en": {
@@ -1024,32 +1134,72 @@
         }
       }
     },
-    "Pas encore connecté": {
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Not connected yet"
-          }
-        }
-      }
-    },
-    "Passer à un serveur Scribe ?": {
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Switch to a Scribe Server?"
-          }
-        }
-      }
-    },
     "Pour enregistrer, autorisez « Loculus Scribe » à utiliser le micro, dans les Réglages Système, puis réessayez.": {
       "localizations": {
         "en": {
           "stringUnit": {
             "state": "translated",
             "value": "To record, allow “Loculus Scribe” to use the microphone in System Settings, then try again."
+          }
+        }
+      }
+    },
+    "Pour transcrire sur ce Mac, Scribe télécharge une fois son modèle de reconnaissance de la parole.": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "To transcribe on this Mac, Scribe downloads its speech recognition model once."
+          }
+        }
+      }
+    },
+    "Proposer d'enregistrer quand un appel commence": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Offer to record when a call starts"
+          }
+        }
+      }
+    },
+    "Préparation de l'enregistrement…": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Preparing the recording…"
+          }
+        }
+      }
+    },
+    "Prévenez les personnes présentes.": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Let the people present know."
+          }
+        }
+      }
+    },
+    "Prête": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Ready"
+          }
+        }
+      }
+    },
+    "Quitter Loculus Scribe": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Quit Loculus Scribe"
           }
         }
       }
@@ -1124,6 +1274,76 @@
         }
       }
     },
+    "Réglages…": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Settings…"
+          }
+        }
+      }
+    },
+    "Réunion %@": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "%@ meeting"
+          }
+        }
+      }
+    },
+    "Réunion %@ du %@ à %@": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "%1$@ meeting, %2$@ at %3$@"
+          }
+        }
+      }
+    },
+    "Réunion %@ en cours d'enregistrement": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Recording a %@ meeting"
+          }
+        }
+      }
+    },
+    "Réunion du %@ à %@": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Meeting, %1$@ at %2$@"
+          }
+        }
+      }
+    },
+    "Réunion en cours d'enregistrement": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Recording a meeting"
+          }
+        }
+      }
+    },
+    "Réunions": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Meetings"
+          }
+        }
+      }
+    },
     "Saisir l'adresse…": {
       "localizations": {
         "en": {
@@ -1144,6 +1364,16 @@
         }
       }
     },
+    "Scribe en fera une note écrite dans « %@ », sans rien envoyer hors de ce Mac.": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Scribe will turn it into a written note in “%@”, without sending anything off this Mac."
+          }
+        }
+      }
+    },
     "Scribe en fera une note écrite, que vous pourrez ouvrir ici dès qu'elle est prête.": {
       "localizations": {
         "en": {
@@ -1154,12 +1384,12 @@
         }
       }
     },
-    "Scribe en fera une note écrite, à ouvrir ici dès qu'elle est prête.": {
+    "Scribe regarde quelle app utilise le micro, sans rien écouter. L'enregistrement s'arrête à la fin de l'appel, ou après 3 minutes de silence.": {
       "localizations": {
         "en": {
           "stringUnit": {
             "state": "translated",
-            "value": "Scribe will turn it into a written note, to open here as soon as it is ready."
+            "value": "Scribe looks at which app uses the microphone, without listening. Recording stops when the call ends, or after 3 minutes of silence."
           }
         }
       }
@@ -1170,16 +1400,6 @@
           "stringUnit": {
             "state": "translated",
             "value": "Sign In"
-          }
-        }
-      }
-    },
-    "Se connecter…": {
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Sign In…"
           }
         }
       }
@@ -1230,16 +1450,6 @@
           "stringUnit": {
             "state": "translated",
             "value": "Server"
-          }
-        }
-      }
-    },
-    "Serveur : %@": {
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Server: %@"
           }
         }
       }
@@ -1314,7 +1524,7 @@
         }
       }
     },
-    "Terminez la connexion dans la fenêtre du navigateur.": {
+    "Terminez la connexion dans le navigateur.": {
       "localizations": {
         "en": {
           "stringUnit": {
@@ -1324,12 +1534,22 @@
         }
       }
     },
-    "Terminez la connexion dans le navigateur.": {
+    "Toutes": {
       "localizations": {
         "en": {
           "stringUnit": {
             "state": "translated",
-            "value": "Finish signing in using your browser."
+            "value": "All"
+          }
+        }
+      }
+    },
+    "Transcription : %lld %%": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Transcribing: %lld%%"
           }
         }
       }
@@ -1344,12 +1564,52 @@
         }
       }
     },
+    "Transcription impossible": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Transcription failed"
+          }
+        }
+      }
+    },
+    "Transcription sur ce Mac": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Transcription on this Mac"
+          }
+        }
+      }
+    },
     "Transforme vos enregistrements audio en notes écrites.": {
       "localizations": {
         "en": {
           "stringUnit": {
             "state": "translated",
             "value": "Turns your audio recordings into written notes."
+          }
+        }
+      }
+    },
+    "Téléchargement interrompu": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Download interrupted"
+          }
+        }
+      }
+    },
+    "Télécharger (%@)": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Download (%@)"
           }
         }
       }
@@ -1394,26 +1654,6 @@
         }
       }
     },
-    "Utiliser un dossier sur ce Mac…": {
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Use a Folder on This Mac…"
-          }
-        }
-      }
-    },
-    "Utiliser un serveur Scribe": {
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Use a Scribe server"
-          }
-        }
-      }
-    },
     "Utilisé": {
       "localizations": {
         "en": {
@@ -1434,22 +1674,12 @@
         }
       }
     },
-    "Vos notes et vos audios restent dans un dossier de votre choix. Sans serveur, l'audio n'est pas encore transcrit.": {
+    "Vos notes et vos audios vont dans un dossier de votre choix. Ce Mac transcrit, rien n'est envoyé.": {
       "localizations": {
         "en": {
           "stringUnit": {
             "state": "translated",
-            "value": "Your notes and audio files stay in a folder you choose. Without a server, audio is not transcribed yet."
-          }
-        }
-      }
-    },
-    "Vos notes restent dans leur dossier. Les prochains fichiers iront sur le serveur.": {
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Your notes stay in their folder. The next files will go to the server."
+            "value": "Your notes and audio files go to a folder you choose. This Mac transcribes them; nothing is sent."
           }
         }
       }
@@ -1534,12 +1764,32 @@
         }
       }
     },
+    "« %@ » n'a pas pu devenir une note. Son audio est gardé sur ce Mac, dans « %@ ».": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "“%1$@” could not become a note. Its audio is kept on this Mac, in “%2$@”."
+          }
+        }
+      }
+    },
     "« %@ » n'a pas pu être lu ou copié. Vérifiez le fichier et la place sur le disque.": {
       "localizations": {
         "en": {
           "stringUnit": {
             "state": "translated",
             "value": "“%@” could not be read or copied. Check the file and the space on the disk."
+          }
+        }
+      }
+    },
+    "« %@ » n'a pas pu être rangé. Vérifiez la place sur le disque.": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "“%@” could not be stored. Check the space on the disk."
           }
         }
       }

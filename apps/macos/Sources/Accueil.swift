@@ -48,7 +48,7 @@ struct Lieux: View {
     var body: some View {
         Section {
             ligne(.mac, "Sur ce Mac", "laptopcomputer") {
-                Text("Vos notes et vos audios restent dans un dossier de votre choix. Sans serveur, l'audio n'est pas encore transcrit.")
+                Text("Vos notes et vos audios vont dans un dossier de votre choix. Ce Mac transcrit, rien n'est envoyé.")
                 if utilisé == .mac {
                     Text("Dossier : \(FileManager.default.displayName(atPath: dossier))")
                         .help(dossier)

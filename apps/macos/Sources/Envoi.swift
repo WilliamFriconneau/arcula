@@ -330,12 +330,15 @@ struct ServeurView: View {
         // The bar below the title, not above the words in the middle.
         .frame(maxWidth: .infinity, maxHeight: .infinity)
         .safeAreaInset(edge: .top, spacing: 0) {
-            if session.finie { expirée }
+            VStack(spacing: 0) {
+                BandeauRéunion()
+                if session.finie { expirée }
+            }
         }
         .toolbar {
             if !envoi.fichiers.isEmpty {
                 ToolbarItemGroup(placement: .primaryAction) {
-                    BoutonMicro()
+                    BoutonRéunion()
                     Button("Choisir un fichier…", systemImage: "plus") { choisir() }
                         .help("Choisir un fichier audio")
                 }

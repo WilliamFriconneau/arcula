@@ -14,7 +14,10 @@ struct ScribeApp: App {
     @StateObject private var session = Vie.session
     @StateObject private var envoi = Vie.envoi
     @StateObject private var dossier = Vie.dossier
-    @StateObject private var micro = Vie.micro
+    @StateObject private var réunion = Vie.réunion
+    @StateObject private var appels = Vie.appels
+    @StateObject private var modèle = Vie.modèle
+    @AppStorage(Préférences.clefBarre) private var barre = true
 
     init() {
         #if DEBUG
@@ -41,20 +44,31 @@ struct ScribeApp: App {
                 .environmentObject(session)
                 .environmentObject(envoi)
                 .environmentObject(dossier)
-                .environmentObject(micro)
+                .environmentObject(réunion)
+                .environmentObject(appels)
+                .environmentObject(modèle)
         }
         .windowResizability(.contentMinSize)
         .defaultSize(width: 580, height: 600)
         .commands {
             CommandGroup(replacing: .newItem) {
-                CommandesFichier(session: session, envoi: envoi, dossier: dossier, micro: micro)
+                CommandesFichier(session: session, envoi: envoi, dossier: dossier, réunion: réunion)
             }
+        }
+
+        MenuBarExtra(isInserted: $barre) {
+            MenuDeLaBarre(réunion: réunion, appels: appels)
+        } label: {
+            // The state in words too: an icon alone says nothing to VoiceOver.
+            Image(systemName: réunion.état == .enregistre ? "record.circle.fill" : "waveform")
+                .accessibilityLabel(réunion.état == .enregistre ? Text("Loculus Scribe, enregistrement en cours") : Text(verbatim: "Loculus Scribe"))
         }
 
         Settings {
             RéglagesView()
                 .environmentObject(session)
                 .environmentObject(envoi)
+                .environmentObject(modèle)
         }
     }
 }
@@ -66,25 +80,54 @@ enum Vie {
     static let session = Session()
     static let envoi = Envoi(session: session)
     static let dossier = Dossier()
-    static let micro = Micro()
+    static let réunion = Réunion()
+    static let appels = Appels(réunion: réunion)
+    static let modèle = Modèle()
 }
 
-/// An app of one window quits with it. A file on its way leaves first: the app
-/// stays in the Dock until then, and quits by itself.
+/// With its icon in the menu bar, the app stays and notices the calls. Without
+/// it, an app of one window quits with it: a file on its way leaves first, the
+/// app stays in the Dock until then, and quits by itself.
 @MainActor
 final class Veille: NSObject, NSApplicationDelegate {
     private static var fenêtreFermée = false
-    private static var occupée: Bool { Vie.envoi.part || Vie.dossier.enCours > 0 }
+    private static var occupée: Bool {
+        Vie.envoi.part || Vie.dossier.enCours > 0 || Vie.réunion.occupée || Vie.modèle.occupé
+    }
+
+    private static var reste: Bool {
+        Préférences.barre && UserDefaults.standard.bool(forKey: Réglages.faits)
+    }
+
+    func applicationDidFinishLaunching(_ notification: Notification) {
+        Vie.appels.surveiller()
+        Vie.réunion.reprendre()
+        // Without its window, nothing else would ask for the folder.
+        if Réglages.modeDossier { Vie.dossier.rafraîchir() }
+    }
+
+    /// A meeting is never cut without a word.
+    func applicationShouldTerminate(_ sender: NSApplication) -> NSApplication.TerminateReply {
+        guard Vie.réunion.état == .enregistre else { return .terminateNow }
+        let question = NSAlert()
+        question.messageText = String(localized: "Arrêter l'enregistrement et quitter ?")
+        question.informativeText = String(localized: "Ce qui est déjà enregistré est gardé. La note se fera à la prochaine ouverture de Scribe.")
+        question.addButton(withTitle: String(localized: "Arrêter et quitter"))
+        question.addButton(withTitle: String(localized: "Annuler"))
+        guard question.runModal() == .alertFirstButtonReturn else { return .terminateCancel }
+        Vie.réunion.suspendre()
+        return .terminateNow
+    }
 
     func applicationShouldTerminateAfterLastWindowClosed(_ application: NSApplication) -> Bool {
-        Self.fenêtreFermée = Self.occupée
-        return !Self.occupée
+        Self.fenêtreFermée = Self.occupée || Self.reste
+        return !Self.fenêtreFermée
     }
 
     /// Called when a file has left: nothing keeps an app without its window.
     /// Never for a shortcut, which has no window to close.
     static func partir() {
-        guard fenêtreFermée, !occupée else { return }
+        guard fenêtreFermée, !occupée, !reste else { return }
         fenêtreFermée = false
         if !NSApp.windows.contains(where: { $0.isVisible && $0.canBecomeMain }) { NSApp.terminate(nil) }
     }
@@ -93,12 +136,24 @@ final class Veille: NSObject, NSApplicationDelegate {
 /// The app's own folder in Application Support: only what waits lives there,
 /// never a key.
 enum Endroit {
-    static let outbox: String = {
+    static let base: URL = {
         let base = FileManager.default.urls(for: .applicationSupportDirectory, in: .userDomainMask)[0]
             .appendingPathComponent("Loculus Scribe", isDirectory: true)
         try? FileManager.default.createDirectory(at: base, withIntermediateDirectories: true)
-        return base.appendingPathComponent("outbox", isDirectory: true).path
+        return base
     }()
+
+    static let outbox = base.appendingPathComponent("outbox", isDirectory: true).path
+    /// The meetings being recorded, or not yet handed over.
+    static let enregistrements = base.appendingPathComponent("enregistrements", isDirectory: true)
+
+    /// What the disk can still take; `nil` when it does not say.
+    static var libre: Int64? {
+        // Asked again each time: a URL remembers its first answer.
+        try? URL(fileURLWithPath: base.path)
+            .resourceValues(forKeys: [.volumeAvailableCapacityForImportantUsageKey])
+            .volumeAvailableCapacityForImportantUsage
+    }
 }
 
 /// What the app keeps in its settings. How it gets in lives in the Keychain,
@@ -172,14 +227,10 @@ enum Audio {
 struct RootView: View {
     @AppStorage(Réglages.faits) private var faits = false
     @AppStorage(Réglages.modeDossierSeul) private var dossierSeul = false
-    @EnvironmentObject private var micro: Micro
-
-    private var refusé: Binding<Bool> {
-        Binding(get: { micro.état == .refusé }, set: { if !$0 { micro.redemander() } })
-    }
+    @EnvironmentObject private var réunion: Réunion
 
     private var raté: Binding<Bool> {
-        Binding(get: { micro.échec != nil }, set: { if !$0 { micro.échec = nil } })
+        Binding(get: { réunion.échec != nil }, set: { if !$0 { réunion.échec = nil } })
     }
 
     var body: some View {
@@ -192,13 +243,9 @@ struct RootView: View {
                 ServeurView()
             }
         }
-        .environmentObject(micro)
-        // What a crash left is taken once, at the launch, whatever the
-        // screen the person lands on.
-        .onAppear { micro.balayerAuLancement() }
         // The microphone was refused: the way to change the answer, in words.
-        .alert("Le micro est refusé", isPresented: refusé) {
-            Button("Ouvrir les Réglages Système") { micro.ouvrirRéglages() }
+        .alert("Le micro est refusé", isPresented: $réunion.refusé) {
+            Button("Ouvrir les Réglages Système") { ouvrirRéglages("Privacy_Microphone") }
             Button("Annuler", role: .cancel) {}
         } message: {
             Text("Pour enregistrer, autorisez « Loculus Scribe » à utiliser le micro, dans les Réglages Système, puis réessayez.")
@@ -208,7 +255,7 @@ struct RootView: View {
         .alert("L'enregistrement n'a pas été gardé", isPresented: raté) {
             Button("OK", role: .cancel) {}
         } message: {
-            Text(micro.échec ?? "")
+            Text(réunion.échec ?? "")
         }
         // The first screen shows its three places at once.
         .frame(minWidth: 520, maxWidth: .infinity, minHeight: faits ? 420 : 580, maxHeight: .infinity)
@@ -255,7 +302,7 @@ struct CommandesFichier: View {
     @ObservedObject var session: Session
     @ObservedObject var envoi: Envoi
     @ObservedObject var dossier: Dossier
-    @ObservedObject var micro: Micro
+    @ObservedObject var réunion: Réunion
     @AppStorage(Réglages.faits) private var faits = false
     @AppStorage(Réglages.modeDossierSeul) private var dossierSeul = false
 
@@ -281,22 +328,20 @@ struct CommandesFichier: View {
                 .disabled(envoi.attente == 0 || envoi.enCours || session.finie)
         }
         // The keyboard has it too: one hand records, without the mouse.
-        if micro.état == .enregistre {
-            Button("Arrêter l'enregistrement") { micro.arrêter(
-                envoi: { envoi.rafraîchir(); envoi.relancer() },
-                dossier: { dossier.rafraîchir() }
-            ) }
-            .keyboardShortcut("r")
-        } else {
-            Button("Enregistrer") { micro.démarrer() }
+        if réunion.état == .enregistre {
+            Button("Arrêter l'enregistrement") { réunion.arrêter() }
                 .keyboardShortcut("r")
-                .disabled(!faits || !micro.prêt)
+        } else {
+            Button("Enregistrer une réunion") { réunion.démarrer(Vie.appels.appel) }
+                .keyboardShortcut("r")
+                .disabled(!faits || réunion.état == .ouverture)
         }
     }
 }
 
-/// The empty screen of both modes: one thing to do, and what it takes.
+/// The empty screen of both modes: a meeting to record, or an audio to drop.
 struct ChoisirUnFichier: View {
+    @EnvironmentObject private var réunion: Réunion
     let suite: String
     /// One main action at a time: not when something else comes first.
     var principale = true
@@ -306,7 +351,7 @@ struct ChoisirUnFichier: View {
         ContentUnavailableView {
             Label {
                 // The system greys this title, as if nothing could be done.
-                Text("Déposez un fichier audio").foregroundStyle(.primary)
+                Text("Enregistrez une réunion ou déposez un audio").foregroundStyle(.primary)
             } icon: {
                 Image(systemName: "waveform")
             }
@@ -315,15 +360,16 @@ struct ChoisirUnFichier: View {
             Text(Audio.formats)
                 .font(.callout)
         } actions: {
-            if principale {
-                Button("Choisir un fichier…", action: choisir)
+            if principale, réunion.état != .enregistre {
+                BoutonRéunion()
                     .buttonStyle(.borderedProminent)
                     .controlSize(.large)
             } else {
-                Button("Choisir un fichier…", action: choisir)
+                BoutonRéunion()
                     .controlSize(.large)
             }
-            BoutonMicro().controlSize(.large)
+            Button("Choisir un fichier…", action: choisir)
+                .controlSize(.large)
         }
     }
 }

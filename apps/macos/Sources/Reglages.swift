@@ -7,7 +7,7 @@ import AppKit
 
 /// The settings' two pages.
 enum Page: String {
-    case stockage, serveur
+    case stockage, serveur, réunions
 
     static let choisie = "page-des-réglages"
 }
@@ -20,6 +20,10 @@ struct RéglagesView: View {
         TabView(selection: $page) {
             Tab("Stockage", systemImage: "externaldrive", value: Page.stockage) {
                 Form { Lieux() }
+                    .modifier(PageDeRéglages())
+            }
+            Tab("Réunions", systemImage: "person.2.wave.2", value: Page.réunions) {
+                PageRéunions()
                     .modifier(PageDeRéglages())
             }
             Tab("Serveur", systemImage: "server.rack", value: Page.serveur) {
