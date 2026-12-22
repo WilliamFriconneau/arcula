@@ -1,5 +1,5 @@
-//! Tampon frontal d'Arcula : un processus distinct qui reste debout quand Arcula est figee,
-//! redemarre ou en deploiement. Tout passe tel quel quand Arcula repond. Quand elle ne repond
+//! Tampon frontal de Scribe : un processus distinct qui reste debout quand Scribe est fige,
+//! redemarre ou en deploiement. Tout passe tel quel quand Scribe repond. Quand il ne repond
 //! pas, les ecritures sont mises en attente sur disque (SQLite synchronous=FULL + fichiers
 //! fsyncs, ordre conserve) puis rejouees dans l'ordre des son retour, avec un identifiant de
 //! file que le serveur utilise pour ne jamais appliquer deux fois la meme ecriture.
@@ -29,12 +29,12 @@ const HOP: [&str; 9] = [
 
 #[derive(Clone)]
 pub struct Config {
-    /// Adresse d'Arcula, par exemple `127.0.0.1:8792`.
+    /// Adresse de Scribe, par exemple `127.0.0.1:8792`.
     pub upstream: String,
     pub dir: PathBuf,
     pub max_bytes: u64,
     pub max_age: Duration,
-    /// Delai de reponse d'Arcula pour une ecriture avant de la mettre en attente.
+    /// Delai de reponse de Scribe pour une ecriture avant de la mettre en attente.
     pub forward_timeout: Duration,
     pub replay_every: Duration,
     /// Commande lancee (sh -c) quand la file approche de ses plafonds ou qu'un rejeu echoue.
@@ -370,7 +370,7 @@ impl Buffer {
         })
     }
 
-    /// Rejoue la file dans l'ordre. S'arrete au premier echec temporaire (Arcula de nouveau
+    /// Rejoue la file dans l'ordre. S'arrete au premier echec temporaire (Scribe de nouveau
     /// indisponible) ; un refus definitif va dans la file d'echecs et le rejeu continue.
     pub async fn drain(&self) {
         while let Some(job) = self.queue.next_pending() {
@@ -527,7 +527,7 @@ fn queued_mcp(id: &str, rpc_id: &Value) -> Response {
 }
 
 enum Kind {
-    /// Ecriture a mettre en attente si Arcula ne repond pas ; porte l'id JSON-RPC pour MCP.
+    /// Ecriture a mettre en attente si Scribe ne repond pas ; porte l'id JSON-RPC pour MCP.
     Write(Option<Value>),
     Other,
 }

@@ -1445,7 +1445,7 @@ impl Store {
         Ok(())
     }
 
-    /// Compte Arcula lie a un identifiant Loculus (le `sub` du jeton d'identite).
+    /// Compte Scribe lie a un identifiant Loculus (le `sub` du jeton d'identite).
     pub fn identity_account(&self, sub: &str) -> Result<Option<String>> {
         self.conn
             .query_row("SELECT account FROM identities WHERE sub = ?1", params![sub], |row| row.get(0))
