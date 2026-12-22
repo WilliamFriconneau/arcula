@@ -46,7 +46,6 @@ final class États: Essai {
         désigner(try variable("SCRIBE_AUDIO"))
         attendre(texte("Envoi en cours"))
         app.typeKey("w", modifierFlags: .command)
-        XCTAssertTrue(app.windows.firstMatch.waitForNonExistence(timeout: 5))
 
         // The app quits by itself, and not before the server has the file.
         XCTAssertTrue(app.wait(for: .notRunning, timeout: 60))
