@@ -21,9 +21,15 @@ struct ScribeApp: App {
         if CommandLine.arguments.contains("-comme-neuve") {
             Trousseau.effacer()
             Réglages.recommencer()
+            UserDefaults.standard.removeObject(forKey: Page.choisie)
             try? FileManager.default.removeItem(atPath: Endroit.outbox)
             // Everything was set, and the access is gone.
             if CommandLine.arguments.contains("-acces-perdu") { Réglages.utiliserServeur() }
+            // Signed in before the service changed its address.
+            if CommandLine.arguments.contains("-acces-ancien") {
+                _ = Trousseau.mettre(#"{"server":"https://arcula.loculus.dev","bearer":"essai","expires_at":0}"#)
+                Réglages.utiliserServeur()
+            }
         }
         #endif
     }
@@ -36,7 +42,7 @@ struct ScribeApp: App {
                 .environmentObject(dossier)
         }
         .windowResizability(.contentMinSize)
-        .defaultSize(width: 560, height: 460)
+        .defaultSize(width: 580, height: 600)
         .commands {
             CommandGroup(replacing: .newItem) {
                 CommandesFichier(session: session, envoi: envoi, dossier: dossier)
@@ -174,7 +180,8 @@ struct RootView: View {
                 ServeurView()
             }
         }
-        .frame(minWidth: 500, maxWidth: .infinity, minHeight: 420, maxHeight: .infinity)
+        // The first screen shows its three places at once.
+        .frame(minWidth: 520, maxWidth: .infinity, minHeight: faits ? 420 : 580, maxHeight: .infinity)
         #if DEBUG
         .onAppear {
             // The trial looks at both appearances on one machine.

@@ -81,9 +81,16 @@ enum Panne: Equatable {
 final class Session: ObservableObject {
     /// Where « Se connecter » goes: the service, unless another way is chosen.
     static let adresseParDéfaut =
-        UserDefaults.standard.string(forKey: "serveur-par-defaut") ?? "https://arcula.loculus.dev"
+        UserDefaults.standard.string(forKey: "serveur-par-defaut") ?? "https://scribe.loculus.dev"
     private static let schéma = "dev.scribe.loculus-scribe"
     private static let retour = "dev.scribe.loculus-scribe:/connexion"
+
+    /// What the server said when it was last asked: only an answer makes it
+    /// good, never the mere fact of holding an access.
+    enum Liaison: Equatable {
+        case inconnue, vérification, bonne
+        case panne(Panne)
+    }
 
     /// An address as a person says it: without `https://`.
     static func nom(_ adresse: String) -> String {
@@ -95,14 +102,33 @@ final class Session: ObservableObject {
     /// waits stays.
     @Published private(set) var finie = false
     @Published private(set) var enCours = false
+    @Published private(set) var liaison = Liaison.inconnue
+    /// The account the access is for, once the server said it.
+    @Published private(set) var compte: String?
+    /// How many sign-ins came to their end: closing the page is not one.
+    private(set) var arrivées = 0
+    /// Another server takes the place of the one at hand: what was sent there
+    /// is no longer followed.
+    var changement: (() -> Void)?
     /// Which sign-in is under way: the answer to one given up is not kept.
     private var essai = 0
     private var navigateur: Navigateur?
+    private var renouvellement: Task<Bool, Never>?
+    private var question = 0
 
     init() {
-        accès = Trousseau.lire().flatMap(Accès.init)
+        accès = Trousseau.lire().map(Self.suivi).flatMap(Accès.init)
         // Everything was set, and the Keychain lost it: say so, do not start over.
         finie = accès == nil && UserDefaults.standard.bool(forKey: Réglages.faits) && !Réglages.modeDossier
+    }
+
+    /// The service changed its address: the access goes with it, and nobody
+    /// signs in again. It works even when the Keychain does not take it now:
+    /// the next launch tries once more.
+    private static func suivi(_ texte: String) -> String {
+        guard let neuf = Cœur.lireIci(Réponse.self, { scribe_access_moved(texte) })?.access else { return texte }
+        _ = Trousseau.mettre(neuf)
+        return neuf
     }
 
     /// Signs in on the server's own page. `nil` when it worked, or when the
@@ -164,7 +190,22 @@ final class Session: ObservableObject {
 
     /// Before anything is sent: an access about to end is renewed. False when
     /// nothing can be sent now; `finie` says whether it is for good.
+    /// One at a time: a renewal ends the access before it, so two at once would
+    /// sign the person out.
     func prête(forcer: Bool = false) async -> Bool {
+        let avant = accès?.texte
+        while let autre = renouvellement { _ = await autre.value }
+        // The one just waited for brought the new access.
+        if forcer, accès?.texte != avant { return accès != nil && !finie }
+        let tâche = Task {
+            defer { renouvellement = nil }
+            return await renouveler(forcer)
+        }
+        renouvellement = tâche
+        return await tâche.value
+    }
+
+    private func renouveler(_ forcer: Bool) async -> Bool {
         guard let ancien = accès, !finie else { return false }
         let texte = ancien.texte
         guard let réponse = await Cœur.lire(Réponse.self, { scribe_access_renew(texte, forcer ? 1 : 0) }) else {
@@ -182,11 +223,47 @@ final class Session: ObservableObject {
         return réponse.error == nil
     }
 
+    /// Asks the server whether it still lets the app in, and for whom.
+    func vérifier() async {
+        guard accès != nil, !finie else { return }
+        question += 1
+        let mienne = question
+        liaison = .vérification
+        _ = await prête()
+        var lu = await demanderLeCompte()
+        // Refused in spite of a good date: ask once for a new access.
+        if lu?.error == "key", await prête(forcer: true) { lu = await demanderLeCompte() }
+        guard mienne == question else { return }
+        if let nom = lu?.account {
+            compte = nom
+            liaison = .bonne
+        } else {
+            liaison = .panne(.code(lu?.error ?? ""))
+        }
+    }
+
+    private struct Compte: Decodable {
+        let account: String?
+        let error: String?
+    }
+
+    private func demanderLeCompte() async -> Compte? {
+        guard let texte = accès?.texte else { return nil }
+        return await Cœur.lire(Compte.self) { scribe_account(texte) }
+    }
+
+    private func oublierLaRéponse() {
+        question += 1
+        liaison = .inconnue
+        compte = nil
+    }
+
     func quitter() {
         guard let texte = accès?.texte else { return }
         Trousseau.effacer()
         accès = nil
         finie = false
+        oublierLaRéponse()
         Task.detached { scribe_sign_out(texte) }
     }
 
@@ -201,7 +278,19 @@ final class Session: ObservableObject {
             if let texte = réponse?.access { Task.detached { scribe_sign_out(texte) } }
             return nil
         }
-        return garder(réponse)
+        let ancien = accès
+        let panne = garder(réponse)
+        // Nothing new came: the access at hand stays as it was.
+        guard let neuf = accès, neuf.texte == réponse?.access else { return panne }
+        arrivées += 1
+        oublierLaRéponse()
+        if let ancien, ancien.texte != neuf.texte {
+            // Its own server ends it: nothing is left open behind. A key is
+            // the person's, and stays.
+            if !ancien.parClé { Task.detached { scribe_sign_out(ancien.texte) } }
+            if ancien.serveur != neuf.serveur { changement?() }
+        }
+        return panne
     }
 
     private func garder(_ réponse: Réponse?) -> Panne? {

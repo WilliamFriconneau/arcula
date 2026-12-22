@@ -172,6 +172,38 @@ fn se_deconnecter_finit_l_acces_sur_le_serveur() {
 }
 
 #[test]
+fn le_serveur_dit_quel_compte_c_est() {
+    let (_app, base, key) = serveur();
+    let access = connecté(&base);
+    assert_eq!(connexion::account(&access).as_deref(), Ok("alice"));
+    let clé = connexion::with_key(&base, &key).unwrap();
+    assert_eq!(connexion::account(&clé).as_deref(), Ok("alice"));
+    connexion::revoke(&access);
+    assert_eq!(connexion::account(&access), Err(Failure::Key));
+    let loin = Access { server: "http://127.0.0.1:1".into(), ..clé.clone() };
+    assert_eq!(connexion::account(&loin), Err(Failure::Unreachable));
+    let site = servir(axum::Router::new().fallback(|| async { "<html>" }));
+    assert_eq!(connexion::account(&Access { server: site, ..clé }), Err(Failure::NotScribe));
+}
+
+#[test]
+fn l_acces_suit_le_service_a_sa_nouvelle_adresse() {
+    let ancien = Access {
+        server: "https://arcula.loculus.dev".into(),
+        bearer: "aro_a".into(),
+        client_id: Some("c".into()),
+        refresh: Some("r".into()),
+        expires_at: NOW,
+    };
+    let neuf = connexion::moved(&ancien).unwrap();
+    assert_eq!(neuf, Access { server: "https://scribe.loculus.dev".into(), ..ancien });
+    // Once there, or anywhere else, it stays.
+    assert_eq!(connexion::moved(&neuf), None);
+    let ailleurs = Access { server: "https://scribe.example.net".into(), ..neuf };
+    assert_eq!(connexion::moved(&ailleurs), None);
+}
+
+#[test]
 fn seul_le_mot_du_serveur_finit_un_acces() {
     let access = |server: String| Access {
         server,

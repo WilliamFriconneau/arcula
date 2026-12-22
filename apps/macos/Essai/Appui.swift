@@ -35,25 +35,33 @@ class Essai: XCTestCase {
         app.launchArguments = habituels
     }
 
-    /// Signs in with the key, up to the main screen.
-    func entrerAvecLaClé() throws {
-        let autre = lien("Autre serveur ou clé…", "Another Server or Key…")
+    /// The sheet for another server, with the trial's address in it; its key
+    /// is still to type.
+    func ouvrirUnAutreServeur() throws -> XCUIElement {
+        let autre = bouton("Saisir l'adresse…", "Enter Address…")
         attendre(autre)
         autre.click()
         let clé = app.secureTextFields.firstMatch
         attendre(clé)
-        écrire(clé, try variable("SCRIBE_KEY"))
+        écrire(app.sheets.textFields.firstMatch, try variable("SCRIBE_BASE"))
+        return clé
+    }
+
+    /// Signs in with the key, up to the main screen.
+    func entrerAvecLaClé() throws {
+        écrire(try ouvrirUnAutreServeur(), try variable("SCRIBE_KEY"))
         app.typeKey(.return, modifierFlags: [])
-        let continuer = bouton("Continuer", "Continue")
-        attendre(continuer)
-        continuer.click()
         attendre(bouton("Choisir un fichier…", "Choose File…"))
     }
 
-    /// The app again, with something added for this launch only.
-    func relancer(_ arguments: [String] = [], montrer fichiers: String? = nil) {
+    /// The app again, with something added for this launch only; `service`
+    /// when it must know its real address, not the trial's.
+    func relancer(_ arguments: [String] = [], montrer fichiers: String? = nil, service: Bool = false) {
         app.terminate()
         let habituels = app.launchArguments
+        if service, let rang = app.launchArguments.firstIndex(of: "-serveur-par-defaut") {
+            app.launchArguments.removeSubrange(rang...(rang + 1))
+        }
         app.launchArguments += arguments
         app.launchEnvironment["SCRIBE_FICHIERS_MONTRES"] = fichiers
         app.launch()
@@ -71,11 +79,6 @@ class Essai: XCTestCase {
         app.windows.buttons[mot(français, anglaisMot)].firstMatch
     }
 
-    /// A button drawn as a link is a link for the system.
-    func lien(_ français: String, _ anglaisMot: String) -> XCUIElement {
-        app.links[mot(français, anglaisMot)].firstMatch
-    }
-
     func attendre(_ élément: XCUIElement, _ secondes: TimeInterval = 20, _ ligne: UInt = #line) {
         if !élément.waitForExistence(timeout: secondes) {
             capture("echec")
@@ -89,10 +92,25 @@ class Essai: XCTestCase {
         ).firstMatch
     }
 
+    /// A sheet takes a moment to come down. Clicked before, its field sends the
+    /// trial after whatever else is on the desk, widgets included; and the
+    /// system may show its passwords over a field: the keys go to the app.
     func écrire(_ champ: XCUIElement, _ valeur: String) {
+        attendre(champ)
+        let limite = Date().addingTimeInterval(5)
+        while !champ.isHittable, Date() < limite { usleep(100_000) }
+        usleep(400_000)
         champ.click()
-        champ.typeKey("a", modifierFlags: .command)
-        champ.typeText(valeur)
+        app.typeKey("a", modifierFlags: .command)
+        app.typeText(valeur)
+    }
+
+    /// The settings, on one of their pages.
+    func réglages(_ français: String, _ anglaisMot: String) {
+        app.typeKey(",", modifierFlags: .command)
+        let page = bouton(français, anglaisMot)
+        attendre(page)
+        page.click()
     }
 
     /// The system's own panel, by the keyboard: go to a path, then accept.

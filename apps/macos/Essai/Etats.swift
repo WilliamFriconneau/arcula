@@ -12,6 +12,19 @@ final class États: Essai {
         try lancer(anglais: anglais, sombre: sombre)
         try entrerAvecLaClé()
 
+        // Signed in elsewhere than the service: that place is the one in use,
+        // and going to the other says what becomes of the notes.
+        relancer(service: true)
+        réglages("Stockage", "Storage")
+        let service = bouton("Se connecter", "Sign In")
+        attendre(service)
+        capture("e0-autre-serveur", service)
+        service.click()
+        let garder = bouton("Annuler", "Cancel")
+        attendre(garder)
+        capture("e0a-changer-de-serveur", garder, seul: app.sheets.firstMatch)
+        garder.click()
+
         relancer(montrer: Self.fichiers)
         attendre(texte(mot("aucune parole", "no speech")))
         attendre(texte(mot("le serveur ne répond pas", "the server is not answering")))
@@ -31,12 +44,27 @@ final class États: Essai {
         // Everything was set, and the access is gone.
         relancer(["-comme-neuve", "-acces-perdu"])
         attendre(bouton("Se reconnecter", "Sign In Again"))
-        attendre(bouton("Autre serveur ou clé…", "Another Server or Key…"))
+        attendre(bouton("Un autre serveur…", "Another Server…"))
         capture("e3-connexion-expiree")
 
         relancer(["-réglages-faits", "YES", "-mode-dossier-seul", "YES", "-dossier-markdown", "/introuvable"])
         attendre(texte(mot("Dossier introuvable", "Folder Not Found")))
         capture("e4-dossier-introuvable")
+
+        // The service at its own address, as anyone gets it.
+        relancer(["-comme-neuve"], service: true)
+        attendre(texte("scribe.loculus.dev"))
+        XCTAssertFalse(texte("Arcula").exists || texte("arcula").exists)
+        capture("e5-premier-lancement-du-service")
+
+        // Signed in before the service moved: still in, at the new address.
+        relancer(["-comme-neuve", "-acces-ancien"], service: true)
+        attendre(bouton("Choisir un fichier…", "Choose File…"))
+        réglages("Stockage", "Storage")
+        attendre(bouton("Choisir un dossier…", "Choose Folder…"))
+        XCTAssertFalse(bouton("Se connecter", "Sign In").exists)
+        XCTAssertFalse(texte("Arcula").exists || texte("arcula").exists)
+        capture("e6-adresse-suivie", bouton("Choisir un dossier…", "Choose Folder…"))
     }
 
     func testFermerPendantUnEnvoi() async throws {

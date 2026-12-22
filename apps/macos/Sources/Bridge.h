@@ -28,6 +28,11 @@ char *scribe_key_access(const char *server, const char *key);
 /// {"access"} to keep in place of the old one, {} when the old one still
 /// does, or {"error"}.
 char *scribe_access_renew(const char *access, int force);
+/// The same access at the service's present address: {"access"} to keep in
+/// place of the old one, or {} when it did not move.
+char *scribe_access_moved(const char *access);
+/// Whose access it is, asked to the server: {"account"} or {"error"}.
+char *scribe_account(const char *access);
 /// Leaves the server: the access ends there, then the outbox keeps only what
 /// waits.
 void scribe_sign_out(const char *access);
