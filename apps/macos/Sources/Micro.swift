@@ -43,8 +43,13 @@ final class SourceMicro: SourceSon {
     private var enregistreur: AVAudioRecorder?
 
     func demarrer(vers: URL) throws {
+        // Linear PCM in a CAF: the format is the sound, the container is the
+        // file (kAudioFileCAFType, which AVAudioRecorder also infers from
+        // the .caf name); a CAF takes a data chunk of unknown length, so a
+        // recording stopped by a crash stays readable.
         let réglages: [String: Any] = [
-            AVFormatIDKey: kAudioFormatCAF,
+            AVFormatIDKey: kAudioFormatLinearPCM,
+            AVFileTypeKey: kAudioFileCAFType,
             AVSampleRateKey: 16_000,
             AVNumberOfChannelsKey: 1,
             AVLinearPCMBitDepthKey: 16,
