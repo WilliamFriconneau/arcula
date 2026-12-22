@@ -97,6 +97,7 @@ final class Session: ObservableObject {
     @Published private(set) var enCours = false
     /// Which sign-in is under way: the answer to one given up is not kept.
     private var essai = 0
+    private var navigateur: Navigateur?
 
     init() {
         accès = Trousseau.lire().flatMap(Accès.init)
@@ -106,7 +107,7 @@ final class Session: ObservableObject {
 
     /// Signs in on the server's own page. `nil` when it worked, or when the
     /// person closed the page: that is an answer too.
-    func parNavigateur(_ serveur: String, _ navigateur: WebAuthenticationSession) async -> Panne? {
+    func parNavigateur(_ serveur: String) async -> Panne? {
         struct Début: Decodable {
             let url: String?
             let pending: String?
@@ -124,7 +125,9 @@ final class Session: ObservableObject {
         guard mien == essai else { return nil }
         let réponse: URL
         do {
-            réponse = try await navigateur.authenticate(using: page, callbackURLScheme: Self.schéma)
+            let ouvert = Navigateur()
+            navigateur = ouvert
+            réponse = try await ouvert.ouvrir(page, Self.schéma)
         } catch let erreur as ASWebAuthenticationSessionError where erreur.code == .canceledLogin {
             return nil
         } catch {
@@ -145,6 +148,8 @@ final class Session: ObservableObject {
     func annuler() {
         essai += 1
         enCours = false
+        navigateur?.fermer()
+        navigateur = nil
     }
 
     private func commencer() -> Int {
@@ -213,6 +218,46 @@ final class Session: ObservableObject {
         accès = neuf
         finie = false
         return gardé ? nil : .trousseau
+    }
+}
+
+/// The system's sign-in window. SwiftUI's own way opens it too, but leaves it
+/// there when the person gives up in the app.
+@MainActor
+private final class Navigateur: NSObject, ASWebAuthenticationPresentationContextProviding {
+    private var fenêtre: ASWebAuthenticationSession?
+    private var suite: CheckedContinuation<URL, Error>?
+
+    func ouvrir(_ page: URL, _ schéma: String) async throws -> URL {
+        try await withCheckedThrowingContinuation { suite in
+            self.suite = suite
+            let fenêtre = ASWebAuthenticationSession(url: page, callback: .customScheme(schéma)) { @Sendable url, erreur in
+                Task { @MainActor in self.répondre(url, erreur) }
+            }
+            fenêtre.presentationContextProvider = self
+            self.fenêtre = fenêtre
+            if !fenêtre.start() { répondre(nil, nil) }
+        }
+    }
+
+    func fermer() {
+        fenêtre?.cancel()
+        répondre(nil, ASWebAuthenticationSessionError(.canceledLogin))
+    }
+
+    /// Once only: the system may answer too after `fermer`.
+    private func répondre(_ url: URL?, _ erreur: Error?) {
+        if let url {
+            suite?.resume(returning: url)
+        } else {
+            suite?.resume(throwing: erreur ?? ASWebAuthenticationSessionError(.presentationContextInvalid))
+        }
+        suite = nil
+        fenêtre = nil
+    }
+
+    func presentationAnchor(for session: ASWebAuthenticationSession) -> ASPresentationAnchor {
+        NSApp.keyWindow ?? NSApp.mainWindow ?? NSApp.windows.first ?? ASPresentationAnchor()
     }
 }
 

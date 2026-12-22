@@ -22,6 +22,8 @@ struct ScribeApp: App {
             Trousseau.effacer()
             Réglages.recommencer()
             try? FileManager.default.removeItem(atPath: Endroit.outbox)
+            // Everything was set, and the access is gone.
+            if CommandLine.arguments.contains("-acces-perdu") { Réglages.utiliserServeur() }
         }
         #endif
     }

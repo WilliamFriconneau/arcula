@@ -27,9 +27,8 @@ final class États: Essai {
         capture("e2-supprimer", annuler, seul: app.sheets.firstMatch)
         annuler.click()
 
-        // Everything was set, and the access is gone. Each argument has its
-        // value: a word left over would be a file to open.
-        relancer(["-comme-neuve", "YES", "-réglages-faits", "YES"])
+        // Everything was set, and the access is gone.
+        relancer(["-comme-neuve", "-acces-perdu"])
         attendre(bouton("Se reconnecter", "Sign In Again"))
         attendre(bouton("Autre serveur ou clé…", "Another Server or Key…"))
         capture("e3-connexion-expiree")
@@ -80,6 +79,10 @@ final class États: Essai {
         app.activate()
         renoncer.click()
         attendre(connecter)
+        // The system's question goes with it, even when it was still to come.
+        sleep(8)
+        let système = XCUIApplication(bundleIdentifier: "com.apple.UserNotificationCenter")
+        XCTAssertFalse(système.windows.buttons.firstMatch.exists, "la question du système est restée")
         // Another way in still works after that.
         try entrerAvecLaClé()
     }
