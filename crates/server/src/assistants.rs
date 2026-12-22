@@ -356,7 +356,12 @@ fn guide(kind: Kind, base: &str, language: Language) -> String {
                     "{}<pre data-copy>gemini mcp add --transport http arcula {shown}</pre>",
                     language.text(i18n::GUIDE_COPY_COMMAND)
                 ),
-                language.text(i18n::GUIDE_GEMINI_CLI_STEP_2).to_string(),
+                // The command itself is not translated: it is what the person
+                // types in the terminal.
+                format!(
+                    "{}<pre data-copy>/mcp auth arcula</pre>",
+                    language.text(i18n::GUIDE_GEMINI_CLI_STEP_2)
+                ),
                 authorize,
             ]),
             format!(
