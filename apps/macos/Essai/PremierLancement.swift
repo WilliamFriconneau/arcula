@@ -75,7 +75,7 @@ final class PremierLancement: Essai {
         quitter.click()
         let confirmer = bouton("Se déconnecter", "Sign Out")
         attendre(confirmer)
-        capture("9-se-deconnecter", confirmer)
+        capture("9-se-deconnecter", confirmer, seul: app.sheets.firstMatch)
         confirmer.click()
         attendre(connecter)
     }

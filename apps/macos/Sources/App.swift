@@ -15,6 +15,14 @@ struct ScribeApp: App {
     @StateObject private var dossier = Dossier()
 
     init() {
+        #if DEBUG
+        // Each trial starts as a first launch, whatever the one before left.
+        if CommandLine.arguments.contains("-comme-neuve") {
+            Trousseau.effacer()
+            Réglages.recommencer()
+            try? FileManager.default.removeItem(atPath: Endroit.outbox)
+        }
+        #endif
         let session = Session()
         _session = StateObject(wrappedValue: session)
         _envoi = StateObject(wrappedValue: Envoi(session: session))
