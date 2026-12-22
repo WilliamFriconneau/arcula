@@ -449,6 +449,7 @@ const SHELL_CSS: &str = r#"
   .accesses li > div { flex: 1 1 14rem; min-width: 0; display: grid; overflow-wrap: anywhere; }
   .accesses span { color: var(--muted); font-size: .9rem; }
   .accesses form { margin: 0; }
+  .accesses button.small { min-height: 44px; }
   .accesses button.danger { min-height: 44px; background: transparent; color: var(--bad); border: 1px solid var(--bad); }
   details.again { border-top: 1px solid var(--line); }
   details.again > summary { cursor: pointer; font-weight: 600; min-height: 48px; display: flex; align-items: center; justify-content: space-between; }
@@ -7024,6 +7025,10 @@ pub async fn voice_page(State(app): State<App>, headers: HeaderMap) -> Response 
       <option value="365">{year}</option>
     </select>
   </label>
+  <fieldset><legend>{key_right}</legend>
+    <label><input type="radio" name="deposit" value="" checked> <span>{dictation_only}<br><span class="hint">{dictation_only_hint}</span></span></label>
+    <label><input type="radio" name="deposit" value="1"> <span>{with_deposit}<br><span class="hint">{with_deposit_hint}</span></span></label>
+  </fieldset>
   <button type="submit">{create_key}</button>
 </form>
 {keys_section}"#,
@@ -7056,6 +7061,11 @@ pub async fn voice_page(State(app): State<App>, headers: HeaderMap) -> Response 
         days_90 = language.text(i18n::VOICE_KEY_DAYS_90),
         year = language.text(i18n::VOICE_KEY_YEAR),
         create_key = language.text(i18n::VOICE_KEY_CREATE),
+        key_right = language.text(i18n::VOICE_KEY_RIGHT),
+        dictation_only = language.text(i18n::VOICE_KEY_DICTATION),
+        dictation_only_hint = language.text(i18n::VOICE_KEY_DICTATION_HINT),
+        with_deposit = language.text(i18n::VOICE_KEY_DEPOSIT),
+        with_deposit_hint = language.text(i18n::VOICE_KEY_DEPOSIT_HINT),
         keys_section = keys_section,
     );
     let mut response = memory_page(language, language.text(i18n::TRANSCRIPTION), &body);
@@ -7100,16 +7110,19 @@ fn voice_keys_section(app: &App, account: &str, language: Language) -> String {
             .unwrap_or_default();
         let action = if active {
             format!(
-                r#"<form method="post" action="/voice/keys/revoke/web"><input type="hidden" name="id" value="{}"><button class="second" type="submit">{}</button></form>"#,
-                key.id,
-                language.text(i18n::KEYS_REVOKE),
+                r#"<form method="post" action="/voice/keys/deposit/web"><input type="hidden" name="id" value="{id}"><input type="hidden" name="deposit" value="{value}"><button class="secondary small" type="submit">{change}</button></form><form method="post" action="/voice/keys/revoke/web"><input type="hidden" name="id" value="{id}"><button class="danger small" type="submit">{revoke}</button></form>"#,
+                id = key.id,
+                value = if key.deposit { "" } else { "1" },
+                change = language.text(if key.deposit { i18n::VOICE_KEY_LIMIT } else { i18n::VOICE_KEY_ALLOW }),
+                revoke = language.text(i18n::KEYS_REVOKE),
             )
         } else {
             String::new()
         };
         list.push_str(&format!(
-            r#"<li><strong>{}</strong><br><span class="hint">{}</span>{}</li>"#,
+            r#"<li><div><strong>{}</strong><div>{}</div><span>{}</span></div>{}</li>"#,
             escape(&key.name),
+            language.text(if key.deposit { i18n::VOICE_KEY_DEPOSIT } else { i18n::VOICE_KEY_DICTATION }),
             language.format(
                 i18n::VOICE_KEY_LINE,
                 &[
@@ -7125,7 +7138,7 @@ fn voice_keys_section(app: &App, account: &str, language: Language) -> String {
     if list.is_empty() {
         format!("<p>{}</p>", language.text(i18n::VOICE_KEY_NONE))
     } else {
-        format!("<ul>{list}</ul>")
+        format!(r#"<ul class="accesses">{list}</ul>"#)
     }
 }
 
@@ -7155,11 +7168,21 @@ pub struct VoiceKeyNewForm {
     pub name: String,
     #[serde(default)]
     pub days: String,
+    /// `1` : dictée et dépôt de notes. Autre chose, ou rien : dictée seule.
+    #[serde(default)]
+    pub deposit: String,
 }
 
 #[derive(serde::Deserialize)]
 pub struct VoiceKeyRevokeForm {
     pub id: i64,
+}
+
+#[derive(serde::Deserialize)]
+pub struct VoiceKeyDepositForm {
+    pub id: i64,
+    #[serde(default)]
+    pub deposit: String,
 }
 
 /// Crée une clé de dictée depuis l'écran : la clé en clair est affichée une
@@ -7173,11 +7196,12 @@ pub async fn voice_key_new_web(
         return Redirect::to("/").into_response();
     };
     let days: Option<i64> = form.days.trim().parse().ok();
+    let deposit = form.deposit == "1";
     let key = {
         let Ok(mut store) = app.store.lock() else {
             return Redirect::to("/voice").into_response();
         };
-        match store.voice_key_create(&account, form.name.trim(), days) {
+        match store.voice_key_create(&account, form.name.trim(), days, deposit) {
             Ok(key) => key,
             Err(_) => return Redirect::to("/voice").into_response(),
         }
@@ -7196,7 +7220,7 @@ pub async fn voice_key_new_web(
         created_heading = language.text(i18n::VOICE_KEY_CREATED_HEADING),
         here = language.text(i18n::VOICE_KEY_CREATED_HERE),
         key = escape(&key),
-        copy = language.text(i18n::VOICE_KEY_CREATED_COPY),
+        copy = language.text(if deposit { i18n::VOICE_KEY_CREATED_COPY_DEPOSIT } else { i18n::VOICE_KEY_CREATED_COPY }),
         keys_heading = language.text(i18n::VOICE_KEYS_HEADING),
         keys_section = keys_section,
     );
@@ -7214,6 +7238,21 @@ pub async fn voice_key_revoke_web(
     };
     if let Ok(mut store) = app.store.lock() {
         let _ = store.voice_key_revoke(&account, form.id);
+    }
+    flash_to(&app, "voice-saved", "/voice")
+}
+
+/// Change le droit d'une clé de dictée depuis l'écran.
+pub async fn voice_key_deposit_web(
+    State(app): State<App>,
+    headers: HeaderMap,
+    form: axum::Form<VoiceKeyDepositForm>,
+) -> Response {
+    let Some(account) = current_account(&app, &headers) else {
+        return Redirect::to("/").into_response();
+    };
+    if let Ok(store) = app.store.lock() {
+        let _ = store.voice_key_set_deposit(&account, form.id, form.deposit == "1");
     }
     flash_to(&app, "voice-saved", "/voice")
 }

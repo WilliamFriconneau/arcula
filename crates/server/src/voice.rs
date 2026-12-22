@@ -53,7 +53,8 @@ fn auth(app: &App, headers: &HeaderMap) -> Option<KeyAuth> {
     }
     // Une clé voix d un service de comptes externe (`lv_`) garde le droit de
     // transcrire : la parité avec le client existant ne casse pas. Elle ne
-    // dépose pas : la transcription seule, jamais d'écriture. Le mécanisme de
+    // dépose pas : la transcription seule, jamais d'écriture (`deposit_auth`).
+    // Une clé tenue par ce serveur dépose si on le lui a permis. Le mécanisme de
     // vérification est branchable : sans VOICE_VERIFY_URL, ce serveur n en a
     // pas, et ses propres clés suffisent ; le service de comptes ne sert que
     // dans le déploiement qui le configure.
@@ -93,6 +94,24 @@ fn bearer(headers: &HeaderMap) -> Option<String> {
     let value = headers.get(header::AUTHORIZATION)?.to_str().ok()?;
     let key = value.strip_prefix("Bearer ").or_else(|| value.strip_prefix("bearer "))?.trim();
     Some(key.to_string())
+}
+
+/// Le compte qui dépose, suit ou règle : une clé `lv_` limitée à la dictée
+/// est reconnue, mais refusée ici (403), avec ce qu'il faut faire.
+fn deposit_auth(app: &App, headers: &HeaderMap) -> Result<KeyAuth, Response> {
+    let Some(auth) = auth(app, headers) else {
+        return Err(err(StatusCode::UNAUTHORIZED, "unauthorized", "clé absente ou invalide"));
+    };
+    if let Some(key) = bearer(headers).filter(|key| key.starts_with("lv_")) {
+        if !app.store.read().voice_key_may_deposit(&key).unwrap_or(false) {
+            return Err(err(
+                StatusCode::FORBIDDEN,
+                "dictation_only",
+                "cette clé est limitée à la dictée : elle ne dépose pas de note. Changez son droit dans Transcription, ou créez une clé « dictée et dépôt de notes »",
+            ));
+        }
+    }
+    Ok(auth)
 }
 
 /// Vérifie une clé `lv_` auprès du service compte, comme le relais Python.
@@ -159,8 +178,9 @@ pub async fn upload_start(
     headers: HeaderMap,
     Json(body): Json<Value>,
 ) -> Response {
-    let Some(auth) = auth(&app, &headers) else {
-        return err(StatusCode::UNAUTHORIZED, "unauthorized", "clé absente ou invalide");
+    let auth = match deposit_auth(&app, &headers) {
+        Ok(auth) => auth,
+        Err(refusal) => return refusal,
     };
     let Some(size) = body.get("size_bytes").and_then(Value::as_i64) else {
         return err(StatusCode::BAD_REQUEST, "bad_request", "size_bytes requis");
@@ -240,8 +260,9 @@ pub async fn upload_chunk(
     headers: HeaderMap,
     body: Bytes,
 ) -> Response {
-    let Some(auth) = auth(&app, &headers) else {
-        return err(StatusCode::UNAUTHORIZED, "unauthorized", "clé absente ou invalide");
+    let auth = match deposit_auth(&app, &headers) {
+        Ok(auth) => auth,
+        Err(refusal) => return refusal,
     };
     let Some(task) = app.store.read().voice_task(&id).ok().flatten() else {
         return err(StatusCode::NOT_FOUND, "not_found", "dépôt inconnu");
@@ -286,8 +307,9 @@ pub async fn upload_status(
     AxumPath(id): AxumPath<String>,
     headers: HeaderMap,
 ) -> Response {
-    let Some(auth) = auth(&app, &headers) else {
-        return err(StatusCode::UNAUTHORIZED, "unauthorized", "clé absente ou invalide");
+    let auth = match deposit_auth(&app, &headers) {
+        Ok(auth) => auth,
+        Err(refusal) => return refusal,
     };
     let Some(task) = app.store.read().voice_task(&id).ok().flatten() else {
         return err(StatusCode::NOT_FOUND, "not_found", "dépôt inconnu");
@@ -305,8 +327,9 @@ pub async fn upload_finish(
     AxumPath(id): AxumPath<String>,
     headers: HeaderMap,
 ) -> Response {
-    let Some(auth) = auth(&app, &headers) else {
-        return err(StatusCode::UNAUTHORIZED, "unauthorized", "clé absente ou invalide");
+    let auth = match deposit_auth(&app, &headers) {
+        Ok(auth) => auth,
+        Err(refusal) => return refusal,
     };
     let Some(task) = app.store.read().voice_task(&id).ok().flatten() else {
         return err(StatusCode::NOT_FOUND, "not_found", "dépôt inconnu");
@@ -337,8 +360,9 @@ pub async fn task_status(
     AxumPath(id): AxumPath<String>,
     headers: HeaderMap,
 ) -> Response {
-    let Some(auth) = auth(&app, &headers) else {
-        return err(StatusCode::UNAUTHORIZED, "unauthorized", "clé absente ou invalide");
+    let auth = match deposit_auth(&app, &headers) {
+        Ok(auth) => auth,
+        Err(refusal) => return refusal,
     };
     let Some(task) = app.store.read().voice_task(&id).ok().flatten() else {
         return err(StatusCode::NOT_FOUND, "not_found", "tâche inconnue");
@@ -353,8 +377,9 @@ pub async fn task_list(
     State(app): State<App>,
     headers: HeaderMap,
 ) -> Response {
-    let Some(auth) = auth(&app, &headers) else {
-        return err(StatusCode::UNAUTHORIZED, "unauthorized", "clé absente ou invalide");
+    let auth = match deposit_auth(&app, &headers) {
+        Ok(auth) => auth,
+        Err(refusal) => return refusal,
     };
     match app.store.read().voice_tasks(&auth.account) {
         Ok(tasks) => Json(json!({ "tasks": tasks.iter().map(task_status_json).collect::<Vec<_>>() }))
@@ -368,8 +393,9 @@ pub async fn task_cancel(
     AxumPath(id): AxumPath<String>,
     headers: HeaderMap,
 ) -> Response {
-    let Some(auth) = auth(&app, &headers) else {
-        return err(StatusCode::UNAUTHORIZED, "unauthorized", "clé absente ou invalide");
+    let auth = match deposit_auth(&app, &headers) {
+        Ok(auth) => auth,
+        Err(refusal) => return refusal,
     };
     let Some(task) = app.store.read().voice_task(&id).ok().flatten() else {
         return err(StatusCode::NOT_FOUND, "not_found", "tâche inconnue");
@@ -408,7 +434,7 @@ pub async fn keys_list(State(app): State<App>, headers: HeaderMap) -> Response {
 }
 
 /// Crée une clé vocale `lv_` : la clé en clair est renvoyée une seule fois.
-/// `days` absent : la clé n'expire pas.
+/// `days` absent : la clé n'expire pas. `deposit` absent : dictée seule.
 pub async fn keys_create(
     State(app): State<App>,
     headers: HeaderMap,
@@ -422,14 +448,46 @@ pub async fn keys_create(
     }
     let name = body.get("name").and_then(Value::as_str).unwrap_or("cle vocale");
     let days = body.get("days").and_then(Value::as_i64);
+    let deposit = body.get("deposit").and_then(Value::as_bool).unwrap_or(false);
     let key = {
         let mut store = app.store.lock().unwrap_or_else(|e| e.into_inner());
-        match store.voice_key_create(&auth.account, name, days) {
+        match store.voice_key_create(&auth.account, name, days, deposit) {
             Ok(key) => key,
             Err(e) => return err(StatusCode::INTERNAL_SERVER_ERROR, "store_error", &e.to_string()),
         }
     };
-    Json(json!({ "key": key, "shown_once": true })).into_response()
+    Json(json!({ "key": key, "shown_once": true, "deposit": deposit })).into_response()
+}
+
+/// Change le droit d'une clé vocale : `{"deposit": true}` pour la dictée et le
+/// dépôt de notes, `false` pour la dictée seule.
+pub async fn keys_set_deposit(
+    State(app): State<App>,
+    headers: HeaderMap,
+    axum::extract::Path(id): axum::extract::Path<i64>,
+    axum::Json(body): axum::Json<Value>,
+) -> Response {
+    let Some(auth) = auth(&app, &headers) else {
+        return err(StatusCode::UNAUTHORIZED, "unauthorized", "clé API absente, invalide, expirée ou révoquée");
+    };
+    if bearer(&headers).as_deref().map(|k| k.starts_with("lv_")) == Some(true) {
+        return err(StatusCode::FORBIDDEN, "forbidden", "une clé vocale transcrit, elle ne gère pas les clés");
+    }
+    let Some(deposit) = body.get("deposit").and_then(Value::as_bool) else {
+        return err(StatusCode::BAD_REQUEST, "bad_request", "deposit requis (true ou false)");
+    };
+    let changed = {
+        let store = app.store.lock().unwrap_or_else(|e| e.into_inner());
+        match store.voice_key_set_deposit(&auth.account, id, deposit) {
+            Ok(changed) => changed,
+            Err(e) => return err(StatusCode::INTERNAL_SERVER_ERROR, "store_error", &e.to_string()),
+        }
+    };
+    if changed {
+        Json(json!({ "deposit": deposit })).into_response()
+    } else {
+        err(StatusCode::NOT_FOUND, "not_found", "clé vocale inconnue ou déjà révoquée")
+    }
 }
 
 /// Révoque une clé vocale : elle cesse immédiatement de transcrire.
@@ -459,8 +517,9 @@ pub async fn keys_revoke(
 }
 
 pub async fn settings_get(State(app): State<App>, headers: HeaderMap) -> Response {
-    let Some(auth) = auth(&app, &headers) else {
-        return err(StatusCode::UNAUTHORIZED, "unauthorized", "clé absente ou invalide");
+    let auth = match deposit_auth(&app, &headers) {
+        Ok(auth) => auth,
+        Err(refusal) => return refusal,
     };
     match app.store.read().voice_settings(&auth.account) {
         Ok(s) => Json(settings_json(&s)).into_response(),
@@ -487,8 +546,9 @@ pub async fn settings_set(
     headers: HeaderMap,
     Json(body): Json<Value>,
 ) -> Response {
-    let Some(auth) = auth(&app, &headers) else {
-        return err(StatusCode::UNAUTHORIZED, "unauthorized", "clé absente ou invalide");
+    let auth = match deposit_auth(&app, &headers) {
+        Ok(auth) => auth,
+        Err(refusal) => return refusal,
     };
     let mut settings = match app.store.read().voice_settings(&auth.account) {
         Ok(s) => s,
@@ -984,6 +1044,7 @@ pub fn routes() -> axum::Router<App> {
         .route("/voice/settings", get(settings_get).post(settings_set))
         .route("/voice/keys", get(keys_list).post(keys_create))
         .route("/voice/keys/{id}/revoke", post(keys_revoke))
+        .route("/voice/keys/{id}/deposit", post(keys_set_deposit))
         .route("/v1/models", get(models))
         .route(
             "/v1/audio/transcriptions",
