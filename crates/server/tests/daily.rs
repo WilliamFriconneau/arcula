@@ -523,3 +523,58 @@ async fn web_save_rechecks_the_page_version_after_a_concurrent_write() {
     assert!(text.contains("Concurrent entry"));
     assert!(!text.contains("Web draft"));
 }
+
+async fn id_of(f: &Fixture, space: &str, start: &str) -> String {
+    let notes = f.notes(space).await;
+    let note = notes.iter().find(|n| n["text"].as_str().unwrap().starts_with(start));
+    note.unwrap_or_else(|| panic!("{start}: {notes:?}"))["id"].as_str().unwrap().to_string()
+}
+
+async fn texts(f: &Fixture, space: &str) -> Vec<String> {
+    let mut found: Vec<String> = f.notes(space).await.iter().map(|n| n["text"].as_str().unwrap().to_string()).collect();
+    found.sort();
+    found
+}
+
+#[tokio::test]
+async fn a_note_replaced_moved_or_retired_by_hand_does_not_come_back() {
+    let f = fixture().await;
+    f.admin("daily_append", json!({ "date": DAY, "text": "- rouge\n- vert\n- bleu\n- jaune\n- double #docs #autre" }))
+        .await
+        .unwrap();
+    let id = id_of(&f, "inbox", "rouge").await;
+    f.admin("supersede", json!({ "id": id, "text": "rouge corrige" })).await.unwrap();
+    let id = id_of(&f, "inbox", "vert").await;
+    f.admin("move", json!({ "ids": [id], "to_space": "docs" })).await.unwrap();
+    let id = id_of(&f, "inbox", "bleu").await;
+    f.admin("retire", json!({ "id": id, "reason": "essai" })).await.unwrap();
+    let id = id_of(&f, "inbox", "jaune").await;
+    f.admin("tags_set", json!({ "id": id, "tags": ["garde"] })).await.unwrap();
+    let id = id_of(&f, "docs", "double").await;
+    f.admin("retire", json!({ "id": id, "reason": "essai" })).await.unwrap();
+
+    let out = f.admin("daily_append", json!({ "date": DAY, "text": "- nouveau" })).await.unwrap();
+    assert_eq!((&out["created"], &out["superseded"], &out["retired"]), (&json!(1), &json!(0), &json!(0)), "{out}");
+    assert_eq!(texts(&f, "inbox").await, ["jaune", "nouveau", "rouge corrige"]);
+    assert_eq!(texts(&f, "docs").await, ["vert"]);
+    assert_eq!(texts(&f, "autre").await, ["double #docs #autre"]);
+    let id = id_of(&f, "inbox", "jaune").await;
+    let jaune = f.admin("read", json!({ "id": id })).await.unwrap();
+    assert!(jaune["tags"].to_string().contains("garde"), "{jaune}");
+
+    // A block that really changes still updates its note, where that note is now.
+    let page = f.admin("daily_read", json!({ "date": DAY })).await.unwrap();
+    let edited = page["text"].as_str().unwrap().replace("rouge", "rouge v2").replace("vert", "vert v2").replace("bleu", "bleu v2");
+    f.save_text(DAY, &edited).await;
+    assert_eq!(texts(&f, "inbox").await, ["bleu v2", "jaune", "nouveau", "rouge v2"]);
+    assert_eq!(texts(&f, "docs").await, ["vert v2"]);
+    for (space, start) in [("inbox", "rouge v2"), ("docs", "vert v2")] {
+        let id = id_of(&f, space, start).await;
+        let note = f.admin("read", json!({ "id": id })).await.unwrap();
+        assert!(note["replaces"].is_string(), "{note}");
+    }
+    let before = f.stamp();
+    let page = f.admin("daily_read", json!({ "date": DAY })).await.unwrap();
+    f.save_text(DAY, page["text"].as_str().unwrap()).await;
+    assert_eq!(f.stamp(), before);
+}
