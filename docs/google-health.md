@@ -1,6 +1,6 @@
 # Google Health
 
-Arcula can read the measures of a Fitbit or Google tracker from the Google Health API (v4), from server to server. The phone still sends the tracker to Google; Arcula then needs no phone, no bridge and no other account.
+Scribe can read the measures of a Fitbit or Google tracker from the Google Health API (v4), from server to server. The phone still sends the tracker to Google; Scribe then needs no phone, no bridge and no other account.
 
 Off unless the two secret files below exist. It is made for one person: one connection per server, opened by the owner.
 
