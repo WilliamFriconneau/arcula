@@ -71,7 +71,7 @@ final class États: Essai {
         try lancer()
         try entrerAvecLaClé()
         // Without its icon in the menu bar, the app goes with its window.
-        relancer(["-icône-barre-des-menus", "NO"])
+        relancer(["-icone-barre-des-menus", "NO"])
         attendre(bouton("Choisir un fichier…", ""))
         let avant = try await arrivés()
         cliquer(bouton("Choisir un fichier…", ""))

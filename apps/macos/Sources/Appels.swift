@@ -163,7 +163,7 @@ enum Préférences {
     static let clefAutomatique = "enregistrer-tout-seul"
     static let clefIgnorées = "apps-ignorées"
     static let clefGarder = "garder-l-audio"
-    static let clefBarre = "icône-barre-des-menus"
+    static let clefBarre = "icone-barre-des-menus"
 
     static var proposer: Bool { lu(clefProposer, true) }
     static var automatique: Bool { lu(clefAutomatique, false) }
