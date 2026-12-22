@@ -271,6 +271,26 @@
         }
       }
     },
+    "Déposer ${fichier} dans Scribe": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Add ${fichier} to Scribe"
+          }
+        }
+      }
+    },
+    "Déposer un audio dans Scribe": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Add Audio to Scribe"
+          }
+        }
+      }
+    },
     "Déposez un fichier audio": {
       "localizations": {
         "en": {
@@ -361,6 +381,26 @@
         }
       }
     },
+    "Fait une note d'un fichier audio, sans ouvrir l'app. Le raccourci s'arrête avec la raison si la note ne peut pas être faite.": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Makes a note from an audio file, without opening the app. The shortcut stops with the reason if the note cannot be made."
+          }
+        }
+      }
+    },
+    "Fichier audio": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Audio File"
+          }
+        }
+      }
+    },
     "Fichiers qui attendent un serveur : %lld. Ils partiront à la prochaine connexion.": {
       "localizations": {
         "en": {
@@ -411,12 +451,32 @@
         }
       }
     },
+    "L'envoi de « %@ » continue.": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "“%@” is still being sent."
+          }
+        }
+      }
+    },
     "La connexion a expiré. Vos fichiers restent gardés ici.": {
       "localizations": {
         "en": {
           "stringUnit": {
             "state": "translated",
             "value": "Your session has expired. Your files are kept here."
+          }
+        }
+      }
+    },
+    "La connexion a expiré. « %@ » est gardé sur ce Mac et partira après votre reconnexion dans Loculus Scribe.": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Your session has expired. “%@” is kept on this Mac and will be sent once you sign in again in Loculus Scribe."
           }
         }
       }
@@ -471,6 +531,16 @@
         }
       }
     },
+    "« %@ » est gardé sur ce Mac : le serveur ne peut pas le prendre pour l'instant. Il partira quand Loculus Scribe sera ouvert et que le serveur répondra.": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "“%@” is kept on this Mac: the server cannot take it for now. It will be sent when Loculus Scribe is open and the server answers."
+          }
+        }
+      }
+    },
     "Le trousseau du Mac n'a pas pu garder la connexion. Déverrouillez-le, puis réessayez.": {
       "localizations": {
         "en": {
@@ -500,6 +570,16 @@
           "stringUnit": {
             "state": "translated",
             "value": "Note ready"
+          }
+        }
+      }
+    },
+    "Ouvrez d'abord Loculus Scribe pour vous connecter, puis relancez le raccourci.": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Open Loculus Scribe and sign in first, then run the shortcut again."
           }
         }
       }
@@ -874,6 +954,26 @@
         }
       }
     },
+    "« %@ » est dans « %@ ».": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "“%1$@” is in “%2$@”."
+          }
+        }
+      }
+    },
+    "« %@ » est envoyé. Scribe en fait une note.": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "“%@” is sent. Scribe is making a note from it."
+          }
+        }
+      }
+    },
     "« %@ » est vide : ce n'est pas un audio.": {
       "localizations": {
         "en": {
@@ -920,6 +1020,16 @@
           "stringUnit": {
             "state": "translated",
             "value": "“%@” was not kept: the folder cannot be found."
+          }
+        }
+      }
+    },
+    "« %@ » n'est pas un fichier audio.": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "“%@” is not an audio file."
           }
         }
       }

@@ -27,6 +27,55 @@ struct Fichier: Decodable, Identifiable, Equatable {
     var attend: Bool { [.waiting, .sending, .refused].contains(state) }
 }
 
+/// Where it stands, in words: on its line, and in a shortcut that stops.
+extension Fichier {
+    var explication: String {
+        switch state {
+        case .sending:
+            return String(localized: "Envoi en cours")
+        case .waiting:
+            switch reason {
+            case "unreachable":
+                return String(localized: "En attente : le serveur ne répond pas. L'envoi reprendra tout seul.")
+            case "server":
+                return String(localized: "En attente : le serveur a un problème. L'envoi reprendra tout seul.")
+            default:
+                return String(localized: "En attente d'envoi")
+            }
+        case .refused:
+            switch reason {
+            case "unauthorized":
+                return String(localized: "En attente : la connexion a expiré.")
+            case "dictation_only":
+                return String(localized: "Refusé : votre clé ne permet que la dictée.")
+            case "too_large":
+                return String(localized: "Refusé : le fichier dépasse la taille acceptée par le serveur.")
+            case "unreadable":
+                return String(localized: "Illisible : la copie gardée sur ce Mac est abîmée. Supprimez-la, puis déposez le fichier de nouveau.")
+            case "local":
+                return String(localized: "En attente : ce Mac n'a plus la place d'écrire. Libérez de l'espace, puis réessayez.")
+            default:
+                return String(localized: "Le serveur n'a pas pu prendre ce fichier. L'envoi reprendra tout seul.")
+            }
+        case .transcribing:
+            return Date().timeIntervalSince1970 - sent_at < 30 * 60
+                ? String(localized: "Transcription en cours")
+                : String(localized: "La transcription prend plus de temps que prévu. Elle continue sur le serveur.")
+        case .ready:
+            return String(localized: "Note prête")
+        case .failed:
+            switch reason {
+            case "no_speech":
+                return String(localized: "Pas de note : aucune parole dans cet enregistrement.")
+            case "forgotten":
+                return String(localized: "Le serveur ne retrouve plus cet envoi. Déposez le fichier de nouveau.")
+            default:
+                return String(localized: "Pas de note : le serveur n'a pas pu transcrire ce fichier. Vérifiez qu'il s'écoute bien, puis déposez-le de nouveau.")
+            }
+        }
+    }
+}
+
 @MainActor
 final class Envoi: ObservableObject {
     @Published private(set) var fichiers: [Fichier] = []
@@ -73,18 +122,55 @@ final class Envoi: ObservableObject {
         Task {
             // Not the send's queue: an audio is safe even while another leaves.
             let échecs = await Task.detached(priority: .userInitiated) {
-                urls.compactMap { url -> String? in
-                    let titre = url.deletingPathExtension().lastPathComponent
-                    switch scribe_keep_audio(outbox, url.path, titre) {
-                    case 0: return nil
-                    case 1: return String(localized: "« \(titre) » est vide : ce n'est pas un audio.")
-                    default: return String(localized: "« \(titre) » n'a pas pu être lu ou copié. Vérifiez le fichier et la place sur le disque.")
-                    }
-                }
+                urls.compactMap { Self.mettre($0, outbox) }
             }.value
             échec = échecs.isEmpty ? nil : échecs.joined(separator: "\n")
             rafraîchir()
             relancer()
+        }
+    }
+
+    /// One audio, for a shortcut: kept, then followed until it left or cannot.
+    /// A shortcut must end: a long send goes on after it.
+    func déposer(_ url: URL) async throws -> String {
+        rafraîchir()
+        let avant = Set(fichiers.map(\.id))
+        let outbox = Endroit.outbox
+        if let raison = await Task.detached(priority: .userInitiated, operation: { Self.mettre(url, outbox) }).value {
+            throw ÉchecRaccourci(texte: raison)
+        }
+        rafraîchir()
+        let titre = url.deletingPathExtension().lastPathComponent
+        let neuf = fichiers.first { !avant.contains($0.id) && $0.source_name == url.lastPathComponent }?.id
+        relancer()
+        let limite = Date().addingTimeInterval(20)
+        repeat {
+            try await Task.sleep(for: .milliseconds(300))
+        } while enCours && Date() < limite && fichiers.contains { $0.id == neuf && [.waiting, .sending].contains($0.state) }
+        rafraîchir()
+        let fichier = fichiers.first { $0.id == neuf }
+        if session.accès == nil || session.finie || fichier?.reason == "unauthorized" {
+            throw ÉchecRaccourci(texte: String(localized: "La connexion a expiré. « \(titre) » est gardé sur ce Mac et partira après votre reconnexion dans Loculus Scribe."))
+        }
+        switch fichier?.state {
+        case .refused, .failed:
+            throw ÉchecRaccourci(texte: "« \(titre) » : \(fichier?.explication ?? "")")
+        case .sending:
+            return String(localized: "L'envoi de « \(titre) » continue.")
+        case .waiting:
+            return String(localized: "« \(titre) » est gardé sur ce Mac : le serveur ne peut pas le prendre pour l'instant. Il partira quand Loculus Scribe sera ouvert et que le serveur répondra.")
+        default:
+            return String(localized: "« \(titre) » est envoyé. Scribe en fait une note.")
+        }
+    }
+
+    /// `nil` when the audio is safe in the outbox.
+    private nonisolated static func mettre(_ url: URL, _ outbox: String) -> String? {
+        let titre = url.deletingPathExtension().lastPathComponent
+        switch scribe_keep_audio(outbox, url.path, titre) {
+        case 0: return nil
+        case 1: return String(localized: "« \(titre) » est vide : ce n'est pas un audio.")
+        default: return String(localized: "« \(titre) » n'a pas pu être lu ou copié. Vérifiez le fichier et la place sur le disque.")
         }
     }
 
@@ -332,7 +418,7 @@ struct LigneFichier: View {
                 Text(fichier.source_name)
                     .lineLimit(1)
                     .truncationMode(.middle)
-                Text(état)
+                Text(fichier.explication)
                     .font(.callout)
                     .foregroundStyle(.secondary)
                     .fixedSize(horizontal: false, vertical: true)
@@ -380,52 +466,6 @@ struct LigneFichier: View {
                 .disabled(envoi.enCours)
         default:
             EmptyView()
-        }
-    }
-
-    private var état: String {
-        switch fichier.state {
-        case .sending:
-            return String(localized: "Envoi en cours")
-        case .waiting:
-            switch fichier.reason {
-            case "unreachable":
-                return String(localized: "En attente : le serveur ne répond pas. L'envoi reprendra tout seul.")
-            case "server":
-                return String(localized: "En attente : le serveur a un problème. L'envoi reprendra tout seul.")
-            default:
-                return String(localized: "En attente d'envoi")
-            }
-        case .refused:
-            switch fichier.reason {
-            case "unauthorized":
-                return String(localized: "En attente : la connexion a expiré.")
-            case "dictation_only":
-                return String(localized: "Refusé : votre clé ne permet que la dictée.")
-            case "too_large":
-                return String(localized: "Refusé : le fichier dépasse la taille acceptée par le serveur.")
-            case "unreadable":
-                return String(localized: "Illisible : la copie gardée sur ce Mac est abîmée. Supprimez-la, puis déposez le fichier de nouveau.")
-            case "local":
-                return String(localized: "En attente : ce Mac n'a plus la place d'écrire. Libérez de l'espace, puis réessayez.")
-            default:
-                return String(localized: "Le serveur n'a pas pu prendre ce fichier. L'envoi reprendra tout seul.")
-            }
-        case .transcribing:
-            return Date().timeIntervalSince1970 - fichier.sent_at < 30 * 60
-                ? String(localized: "Transcription en cours")
-                : String(localized: "La transcription prend plus de temps que prévu. Elle continue sur le serveur.")
-        case .ready:
-            return String(localized: "Note prête")
-        case .failed:
-            switch fichier.reason {
-            case "no_speech":
-                return String(localized: "Pas de note : aucune parole dans cet enregistrement.")
-            case "forgotten":
-                return String(localized: "Le serveur ne retrouve plus cet envoi. Déposez le fichier de nouveau.")
-            default:
-                return String(localized: "Pas de note : le serveur n'a pas pu transcrire ce fichier. Vérifiez qu'il s'écoute bien, puis déposez-le de nouveau.")
-            }
         }
     }
 }

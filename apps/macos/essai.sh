@@ -62,3 +62,11 @@ note="$(find "$dossier" -name '*reunion.md')"
   exit 1
 }
 echo "== Ok : l'audio déposé est une note du dossier =="
+
+# The action is in what the system reads to list it in Shortcuts.
+app="build/Build/Products/Debug/Loculus Scribe.app"
+grep -q DeposerAudio "$app/Contents/Resources/Metadata.appintents/extract.actionsdata" || {
+  echo "l'action manque dans les métadonnées de l'app" >&2
+  exit 1
+}
+echo "== Ok : l'action est déclarée à Raccourcis =="

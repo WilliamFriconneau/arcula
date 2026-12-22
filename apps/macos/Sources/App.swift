@@ -10,15 +10,9 @@ import UniformTypeIdentifiers
 
 @main
 struct ScribeApp: App {
-    @StateObject private var session: Session
-    @StateObject private var envoi: Envoi
-    @StateObject private var dossier = Dossier()
-
-    init() {
-        let session = Session()
-        _session = StateObject(wrappedValue: session)
-        _envoi = StateObject(wrappedValue: Envoi(session: session))
-    }
+    @StateObject private var session = Vie.session
+    @StateObject private var envoi = Vie.envoi
+    @StateObject private var dossier = Vie.dossier
 
     var body: some Scene {
         Window("Loculus Scribe", id: "principale") {
@@ -41,6 +35,15 @@ struct ScribeApp: App {
                 .environmentObject(envoi)
         }
     }
+}
+
+/// One of each for the whole app: the window and a shortcut share them, so
+/// that a note asked by a shortcut shows in a window already open.
+@MainActor
+enum Vie {
+    static let session = Session()
+    static let envoi = Envoi(session: session)
+    static let dossier = Dossier()
 }
 
 /// The app's own folder in Application Support: only what waits lives there,
