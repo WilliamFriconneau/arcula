@@ -5,7 +5,7 @@
 //
 //   node recherche.mjs ../../target/debug/arcula      (SHOTS=dossier garde les captures)
 import { spawn, execFileSync } from "node:child_process";
-import { mkdtempSync, mkdirSync } from "node:fs";
+import { rmSync, mkdtempSync, mkdirSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
 import { createRequire } from "node:module";
@@ -25,6 +25,7 @@ const server = spawn(binary, ["serve", "--bind", `127.0.0.1:${port}`], { env, st
 await new Promise((r) => setTimeout(r, 1500));
 
 let key;
+let browser;
 async function tool(name, args) {
   const response = await fetch(url + "/mcp", {
     method: "POST",
@@ -49,7 +50,7 @@ const forms = () => ({
 
 try {
   if (shots) mkdirSync(shots, { recursive: true });
-  const browser = await chromium.launch({ headless: true });
+  browser = await chromium.launch({ headless: true });
   const context = await browser.newContext({ viewport: { width: 1440, height: 900 }, locale: "fr-FR" });
   const page = await context.newPage();
   await page.goto(url + "/");
@@ -98,5 +99,7 @@ try {
   assert.deepEqual(failures, [], failures.join(" ; "));
   console.log("recherche sans jeton dans l'adresse : ok");
 } finally {
+  await browser?.close();
   server.kill();
+  rmSync(dir, { recursive: true, force: true });
 }
