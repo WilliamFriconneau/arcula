@@ -24,13 +24,13 @@ première fois le 20/12/2026 pour passer de 0.1.51 à 0.1.52.
 
    ```sh
    # dans le dossier de travail du serveur, hors du dépôt
-   cd <dossier-de-travail>/arcula
+   cd <dossier-de-travail>/scribe
    git fetch origin
    git worktree add ../wt-release-<version> -b release/<version> <sha-de-main>
    cd ../wt-release-<version>
    cargo build --release --locked
    cargo test --release --locked
-   ./target/release/arcula --version   # doit afficher la version voulue
+   ./target/release/scribe --version   # doit afficher la version voulue
    ```
 
 ## Étapes du script de mise en service

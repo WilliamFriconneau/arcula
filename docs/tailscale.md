@@ -38,7 +38,7 @@ sudo systemctl restart arcula
 ```
 
 Sous macOS ou Windows, ou en lançant à la main, définis ces deux variables
-d'environnement avant `arcula serve`.
+d'environnement avant `scribe serve`.
 
 ## Adresse à coller dans le client MCP
 

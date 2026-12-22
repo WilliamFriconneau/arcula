@@ -1,6 +1,6 @@
 # Scribe
 
-Mémoire personnelle, sur votre serveur. Loculus Scribe (le binaire s’appelle `arcula`) garde un journal de tout ce qui
+Mémoire personnelle, sur votre serveur. Loculus Scribe (la commande s’appelle `scribe`, l’ancienne `arcula` reste un alias) garde un journal de tout ce qui
 est écrit, expose cette mémoire à un assistant par MCP (HTTP et STDIO), et la
 montre dans une page web locale.
 
@@ -14,10 +14,10 @@ Scribe est un logiciel libre sous **AGPL-3.0-only**. Voir [LICENSE](LICENSE).
 
 ```sh
 cargo build --release
-./target/release/arcula init
-./target/release/arcula account create alice
-./target/release/arcula key create alice --label mon-assistant
-./target/release/arcula serve            # http://127.0.0.1:8791
+./target/release/scribe init
+./target/release/scribe account create alice
+./target/release/scribe key create alice --label mon-assistant
+./target/release/scribe serve            # http://127.0.0.1:8791
 ```
 
 Brancher un assistant en HTTP :
@@ -30,7 +30,7 @@ En-tête : Authorization: Bearer <clé affichée une seule fois>
 Brancher un assistant en STDIO (même machine) :
 
 ```
-commande : arcula mcp --account alice
+commande : scribe mcp --account alice
 ```
 
 La base vit par défaut dans le dossier de données du système

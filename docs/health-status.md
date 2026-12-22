@@ -26,8 +26,8 @@ last date that holds a value. A `health` key deposits `vitals_day`, `symptom` an
 any other kind is refused as a whole, so send the other kinds separately or not at all.
 
 One more right can be added to a single `health` key: depositing workouts (kind `workout`). It is off by
-default and changes no other key. `arcula key create <account> --scope health --spaces <space> --workouts`
-gives it to a new key, `arcula key workouts <account> <label>` to an existing one (the key stays the same),
+default and changes no other key. `scribe key create <account> --scope health --spaces <space> --workouts`
+gives it to a new key, `scribe key workouts <account> <label>` to an existing one (the key stays the same),
 and `--remove` takes it back. `health_targets` and `whoami` list the kinds the key may send.
 
 ## Signing in without a key

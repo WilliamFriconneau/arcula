@@ -33,11 +33,11 @@ const FRENCH_BODY: &str = r##"<h1>Brancher Scribe à votre IA</h1>
     <li>Sur la page des versions (« Releases ») du dépôt du logiciel, téléchargez l'archive de votre système : <code>x86_64-linux.tar.gz</code>, <code>aarch64-macos.tar.gz</code> (Mac à puce Apple) ou <code>x86_64-windows.zip</code>. Le fichier <code>.sha256</code> de même nom sert à vérifier le téléchargement.</li>
     <li>Décompressez l'archive, puis ouvrez un terminal dans le dossier obtenu et lancez :</li>
   </ol>
-  <pre data-copy>./arcula init
-./arcula serve</pre>
-  <p class="muted">Sous Windows, dans PowerShell : <code>.\arcula.exe init</code> puis <code>.\arcula.exe serve</code>. Si macOS refuse d'ouvrir le programme, tapez <code>xattr -d com.apple.quarantine ./arcula</code> ; si Windows affiche un avertissement, choisissez « Informations complémentaires » puis « Exécuter quand même ».</p>
+  <pre data-copy>./scribe init
+./scribe serve</pre>
+  <p class="muted">Sous Windows, dans PowerShell : <code>.\scribe.exe init</code> puis <code>.\scribe.exe serve</code>. Si macOS refuse d'ouvrir le programme, tapez <code>xattr -d com.apple.quarantine ./scribe</code> ; si Windows affiche un avertissement, choisissez « Informations complémentaires » puis « Exécuter quand même ».</p>
   <p>Ouvrez ensuite <code>http://127.0.0.1:8791</code> sur cet ordinateur et créez le premier compte.</p>
-  <p class="muted">Sous Linux, pour un service qui démarre tout seul avec l'ordinateur : <code>sudo ARCULA_BIN=./arcula sh install-linux.sh</code> (le script est dans l'archive).</p>
+  <p class="muted">Sous Linux, pour un service qui démarre tout seul avec l'ordinateur : <code>sudo ARCULA_BIN=./scribe sh install-linux.sh</code> (le script est dans l'archive).</p>
   <p class="muted">Par défaut, seul cet ordinateur peut s'y connecter : les outils installés dessus (Claude Code, Codex…) fonctionnent. Les assistants en ligne (Claude, ChatGPT, Gemini, Mistral) demandent une adresse publique en HTTPS : voyez les deux solutions ci-dessous, sans compte Loculus.</p>
 </div>
 <div class="card">
@@ -56,7 +56,7 @@ const FRENCH_BODY: &str = r##"<h1>Brancher Scribe à votre IA</h1>
 # Environment=ARCULA_PUBLIC_URL=https://scribe.example.com
 # Environment=ARCULA_PUBLIC=true
 sudo systemctl restart arcula</pre>
-Sous macOS ou Windows, ou à la main, définissez ces deux variables d'environnement avant <code>arcula serve</code>.</li>
+Sous macOS ou Windows, ou à la main, définissez ces deux variables d'environnement avant <code>scribe serve</code>.</li>
     <li>L'adresse à coller dans votre assistant (client MCP) :
 <pre data-copy>https://scribe.example.com/mcp</pre></li>
   </ol>
