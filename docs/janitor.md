@@ -20,9 +20,9 @@ refuser ne change rien, et la proposition ne revient pas à chaque affichage.
 Avec une clé de portée administration :
 
 ```sh
-arcula janitor_status    # dernier passage et travaux en attente
-arcula janitor_run       # passe, sans appliquer
-arcula janitor_review    # propositions en attente
+scribe janitor_status    # dernier passage et travaux en attente
+scribe janitor_run       # passe, sans appliquer
+scribe janitor_review    # propositions en attente
 ```
 
 Le janitor ne supprime jamais une note : une note retirée reste dans

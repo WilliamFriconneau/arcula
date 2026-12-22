@@ -6342,7 +6342,7 @@ fn tpm_card(encrypted: bool, status: &tpm::Status) -> String {
             r#"<div class="card">
   <h2>Déverrouillage automatique (TPM)</h2>
   <p class="warn">Option indisponible : {reason}</p>
-  <p class="muted">La base reste verrouillée après chaque redémarrage et s'ouvre avec la phrase de passe (<code>arcula unlock</code>).</p>
+  <p class="muted">La base reste verrouillée après chaque redémarrage et s'ouvre avec la phrase de passe (<code>scribe unlock</code>).</p>
   {error}
 </div>"#
         );

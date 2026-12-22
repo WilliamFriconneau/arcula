@@ -4,7 +4,7 @@ Sous macOS et Windows, voir [Installer sur macOS ou Windows](install-desktop.md)
 
 ## Ce que c'est
 
-Scribe (le programme s'appelle `arcula`) est un serveur : l'ordinateur qui l'héberge doit rester allumé pour que
+Scribe (la commande s’appelle `scribe`, l’ancienne `arcula` reste un alias) est un serveur : l'ordinateur qui l'héberge doit rester allumé pour que
 la mémoire soit disponible. L'installation par défaut n'ouvre aucun port vers
 l'extérieur ; le serveur écoute sur `127.0.0.1`.
 
@@ -19,16 +19,16 @@ nom permet de vérifier le téléchargement), puis :
 sha256sum -c scribe-<version>-x86_64-linux.tar.gz.sha256
 tar -xzf scribe-<version>-x86_64-linux.tar.gz
 cd scribe-<version>-x86_64-linux
-sudo ARCULA_BIN=./arcula sh install-linux.sh
+sudo ARCULA_BIN=./scribe sh install-linux.sh
 ```
 
 Pour compiler toi-même (développement) : `cargo build --release`, puis
-`sudo ARCULA_BIN=./target/release/arcula sh scripts/install-linux.sh`.
+`sudo ARCULA_BIN=./target/release/scribe sh scripts/install-linux.sh`.
 
 Le script :
 
 1. crée un utilisateur système `arcula` ;
-2. installe le binaire dans `/usr/local/bin/arcula` ;
+2. installe les commandes `scribe` et `arcula` (alias) dans `/usr/local/bin` ;
 3. crée la base dans `/var/lib/arcula` ;
 4. installe et démarre un service systemd : démarrage au boot, redémarrage seul.
 
@@ -40,8 +40,8 @@ propriétaire de l'instance, et affiche une clé d'accès une seule fois.
 ## Premier compte en ligne de commande (facultatif)
 
 ```sh
-sudo -u arcula arcula account create alice --email alice@example.com
-sudo -u arcula arcula key create alice --label mon-assistant
+sudo -u arcula scribe account create alice --email alice@example.com
+sudo -u arcula scribe key create alice --label mon-assistant
 ```
 
 La clé n'est affichée qu'une fois. Garde-la.
@@ -56,7 +56,7 @@ sudo systemctl edit arcula.service
 # ajouter :
 # [Service]
 # ExecStart=
-# ExecStart=/usr/local/bin/arcula serve --bind 0.0.0.0:8791
+# ExecStart=/usr/local/bin/scribe serve --bind 0.0.0.0:8791
 sudo systemctl daemon-reload && sudo systemctl restart arcula
 ```
 
@@ -79,6 +79,6 @@ curl http://127.0.0.1:8791/healthz
 ## Déverrouillage automatique par TPM
 
 Avec une base SQLCipher et une puce TPM 2.0, le service peut se déverrouiller
-seul au démarrage. Voir [tpm.md](tpm.md) : `arcula tpm status`, `enroll`,
-`disable`, `reenroll`, et `arcula unlock` en secours. Scribe ne modifie ni le
+seul au démarrage. Voir [tpm.md](tpm.md) : `scribe tpm status`, `enroll`,
+`disable`, `reenroll`, et `scribe unlock` en secours. Scribe ne modifie ni le
 démarrage, ni le chargeur, ni LUKS.
