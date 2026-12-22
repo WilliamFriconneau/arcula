@@ -81,7 +81,7 @@ enum Panne: Equatable {
 final class Session: ObservableObject {
     /// Where « Se connecter » goes: the service, unless another way is chosen.
     static let adresseParDéfaut =
-        UserDefaults.standard.string(forKey: "serveur-par-defaut") ?? "https://arcula.loculus.dev"
+        UserDefaults.standard.string(forKey: "serveur-par-defaut") ?? "https://scribe.loculus.dev"
     private static let schéma = "dev.scribe.loculus-scribe"
     private static let retour = "dev.scribe.loculus-scribe:/connexion"
 
