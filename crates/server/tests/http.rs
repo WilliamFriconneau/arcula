@@ -48,6 +48,9 @@ async fn write_read_and_search_through_mcp() {
     .await;
     assert_eq!(status, StatusCode::OK);
     assert_eq!(init["result"]["serverInfo"]["name"], "arcula");
+    assert_eq!(init["result"]["serverInfo"]["title"], "Loculus Scribe");
+    // The assistant is told, once, to look here by itself.
+    assert!(init["result"]["instructions"].as_str().unwrap().contains("call recall before you answer"));
 
     let (_, listed) = call(
         app.clone(),

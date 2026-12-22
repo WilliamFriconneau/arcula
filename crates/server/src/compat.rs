@@ -98,7 +98,7 @@ pub fn tools() -> Vec<Value> {
         ),
         tool(
             "recall",
-            "Search notes: every word of query must appear in the note. Filters: space, tags (tags_mode all or any), since, until (unix seconds), pinned. Best 10 by default (limit up to 200, then cursor). Short notes come whole; long ones as an excerpt plus the snippet around the match, with truncated true: read gives one whole, full true gives them all. Nothing found: use fewer or shorter words, or drop filters.",
+            "Search the person's own notes. Call it first for any question about them or something of theirs (my car, our trip, what did I decide), even when they don't name Scribe; not for general knowledge. Every word of query must appear in the note. Filters: space, tags (tags_mode all or any), since, until (unix seconds), pinned. Best 10 by default (limit up to 200, then cursor). Short notes come whole; long ones as an excerpt plus the snippet around the match, with truncated true: read gives one whole, full true gives them all. Nothing found: use fewer or shorter words, or drop filters.",
             json!({
                 "query": { "type": "string" }, "space": { "type": "string" }, "pinned": { "type": "boolean" },
                 "tags": tags, "since": { "type": "integer" }, "until": { "type": "integer" }, "tags_mode": { "type": "string", "enum": ["all", "any"] }, "limit": { "type": "integer" },
