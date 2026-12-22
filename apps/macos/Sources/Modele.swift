@@ -163,7 +163,7 @@ struct BandeauModèle: View {
         if modèle.état != .prêt {
             VStack(spacing: 0) {
                 HStack(spacing: 12) {
-                    Label("Pour transcrire sur ce Mac, Scribe télécharge une fois son modèle de reconnaissance de la parole.", systemImage: "text.bubble")
+                    Label("Pour transcrire sur ce Mac, Scribe télécharge une fois son modèle de reconnaissance de la parole : \(Modèle.taille), depuis Hugging Face. Vos audios restent sur ce Mac.", systemImage: "text.bubble")
                         .fixedSize(horizontal: false, vertical: true)
                     Spacer()
                     ÉtatDuModèle()

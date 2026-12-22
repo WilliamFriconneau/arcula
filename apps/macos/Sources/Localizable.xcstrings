@@ -1144,12 +1144,12 @@
         }
       }
     },
-    "Pour transcrire sur ce Mac, Scribe télécharge une fois son modèle de reconnaissance de la parole.": {
+    "Pour transcrire sur ce Mac, Scribe télécharge une fois son modèle de reconnaissance de la parole : %@, depuis Hugging Face. Vos audios restent sur ce Mac.": {
       "localizations": {
         "en": {
           "stringUnit": {
             "state": "translated",
-            "value": "To transcribe on this Mac, Scribe downloads its speech recognition model once."
+            "value": "To transcribe on this Mac, Scribe downloads its speech recognition model once: %@, from Hugging Face. Your audio files stay on this Mac."
           }
         }
       }

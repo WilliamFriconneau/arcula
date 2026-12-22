@@ -256,6 +256,10 @@ struct PageRéunions: View {
                 Section {
                     Toggle("Garder l'audio après la transcription", isOn: $garder)
                     LabeledContent("Transcription sur ce Mac") { ÉtatDuModèle() }
+                } footer: {
+                    if modèle.état != .prêt {
+                        Text("Pour transcrire sur ce Mac, Scribe télécharge une fois son modèle de reconnaissance de la parole : \(Modèle.taille), depuis Hugging Face. Vos audios restent sur ce Mac.")
+                    }
                 }
             } else {
                 Section {

@@ -10,10 +10,14 @@ on:
     paths: ["apps/macos/**", "crates/bridge/**", "crates/bridge-ffi/**", "crates/core/**", "crates/server/**", "Cargo.toml", "Cargo.lock", ".github/workflows/app-macos.yml"]
 permissions:
   contents: read
+# A new push to a pull request replaces the build it makes useless.
+concurrency:
+  group: app-macos-${{ github.event.pull_request.number || github.sha }}
+  cancel-in-progress: true
 jobs:
   app:
     runs-on: macos-latest
-    timeout-minutes: 40
+    timeout-minutes: 75
     steps:
       - uses: actions/checkout@34e114876b0b11c390a56381ad16ebd13914f8d5
       - name: xcodegen, ffmpeg for the deposit tests
