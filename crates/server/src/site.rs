@@ -2862,37 +2862,63 @@ pub async fn account_page(
 
 /// Section « Clés pour vos assistants » de la page Connexions, et sa fenêtre de création.
 /// One quiet line per active key; its dates and its actions are in a window.
-fn active_key(key: &arcula_core::store::KeyInfo) -> (String, String) {
+fn active_key(key: &arcula_core::store::KeyInfo, language: Language) -> (String, String) {
     use crate::assistants::{day, window};
     let id = escape(&key.key_id);
-    let name = escape(if key.name.is_empty() { "clé" } else { &key.name });
-    let access = escape(&key_access_label(&key.scope, key.spaces.as_deref(), key.workouts));
-    let used = key.last_used_at.map_or_else(|| "jamais utilisée".to_string(), |at| format!("utilisée {}", day(at)));
-    let end = key.expires_at.map_or_else(|| "sans date de fin".to_string(), |at| format!("fin {}", date_label(at)));
+    let name = escape(if key.name.is_empty() {
+        language.text(i18n::KEYS_KEY)
+    } else {
+        &key.name
+    });
+    let access = escape(&key_access_label(&key.scope, key.spaces.as_deref(), key.workouts, language));
+    let used = key.last_used_at.map_or_else(
+        || language.text(i18n::KEYS_NEVER_USED).to_string(),
+        |at| language.format(i18n::KEYS_USED_WHEN, &[("when", &day(at, language))]),
+    );
+    let end = key.expires_at.map_or_else(
+        || language.text(i18n::KEYS_NO_END).to_string(),
+        |at| language.format(i18n::KEYS_ENDS, &[("date", &date_label(at, language))]),
+    );
     let shown_end = key.expires_at.map(|_| format!(" · {end}")).unwrap_or_default();
     let line = format!(
         "<li><div class=\"who-ai\"><strong>{name}</strong><span class=\"muted\">{access} · {used}{shown_end}</span></div>\
-<button type=\"button\" class=\"secondary small\" data-open=\"cle-{id}\" aria-haspopup=\"dialog\" aria-label=\"Gérer la clé {name}\">Gérer</button></li>"
+<button type=\"button\" class=\"secondary small\" data-open=\"cle-{id}\" aria-haspopup=\"dialog\" aria-label=\"{manage}\">{manage_short}</button></li>",
+        manage = language.format(i18n::KEYS_MANAGE_KEY, &[("name", &name)]),
+        manage_short = language.text(i18n::KEYS_MANAGE),
     );
     let content = format!(
-        r#"<p class="muted">{access}<br>Créée {created} · {used} · {end}</p>
-<form method="post" action="/account/keys/expiry"><input type="hidden" name="key_id" value="{id}"><label for="fin-{id}">Date de fin</label>
-<div class="key-end"><input type="text" id="fin-{id}" name="date" inputmode="numeric" pattern="[0-9]{{2}}/[0-9]{{2}}/[0-9]{{4}}" placeholder="jj/mm/aaaa" lang="fr" value="{set_end}"><button type="submit" class="secondary">Fixer la fin</button></div></form>
-<div class="key-actions"><form method="post" action="/account/keys/rotate"><input type="hidden" name="key_id" value="{id}"><button type="submit" class="secondary">Renouveler la clé</button></form>
-<form method="post" action="/account/keys/revoke"><input type="hidden" name="key_id" value="{id}"><button type="submit" class="danger">Révoquer</button></form></div>"#,
-        created = day(key.created_at),
-        set_end = key.expires_at.map(|at| date_label(at).replace("le ", "")).unwrap_or_default(),
+        r#"<p class="muted">{access}<br>{} {created} · {used} · {end}</p>
+<form method="post" action="/account/keys/expiry"><input type="hidden" name="key_id" value="{id}"><label for="fin-{id}">{end_date}</label>
+<div class="key-end"><input type="text" id="fin-{id}" name="date" inputmode="numeric" pattern="[0-9]{{2}}/[0-9]{{2}}/[0-9]{{4}}" placeholder="{placeholder}" lang="{lang}" value="{set_end}"><button type="submit" class="secondary">{set_the_end}</button></div></form>
+<div class="key-actions"><form method="post" action="/account/keys/rotate"><input type="hidden" name="key_id" value="{id}"><button type="submit" class="secondary">{renew}</button></form>
+<form method="post" action="/account/keys/revoke"><input type="hidden" name="key_id" value="{id}"><button type="submit" class="danger">{revoke}</button></form></div>"#,
+        language.text(i18n::KEYS_CREATED),
+        created = day(key.created_at, language),
+        end_date = language.text(i18n::KEYS_END_DATE),
+        placeholder = language.text(i18n::KEYS_DATE_PLACEHOLDER),
+        lang = language.code(),
+        set_end = key.expires_at.map(|at| date_label(at, language)).unwrap_or_default(),
+        set_the_end = language.text(i18n::KEYS_SET_END),
+        renew = language.text(i18n::KEYS_RENEW),
+        revoke = language.text(i18n::KEYS_REVOKE),
     );
-    (line, window(&format!("cle-{id}"), &name, &content))
+    (line, window(&format!("cle-{id}"), &name, &content, language))
 }
 
-fn date_label(at: i64) -> String {
-    chrono::DateTime::from_timestamp(at, 0)
-        .map(|at| format!("le {}", at.with_timezone(&chrono::Local).format("%d/%m/%Y")))
-        .unwrap_or_else(|| "—".to_string())
+/// « le 22/12/2026 » en français, « 22 Dec 2026 » en anglais, à l'heure de Paris.
+fn date_label(at: i64, language: Language) -> String {
+    let (year, month, day) = crate::civil::civil_from_days(crate::civil::paris_today(at));
+    match language {
+        Language::French => format!("le {day:02}/{month:02}/{year}"),
+        Language::English => {
+            const MONTHS: [&str; 12] =
+                ["Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec"];
+            format!("{day} {} {year}", MONTHS[(month - 1) as usize])
+        }
+    }
 }
 
-pub(crate) fn keys_section(app: &App, account: &str) -> String {
+pub(crate) fn keys_section(app: &App, account: &str, language: Language) -> String {
     let keys = app
         .store
         .lock()
@@ -2905,7 +2931,11 @@ pub(crate) fn keys_section(app: &App, account: &str) -> String {
     let mut history_rows = String::new();
     for key in &keys {
         let expired = key.revoked_at.is_none() && key.expires_at.is_some_and(|end| end <= now);
-        let state = if key.revoked_at.is_some() { "révoquée" } else { "expirée" };
+        let state = if key.revoked_at.is_some() {
+            language.text(i18n::KEYS_REVOKED)
+        } else {
+            language.text(i18n::KEYS_EXPIRED)
+        };
         let format = |value: Option<i64>| {
             value
                 .and_then(|at| chrono::DateTime::from_timestamp(at, 0))
@@ -2918,27 +2948,36 @@ pub(crate) fn keys_section(app: &App, account: &str) -> String {
         } else if expired {
             // Une clé expirée ne se règle plus : seul le renouvellement a un sens.
             format!(
-                r#"<div class="actions"><form method="post" action="/account/keys/rotate"><input type="hidden" name="key_id" value="{id}"><button type="submit" class="secondary small">Renouveler la clé</button></form></div>"#,
-                id = escape(&key.key_id)
+                r#"<div class="actions"><form method="post" action="/account/keys/rotate"><input type="hidden" name="key_id" value="{id}"><button type="submit" class="secondary small">{renew}</button></form></div>"#,
+                id = escape(&key.key_id),
+                renew = language.text(i18n::KEYS_RENEW),
             )
         } else {
             String::new()
         };
         if !revoked && !expired {
-            let (line, sheet) = active_key(key);
+            let (line, sheet) = active_key(key, language);
             rows.push_str(&line);
             windows.push_str(&sheet);
             continue;
         }
         let row = format!(
-            "<tr><td data-label=\"Nom\">{name}</td><td data-label=\"Accès\">{access}</td><td data-label=\"Dates\"><div class=\"dates\"><span><b>Créée</b> {created}</span><span><b>Utilisée</b> {used}</span><span><b>Fin</b> {expires}</span></div></td><td data-label=\"État\">{state}</td><td data-label=\"Actions\">{actions}</td></tr>",
-            name = escape(if key.name.is_empty() { "clé" } else { &key.name }),
-            access = escape(&key_access_label(&key.scope, key.spaces.as_deref(), key.workouts)),
-            created = format(Some(key.created_at)),
-            used = format(key.last_used_at),
-            expires = format(key.expires_at),
-            state = state,
-            actions = actions,
+            "<tr><td data-label=\"{name}\">{name_value}</td><td data-label=\"{access}\">{access_value}</td><td data-label=\"{dates}\"><div class=\"dates\"><span><b>{created}</b> {created_value}</span><span><b>{used}</b> {used_value}</span><span><b>{end}</b> {end_value}</span></div></td><td data-label=\"{state_header}\">{state_value}</td><td data-label=\"{actions_header}\">{actions_value}</td></tr>",
+            name = language.text(i18n::KEYS_NAME),
+            name_value = escape(if key.name.is_empty() { language.text(i18n::KEYS_KEY) } else { &key.name }),
+            access = language.text(i18n::KEYS_ACCESS),
+            access_value = escape(&key_access_label(&key.scope, key.spaces.as_deref(), key.workouts, language)),
+            dates = language.text(i18n::KEYS_DATES),
+            created = language.text(i18n::KEYS_CREATED),
+            created_value = format(Some(key.created_at)),
+            used = language.text(i18n::KEYS_USED),
+            used_value = format(key.last_used_at),
+            end = language.text(i18n::KEYS_END),
+            end_value = format(key.expires_at),
+            state_header = language.text(i18n::KEYS_STATE),
+            state_value = state,
+            actions_header = language.text(i18n::KEYS_ACTIONS),
+            actions_value = actions,
         );
         history_rows.push_str(&row);
     }
@@ -2948,10 +2987,17 @@ pub(crate) fn keys_section(app: &App, account: &str) -> String {
         .memory(&account)
         .and_then(|store| store.state().ok())
         .map(|state| crate::ui::TreeData::build(&state, &account));
-    let new_key_form = new_key_form(tree.as_ref(), admin_user);
-    let keys_head = "<thead><tr><th>Nom</th><th>Accès</th><th>Dates</th><th>État</th><th>Actions</th></tr></thead>";
+    let new_key_form = new_key_form(tree.as_ref(), admin_user, language);
+    let keys_head = format!(
+        "<thead><tr><th>{}</th><th>{}</th><th>{}</th><th>{}</th><th>{}</th></tr></thead>",
+        language.text(i18n::KEYS_NAME),
+        language.text(i18n::KEYS_ACCESS),
+        language.text(i18n::KEYS_DATES),
+        language.text(i18n::KEYS_STATE),
+        language.text(i18n::KEYS_ACTIONS),
+    );
     let active_table = if rows.is_empty() {
-        "<p class=\"muted\">Aucune clé active.</p>".to_string()
+        format!("<p class=\"muted\">{}</p>", language.text(i18n::KEYS_NONE))
     } else {
         format!("<ul class=\"assistants key-list\">{rows}</ul>{windows}")
     };
@@ -2959,38 +3005,51 @@ pub(crate) fn keys_section(app: &App, account: &str) -> String {
         String::new()
     } else {
         let count = history_rows.matches("<tr>").count();
+        let summary = language.format(
+            if count == 1 { i18n::KEYS_HISTORY_ONE } else { i18n::KEYS_HISTORY_MANY },
+            &[("count", &count.to_string())],
+        );
         format!(
-            "<details class=\"key-history\" id=\"historique-cles\"><summary>Historique : {count} {}</summary><div class=\"table-wrap\" tabindex=\"0\" role=\"region\" aria-label=\"Clés révoquées ou expirées\"><table class=\"keys-table cards-table\">{keys_head}<tbody>{history_rows}</tbody></table></div></details>",
-            if count == 1 { "clé révoquée ou expirée" } else { "clés révoquées ou expirées" }
+            "<details class=\"key-history\" id=\"historique-cles\"><summary>{summary}</summary><div class=\"table-wrap\" tabindex=\"0\" role=\"region\" aria-label=\"{aria}\"><table class=\"keys-table cards-table\">{keys_head}<tbody>{history_rows}</tbody></table></div></details>",
+            aria = language.text(i18n::KEYS_HISTORY_ARIA),
         )
     };
     format!(
         r#"<section class="keys" id="cles-api">
-  <div class="keys-head"><div><h2>Clés pour vos assistants</h2>
-  <p class="muted">Pour un script ou une application qui ne sait pas ouvrir la page d'autorisation. Une clé donne accès à votre mémoire et ne s'affiche qu'une fois.</p></div>
-  <button type="button" class="secondary small" data-open="nouvelle-cle" aria-haspopup="dialog">{plus}Nouvelle clé</button></div>
+  <div class="keys-head"><div><h2>{heading}</h2>
+  <p class="muted">{intro}</p></div>
+  <button type="button" class="secondary small" data-open="nouvelle-cle" aria-haspopup="dialog">{plus}{new_key}</button></div>
   {active_table}
   {history}
 </section>
-{new_key}"#,
+{new_key_section}"#,
+        heading = language.text(i18n::KEYS_HEADING),
+        intro = language.text(i18n::KEYS_INTRO),
         plus = crate::ui::icon("plus"),
-        new_key = crate::assistants::window("nouvelle-cle", "Nouvelle clé", &new_key_form),
+        new_key = language.text(i18n::GUIDE_NEW_KEY),
+        new_key_section = crate::assistants::window(
+            "nouvelle-cle",
+            language.text(i18n::GUIDE_NEW_KEY),
+            &new_key_form,
+            language
+        ),
     )
 }
 
-/// Les droits d'une application connectée, en français : « read write deposit » devient
-/// « lire, écrire, déposer » ; « health:<espace> » devient un dépôt de relevés de bien-être.
-pub(crate) fn grant_scopes_label(scopes: &str) -> String {
+/// Les droits d'une application connectée, dans la langue de la page : « read write deposit »
+/// devient « lire, écrire, déposer » ou « read, write, deposit » ; « health:<espace> » devient
+/// un dépôt de relevés de bien-être.
+pub(crate) fn grant_scopes_label(scopes: &str, language: Language) -> String {
     let mut parts: Vec<String> = Vec::new();
     for scope in scopes.split_whitespace() {
         let part = match scope {
-            "read" => "lire".to_string(),
-            "write" => "écrire".to_string(),
-            "deposit" => "déposer".to_string(),
-            "health" => "déposer des relevés de bien-être".to_string(),
+            "read" => language.text(i18n::KEYS_SCOPE_READ).to_string(),
+            "write" => language.text(i18n::KEYS_SCOPE_WRITE).to_string(),
+            "deposit" => language.text(i18n::KEYS_SCOPE_DEPOSIT).to_string(),
+            "health" => language.text(i18n::KEYS_SCOPE_HEALTH).to_string(),
             other => match other.strip_prefix("health:") {
                 Some(space) if !space.is_empty() => {
-                    format!("déposer des relevés de bien-être (espace {space})")
+                    language.format(i18n::KEYS_SCOPE_HEALTH_SPACE, &[("space", space)])
                 }
                 _ => other.to_string(),
             },
@@ -3002,53 +3061,77 @@ pub(crate) fn grant_scopes_label(scopes: &str) -> String {
     if parts.is_empty() { "—".to_string() } else { parts.join(", ") }
 }
 
-fn key_access_label(scope: &str, spaces: Option<&str>, workouts: bool) -> String {
+fn key_access_label(scope: &str, spaces: Option<&str>, workouts: bool, language: Language) -> String {
     if scope == "admin" {
-        return "Administration".to_string();
+        return language.text(i18n::KEYS_ADMINISTRATION).to_string();
     }
     if scope == "health" {
-        let added = if workouts { " et de séances" } else { "" };
-        return format!("Dépôt de relevés de bien-être{added}");
+        let added = if workouts { language.text(i18n::KEYS_AND_WORKOUTS) } else { "" };
+        return format!("{}{added}", language.text(i18n::KEYS_HEALTH_DEPOSIT));
     }
     match spaces {
-        None => "Toute la mémoire".to_string(),
+        None => language.text(i18n::KEYS_WHOLE_MEMORY).to_string(),
         Some(list) => {
             let entries: Vec<&str> = list.split(',').filter(|e| !e.is_empty()).collect();
             let read_only = !entries.is_empty() && entries.iter().all(|e| e.ends_with(":read"));
-            let count = plural(entries.len(), "espace", "espaces");
-            if read_only { format!("Lecture seule · {count}") } else { count }
+            let count = language.format(
+                if entries.len() > 1 { i18n::KEYS_SPACE_MANY } else { i18n::KEYS_SPACE_ONE },
+                &[("count", &entries.len().to_string())],
+            );
+            if read_only {
+                language.format(i18n::KEYS_READ_ONLY, &[("count", &count)])
+            } else {
+                count
+            }
         }
     }
 }
 
-fn new_key_form(tree: Option<&crate::ui::TreeData>, admin: bool) -> String {
+fn new_key_form(tree: Option<&crate::ui::TreeData>, admin: bool, language: Language) -> String {
     let picker = tree.map(|t| t.checklist()).unwrap_or_default();
     let admin_option = if admin {
-        "<label><input type=\"checkbox\" name=\"admin\" value=\"yes\"> Clé d'administration (pour les outils d'exploitation du serveur, sans accès aux notes)</label>"
+        format!(
+            "<label><input type=\"checkbox\" name=\"admin\" value=\"yes\"> {}</label>",
+            language.text(i18n::KEYS_FORM_ADMIN)
+        )
     } else {
-        ""
+        String::new()
     };
     format!(
         r#"<form method="post" action="/account/keys">
-    <label for="name">Nom de la clé <span class="muted">(par exemple « Assistant du bureau », « Téléphone »)</span></label>
+    <label for="name">{name_label}</label>
     <input type="text" id="name" name="name" required>
-    <fieldset><legend>Ce que la clé peut voir</legend>
-      <label><input type="radio" name="access" id="access-all" value="all" checked> Toute ma mémoire</label>
-      <label><input type="radio" name="access" id="access-some" value="some"> Seulement certains espaces</label>
+    <fieldset><legend>{see}</legend>
+      <label><input type="radio" name="access" id="access-all" value="all" checked> {all}</label>
+      <label><input type="radio" name="access" id="access-some" value="some"> {some}</label>
       <div class="picker">
-        <label><input type="checkbox" name="subs" value="1" checked> Inclure aussi les sous-espaces</label>
+        <label><input type="checkbox" name="subs" value="1" checked> {subs}</label>
         {picker}
       </div>
     </fieldset>
-    <fieldset><legend>Ce que la clé peut faire</legend>
-      <label><input type="radio" name="rights" value="rw" checked> Lire et écrire</label>
-      <label><input type="radio" name="rights" value="ro"> Lecture seule</label>
+    <fieldset><legend>{do_}</legend>
+      <label><input type="radio" name="rights" value="rw" checked> {rw}</label>
+      <label><input type="radio" name="rights" value="ro"> {ro}</label>
     </fieldset>
     {admin_option}
-    <label for="expiry">Durée de validité</label>
-    <select id="expiry" name="expiry"><option value="never">Illimitée</option><option value="30">30 jours</option><option value="90">90 jours</option><option value="365">1 an</option></select>
-    <button type="submit">Créer la clé</button>
-  </form>"#
+    <label for="expiry">{validity}</label>
+    <select id="expiry" name="expiry"><option value="never">{unlimited}</option><option value="30">{days_30}</option><option value="90">{days_90}</option><option value="365">{year}</option></select>
+    <button type="submit">{create}</button>
+  </form>"#,
+        name_label = language.text(i18n::KEYS_FORM_NAME),
+        see = language.text(i18n::KEYS_FORM_SEE),
+        all = language.text(i18n::KEYS_FORM_ALL),
+        some = language.text(i18n::KEYS_FORM_SOME),
+        subs = language.text(i18n::KEYS_FORM_SUBS),
+        do_ = language.text(i18n::KEYS_FORM_DO),
+        rw = language.text(i18n::KEYS_FORM_RW),
+        ro = language.text(i18n::KEYS_FORM_RO),
+        validity = language.text(i18n::KEYS_FORM_VALIDITY),
+        unlimited = language.text(i18n::VOICE_KEY_UNLIMITED),
+        days_30 = language.text(i18n::VOICE_KEY_DAYS_30),
+        days_90 = language.text(i18n::VOICE_KEY_DAYS_90),
+        year = language.text(i18n::VOICE_KEY_YEAR),
+        create = language.text(i18n::KEYS_FORM_CREATE),
     )
 }
 
@@ -4741,10 +4824,24 @@ fn french_date(at: i64) -> String {
     format!("{day:02}/{month:02}/{year}")
 }
 
+/// La même date, dans la langue de la page : « 15 janv. 2026 » ou « 15 Jan 2026 ».
+fn page_date(at: i64, language: Language) -> String {
+    match language {
+        Language::French => french_date(at),
+        Language::English => {
+            const MONTHS: [&str; 12] =
+                ["Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec"];
+            let (year, month, day) = crate::civil::civil_from_days(crate::civil::paris_today(at));
+            format!("{day} {} {year}", MONTHS[(month - 1) as usize])
+        }
+    }
+}
+
 pub async fn bases_page(State(app): State<App>, headers: HeaderMap) -> Response {
     let Some(account) = current_account(&app, &headers) else {
         return Redirect::to("/").into_response();
     };
+    let language = Language::negotiate(&headers);
     let store = match app.memory(&account) {
         Some(store) => store,
         None => return unavailable(),
@@ -4753,34 +4850,37 @@ pub async fn bases_page(State(app): State<App>, headers: HeaderMap) -> Response 
         Ok(state) => state,
         Err(_) => return unavailable(),
     };
-    let mut body = String::from("<h1>Tables</h1><ul class=\"rowlist\">");
+    let title = language.text(i18n::TABLES);
+    let mut body = format!("<h1>{title}</h1><ul class=\"rowlist\">");
     let mut bases: Vec<_> = state.live_bases(&account).filter(|b| !state.is_retired(&account, &b.space)).collect();
     bases.sort_by(|a, b| (&a.space, &a.name).cmp(&(&b.space, &b.name)));
     for base in &bases {
         let count = base.active_count();
         let last = base.row_log.iter().map(|row| row.created_at).max().unwrap_or(base.created_at);
+        let rows = if count > 1 { i18n::TABLES_ROW_MANY } else { i18n::TABLES_ROW_ONE };
         body.push_str(&format!(
-            "<li><a href=\"/app/base/{}/{}\"><span class=\"rl-icon\">{}</span><span class=\"rl-text\"><strong>{}</strong><span>{} · {count} ligne{} · modifiée le {}</span></span></a></li>",
+            "<li><a href=\"/app/base/{}/{}\"><span class=\"rl-icon\">{}</span><span class=\"rl-text\"><strong>{}</strong><span>{} · {} · {}</span></span></a></li>",
             escape(&base.space),
             escape(&base.id),
             crate::ui::icon("table"),
             escape(&base.name),
             escape(&crate::words::label(&base.space)),
-            if count > 1 { "s" } else { "" },
-            french_date(last)
+            language.format(rows, &[("count", &count.to_string())]),
+            language.format(i18n::TABLES_UPDATED, &[("date", &page_date(last, language))]),
         ));
     }
     if bases.is_empty() {
-        body.push_str("<li class=\"muted\">Aucune base pour l'instant. Une base range des données en lignes et en colonnes ; elle se crée depuis votre assistant (voir Connexions pour le brancher).</li>");
+        body.push_str(&format!("<li class=\"muted\">{}</li>", language.text(i18n::TABLES_EMPTY)));
     }
     body.push_str("</ul>");
-    page("Tables", &body).into_response()
+    memory_page(language, title, &body)
 }
 
 pub async fn dashboards_page(State(app): State<App>, headers: HeaderMap) -> Response {
     let Some(account) = current_account(&app, &headers) else {
         return Redirect::to("/").into_response();
     };
+    let language = Language::negotiate(&headers);
     let store = match app.memory(&account) {
         Some(store) => store,
         None => return unavailable(),
@@ -4795,7 +4895,8 @@ pub async fn dashboards_page(State(app): State<App>, headers: HeaderMap) -> Resp
         .filter(|(acc, _, _)| acc == &account)
         .map(|(_, space, id)| (space.clone(), id.clone()))
         .collect();
-    page("Tableaux de bord", &crate::dash_web::home(&app, &account, &broken)).into_response()
+    let title = language.text(i18n::DASHBOARDS);
+    memory_page(language, title, &crate::dash_web::home(&app, &account, &broken, language))
 }
 
 pub async fn help_page(State(app): State<App>, headers: HeaderMap) -> Response {
@@ -6626,18 +6727,27 @@ fn asset(kind: &'static str, bytes: &'static [u8]) -> Response {
 #[cfg(test)]
 mod grant_label_tests {
     use super::grant_scopes_label;
+    use crate::i18n::Language;
 
     #[test]
-    fn connected_app_rights_read_in_french() {
-        assert_eq!(grant_scopes_label("read write deposit"), "lire, écrire, déposer");
+    fn connected_app_rights_follow_the_page_language() {
+        assert_eq!(grant_scopes_label("read write deposit", Language::French), "lire, écrire, déposer");
         assert_eq!(
-            grant_scopes_label("read health:cible"),
+            grant_scopes_label("read health:cible", Language::French),
             "lire, déposer des relevés de bien-être (espace cible)"
         );
-        assert_eq!(grant_scopes_label("read read"), "lire");
-        assert_eq!(grant_scopes_label(""), "—");
-        let text = grant_scopes_label("read write deposit health:cible");
+        assert_eq!(grant_scopes_label("read read", Language::French), "lire");
+        assert_eq!(grant_scopes_label("", Language::French), "—");
+        let text = grant_scopes_label("read write deposit health:cible", Language::French);
         assert!(!text.contains("deposit") && !text.contains("health:"), "{text}");
+        assert_eq!(
+            grant_scopes_label("read write deposit", Language::English),
+            "read, write, deposit"
+        );
+        assert_eq!(
+            grant_scopes_label("health:cible", Language::English),
+            "deposit health readings (space cible)"
+        );
     }
 }
 
@@ -6790,9 +6900,9 @@ pub async fn voice_page(State(app): State<App>, headers: HeaderMap) -> Response 
         })
         .unwrap_or(false);
     let saved_line = if saved {
-        "<p>Reglages de transcription enregistres.</p>"
+        format!("<p>{}</p>", language.text(i18n::VOICE_SAVED))
     } else {
-        ""
+        String::new()
     };
     let engine_local = if settings.engine == "remote" { "" } else { " selected" };
     let engine_remote = if settings.engine == "remote" { " selected" } else { "" };
@@ -6801,70 +6911,85 @@ pub async fn voice_page(State(app): State<App>, headers: HeaderMap) -> Response 
     let lang = settings.language.clone().unwrap_or_else(|| "fr".into());
     let vocab = settings.vocabulary.clone().unwrap_or_default();
     let remote_base = settings.remote_base.clone().unwrap_or_default();
-    let keys_section = voice_keys_section(&app, &account);
+    let keys_section = voice_keys_section(&app, &account, language);
     let body = format!(
         r#"{saved_line}
-<h1>Transcription</h1>
-<p>Chaque depot d audio devient une note markdown horodatee. L audio est
-supprime apres transcription, sauf si vous demandez de le garder.</p>
+<h1>{title}</h1>
+<p>{intro}</p>
 <form method="post" action="/voice/settings/web" class="card">
-  <label>Moteur
+  <label>{engine}
     <select name="engine">
-      <option value="local"{engine_local}>Local (whisper sur ce serveur)</option>
-      <option value="remote"{engine_remote}>Distant (compatible OpenAI)</option>
+      <option value="local"{engine_local}>{engine_local_label}</option>
+      <option value="remote"{engine_remote}>{engine_remote_label}</option>
     </select>
   </label>
-  <label>Adresse du moteur distant
+  <label>{remote_base_label}
     <input name="remote_base" value="{remote_base}" placeholder="https://...">
   </label>
-  <label>Modele distant
+  <label>{model_label}
     <input name="model" value="{model}" placeholder="whisper-1">
   </label>
-  <label>Langue (code, ou auto)
+  <label>{language_label}
     <input name="language" value="{lang}">
   </label>
-  <label>Vocabulaire personnel (mots separes par des virgules)
+  <label>{vocabulary_label}
     <textarea name="vocabulary" rows="3">{vocab}</textarea>
   </label>
-  <label>Fils de calcul
+  <label>{threads_label}
     <input name="threads" type="number" min="1" max="16" value="{threads}">
   </label>
-  <label><input type="checkbox" name="keep_audio" value="1"{keep}> Garder l audio apres transcription</label>
-  <button type="submit">Enregistrer</button>
+  <label><input type="checkbox" name="keep_audio" value="1"{keep}> {keep_label}</label>
+  <button type="submit">{save}</button>
 </form>
-<h2>Clés de dictée</h2>
-<p>Une clé de dictée permet à un assistant de transcrire sur ce serveur : la
-transcription seule, aucun autre droit. La clé n'est affichée qu'une seule
-fois, au moment de sa création.</p>
+<h2>{keys_heading}</h2>
+<p>{keys_intro}</p>
 <form method="post" action="/voice/keys/web" class="card">
-  <label>Nom
+  <label>{key_name}
     <input name="name" placeholder="téléphone, tour de voix..." required>
   </label>
-  <label>Durée
+  <label>{key_duration}
     <select name="days">
-      <option value="">Illimitée</option>
-      <option value="30">30 jours</option>
-      <option value="90">90 jours</option>
-      <option value="365">1 an</option>
+      <option value="">{unlimited}</option>
+      <option value="30">{days_30}</option>
+      <option value="90">{days_90}</option>
+      <option value="365">{year}</option>
     </select>
   </label>
-  <button type="submit">Créer la clé</button>
+  <button type="submit">{create_key}</button>
 </form>
 {keys_section}"#,
-        saved_line = saved_line,
-        engine_local = engine_local,
-        engine_remote = engine_remote,
+        title = language.text(i18n::TRANSCRIPTION),
+        intro = language.text(i18n::VOICE_INTRO),
+        engine = language.text(i18n::VOICE_ENGINE),
+        engine_local_label = language.text(i18n::VOICE_ENGINE_LOCAL),
+        engine_remote_label = language.text(i18n::VOICE_ENGINE_REMOTE),
+        remote_base_label = language.text(i18n::VOICE_REMOTE_BASE),
         remote_base = escape(&remote_base),
+        model_label = language.text(i18n::VOICE_MODEL),
         model = escape(&model),
+        language_label = language.text(i18n::VOICE_LANG),
         lang = escape(&lang),
+        vocabulary_label = language.text(i18n::VOICE_VOCABULARY),
         vocab = escape(&vocab),
+        threads_label = language.text(i18n::VOICE_THREADS),
         // Le champ impose 1 a 16 : une valeur enregistree hors plage ferait
         // refuser l'envoi du formulaire par le navigateur, sans message.
         threads = settings.threads.clamp(1, 16),
+        keep_label = language.text(i18n::VOICE_KEEP),
         keep = keep,
+        save = language.text(i18n::VOICE_SAVE),
+        keys_heading = language.text(i18n::VOICE_KEYS_HEADING),
+        keys_intro = language.text(i18n::VOICE_KEYS_INTRO),
+        key_name = language.text(i18n::VOICE_KEY_NAME),
+        key_duration = language.text(i18n::VOICE_KEY_DURATION),
+        unlimited = language.text(i18n::VOICE_KEY_UNLIMITED),
+        days_30 = language.text(i18n::VOICE_KEY_DAYS_30),
+        days_90 = language.text(i18n::VOICE_KEY_DAYS_90),
+        year = language.text(i18n::VOICE_KEY_YEAR),
+        create_key = language.text(i18n::VOICE_KEY_CREATE),
         keys_section = keys_section,
     );
-    let mut response = memory_page(language, "Transcription", &body);
+    let mut response = memory_page(language, language.text(i18n::TRANSCRIPTION), &body);
     if saved {
         if let Ok(value) = header::HeaderValue::from_str(&format!(
             "{}=; HttpOnly; SameSite=Strict; Path=/voice; Max-Age=0",
@@ -6878,7 +7003,7 @@ fois, au moment de sa création.</p>
 
 /// La section des clés de dictée du compte : liste lisible (jamais le hash),
 /// création avec durée au choix, révocation d'un clic.
-fn voice_keys_section(app: &App, account: &str) -> String {
+fn voice_keys_section(app: &App, account: &str, language: Language) -> String {
     let keys = app
         .store
         .lock()
@@ -6890,40 +7015,46 @@ fn voice_keys_section(app: &App, account: &str) -> String {
     for key in &keys {
         let active = key.revoked_at.is_none() && key.expires_at.map_or(true, |e| e > now);
         let etat = if key.revoked_at.is_some() {
-            "révoquée"
+            language.text(i18n::VOICE_KEY_REVOKED)
         } else if active {
-            "active"
+            language.text(i18n::VOICE_KEY_ACTIVE)
         } else {
-            "expirée"
+            language.text(i18n::VOICE_KEY_EXPIRED)
         };
         let expire = key
             .expires_at
             .map(|e| date_fr(e))
-            .unwrap_or_else(|| "jamais".into());
+            .unwrap_or_else(|| language.text(i18n::VOICE_KEY_NEVER).into());
         let utilisée = key
             .last_used_at
-            .map(|u| format!(", utilisée le {}", date_fr(u)))
+            .map(|u| language.format(i18n::VOICE_KEY_USED_ON, &[("date", &date_fr(u))]))
             .unwrap_or_default();
         let action = if active {
             format!(
-                r#"<form method="post" action="/voice/keys/revoke/web"><input type="hidden" name="id" value="{}"><button class="second" type="submit">Révoquer</button></form>"#,
-                key.id
+                r#"<form method="post" action="/voice/keys/revoke/web"><input type="hidden" name="id" value="{}"><button class="second" type="submit">{}</button></form>"#,
+                key.id,
+                language.text(i18n::KEYS_REVOKE),
             )
         } else {
             String::new()
         };
         list.push_str(&format!(
-            r#"<li><strong>{}</strong><br><span class="hint">Créée le {} · expire : {}{} · état : {}</span>{}</li>"#,
+            r#"<li><strong>{}</strong><br><span class="hint">{}</span>{}</li>"#,
             escape(&key.name),
-            date_fr(key.created_at),
-            expire,
-            utilisée,
-            etat,
+            language.format(
+                i18n::VOICE_KEY_LINE,
+                &[
+                    ("created", &date_fr(key.created_at)),
+                    ("expires", &expire),
+                    ("used", &utilisée),
+                    ("state", etat),
+                ],
+            ),
             action
         ));
     }
     if list.is_empty() {
-        "<p>Aucune clé de dictée pour l'instant.</p>".to_string()
+        format!("<p>{}</p>", language.text(i18n::VOICE_KEY_NONE))
     } else {
         format!("<ul>{list}</ul>")
     }
@@ -6983,19 +7114,24 @@ pub async fn voice_key_new_web(
         }
     };
     let language = Language::negotiate(&headers);
-    let keys_section = voice_keys_section(&app, &account);
+    let keys_section = voice_keys_section(&app, &account, language);
+    let title = language.text(i18n::TRANSCRIPTION);
     let body = format!(
-        r#"<h1>Transcription</h1>
-<h2>Clé créée</h2>
-<p>La voici, affichée une seule fois :</p>
+        r#"<h1>{title}</h1>
+<h2>{created_heading}</h2>
+<p>{here}</p>
 <p><code class="key">{key}</code></p>
-<p>Copiez-la maintenant dans votre assistant. Elle transcrit, elle ne fait rien d'autre.</p>
-<h2>Clés de dictée</h2>
+<p>{copy}</p>
+<h2>{keys_heading}</h2>
 {keys_section}"#,
+        created_heading = language.text(i18n::VOICE_KEY_CREATED_HEADING),
+        here = language.text(i18n::VOICE_KEY_CREATED_HERE),
         key = escape(&key),
+        copy = language.text(i18n::VOICE_KEY_CREATED_COPY),
+        keys_heading = language.text(i18n::VOICE_KEYS_HEADING),
         keys_section = keys_section,
     );
-    memory_page(language, "Transcription", &body)
+    memory_page(language, title, &body)
 }
 
 /// Révoque une clé de dictée depuis l'écran.

@@ -2,6 +2,7 @@
 //! Liste des assistants de la page Connexions : une ligne par assistant, une fenêtre qui guide
 //! la connexion, et les accès déjà accordés rangés sous l'assistant qui les utilise.
 
+use crate::i18n::{self, Language};
 use crate::site::{escape, grant_scopes_label};
 use crate::{ui::icon, App};
 
@@ -39,7 +40,7 @@ impl Kind {
         }
     }
 
-    fn name(self) -> &'static str {
+    fn name(self, language: Language) -> &'static str {
         match self {
             Kind::Claude => "Claude",
             Kind::ChatGpt => "ChatGPT",
@@ -48,19 +49,19 @@ impl Kind {
             Kind::Mistral => "Mistral",
             Kind::Gemini => "Gemini",
             Kind::VsCode => "VS Code",
-            Kind::Other => "Autre application",
+            Kind::Other => language.text(i18n::AST_OTHER_APP),
         }
     }
 
-    fn detail(self) -> &'static str {
+    fn detail(self, language: Language) -> &'static str {
         match self {
-            Kind::Claude => "Web, ordinateur et mobile",
-            Kind::ChatGpt => "À ajouter depuis le web",
-            Kind::Mistral => "Vibe, sur le web ou en ligne de commande",
-            Kind::Gemini => "Sur le web ou en ligne de commande",
-            Kind::ClaudeCode | Kind::Codex => "Sur ordinateur",
-            Kind::VsCode => "Sur ordinateur",
-            Kind::Other => "Autres applications",
+            Kind::Claude => language.text(i18n::AST_DETAIL_CLAUDE),
+            Kind::ChatGpt => language.text(i18n::AST_DETAIL_CHATGPT),
+            Kind::Mistral => language.text(i18n::AST_DETAIL_MISTRAL),
+            Kind::Gemini => language.text(i18n::AST_DETAIL_GEMINI),
+            Kind::ClaudeCode | Kind::Codex => language.text(i18n::AST_DETAIL_COMPUTER),
+            Kind::VsCode => language.text(i18n::AST_DETAIL_COMPUTER),
+            Kind::Other => language.text(i18n::AST_DETAIL_OTHER),
         }
     }
 
@@ -161,19 +162,23 @@ fn grants(app: &App, account: &str) -> Vec<Grant> {
     out
 }
 
-pub(crate) fn day(at: i64) -> String {
+pub(crate) fn day(at: i64, language: Language) -> String {
     let Some(at) = chrono::DateTime::from_timestamp(at, 0) else { return "—".to_string() };
     let date = at.with_timezone(&chrono::Local).date_naive();
     match (chrono::Local::now().date_naive() - date).num_days() {
-        0 => "aujourd'hui".to_string(),
-        1 => "hier".to_string(),
-        days @ 2..=30 => format!("il y a {days} jours"),
-        _ => format!("le {}", date.format("%d/%m/%Y")),
+        0 => language.text(i18n::AST_DAY_TODAY).to_string(),
+        1 => language.text(i18n::AST_DAY_YESTERDAY).to_string(),
+        days @ 2..=30 => language.format(i18n::AST_DAY_DAYS, &[("days", &days.to_string())]),
+        _ => language.format(
+            i18n::AST_DAY_ON,
+            &[("date", &date.format("%d/%m/%Y").to_string())],
+        ),
     }
 }
 
-fn last_use(used: Option<i64>) -> String {
-    used.map(|at| format!("Utilisé {}", day(at))).unwrap_or_else(|| "Pas encore utilisé".to_string())
+fn last_use(used: Option<i64>, language: Language) -> String {
+    used.map(|at| language.format(i18n::AST_USED, &[("when", &day(at, language))]))
+        .unwrap_or_else(|| language.text(i18n::AST_NOT_USED).to_string())
 }
 
 /// Claude, ChatGPT and the web modes of Mistral and Gemini call from their own servers:
@@ -215,127 +220,215 @@ fn steps(items: &[String]) -> String {
     format!("<ol class=\"steps\">{}</ol>", items.iter().map(|item| format!("<li><div>{item}</div></li>")).collect::<String>())
 }
 
-fn open_button(href: &str, logo: &str, label: &str, new_tab: bool) -> String {
+fn open_button(href: &str, logo: &str, label: &str, new_tab: bool, language: Language) -> String {
     let (target, arrow) = if new_tab {
-        (" target=\"_blank\" rel=\"noopener\"", "<span aria-hidden=\"true\">↗</span><span class=\"sr\"> (nouvel onglet)</span>")
+        (
+            " target=\"_blank\" rel=\"noopener\"",
+            format!(
+                "<span aria-hidden=\"true\">↗</span><span class=\"sr\"> {}</span>",
+                language.text(i18n::AST_NEW_TAB)
+            ),
+        )
     } else {
-        ("", "")
+        ("", String::new())
     };
     format!("<p class=\"go\"><a class=\"btn\" href=\"{}\"{target}>{logo}{label}{arrow}</a></p>", escape(href))
 }
 
-fn guide(kind: Kind, base: &str) -> String {
+fn guide(kind: Kind, base: &str, language: Language) -> String {
     let address = format!("{base}/mcp");
     let shown = escape(&address);
-    let authorize = "Quand Arcula s'ouvre, cochez les droits à donner, puis <strong>Autoriser</strong>.".to_string();
+    let authorize = language.text(i18n::GUIDE_AUTHORIZE).to_string();
+    let unreachable = |name: &str, label| {
+        format!(
+            "<p class=\"alert warn\">{} <a href=\"/brancher\">{}</a></p>",
+            language.format(
+                label,
+                &[("name", name), ("address", &shown)],
+            ),
+            language.text(i18n::GUIDE_SEE_GUIDE),
+        )
+    };
     if matches!(kind, Kind::Claude | Kind::ChatGpt) && !reachable_from_outside(base) {
-        return format!(
-            "<p class=\"alert warn\">{} se connecte depuis internet et ne peut pas joindre <code>{shown}</code>. Ouvrez Arcula par une adresse publique en https sur le port 443. <a href=\"/brancher\">Voir le guide</a></p>",
-            kind.name()
-        );
+        return unreachable(kind.name(language), i18n::GUIDE_UNREACHABLE);
     }
     match kind {
         Kind::Claude => format!(
-            "{}{}<p class=\"muted small\">Offre gratuite : un seul connecteur personnalisé. En équipe, un propriétaire l'ajoute d'abord pour tous ; chacun se connecte ensuite avec son compte.</p>",
+            "{}{}<p class=\"muted small\">{}</p>",
             steps(&[
-                "Cliquez sur <strong>Ajouter à Claude</strong>. Claude s'ouvre avec l'adresse déjà remplie : cliquez sur <strong>Continuer</strong>.".to_string(),
-                "Gardez la connexion par <strong>OAuth</strong>. Si Claude demande le type d'inscription, prenez l'inscription automatique (<strong>DCR</strong>). Cliquez sur <strong>Ajouter</strong>, puis connectez-vous si Claude le propose.".to_string(),
+                language.text(i18n::GUIDE_CLAUDE_STEP_1).to_string(),
+                language.text(i18n::GUIDE_CLAUDE_STEP_2).to_string(),
                 authorize,
             ]),
-            open_button(&crate::tutorial::claude_link(&address), &kind.logo(), "Ajouter à Claude", true)
+            open_button(
+                &crate::tutorial::claude_link(&address),
+                &kind.logo(),
+                language.text(i18n::GUIDE_ADD_CLAUDE),
+                true,
+                language
+            ),
+            language.text(i18n::GUIDE_CLAUDE_NOTE),
         ),
         Kind::ChatGpt => format!(
             "{}{}",
             steps(&[
-                format!("Copiez l'adresse.<pre data-copy>{shown}</pre>"),
-                "Ouvrez ChatGPT, cliquez sur <strong>+</strong>, puis <strong>Add custom MCP server</strong>.".to_string(),
-                "Donnez le nom Arcula, collez l'adresse dans <strong>Server URL</strong> et choisissez <strong>OAuth</strong>.".to_string(),
-                "Acceptez l'avertissement, cliquez sur <strong>Create as a plugin</strong>, puis installez-le.".to_string(),
+                format!("{}<pre data-copy>{shown}</pre>", language.text(i18n::GUIDE_COPY_ADDRESS)),
+                language.text(i18n::GUIDE_CHATGPT_STEP_2).to_string(),
+                language.text(i18n::GUIDE_CHATGPT_STEP_3).to_string(),
+                language.text(i18n::GUIDE_CHATGPT_STEP_4).to_string(),
                 authorize,
             ]),
-            open_button("https://chatgpt.com/plugins", &kind.logo(), "Ouvrir ChatGPT", true)
+            open_button("https://chatgpt.com/plugins", &kind.logo(), language.text(i18n::GUIDE_OPEN_CHATGPT), true, language)
         ),
         Kind::ClaudeCode => steps(&[
-            format!("Copiez cette commande et lancez-la dans un terminal.<pre data-copy>claude mcp add --transport http arcula {shown} &amp;&amp; claude mcp login arcula</pre>"),
+            format!(
+                "{}<pre data-copy>claude mcp add --transport http arcula {shown} &amp;&amp; claude mcp login arcula</pre>",
+                language.text(i18n::GUIDE_COPY_COMMAND)
+            ),
             authorize,
         ]),
         Kind::Codex => steps(&[
-            format!("Copiez cette commande et lancez-la dans un terminal.<pre data-copy>codex mcp add arcula --url {shown}</pre>"),
+            format!(
+                "{}<pre data-copy>codex mcp add arcula --url {shown}</pre>",
+                language.text(i18n::GUIDE_COPY_COMMAND)
+            ),
             authorize,
         ]),
         Kind::Mistral => format!(
-            "<h3>Sur le web (Vibe, mode Work)</h3>{}<p class=\"muted small\">L'ajout est réservé à l'administrateur : en offre gratuite ou Pro, c'est le titulaire du compte. Mistral détecte tout seul la connexion OAuth.</p>\
-<h3>En ligne de commande (Vibe)</h3>{}{}",
+            "<h3>{}</h3>{}<p class=\"muted small\">{}</p>\
+<h3>{}</h3>{}{}",
+            language.text(i18n::GUIDE_MISTRAL_WEB_HEADING),
             if reachable_from_outside(base) {
                 steps(&[
-                format!("Copiez l'adresse.<pre data-copy>{shown}</pre>"),
-                "Ouvrez la page <strong>Connectors</strong> de Mistral, cliquez sur <strong>+ Add Connector</strong>, puis sur l'onglet <strong>Custom MCP Connector</strong>.".to_string(),
-                "Nommez-le <code>arcula</code> (sans espace), collez l'adresse dans <strong>Server URL</strong> et cliquez sur <strong>Connect</strong>.".to_string(),
-                authorize.clone(),
+                    format!("{}<pre data-copy>{shown}</pre>", language.text(i18n::GUIDE_COPY_ADDRESS)),
+                    language.text(i18n::GUIDE_MISTRAL_STEP_2).to_string(),
+                    language.text(i18n::GUIDE_MISTRAL_STEP_3).to_string(),
+                    authorize.clone(),
                 ])
             } else {
-                format!("<p class=\"alert warn\">Le mode Work se connecte depuis internet et ne peut pas joindre <code>{shown}</code>. Ouvrez Arcula par une adresse publique en https sur le port 443, ou passez par la ligne de commande ci-dessous. <a href=\"/brancher\">Voir le guide</a></p>")
+                format!(
+                    "<p class=\"alert warn\">{} <a href=\"/brancher\">{}</a></p>",
+                    language.format(i18n::GUIDE_MISTRAL_UNREACHABLE, &[("address", &shown)]),
+                    language.text(i18n::GUIDE_SEE_GUIDE),
+                )
             },
+            language.text(i18n::GUIDE_MISTRAL_NOTE),
+            language.text(i18n::GUIDE_MISTRAL_CLI_HEADING),
             steps(&[
-                format!("Copiez cette commande et lancez-la dans un terminal : le navigateur s'ouvre.<pre data-copy>vibe mcp add arcula --transport streamable-http --url {shown}</pre>"),
+                format!(
+                    "{}<pre data-copy>vibe mcp add arcula --transport streamable-http --url {shown}</pre>",
+                    language.text(i18n::GUIDE_MISTRAL_CLI_STEP)
+                ),
                 authorize,
             ]),
-            "<p class=\"go\"><a class=\"touch\" href=\"https://docs.mistral.ai/vibe/work/web/connectors/mcp-connectors\" target=\"_blank\" rel=\"noopener\">Documentation de Mistral<span aria-hidden=\"true\"> ↗</span><span class=\"sr\"> (nouvel onglet)</span></a> <a class=\"touch\" href=\"https://docs.mistral.ai/vibe/code/cli/mcp-servers\" target=\"_blank\" rel=\"noopener\">Documentation de Vibe CLI<span aria-hidden=\"true\"> ↗</span><span class=\"sr\"> (nouvel onglet)</span></a></p>"
+            format!(
+                "<p class=\"go\"><a class=\"touch\" href=\"https://docs.mistral.ai/vibe/work/web/connectors/mcp-connectors\" target=\"_blank\" rel=\"noopener\">{}<span aria-hidden=\"true\"> ↗</span><span class=\"sr\"> {}</span></a> <a class=\"touch\" href=\"https://docs.mistral.ai/vibe/code/cli/mcp-servers\" target=\"_blank\" rel=\"noopener\">{}<span aria-hidden=\"true\"> ↗</span><span class=\"sr\"> {}</span></a></p>",
+                language.text(i18n::GUIDE_MISTRAL_DOC),
+                language.text(i18n::AST_NEW_TAB),
+                language.text(i18n::GUIDE_VIBE_DOC),
+                language.text(i18n::AST_NEW_TAB),
+            ),
         ),
         Kind::Gemini => format!(
-            "<h3>Sur le web (gemini.google.com)</h3>{}<p class=\"muted small\">Les applications personnalisées sont réservées aux personnes majeures situées aux États-Unis, avec un compte Google personnel, en anglais.</p>\
-<p class=\"muted small\">L'adresse de retour de Google n'est pas documentée : le rattachement à <strong>gemini.google.com</strong> est une hypothèse non vérifiée, à contrôler lors du premier branchement réel. Si la connexion atterrit dans « Autre application », cette limite est attendue.</p>\
-<h3>En ligne de commande (Gemini CLI)</h3>{}{}",
+            "<h3>{}</h3>{}<p class=\"muted small\">{}</p>\
+<p class=\"muted small\">{}</p>\
+<h3>{}</h3>{}{}",
+            language.text(i18n::GUIDE_GEMINI_WEB_HEADING),
             if reachable_from_outside(base) {
                 steps(&[
-                format!("Copiez l'adresse.<pre data-copy>{shown}</pre>"),
-                "Sur <strong>gemini.google.com</strong>, ouvrez <strong>Settings</strong>, puis <strong>Connected Apps</strong>.".to_string(),
-                "Sous <strong>Custom apps</strong>, choisissez <strong>Add a custom app</strong>, collez l'adresse, puis suivez les écrans.".to_string(),
-                authorize.clone(),
+                    format!("{}<pre data-copy>{shown}</pre>", language.text(i18n::GUIDE_COPY_ADDRESS)),
+                    language.text(i18n::GUIDE_GEMINI_STEP_2).to_string(),
+                    language.text(i18n::GUIDE_GEMINI_STEP_3).to_string(),
+                    authorize.clone(),
                 ])
             } else {
-                format!("<p class=\"alert warn\">Gemini se connecte depuis internet et ne peut pas joindre <code>{shown}</code>. Ouvrez Arcula par une adresse publique en https sur le port 443, ou passez par la ligne de commande ci-dessous. <a href=\"/brancher\">Voir le guide</a></p>")
+                format!(
+                    "<p class=\"alert warn\">{} <a href=\"/brancher\">{}</a></p>",
+                    language.format(i18n::GUIDE_GEMINI_UNREACHABLE, &[("address", &shown)]),
+                    language.text(i18n::GUIDE_SEE_GUIDE),
+                )
             },
+            language.text(i18n::GUIDE_GEMINI_NOTE_1),
+            language.text(i18n::GUIDE_GEMINI_NOTE_2),
+            language.text(i18n::GUIDE_GEMINI_CLI_HEADING),
             steps(&[
-                format!("Copiez cette commande et lancez-la dans un terminal.<pre data-copy>gemini mcp add --transport http arcula {shown}</pre>"),
-                "Puis, dans Gemini CLI, authentifiez le serveur :<pre data-copy>/mcp auth arcula</pre>".to_string(),
+                format!(
+                    "{}<pre data-copy>gemini mcp add --transport http arcula {shown}</pre>",
+                    language.text(i18n::GUIDE_COPY_COMMAND)
+                ),
+                language.text(i18n::GUIDE_GEMINI_CLI_STEP_2).to_string(),
                 authorize,
             ]),
-            "<p class=\"go\"><a class=\"touch\" href=\"https://support.google.com/gemini/answer/17209137?hl=en\" target=\"_blank\" rel=\"noopener\">Documentation de Google<span aria-hidden=\"true\"> ↗</span><span class=\"sr\"> (nouvel onglet)</span></a> <a class=\"touch\" href=\"https://github.com/google-gemini/gemini-cli/blob/main/docs/tools/mcp-server.md\" target=\"_blank\" rel=\"noopener\">Documentation de Gemini CLI<span aria-hidden=\"true\"> ↗</span><span class=\"sr\"> (nouvel onglet)</span></a></p>"
+            format!(
+                "<p class=\"go\"><a class=\"touch\" href=\"https://support.google.com/gemini/answer/17209137?hl=en\" target=\"_blank\" rel=\"noopener\">{}<span aria-hidden=\"true\"> ↗</span><span class=\"sr\"> {}</span></a> <a class=\"touch\" href=\"https://github.com/google-gemini/gemini-cli/blob/main/docs/tools/mcp-server.md\" target=\"_blank\" rel=\"noopener\">{}<span aria-hidden=\"true\"> ↗</span><span class=\"sr\"> {}</span></a></p>",
+                language.text(i18n::GUIDE_GOOGLE_DOC),
+                language.text(i18n::AST_NEW_TAB),
+                language.text(i18n::GUIDE_GEMINI_CLI_DOC),
+                language.text(i18n::AST_NEW_TAB),
+            ),
         ),
         Kind::VsCode => format!(
             "{}{}",
             steps(&[
-                "Cliquez sur <strong>Ajouter à VS Code</strong>. L'éditeur doit être installé sur cet appareil.".to_string(),
-                "Dans VS Code, confirmez l'installation du serveur Arcula, puis démarrez-le.".to_string(),
+                language.text(i18n::GUIDE_VSCODE_STEP_1).to_string(),
+                language.text(i18n::GUIDE_VSCODE_STEP_2).to_string(),
                 authorize,
             ]),
-            open_button(&crate::tutorial::vscode_link(&address), &kind.logo(), "Ajouter à VS Code", false)
+            open_button(
+                &crate::tutorial::vscode_link(&address),
+                &kind.logo(),
+                language.text(i18n::GUIDE_ADD_VSCODE),
+                false,
+                language
+            ),
         ),
         Kind::Other => format!(
-            "{}<p>L'application ne sait pas ouvrir cette page d'autorisation ? Donnez-lui une clé avec la même adresse.</p>\
-<p class=\"go\"><button type=\"button\" class=\"secondary\" data-open=\"nouvelle-cle\">{}Nouvelle clé</button> <a class=\"touch\" href=\"/brancher\">Guides pas à pas</a></p>",
+            "{}<p>{}</p>\
+<p class=\"go\"><button type=\"button\" class=\"secondary\" data-open=\"nouvelle-cle\">{}{}</button> <a class=\"touch\" href=\"/brancher\">{}</a></p>",
             steps(&[
-                format!("Ajoutez un serveur MCP (ou « connecteur personnalisé ») avec cette adresse.<pre data-copy>{shown}</pre>"),
+                format!(
+                    "{}<pre data-copy>{shown}</pre>",
+                    language.text(i18n::GUIDE_OTHER_STEP_1)
+                ),
                 authorize,
             ]),
-            icon("plus")
+            language.text(i18n::GUIDE_OTHER_NO_PAGE),
+            icon("plus"),
+            language.text(i18n::GUIDE_NEW_KEY),
+            language.text(i18n::CONN_GUIDES),
         ),
     }
 }
 
-fn access_list(grants: &[&Grant]) -> String {
+fn access_list(grants: &[&Grant], language: Language) -> String {
     let items: String = grants
         .iter()
         .map(|grant| {
             format!(
-                "<li><div><strong>{name}</strong><span>Droits : {scopes}</span><span>Connecté {created} · {used}</span></div>\
-<form method=\"post\" action=\"/account/oauth/revoke\"><input type=\"hidden\" name=\"client_id\" value=\"{id}\"><button type=\"submit\" class=\"danger small\" aria-label=\"Retirer l'accès de {name} ({scopes}, connecté {created})\">Retirer l'accès</button></form></li>",
+                "<li><div><strong>{name}</strong><span>{rights}</span><span>{connected}</span></div>\
+<form method=\"post\" action=\"/account/oauth/revoke\"><input type=\"hidden\" name=\"client_id\" value=\"{id}\"><button type=\"submit\" class=\"danger small\" aria-label=\"{aria}\">{remove}</button></form></li>",
                 name = escape(&grant.name),
-                scopes = escape(&grant_scopes_label(&grant.scopes)),
-                created = day(grant.created),
-                used = last_use(grant.used).to_lowercase(),
+                rights = language.format(
+                    i18n::AST_RIGHTS,
+                    &[("scopes", &escape(&grant_scopes_label(&grant.scopes, language)))],
+                ),
+                connected = language.format(
+                    i18n::AST_CONNECTED_ON,
+                    &[
+                        ("created", &day(grant.created, language)),
+                        ("used", &last_use(grant.used, language).to_lowercase()),
+                    ],
+                ),
                 id = escape(&grant.client_id),
+                aria = language.format(
+                    i18n::AST_REMOVE_ACCESS_OF,
+                    &[
+                        ("name", &escape(&grant.name)),
+                        ("scopes", &escape(&grant_scopes_label(&grant.scopes, language))),
+                        ("created", &day(grant.created, language)),
+                    ],
+                ),
+                remove = language.text(i18n::AST_REMOVE_ACCESS),
             )
         })
         .collect();
@@ -343,66 +436,79 @@ fn access_list(grants: &[&Grant]) -> String {
 }
 
 /// A window opened by any button carrying `data-open` with its identifier.
-pub(crate) fn window(id: &str, title: &str, content: &str) -> String {
+pub(crate) fn window(id: &str, title: &str, content: &str, language: Language) -> String {
     format!(
         "<dialog class=\"sheet\" id=\"{id}\" aria-labelledby=\"{id}-titre\"><div class=\"sheet-in\">\
-<div class=\"sheet-head\"><h2 id=\"{id}-titre\" tabindex=\"-1\" autofocus>{title}</h2><button type=\"button\" class=\"close\" data-close aria-label=\"Fermer\"><svg class=\"ic\" viewBox=\"0 0 24 24\" aria-hidden=\"true\"><path d=\"M6 6l12 12M18 6L6 18\"/></svg></button></div>\
-{content}</div></dialog>"
+<div class=\"sheet-head\"><h2 id=\"{id}-titre\" tabindex=\"-1\" autofocus>{title}</h2><button type=\"button\" class=\"close\" data-close aria-label=\"{close}\"><svg class=\"ic\" viewBox=\"0 0 24 24\" aria-hidden=\"true\"><path d=\"M6 6l12 12M18 6L6 18\"/></svg></button></div>\
+{content}</div></dialog>",
+        close = language.text(i18n::AST_CLOSE),
     )
 }
 
-pub(crate) fn list(app: &App, account: &str, base: &str) -> String {
+pub(crate) fn list(app: &App, account: &str, base: &str, language: Language) -> String {
     let all = grants(app, account);
     let (mut rows, mut windows) = (String::new(), String::new());
     for kind in KINDS {
         let mine: Vec<&Grant> = all.iter().filter(|grant| grant.kind == kind).collect();
-        let (id, name) = (kind.id(), kind.name());
+        let (id, name) = (kind.id(), kind.name(language));
         let connected = !mine.is_empty();
         let badge = match mine.len() {
             0 => String::new(),
-            1 => "<span class=\"badge on\">Connecté</span>".to_string(),
-            count if kind == Kind::Other => format!("<span class=\"badge on\">{count} connectées</span>"),
-            count => format!("<span class=\"badge on\">{count} connexions</span>"),
+            1 => format!("<span class=\"badge on\">{}</span>", language.text(i18n::AST_CONNECTED)),
+            count if kind == Kind::Other => format!(
+                "<span class=\"badge on\">{}</span>",
+                language.format(i18n::AST_CONNECTED_MANY, &[("count", &count.to_string())])
+            ),
+            count => format!(
+                "<span class=\"badge on\">{}</span>",
+                language.format(i18n::AST_CONNECTIONS, &[("count", &count.to_string())])
+            ),
         };
         let detail = if !connected {
-            kind.detail().to_string()
+            kind.detail(language).to_string()
         } else if kind == Kind::Other {
             let mut names: Vec<&str> = mine.iter().map(|grant| grant.name.as_str()).collect();
             names.sort_unstable();
             names.dedup();
             escape(&names.join(", "))
         } else {
-            last_use(mine.iter().filter_map(|grant| grant.used).max())
+            last_use(mine.iter().filter_map(|grant| grant.used).max(), language)
         };
-        let (label, class) = match (connected, kind) {
-            (true, _) => ("Gérer", "secondary small"),
-            (false, Kind::Other) => ("Configurer", "secondary small"),
-            (false, _) => ("Connecter", "secondary small"),
+        let label = match (connected, kind) {
+            (true, _) => language.text(i18n::AST_MANAGE),
+            (false, Kind::Other) => language.text(i18n::AST_CONFIGURE),
+            (false, _) => language.text(i18n::AST_CONNECT),
         };
         rows.push_str(&format!(
             "<li data-assistant=\"{id}\" data-count=\"{count}\"><span class=\"mark\">{logo}</span><div class=\"who-ai\"><span class=\"line\"><strong>{name}</strong>{badge}</span><span class=\"muted\">{detail}</span></div>\
-<button type=\"button\" class=\"{class}\" data-open=\"connecter-{id}\" aria-haspopup=\"dialog\" aria-label=\"{label} {name}\">{label}</button></li>",
+<button type=\"button\" class=\"secondary small\" data-open=\"connecter-{id}\" aria-haspopup=\"dialog\" aria-label=\"{label} {name}\">{label}</button></li>",
             count = mine.len(),
             logo = kind.logo(),
         ));
-        let about = "<p class=\"muted\">L'assistant lit et écrit dans votre mémoire, en votre nom et selon les droits que vous lui donnez.</p>";
+        let about = format!("<p class=\"muted\">{}</p>", language.text(i18n::AST_ABOUT));
         let computer = if matches!(kind, Kind::ClaudeCode | Kind::Codex | Kind::VsCode) {
-            "<p class=\"phone-only\">À faire sur votre ordinateur : ouvrez-y cette page.</p>"
+            format!("<p class=\"phone-only\">{}</p>", language.text(i18n::AST_ON_COMPUTER))
         } else {
-            ""
+            String::new()
         };
         let content = if connected {
             format!(
                 "{}<details class=\"again\"><summary>{}</summary>{}</details>",
-                access_list(&mine),
-                if kind == Kind::Other { "Connecter une autre application" } else { "Ajouter une autre connexion" },
-                guide(kind, base)
+                access_list(&mine, language),
+                language.text(if kind == Kind::Other { i18n::AST_ADD_OTHER } else { i18n::AST_ADD_ANOTHER }),
+                guide(kind, base, language)
             )
         } else {
-            format!("{about}{computer}{}", guide(kind, base))
+            format!("{about}{computer}{}", guide(kind, base, language))
         };
-        let title = format!("{}{}", kind.logo(), if connected { name.to_string() } else if kind == Kind::Other { "Connecter une application".to_string() } else { format!("Connecter {name}") });
-        windows.push_str(&window(&format!("connecter-{id}"), &title, &content));
+        let title = format!("{}{}", kind.logo(), if connected {
+            name.to_string()
+        } else if kind == Kind::Other {
+            language.text(i18n::AST_CONNECT_APP).to_string()
+        } else {
+            language.format(i18n::AST_CONNECT_NAME, &[("name", name)])
+        });
+        windows.push_str(&window(&format!("connecter-{id}"), &title, &content, language));
     }
     format!("<ul class=\"assistants\" id=\"applications\">{rows}</ul>{windows}")
 }

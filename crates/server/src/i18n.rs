@@ -974,3 +974,327 @@ pub(crate) const HELP_ADMIN_ONLY: Label = Label(
     "Les guides d'administration (sauvegarde, mise à jour, migration) sont réservés aux administrateurs.",
     "Administration guides (backup, update, migration) are reserved for administrators.",
 );
+
+// --- Tables, Tableaux de bord, Connexions, Transcription : les pages qui
+// --- restaient figées dans une langue quelle que soit celle de l'utilisateur.
+
+// Tables (/app/bases)
+pub(crate) const TABLES_EMPTY: Label = Label(
+    "Aucune base pour l'instant. Une base range des données en lignes et en colonnes ; elle se crée depuis votre assistant (voir Connexions pour le brancher).",
+    "No tables yet. A table keeps data in rows and columns; it is created from your assistant (see Connections to connect one).",
+);
+pub(crate) const TABLES_ROW_ONE: Label = Label("{count} ligne", "{count} row");
+pub(crate) const TABLES_ROW_MANY: Label = Label("{count} lignes", "{count} rows");
+pub(crate) const TABLES_UPDATED: Label = Label("modifiée le {date}", "updated {date}");
+
+// Tableaux de bord (/app/dashboards)
+pub(crate) const DASH_APPLICATION: Label = Label("application", "app");
+pub(crate) const DASH_UPDATED: Label = Label("mis à jour le {date}", "updated {date}");
+pub(crate) const DASH_UNREADABLE: Label = Label("Tableau de bord illisible", "Unreadable dashboard");
+pub(crate) const DASH_EMPTY: Label = Label(
+    "Aucun tableau de bord pour l'instant. Ils se créent depuis votre assistant (voir Connexions pour le brancher).",
+    "No dashboards yet. They are created from your assistant (see Connections to connect one).",
+);
+
+// Connexions (/connexions)
+pub(crate) const CONN_INTRO: Label = Label(
+    "Connectez un assistant pour qu'il lise et écrive dans votre mémoire, en votre nom.",
+    "Connect an assistant so it reads and writes in your memory, on your behalf.",
+);
+pub(crate) const CONN_GUIDES: Label = Label("Guides pas à pas", "Step-by-step guides");
+pub(crate) const CONN_REVOKED_FLASH: Label = Label(
+    "Accès retiré. L'application ne peut plus lire ni écrire votre mémoire.",
+    "Access removed. The application can no longer read or write your memory.",
+);
+
+// La liste des assistants et leurs guides
+pub(crate) const AST_CONNECTED: Label = Label("Connecté", "Connected");
+pub(crate) const AST_CONNECTED_MANY: Label = Label("{count} connectées", "{count} connected");
+pub(crate) const AST_CONNECTIONS: Label = Label("{count} connexions", "{count} connections");
+pub(crate) const AST_MANAGE: Label = Label("Gérer", "Manage");
+pub(crate) const AST_CONFIGURE: Label = Label("Configurer", "Set up");
+pub(crate) const AST_CONNECT: Label = Label("Connecter", "Connect");
+pub(crate) const AST_ABOUT: Label = Label(
+    "L'assistant lit et écrit dans votre mémoire, en votre nom et selon les droits que vous lui donnez.",
+    "The assistant reads and writes in your memory, on your behalf and with the rights you give it.",
+);
+pub(crate) const AST_ON_COMPUTER: Label = Label(
+    "À faire sur votre ordinateur : ouvrez-y cette page.",
+    "Do this on your computer: open this page there.",
+);
+pub(crate) const AST_ADD_OTHER: Label =
+    Label("Connecter une autre application", "Connect another application");
+pub(crate) const AST_ADD_ANOTHER: Label =
+    Label("Ajouter une autre connexion", "Add another connection");
+pub(crate) const AST_CONNECT_APP: Label =
+    Label("Connecter une application", "Connect an application");
+pub(crate) const AST_CONNECT_NAME: Label = Label("Connecter {name}", "Connect {name}");
+pub(crate) const AST_OTHER_APP: Label = Label("Autre application", "Other application");
+pub(crate) const AST_DETAIL_CLAUDE: Label = Label("Web, ordinateur et mobile", "Web, desktop and mobile");
+pub(crate) const AST_DETAIL_CHATGPT: Label = Label("À ajouter depuis le web", "Added from the web");
+pub(crate) const AST_DETAIL_MISTRAL: Label =
+    Label("Vibe, sur le web ou en ligne de commande", "Vibe, on the web or from the command line");
+pub(crate) const AST_DETAIL_GEMINI: Label =
+    Label("Sur le web ou en ligne de commande", "On the web or from the command line");
+pub(crate) const AST_DETAIL_COMPUTER: Label = Label("Sur ordinateur", "On your computer");
+pub(crate) const AST_DETAIL_OTHER: Label = Label("Autres applications", "Other applications");
+pub(crate) const AST_DAY_TODAY: Label = Label("aujourd'hui", "today");
+pub(crate) const AST_DAY_YESTERDAY: Label = Label("hier", "yesterday");
+pub(crate) const AST_DAY_DAYS: Label = Label("il y a {days} jours", "{days} days ago");
+pub(crate) const AST_DAY_ON: Label = Label("le {date}", "on {date}");
+pub(crate) const AST_USED: Label = Label("Utilisé {when}", "Used {when}");
+pub(crate) const AST_NOT_USED: Label = Label("Pas encore utilisé", "Not used yet");
+pub(crate) const AST_RIGHTS: Label = Label("Droits : {scopes}", "Rights: {scopes}");
+pub(crate) const AST_CONNECTED_ON: Label = Label("Connecté {created} · {used}", "Connected {created} · {used}");
+pub(crate) const AST_REMOVE_ACCESS: Label = Label("Retirer l'accès", "Remove access");
+pub(crate) const AST_REMOVE_ACCESS_OF: Label =
+    Label("Retirer l'accès de {name}", "Remove {name}'s access");
+pub(crate) const AST_CLOSE: Label = Label("Fermer", "Close");
+pub(crate) const AST_NEW_TAB: Label = Label("(nouvel onglet)", "(new tab)");
+
+// Les guides de branchement, fenêtre par fenêtre
+pub(crate) const GUIDE_AUTHORIZE: Label = Label(
+    "Quand Arcula s'ouvre, cochez les droits à donner, puis <strong>Autoriser</strong>.",
+    "When Arcula opens, tick the rights to grant, then <strong>Allow</strong>.",
+);
+pub(crate) const GUIDE_UNREACHABLE: Label = Label(
+    "{name} se connecte depuis internet et ne peut pas joindre <code>{address}</code>. Ouvrez Arcula par une adresse publique en https sur le port 443.",
+    "{name} connects from the internet and cannot reach <code>{address}</code>. Open Arcula at a public https address on port 443.",
+);
+pub(crate) const GUIDE_SEE_GUIDE: Label = Label("Voir le guide", "See the guide");
+pub(crate) const GUIDE_COPY_ADDRESS: Label = Label("Copiez l'adresse.", "Copy the address.");
+pub(crate) const GUIDE_COPY_COMMAND: Label =
+    Label("Copiez cette commande et lancez-la dans un terminal.", "Copy this command and run it in a terminal.");
+pub(crate) const GUIDE_ADD_CLAUDE: Label = Label("Ajouter à Claude", "Add to Claude");
+pub(crate) const GUIDE_ADD_VSCODE: Label = Label("Ajouter à VS Code", "Add to VS Code");
+pub(crate) const GUIDE_OPEN_CHATGPT: Label = Label("Ouvrir ChatGPT", "Open ChatGPT");
+pub(crate) const GUIDE_CLAUDE_STEP_1: Label = Label(
+    "Cliquez sur <strong>Ajouter à Claude</strong>. Claude s'ouvre avec l'adresse déjà remplie : cliquez sur <strong>Continuer</strong>.",
+    "Click <strong>Add to Claude</strong>. Claude opens with the address already filled in: click <strong>Continue</strong>.",
+);
+pub(crate) const GUIDE_CLAUDE_STEP_2: Label = Label(
+    "Gardez la connexion par <strong>OAuth</strong>. Si Claude demande le type d'inscription, prenez l'inscription automatique (<strong>DCR</strong>). Cliquez sur <strong>Ajouter</strong>, puis connectez-vous si Claude le propose.",
+    "Keep the <strong>OAuth</strong> connection. If Claude asks for the registration type, take automatic registration (<strong>DCR</strong>). Click <strong>Add</strong>, then sign in if Claude offers it.",
+);
+pub(crate) const GUIDE_CLAUDE_NOTE: Label = Label(
+    "Offre gratuite : un seul connecteur personnalisé. En équipe, un propriétaire l'ajoute d'abord pour tous ; chacun se connecte ensuite avec son compte.",
+    "Free plan: one custom connector. In a team, an owner adds it first for everyone; each person then connects with their own account.",
+);
+pub(crate) const GUIDE_CHATGPT_STEP_2: Label = Label(
+    "Ouvrez ChatGPT, cliquez sur <strong>+</strong>, puis <strong>Add custom MCP server</strong>.",
+    "Open ChatGPT, click <strong>+</strong>, then <strong>Add custom MCP server</strong>.",
+);
+pub(crate) const GUIDE_CHATGPT_STEP_3: Label = Label(
+    "Donnez le nom Arcula, collez l'adresse dans <strong>Server URL</strong> et choisissez <strong>OAuth</strong>.",
+    "Give it the name Arcula, paste the address in <strong>Server URL</strong> and choose <strong>OAuth</strong>.",
+);
+pub(crate) const GUIDE_CHATGPT_STEP_4: Label = Label(
+    "Acceptez l'avertissement, cliquez sur <strong>Create as a plugin</strong>, puis installez-le.",
+    "Accept the warning, click <strong>Create as a plugin</strong>, then install it.",
+);
+pub(crate) const GUIDE_MISTRAL_WEB_HEADING: Label =
+    Label("Sur le web (Vibe, mode Work)", "On the web (Vibe, Work mode)");
+pub(crate) const GUIDE_MISTRAL_NOTE: Label = Label(
+    "L'ajout est réservé à l'administrateur : en offre gratuite ou Pro, c'est le titulaire du compte. Mistral détecte tout seul la connexion OAuth.",
+    "Adding is reserved for the administrator: on the free or Pro plan, that is the account holder. Mistral detects the OAuth connection by itself.",
+);
+pub(crate) const GUIDE_MISTRAL_CLI_HEADING: Label =
+    Label("En ligne de commande (Vibe)", "From the command line (Vibe)");
+pub(crate) const GUIDE_MISTRAL_STEP_2: Label = Label(
+    "Ouvrez la page <strong>Connectors</strong> de Mistral, cliquez sur <strong>+ Add Connector</strong>, puis sur l'onglet <strong>Custom MCP Connector</strong>.",
+    "Open the <strong>Connectors</strong> page of Mistral, click <strong>+ Add Connector</strong>, then the <strong>Custom MCP Connector</strong> tab.",
+);
+pub(crate) const GUIDE_MISTRAL_STEP_3: Label = Label(
+    "Nommez-le <code>arcula</code> (sans espace), collez l'adresse dans <strong>Server URL</strong> et cliquez sur <strong>Connect</strong>.",
+    "Name it <code>arcula</code> (no spaces), paste the address in <strong>Server URL</strong> and click <strong>Connect</strong>.",
+);
+pub(crate) const GUIDE_MISTRAL_UNREACHABLE: Label = Label(
+    "Le mode Work se connecte depuis internet et ne peut pas joindre <code>{address}</code>. Ouvrez Arcula par une adresse publique en https sur le port 443, ou passez par la ligne de commande ci-dessous.",
+    "Work mode connects from the internet and cannot reach <code>{address}</code>. Open Arcula at a public https address on port 443, or use the command line below.",
+);
+pub(crate) const GUIDE_MISTRAL_CLI_STEP: Label = Label(
+    "Copiez cette commande et lancez-la dans un terminal : le navigateur s'ouvre.",
+    "Copy this command and run it in a terminal: the browser opens.",
+);
+pub(crate) const GUIDE_MISTRAL_DOC: Label =
+    Label("Documentation de Mistral", "Mistral documentation");
+pub(crate) const GUIDE_VIBE_DOC: Label =
+    Label("Documentation de Vibe CLI", "Vibe CLI documentation");
+pub(crate) const GUIDE_GEMINI_WEB_HEADING: Label =
+    Label("Sur le web (gemini.google.com)", "On the web (gemini.google.com)");
+pub(crate) const GUIDE_GEMINI_NOTE_1: Label = Label(
+    "Les applications personnalisées sont réservées aux personnes majeures situées aux États-Unis, avec un compte Google personnel, en anglais.",
+    "Custom apps are reserved for adults in the United States, with a personal Google account, in English.",
+);
+pub(crate) const GUIDE_GEMINI_NOTE_2: Label = Label(
+    "L'adresse de retour de Google n'est pas documentée : le rattachement à <strong>gemini.google.com</strong> est une hypothèse non vérifiée, à contrôler lors du premier branchement réel. Si la connexion atterrit dans « Autre application », cette limite est attendue.",
+    "Google's return address is not documented: the link to <strong>gemini.google.com</strong> is an unverified assumption, to be checked at the first real connection. If the connection lands under \"Other application\", that limit is expected.",
+);
+pub(crate) const GUIDE_GEMINI_CLI_HEADING: Label =
+    Label("En ligne de commande (Gemini CLI)", "From the command line (Gemini CLI)");
+pub(crate) const GUIDE_GEMINI_STEP_2: Label = Label(
+    "Sur <strong>gemini.google.com</strong>, ouvrez <strong>Settings</strong>, puis <strong>Connected Apps</strong>.",
+    "On <strong>gemini.google.com</strong>, open <strong>Settings</strong>, then <strong>Connected Apps</strong>.",
+);
+pub(crate) const GUIDE_GEMINI_STEP_3: Label = Label(
+    "Sous <strong>Custom apps</strong>, choisissez <strong>Add a custom app</strong>, collez l'adresse, puis suivez les écrans.",
+    "Under <strong>Custom apps</strong>, choose <strong>Add a custom app</strong>, paste the address, then follow the screens.",
+);
+pub(crate) const GUIDE_GEMINI_UNREACHABLE: Label = Label(
+    "Gemini se connecte depuis internet et ne peut pas joindre <code>{address}</code>. Ouvrez Arcula par une adresse publique en https sur le port 443, ou passez par la ligne de commande ci-dessous.",
+    "Gemini connects from the internet and cannot reach <code>{address}</code>. Open Arcula at a public https address on port 443, or use the command line below.",
+);
+pub(crate) const GUIDE_GEMINI_CLI_STEP_2: Label = Label(
+    "Puis, dans Gemini CLI, authentifiez le serveur :",
+    "Then, in Gemini CLI, authenticate the server:",
+);
+pub(crate) const GUIDE_GOOGLE_DOC: Label =
+    Label("Documentation de Google", "Google documentation");
+pub(crate) const GUIDE_GEMINI_CLI_DOC: Label =
+    Label("Documentation de Gemini CLI", "Gemini CLI documentation");
+pub(crate) const GUIDE_VSCODE_STEP_1: Label = Label(
+    "Cliquez sur <strong>Ajouter à VS Code</strong>. L'éditeur doit être installé sur cet appareil.",
+    "Click <strong>Add to VS Code</strong>. The editor must be installed on this device.",
+);
+pub(crate) const GUIDE_VSCODE_STEP_2: Label = Label(
+    "Dans VS Code, confirmez l'installation du serveur Arcula, puis démarrez-le.",
+    "In VS Code, confirm the Arcula server installation, then start it.",
+);
+pub(crate) const GUIDE_OTHER_NO_PAGE: Label = Label(
+    "L'application ne sait pas ouvrir cette page d'autorisation ? Donnez-lui une clé avec la même adresse.",
+    "The application cannot open this authorization page? Give it a key with the same address.",
+);
+pub(crate) const GUIDE_OTHER_STEP_1: Label = Label(
+    "Ajoutez un serveur MCP (ou « connecteur personnalisé ») avec cette adresse.",
+    "Add an MCP server (or a \"custom connector\") with this address.",
+);
+pub(crate) const GUIDE_NEW_KEY: Label = Label("Nouvelle clé", "New key");
+
+// La section des clés (/connexions#cles-api et /account)
+pub(crate) const KEYS_HEADING: Label =
+    Label("Clés pour vos assistants", "Keys for your assistants");
+pub(crate) const KEYS_INTRO: Label = Label(
+    "Pour un script ou une application qui ne sait pas ouvrir la page d'autorisation. Une clé donne accès à votre mémoire et ne s'affiche qu'une fois.",
+    "For a script or an application that cannot open the authorization page. A key grants access to your memory and is shown only once.",
+);
+pub(crate) const KEYS_NONE: Label = Label("Aucune clé active.", "No active key.");
+pub(crate) const KEYS_HISTORY_ONE: Label =
+    Label("Historique : {count} clé révoquée ou expirée", "History: {count} revoked or expired key");
+pub(crate) const KEYS_HISTORY_MANY: Label =
+    Label("Historique : {count} clés révoquées ou expirées", "History: {count} revoked or expired keys");
+pub(crate) const KEYS_HISTORY_ARIA: Label =
+    Label("Clés révoquées ou expirées", "Revoked or expired keys");
+pub(crate) const KEYS_NAME: Label = Label("Nom", "Name");
+pub(crate) const KEYS_ACCESS: Label = Label("Accès", "Access");
+pub(crate) const KEYS_DATES: Label = Label("Dates", "Dates");
+pub(crate) const KEYS_STATE: Label = Label("État", "State");
+pub(crate) const KEYS_ACTIONS: Label = Label("Actions", "Actions");
+pub(crate) const KEYS_REVOKED: Label = Label("révoquée", "revoked");
+pub(crate) const KEYS_EXPIRED: Label = Label("expirée", "expired");
+pub(crate) const KEYS_CREATED: Label = Label("Créée", "Created");
+pub(crate) const KEYS_USED: Label = Label("Utilisée", "Used");
+pub(crate) const KEYS_END: Label = Label("Fin", "End");
+pub(crate) const KEYS_RENEW: Label = Label("Renouveler la clé", "Renew the key");
+pub(crate) const KEYS_KEY: Label = Label("clé", "key");
+pub(crate) const KEYS_MANAGE: Label = Label("Gérer", "Manage");
+pub(crate) const KEYS_MANAGE_KEY: Label = Label("Gérer la clé {name}", "Manage the key {name}");
+pub(crate) const KEYS_NEVER_USED: Label = Label("jamais utilisée", "never used");
+pub(crate) const KEYS_USED_WHEN: Label = Label("utilisée {when}", "used {when}");
+pub(crate) const KEYS_NO_END: Label = Label("sans date de fin", "no end date");
+pub(crate) const KEYS_ENDS: Label = Label("fin {date}", "ends {date}");
+pub(crate) const KEYS_END_DATE: Label = Label("Date de fin", "End date");
+pub(crate) const KEYS_SET_END: Label = Label("Fixer la fin", "Set the end");
+pub(crate) const KEYS_REVOKE: Label = Label("Révoquer", "Revoke");
+pub(crate) const KEYS_DATE_PLACEHOLDER: Label = Label("jj/mm/aaaa", "dd/mm/yyyy");
+pub(crate) const KEYS_FORM_NAME: Label = Label(
+    "Nom de la clé <span class=\"muted\">(par exemple « Assistant du bureau », « Téléphone »)</span>",
+    "Key name <span class=\"muted\">(for example \"Office assistant\", \"Phone\")</span>",
+);
+pub(crate) const KEYS_FORM_SEE: Label =
+    Label("Ce que la clé peut voir", "What the key can see");
+pub(crate) const KEYS_FORM_ALL: Label = Label("Toute ma mémoire", "All my memory");
+pub(crate) const KEYS_FORM_SOME: Label =
+    Label("Seulement certains espaces", "Only some spaces");
+pub(crate) const KEYS_FORM_SUBS: Label =
+    Label("Inclure aussi les sous-espaces", "Include sub-spaces too");
+pub(crate) const KEYS_FORM_DO: Label = Label("Ce que la clé peut faire", "What the key can do");
+pub(crate) const KEYS_FORM_RW: Label = Label("Lire et écrire", "Read and write");
+pub(crate) const KEYS_FORM_RO: Label = Label("Lecture seule", "Read only");
+pub(crate) const KEYS_FORM_ADMIN: Label = Label(
+    "Clé d'administration (pour les outils d'exploitation du serveur, sans accès aux notes)",
+    "Administration key (for server operations tools, without access to notes)",
+);
+pub(crate) const KEYS_FORM_VALIDITY: Label =
+    Label("Durée de validité", "Validity period");
+pub(crate) const KEYS_FORM_CREATE: Label = Label("Créer la clé", "Create the key");
+pub(crate) const KEYS_ADMINISTRATION: Label = Label("Administration", "Administration");
+pub(crate) const KEYS_HEALTH_DEPOSIT: Label =
+    Label("Dépôt de relevés de bien-être", "Health readings deposit");
+pub(crate) const KEYS_AND_WORKOUTS: Label = Label(" et de séances", " and workouts");
+pub(crate) const KEYS_WHOLE_MEMORY: Label = Label("Toute la mémoire", "Whole memory");
+pub(crate) const KEYS_READ_ONLY: Label = Label("Lecture seule · {count}", "Read-only · {count}");
+pub(crate) const KEYS_SPACE_ONE: Label = Label("{count} espace", "{count} space");
+pub(crate) const KEYS_SPACE_MANY: Label = Label("{count} espaces", "{count} spaces");
+pub(crate) const KEYS_SCOPE_READ: Label = Label("lire", "read");
+pub(crate) const KEYS_SCOPE_WRITE: Label = Label("écrire", "write");
+pub(crate) const KEYS_SCOPE_DEPOSIT: Label = Label("déposer", "deposit");
+pub(crate) const KEYS_SCOPE_HEALTH: Label =
+    Label("déposer des relevés de bien-être", "deposit health readings");
+pub(crate) const KEYS_SCOPE_HEALTH_SPACE: Label =
+    Label("déposer des relevés de bien-être (espace {space})", "deposit health readings (space {space})");
+
+// Transcription (/voice)
+pub(crate) const TRANSCRIPTION: Label = Label("Transcription", "Transcription");
+pub(crate) const VOICE_INTRO: Label = Label(
+    "Chaque dépôt d'audio devient une note markdown horodatée. L'audio est supprimé après transcription, sauf si vous demandez de le garder.",
+    "Every audio deposit becomes a timestamped markdown note. The audio is deleted after transcription, unless you ask to keep it.",
+);
+pub(crate) const VOICE_SAVED: Label =
+    Label("Réglages de transcription enregistrés.", "Transcription settings saved.");
+pub(crate) const VOICE_ENGINE: Label = Label("Moteur", "Engine");
+pub(crate) const VOICE_ENGINE_LOCAL: Label =
+    Label("Local (whisper sur ce serveur)", "Local (whisper on this server)");
+pub(crate) const VOICE_ENGINE_REMOTE: Label =
+    Label("Distant (compatible OpenAI)", "Remote (OpenAI-compatible)");
+pub(crate) const VOICE_REMOTE_BASE: Label =
+    Label("Adresse du moteur distant", "Remote engine address");
+pub(crate) const VOICE_MODEL: Label = Label("Modèle distant", "Remote model");
+pub(crate) const VOICE_LANG: Label = Label("Langue (code, ou auto)", "Language (code, or auto)");
+pub(crate) const VOICE_VOCABULARY: Label = Label(
+    "Vocabulaire personnel (mots séparés par des virgules)",
+    "Personal vocabulary (words separated by commas)",
+);
+pub(crate) const VOICE_THREADS: Label = Label("Fils de calcul", "Compute threads");
+pub(crate) const VOICE_KEEP: Label =
+    Label("Garder l'audio après transcription", "Keep the audio after transcription");
+pub(crate) const VOICE_SAVE: Label = Label("Enregistrer", "Save");
+pub(crate) const VOICE_KEYS_HEADING: Label = Label("Clés de dictée", "Dictation keys");
+pub(crate) const VOICE_KEYS_INTRO: Label = Label(
+    "Une clé de dictée permet à un assistant de transcrire sur ce serveur : la transcription seule, aucun autre droit. La clé n'est affichée qu'une seule fois, au moment de sa création.",
+    "A dictation key lets an assistant transcribe on this server: transcription only, no other right. The key is shown only once, when it is created.",
+);
+pub(crate) const VOICE_KEY_NAME: Label = Label("Nom", "Name");
+pub(crate) const VOICE_KEY_DURATION: Label = Label("Durée", "Duration");
+pub(crate) const VOICE_KEY_UNLIMITED: Label = Label("Illimitée", "Unlimited");
+pub(crate) const VOICE_KEY_DAYS_30: Label = Label("30 jours", "30 days");
+pub(crate) const VOICE_KEY_DAYS_90: Label = Label("90 jours", "90 days");
+pub(crate) const VOICE_KEY_YEAR: Label = Label("1 an", "1 year");
+pub(crate) const VOICE_KEY_CREATE: Label = Label("Créer la clé", "Create the key");
+pub(crate) const VOICE_KEY_REVOKED: Label = Label("révoquée", "revoked");
+pub(crate) const VOICE_KEY_ACTIVE: Label = Label("active", "active");
+pub(crate) const VOICE_KEY_EXPIRED: Label = Label("expirée", "expired");
+pub(crate) const VOICE_KEY_NEVER: Label = Label("jamais", "never");
+pub(crate) const VOICE_KEY_USED_ON: Label = Label(", utilisée le {date}", ", used on {date}");
+pub(crate) const VOICE_KEY_LINE: Label = Label(
+    "Créée le {created} · expire : {expires}{used} · état : {state}",
+    "Created {created} · expires: {expires}{used} · state: {state}",
+);
+pub(crate) const VOICE_KEY_NONE: Label =
+    Label("Aucune clé de dictée pour l'instant.", "No dictation key yet.");
+pub(crate) const VOICE_KEY_CREATED_HEADING: Label = Label("Clé créée", "Key created");
+pub(crate) const VOICE_KEY_CREATED_HERE: Label =
+    Label("La voici, affichée une seule fois :", "Here it is, shown only once:");
+pub(crate) const VOICE_KEY_CREATED_COPY: Label = Label(
+    "Copiez-la maintenant dans votre assistant. Elle transcrit, elle ne fait rien d'autre.",
+    "Copy it into your assistant now. It transcribes, it does nothing else.",
+);

@@ -398,27 +398,31 @@ pub async fn connections_page(State(app): State<App>, headers: HeaderMap) -> Res
     let Some(account) = current_account(&app, &headers) else {
         return Redirect::to("/").into_response();
     };
+    let language = Language::negotiate(&headers);
     let flashed = headers
         .get(header::COOKIE)
         .and_then(|value| value.to_str().ok())
         .is_some_and(|cookies| cookies.split(';').any(|part| part.trim() == format!("{FLASH_COOKIE}=oauth")));
     let saved_line = if flashed {
-        "<p class=\"alert ok\" role=\"status\"><strong>Accès retiré.</strong> L'application ne peut plus lire ni écrire votre mémoire.</p>"
+        format!("<p class=\"alert ok\" role=\"status\">{}</p>", language.text(i18n::CONN_REVOKED_FLASH))
     } else {
-        ""
+        String::new()
     };
+    let title = language.text(i18n::CONNECTIONS);
     let body = format!(
-        r#"<h1>Connexions</h1>
-<p class="muted">Connectez un assistant pour qu'il lise et écrive dans votre mémoire, en votre nom. <a href="/brancher">Guides&nbsp;pas&nbsp;à&nbsp;pas</a></p>
+        r#"<h1>{title}</h1>
+<p class="muted">{intro} <a href="/brancher">{guides}</a></p>
 {saved_line}
 {assistants}
 {keys}
 {script}"#,
-        assistants = crate::assistants::list(&app, &account, &external_base(&app, &headers)),
-        keys = crate::site::keys_section(&app, &account),
+        intro = language.text(i18n::CONN_INTRO),
+        guides = language.text(i18n::CONN_GUIDES),
+        assistants = crate::assistants::list(&app, &account, &external_base(&app, &headers), language),
+        keys = crate::site::keys_section(&app, &account, language),
         script = crate::assistants::SCRIPT,
     );
-    let mut response = page("Connexions", &body).into_response();
+    let mut response = crate::site::memory_page(language, title, &body);
     if flashed {
         if let Ok(value) = header::HeaderValue::from_str(&format!(
             "{}=; HttpOnly; SameSite=Strict; Path=/connexions; Max-Age=0",
