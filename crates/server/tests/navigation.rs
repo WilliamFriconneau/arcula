@@ -765,6 +765,21 @@ async fn key_end_dates_use_the_french_format_and_stay_visible() {
     let key_id = arcula_core::Store::open(&f.path).unwrap().list_keys("alice").unwrap().last().unwrap().key_id.clone();
     let status = post(&f, "/account/keys/expiry", &f.admin, &format!("csrf=c&key_id={key_id}&date=31%2F12%2F2031")).await;
     assert!(status.is_redirection(), "{status}");
+    // The day typed comes back as the day shown, whatever timezone this
+    // machine runs in: the stored instant is the end of that Paris day.
+    let stored = arcula_core::Store::open(&f.path)
+        .unwrap()
+        .list_keys("alice")
+        .unwrap()
+        .last()
+        .unwrap()
+        .expires_at
+        .unwrap();
+    assert_eq!(
+        arcula_server::civil::paris_today(stored),
+        arcula_server::civil::parse_date("2031-12-31").unwrap(),
+        "the end date keeps the day that was typed"
+    );
     let end = arcula_core::Store::open(&f.path).unwrap().list_keys("alice").unwrap().last().unwrap().expires_at;
     assert!(end.is_some_and(|at| at > 1_900_000_000), "{end:?}");
     // L'ancien format reste accepté.

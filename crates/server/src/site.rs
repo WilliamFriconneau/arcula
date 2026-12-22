@@ -3447,13 +3447,22 @@ pub async fn key_expiry(
     let expires_at = if form.date.is_empty() {
         None
     } else {
+        use chrono::Datelike;
         let typed = form.date.trim();
         let parsed = chrono::NaiveDate::parse_from_str(typed, "%d/%m/%Y").or_else(|_| chrono::NaiveDate::parse_from_str(typed, "%Y-%m-%d"));
         match parsed {
-            Ok(date) => date
-                .and_hms_opt(23, 59, 59)
-                .and_then(|naive| naive.and_local_timezone(chrono::Local).single())
-                .map(|at| at.timestamp()),
+            // The day someone types is a Paris day, and the page shows it back
+            // through the Paris calendar: the end of that day is stored in
+            // Paris time, so the date typed is the date shown whatever timezone
+            // this machine runs in.
+            Ok(date) => {
+                let days = crate::civil::days_from_civil(
+                    i64::from(date.year()),
+                    i64::from(date.month()),
+                    i64::from(date.day()),
+                );
+                Some(crate::civil::paris_day_start(days) + 86_399)
+            }
             Err(_) => None,
         }
     };
