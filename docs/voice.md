@@ -27,5 +27,5 @@ dans l'écran **Transcription** (`/voice`), section **Clés de dictée**.
   dépôt. La page l'affiche, et vous pouvez la limiter.
 
 Le moteur de transcription se règle sur la même page. Pour reprendre des clés
-d'un autre service de comptes : `arcula import-voice-keys --from <copie de la base>
+d'un autre service de comptes : `scribe import-voice-keys --from <copie de la base>
 --owner <compte> --dry-run`, puis sans `--dry-run`.

@@ -9,7 +9,7 @@ use tracing_subscriber::EnvFilter;
 mod paths;
 
 #[derive(Parser)]
-#[command(name = "arcula", version, about = "Scribe — personal memory server")]
+#[command(name = "scribe", version, about = "Scribe — personal memory server")]
 struct Cli {
     /// Database file. Defaults to the data directory of this OS.
     #[arg(long, global = true, env = "ARCULA_DB")]
@@ -881,7 +881,7 @@ fn open_database(path: &Path) -> Result<Store, Box<dyn std::error::Error>> {
             match tpm::unseal_passphrase(&SystemTpm, &tpm_paths) {
                 Ok(passphrase) => Ok(Store::open_with_key(path, &passphrase)?),
                 Err(_) => Err(
-                    "Base chiffrée verrouillée. Lancez `arcula unlock` pour saisir la phrase de passe."
+                    "Base chiffrée verrouillée. Lancez `scribe unlock` pour saisir la phrase de passe."
                         .into(),
                 ),
             }

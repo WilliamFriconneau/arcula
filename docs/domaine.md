@@ -28,7 +28,7 @@ en HTTPS. Les exemples utilisent `scribe.example.com` : remplace-le par le tien.
    ```
 
    Sous macOS ou Windows, ou en lançant à la main, définis ces deux variables
-   d'environnement avant `arcula serve`.
+   d'environnement avant `scribe serve`.
 
 4. L'adresse à coller dans le client MCP (l'assistant) :
 

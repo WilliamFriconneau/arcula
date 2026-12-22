@@ -656,6 +656,13 @@ impl KeyAuth {
         self.scope != KeyScope::Health && self.has_right(&["write"])
     }
 
+    /// The right to deposit: a write or deposit right, never a health-ingest key
+    /// (ingestion of wellbeing records is its own path). The voice endpoints rest
+    /// on it, as the note endpoints rest on `writes_space`.
+    pub fn has_deposit_right(&self) -> bool {
+        self.scope != KeyScope::Health && self.has_right(&["write", "deposit"])
+    }
+
     fn has_right(&self, names: &[&str]) -> bool {
         match &self.rights {
             None => true,

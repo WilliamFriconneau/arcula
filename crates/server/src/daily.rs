@@ -509,6 +509,75 @@ fn derived<'a>(state: &'a State, account: &str, date: &str) -> Vec<(String, &'a 
         .collect()
 }
 
+/// Every note ever derived from the blocks of a date, whatever happened to it since: replaced,
+/// moved or retired by hand. The live ones alone would make the page write them again.
+struct Past<'a> {
+    /// (block id, space) of each derived note, live or not, with its note id.
+    derived: BTreeSet<(String, String, String)>,
+    /// The copies of a note id: a moved note keeps its id in its new space.
+    copies: BTreeMap<&'a str, Vec<&'a Note>>,
+    /// The notes that replace a note id.
+    successors: BTreeMap<&'a str, Vec<&'a str>>,
+}
+
+impl<'a> Past<'a> {
+    fn new(state: &'a State, account: &str, date: &str) -> Self {
+        let prefix = format!("mcp origin daily:{date}#");
+        let mut past = Past { derived: BTreeSet::new(), copies: BTreeMap::new(), successors: BTreeMap::new() };
+        for note in state.notes.values().filter(|n| n.account == account) {
+            past.copies.entry(note.id.as_str()).or_default().push(note);
+            if let Some(old) = note.replaces.as_deref() {
+                past.successors.entry(old).or_default().push(note.id.as_str());
+            }
+            if let Some(block) = note.source.as_deref().and_then(|s| s.strip_prefix(prefix.as_str())) {
+                past.derived.insert((block.to_string(), note.space.clone(), note.id.clone()));
+            }
+        }
+        past
+    }
+
+    fn live_copy(&self, id: &str) -> Option<&'a Note> {
+        self.copies.get(id)?.iter().copied().find(|n| live(n))
+    }
+
+    /// Whether the notes of a block were changed outside the page (corrected, moved or retired):
+    /// an unchanged block then leaves them alone.
+    fn changed_by_hand(&self, block: &str, content: &str, spaces: &[String]) -> bool {
+        let mine: Vec<_> = self.derived.iter().filter(|(b, _, _)| b == block).collect();
+        if mine.is_empty() {
+            return false;
+        }
+        let live_in = |space: &str| mine.iter().any(|(_, s, id)| s == space && self.live_copy(id).is_some_and(|n| n.space == space));
+        let has_in = |space: &str| mine.iter().any(|(_, s, _)| s == space);
+        let alive: Vec<&Note> = mine.iter().filter_map(|(_, _, id)| self.live_copy(id)).collect();
+        alive.is_empty()
+            || alive.iter().any(|n| n.body != content || self.copies.get(n.id.as_str()).is_some_and(|c| c.len() > 1))
+            || spaces.iter().any(|space| has_in(space) && !live_in(space))
+    }
+
+    /// The live note that a note of the block in `space` has become, following moves and
+    /// replacements.
+    fn current(&self, block: &str, space: &str) -> Option<&'a Note> {
+        let mut queue: Vec<&str> = self
+            .derived
+            .iter()
+            .filter(|(b, s, _)| b == block && s == space)
+            .map(|(_, _, id)| id.as_str())
+            .collect();
+        let mut seen = BTreeSet::new();
+        while let Some(id) = queue.pop() {
+            if !seen.insert(id) {
+                continue;
+            }
+            if let Some(note) = self.live_copy(id) {
+                return Some(note);
+            }
+            queue.extend(self.successors.get(id).into_iter().flatten().copied());
+        }
+        None
+    }
+}
+
 fn previous_blocks(page: Option<&Note>) -> Vec<(String, String)> {
     let Some(page) = page else { return Vec::new() };
     blocks_of(&parse(&page.body))
@@ -732,6 +801,7 @@ fn note_event(account: &str, space: &str, kind: EventKind, at: i64, payload: &No
 
 /// Saves the page of a date and reconciles the derived notes: a new block creates a note, a
 /// changed block supersedes its note, a removed block retires it, an unchanged block writes nothing.
+/// A note corrected, moved or retired outside the page stays as it is until its block changes.
 pub fn save(app: &App, auth: &KeyAuth, date: &str, edit: Edit) -> Result<Value, Fail> {
     save_with_rows(app, auth, date, edit, &[])
 }
@@ -794,6 +864,9 @@ pub fn save_with_rows(app: &App, auth: &KeyAuth, date: &str, edit: Edit, specs: 
     ensure_space(&state, &account, JOURNAL, now, &mut batch, &mut created_spaces, &actor)?;
 
     let existing = derived(&state, &account, date);
+    let past = Past::new(&state, &account, date);
+    let router = Router { state: &state, account: &account, aliases: &aliases };
+    let before: BTreeMap<&str, &str> = previous.iter().map(|(id, text)| (id.as_str(), text.as_str())).collect();
     let rules_cfg = crate::rules::load(app, &account);
     let mut consumed = vec![false; specs.len()];
     let mut written_rows: Vec<Value> = Vec::new();
@@ -801,19 +874,35 @@ pub fn save_with_rows(app: &App, auth: &KeyAuth, date: &str, edit: Edit, specs: 
     let mut wanted_keys: BTreeSet<(String, String)> = BTreeSet::new();
     for want in &analysis.wants {
         wanted_keys.insert((want.id.clone(), want.space.clone()));
-        let current = existing.iter().find(|(id, n)| *id == want.id && n.space == want.space).map(|(_, n)| *n);
+        let old_text = before.get(want.id.as_str()).copied();
+        let same_block = old_text == Some(want.text.as_str());
+        let mut current = existing.iter().find(|(id, n)| *id == want.id && n.space == want.space).map(|(_, n)| *n);
         let links = vec![page_id.clone()];
+        if same_block {
+            let spaces = router.route(&want.text).0;
+            if current.is_some() || past.changed_by_hand(&want.id, &want.text, &spaces) {
+                // Nothing of this block is retired either: a moved note is where someone put it.
+                wanted_keys.extend(existing.iter().filter(|(id, _)| *id == want.id).map(|(id, n)| (id.clone(), n.space.clone())));
+                unchanged += 1;
+                continue;
+            }
+        } else if current.is_none() && old_text.is_some_and(|old| router.route(old).0 == router.route(&want.text).0) {
+            // The text changed, not where it goes: update the note where it is now.
+            current = past.current(&want.id, &want.space);
+        }
+        let space = current.map_or_else(|| want.space.clone(), |n| n.space.clone());
+        wanted_keys.insert((want.id.clone(), space.clone()));
         if let Some(note) = current {
             if note.body == want.text && note.tags == want.tags && note.links == links {
                 unchanged += 1;
                 continue;
             }
         }
-        if !auth.writes_space(&want.space) {
-            return fail("space_not_allowed", format!("espace « {} » (écriture)", want.space));
+        if !auth.writes_space(&space) {
+            return fail("space_not_allowed", format!("espace « {space} » (écriture)"));
         }
-        ensure_space(&state, &account, &want.space, now, &mut batch, &mut created_spaces, &actor)?;
-        warnings.extend(crate::compat::guard_text(app, &state, auth, &[want.space.as_str()], &want.text, false)?);
+        ensure_space(&state, &account, &space, now, &mut batch, &mut created_spaces, &actor)?;
+        warnings.extend(crate::compat::guard_text(app, &state, auth, &[space.as_str()], &want.text, false)?);
         let note_id = crate::compat::new_id();
         // A new block in a space with write rules needs its row; an edited block already had its note.
         if current.is_none() && auth.allows_space(&want.space) {
@@ -835,7 +924,7 @@ pub fn save_with_rows(app: &App, auth: &KeyAuth, date: &str, edit: Edit, specs: 
             pinned: false,
             replaces: current.map(|n| n.id.clone()),
         };
-        batch.push(note_event(&account, &want.space, EventKind::NoteCreated, now, &payload, &actor)?);
+        batch.push(note_event(&account, &space, EventKind::NoteCreated, now, &payload, &actor)?);
         if current.is_some() {
             superseded += 1;
         } else {
