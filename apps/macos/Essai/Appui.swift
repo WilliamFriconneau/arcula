@@ -40,7 +40,7 @@ class Essai: XCTestCase {
     func ouvrirUnAutreServeur() throws -> XCUIElement {
         let autre = bouton("Saisir l'adresse…", "Enter Address…")
         attendre(autre)
-        autre.click()
+        cliquer(autre)
         let clé = app.secureTextFields.firstMatch
         attendre(clé)
         écrire(app.sheets.textFields.firstMatch, try variable("SCRIBE_BASE"))
@@ -96,21 +96,25 @@ class Essai: XCTestCase {
     /// trial after whatever else is on the desk, widgets included; and the
     /// system may show its passwords over a field: the keys go to the app.
     func écrire(_ champ: XCUIElement, _ valeur: String) {
-        attendre(champ)
-        let limite = Date().addingTimeInterval(5)
-        while !champ.isHittable, Date() < limite { usleep(100_000) }
-        usleep(400_000)
-        champ.click()
+        cliquer(champ)
         app.typeKey("a", modifierFlags: .command)
         app.typeText(valeur)
+    }
+
+    /// Once what holds it, a sheet or a window, has finished coming up.
+    func cliquer(_ élément: XCUIElement) {
+        attendre(élément)
+        let limite = Date().addingTimeInterval(5)
+        while !élément.isHittable, Date() < limite { usleep(100_000) }
+        usleep(400_000)
+        élément.click()
     }
 
     /// The settings, on one of their pages.
     func réglages(_ français: String, _ anglaisMot: String) {
         app.typeKey(",", modifierFlags: .command)
         let page = bouton(français, anglaisMot)
-        attendre(page)
-        page.click()
+        cliquer(page)
     }
 
     /// The system's own panel, by the keyboard: go to a path, then accept.

@@ -29,9 +29,9 @@ final class PremierLancement: Essai {
         capture("2-connexion-refusee")
 
         if parNavigateur {
-            bouton("Annuler", "Cancel").click()
+            cliquer(bouton("Annuler", "Cancel"))
             attendre(connecter)
-            connecter.click()
+            cliquer(connecter)
             let renoncer = bouton("Annuler", "Cancel")
             attendre(renoncer)
             capture("2a-connexion-en-cours")
@@ -49,7 +49,7 @@ final class PremierLancement: Essai {
         capture("4-ecran-principal")
 
         // The audio leaves on its own, and is followed to its note.
-        choisir.click()
+        cliquer(choisir)
         désigner(try variable("SCRIBE_AUDIO"))
         attendre(texte(mot("Envoi en cours", "Sending")))
         capture("5-envoi-en-cours")
@@ -80,11 +80,11 @@ final class PremierLancement: Essai {
         // Out: the first screen comes back.
         réglages("Serveur", "Server")
         attendre(quitter)
-        quitter.click()
+        cliquer(quitter)
         let confirmer = bouton("Se déconnecter", "Sign Out")
         attendre(confirmer)
         capture("9-se-deconnecter", confirmer, seul: app.sheets.firstMatch)
-        confirmer.click()
+        cliquer(confirmer)
         attendre(connecter)
     }
 

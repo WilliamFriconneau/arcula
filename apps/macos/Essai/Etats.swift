@@ -19,11 +19,11 @@ final class États: Essai {
         let service = bouton("Se connecter", "Sign In")
         attendre(service)
         capture("e0-autre-serveur", service)
-        service.click()
+        cliquer(service)
         let garder = bouton("Annuler", "Cancel")
         attendre(garder)
         capture("e0a-changer-de-serveur", garder, seul: app.sheets.firstMatch)
-        garder.click()
+        cliquer(garder)
 
         relancer(montrer: Self.fichiers)
         attendre(texte(mot("aucune parole", "no speech")))
@@ -35,11 +35,11 @@ final class États: Essai {
         // A waiting file is asked about before it goes.
         let supprimer = app.windows.buttons[mot("Supprimer l'envoi de trop-long.wav", "Delete the upload of trop-long.wav")].firstMatch
         attendre(supprimer)
-        supprimer.click()
+        cliquer(supprimer)
         let annuler = bouton("Annuler", "Cancel")
         attendre(annuler)
         capture("e2-supprimer", annuler, seul: app.sheets.firstMatch)
-        annuler.click()
+        cliquer(annuler)
 
         // Everything was set, and the access is gone.
         relancer(["-comme-neuve", "-acces-perdu"])
@@ -71,7 +71,7 @@ final class États: Essai {
         try lancer()
         try entrerAvecLaClé()
         let avant = try await arrivés()
-        bouton("Choisir un fichier…", "").click()
+        cliquer(bouton("Choisir un fichier…", ""))
         désigner(try variable("SCRIBE_AUDIO"))
         attendre(texte("Envoi en cours"))
         app.typeKey("w", modifierFlags: .command)
@@ -100,12 +100,12 @@ final class États: Essai {
         try lancer()
         let connecter = bouton("Se connecter", "")
         attendre(connecter)
-        connecter.click()
+        cliquer(connecter)
         let renoncer = bouton("Annuler", "")
         attendre(renoncer)
         // The system's question may have the front: the keyboard reaches the app.
         app.activate()
-        renoncer.click()
+        cliquer(renoncer)
         attendre(connecter)
         // The system's question goes with it, even when it was still to come.
         sleep(8)
