@@ -27,8 +27,9 @@ final class États: Essai {
         capture("e2-supprimer", annuler, seul: app.sheets.firstMatch)
         annuler.click()
 
-        // Everything was set, and the access is gone.
-        relancer(["-comme-neuve", "-réglages-faits", "YES"])
+        // Everything was set, and the access is gone. Each argument has its
+        // value: a word left over would be a file to open.
+        relancer(["-comme-neuve", "YES", "-réglages-faits", "YES"])
         attendre(bouton("Se reconnecter", "Sign In Again"))
         attendre(bouton("Autre serveur ou clé…", "Another Server or Key…"))
         capture("e3-connexion-expiree")
@@ -38,24 +39,34 @@ final class États: Essai {
         capture("e4-dossier-introuvable")
     }
 
-    func testFermerPendantUnEnvoi() throws {
+    func testFermerPendantUnEnvoi() async throws {
         try lancer()
         try entrerAvecLaClé()
+        let avant = try await arrivés()
         bouton("Choisir un fichier…", "").click()
         désigner(try variable("SCRIBE_AUDIO"))
         attendre(texte("Envoi en cours"))
         app.typeKey("w", modifierFlags: .command)
         XCTAssertTrue(app.windows.firstMatch.waitForNonExistence(timeout: 5))
-        sleep(2)
-        XCTAssertNotEqual(app.state, .notRunning, "l'app s'est arrêtée pendant l'envoi")
 
-        // The window comes back, with the note.
-        app.activate()
-        if !app.windows.firstMatch.waitForExistence(timeout: 5) {
-            app.menuBars.menuBarItems["Fenêtre"].click()
-            app.menuBars.menuItems["Loculus Scribe"].firstMatch.click()
-        }
+        // The app quits by itself, and not before the server has the file.
+        XCTAssertTrue(app.wait(for: .notRunning, timeout: 60))
+        let après = try await arrivés()
+        XCTAssertEqual(après, avant + 1)
+        app.launch()
         attendre(app.windows.buttons["ouvrir-la-note"].firstMatch, 90)
+    }
+
+    /// The files the server has whole.
+    private func arrivés() async throws -> Int {
+        let base = try variable("SCRIBE_BASE")
+        let clé = try variable("SCRIBE_KEY")
+        var demande = URLRequest(url: try XCTUnwrap(URL(string: base + "/voice/tasks")))
+        demande.setValue("Bearer " + clé, forHTTPHeaderField: "Authorization")
+        let (corps, _) = try await URLSession.shared.data(for: demande)
+        let réponse = try XCTUnwrap(JSONSerialization.jsonObject(with: corps) as? [String: Any])
+        let tâches = try XCTUnwrap(réponse["tasks"] as? [[String: Any]])
+        return tâches.filter { $0["status"] as? String != "uploading" }.count
     }
 
     func testRenoncerÀLaConnexion() throws {

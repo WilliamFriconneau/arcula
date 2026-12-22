@@ -87,11 +87,8 @@ final class Envoi: ObservableObject {
 
     var attente: Int { fichiers.filter(\.attend).count }
     var choisis: [Fichier] { fichiers.filter { choix.contains($0.id) } }
-    /// A file leaves or is being transcribed: closing the window must not
-    /// stop it.
-    var travaille: Bool {
-        !session.finie && (enCours || fichiers.contains { $0.state == .transcribing })
-    }
+    /// A file is leaving: closing the window must not stop it.
+    var part: Bool { enCours && attente > 0 }
 
     private static let premierDélai: TimeInterval = 60
     private static let délaiMax: TimeInterval = 30 * 60
@@ -264,6 +261,7 @@ final class Envoi: ObservableObject {
         enCours = false
         rafraîchir()
         programmer()
+        Veille.partir()
     }
 
     private func envoyer() async {
