@@ -1,8 +1,10 @@
 name: App macOS
 # Builds "Loculus Scribe.app" on every change to the app or to its Rust core,
 # and hands it over as an artifact for review. Nothing is published here.
+# A branch is built once, by its pull request: macOS machines are scarce.
 on:
   push:
+    branches: [main]
     paths: ["apps/macos/**", "crates/bridge/**", "crates/bridge-ffi/**", "crates/core/**", "crates/server/**", "Cargo.toml", "Cargo.lock", ".github/workflows/app-macos.yml"]
   pull_request:
     paths: ["apps/macos/**", "crates/bridge/**", "crates/bridge-ffi/**", "crates/core/**", "crates/server/**", "Cargo.toml", "Cargo.lock", ".github/workflows/app-macos.yml"]
@@ -20,6 +22,16 @@ jobs:
         run: cargo test --locked -p bridge
       - name: Build the app
         run: sh apps/macos/build-app.sh
+      - name: First launch to the note, in the app itself
+        run: sh apps/macos/essai.sh
+      - name: The screens of that trial
+        if: always()
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        with:
+          name: Ecrans
+          path: apps/macos/build/captures
+          if-no-files-found: ignore
+          retention-days: 14
       - name: Hand the app over
         uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
         with:

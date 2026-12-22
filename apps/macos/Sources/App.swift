@@ -12,13 +12,22 @@ import UniformTypeIdentifiers
 @main
 struct ScribeApp: App {
     @NSApplicationDelegateAdaptor(AppDelegate.self) private var delegate
+    @StateObject private var envoi = Envoi()
 
     var body: some Scene {
-        WindowGroup {
+        Window("Loculus Scribe", id: "principale") {
             RootView()
-                .frame(minWidth: 480, minHeight: 360)
+                .environmentObject(envoi)
         }
         .windowResizability(.contentSize)
+        .commands {
+            CommandGroup(replacing: .newItem) { CommandeDéposer(envoi: envoi) }
+        }
+
+        Settings {
+            RéglagesServeur(premierLancement: false)
+                .environmentObject(envoi)
+        }
     }
 }
 
@@ -38,10 +47,7 @@ enum Endroit {
 enum Réglages {
     static let modeDossierSeul = "mode-dossier-seul"
     static let adresse = "adresse-serveur"
-
-    static var réglés: Bool {
-        UserDefaults.standard.bool(forKey: "réglages-faits")
-    }
+    static let faits = "réglages-faits"
 
     static var modeDossier: Bool {
         UserDefaults.standard.bool(forKey: modeDossierSeul)
@@ -52,20 +58,41 @@ enum Réglages {
     }
 }
 
+/// The screen follows the setting: once the first launch is done, the main
+/// screen takes its place at once, without a restart.
 struct RootView: View {
+    @AppStorage(Réglages.faits) private var faits = false
+
     var body: some View {
-        if Réglages.réglés {
+        if faits {
             MainView()
         } else {
-            RéglagesPremierLancement()
+            RéglagesServeur(premierLancement: true)
         }
     }
 }
 
-/// The first-launch settings: like any app's, filled once by whoever uses it.
-struct RéglagesPremierLancement: View {
+/// File > deposit: every action of the window is in the menu bar too.
+struct CommandeDéposer: View {
+    @ObservedObject var envoi: Envoi
+    @AppStorage(Réglages.faits) private var faits = false
     @AppStorage(Réglages.modeDossierSeul) private var dossierSeul = false
-    @State private var adresse = ""
+
+    var body: some View {
+        Button("Déposer un fichier audio…") { envoi.choisir() }
+            .keyboardShortcut("o")
+            .disabled(!faits || dossierSeul)
+    }
+}
+
+/// The server's settings: shown at first launch, and in the Settings window
+/// ever after, where a key that changed is typed again.
+struct RéglagesServeur: View {
+    let premierLancement: Bool
+    @EnvironmentObject private var envoi: Envoi
+    @AppStorage(Réglages.modeDossierSeul) private var dossierSeul = false
+    @AppStorage(Réglages.faits) private var faits = false
+    @State private var adresse = Réglages.serveur
     @State private var clé = ""
     @State private var état = ""
     @State private var estConnecté = false
@@ -73,27 +100,46 @@ struct RéglagesPremierLancement: View {
 
     var body: some View {
         Form {
-            Picker("Mode", selection: $dossierSeul) {
-                Text("Serveur Scribe").tag(false)
-                Text("Dossier markdown seul").tag(true)
+            Section {
+                Picker("Mode", selection: $dossierSeul) {
+                    Text("Serveur Scribe").tag(false)
+                    Text("Dossier markdown seul").tag(true)
+                }
+            } footer: {
+                if dossierSeul {
+                    Text("Les notes iront dans un dossier markdown, sans serveur. Ce mode arrive avec la prise de notes.")
+                }
             }
             if !dossierSeul {
-                TextField("Adresse du serveur", text: $adresse, prompt: Text("https://scribe.example.net"))
-                SecureField("Clé de dictée", text: $clé)
-                Button("Connexion") { connecter() }
-                    .disabled(adresse.isEmpty || clé.isEmpty || connexionEnCours)
-                if !état.isEmpty {
-                    Text(état).font(.callout).foregroundStyle(estConnecté ? .green : .red)
+                Section {
+                    TextField("Adresse du serveur", text: $adresse, prompt: Text("https://scribe.example.net"))
+                    SecureField("Clé de dictée", text: $clé)
+                    LabeledContent {
+                        Button("Connexion") { connecter() }
+                            .disabled(adresse.isEmpty || clé.isEmpty || connexionEnCours)
+                    } label: {
+                        if connexionEnCours {
+                            ProgressView().controlSize(.small)
+                        } else if !état.isEmpty {
+                            Label(état, systemImage: estConnecté ? "checkmark.circle.fill" : "exclamationmark.triangle.fill")
+                                .foregroundStyle(estConnecté ? .green : .red)
+                        }
+                    }
                 }
-            } else {
-                Text("Les notes iront dans un dossier markdown, sans serveur. Ce réglage se change plus tard dans Réglages.")
-                    .font(.callout)
             }
-            Button("C'est réglé") { terminer() }
-                .disabled(!dossierSeul && !estConnecté)
+            if premierLancement {
+                Section {
+                    LabeledContent("") {
+                        Button("C'est réglé") { faits = true }
+                            .buttonStyle(.borderedProminent)
+                            .disabled(!dossierSeul && !estConnecté)
+                    }
+                }
+            }
         }
-        .padding(24)
-        .frame(width: 480)
+        .formStyle(.grouped)
+        .frame(width: 500)
+        .fixedSize(horizontal: false, vertical: true)
     }
 
     /// The check goes to the network: it runs off the main thread, and the
@@ -117,73 +163,64 @@ struct RéglagesPremierLancement: View {
                         UserDefaults.standard.set(base, forKey: Réglages.adresse)
                         état = "Connecté."
                         estConnecté = true
+                        envoi.relancer()
                     } else {
+                        estConnecté = false
                         état = "La clé n'a pas pu être gardée dans le trousseau."
                     }
                 } else {
+                    estConnecté = false
                     état = "Le serveur n'a pas répondu, ou la clé est refusée."
                 }
             }
         }
     }
-
-    private func terminer() {
-        UserDefaults.standard.set(true, forKey: "réglages-faits")
-    }
 }
 
-/// The main screen, first slice: deposit an audio file.
-struct MainView: View {
-    @State private var message = "Déposez un fichier audio : il part vers le serveur dès qu'il répond."
-    @State private var attente = 0
-    @State private var refusés = 0
-    @State private var envoyés = 0
-    @State private var envoiEnCours = false
+/// What waits, and when it leaves. A deposit leaves at once; when the server
+/// does not answer, the next tries space out on their own, from one minute to
+/// half an hour, and nothing has to be clicked.
+@MainActor
+final class Envoi: ObservableObject {
+    @Published private(set) var message = "Il part vers le serveur dès que celui-ci répond."
+    @Published private(set) var attente = 0
+    @Published private(set) var refusés = 0
+    @Published private(set) var envoyés = 0
+    @Published private(set) var enCours = false
 
-    var body: some View {
-        VStack(spacing: 16) {
-            if Réglages.modeDossier {
-                Text("Mode dossier markdown seul : aucun dépôt. (Ce mode arrive avec la prise de notes.)")
-                    .foregroundStyle(.secondary)
-            } else {
-                Text("Serveur : \(Réglages.serveur)")
-                    .font(.callout).foregroundStyle(.secondary)
-            }
-            Button("Déposer un fichier audio…") { déposer() }
-                .disabled(Réglages.modeDossier)
-            Button("Envoyer ce qui attend") { envoyer() }
-                .disabled(Réglages.modeDossier || attente == 0 || envoiEnCours)
-            Text(message).font(.callout).multilineTextAlignment(.center)
-            if attente > 0 {
-                Text("\(attente) audio\(attente > 1 ? "s" : "") en attente")
-                    .font(.callout).foregroundStyle(.orange)
-            }
-            if refusés > 0 {
-                Text("\(refusés) refusé\(refusés > 1 ? "s" : "") par le serveur : la clé a peut-être changé.")
-                    .font(.callout).foregroundStyle(.red)
-            }
-            if envoyés > 0 {
-                Text("\(envoyés) envoyés").font(.callout).foregroundStyle(.green)
-            }
-        }
-        .padding(32)
-        .frame(minWidth: 480, minHeight: 360)
-        .onAppear { rafraîchir() }
+    private static let premierDélai: TimeInterval = 60
+    private static let délaiMax: TimeInterval = 30 * 60
+    private var délai = Envoi.premierDélai
+    private var prochain: Task<Void, Never>?
+    /// Something came in while a send was running: that send did not see it.
+    private var encore = false
+
+    /// What waited before the app closed, or before the settings changed,
+    /// leaves now.
+    func relancer() {
+        délai = Self.premierDélai
+        rafraîchir()
+        if attente > 0 { envoyer() }
     }
 
-    /// The audio is read and written whole, so this goes off the main thread
-    /// too: a long file must not freeze the screen.
-    private func déposer() {
+    func choisir() {
         let panneau = NSOpenPanel()
         panneau.canChooseFiles = true
         panneau.canChooseDirectories = false
         panneau.allowsMultipleSelection = false
         panneau.allowedContentTypes = [.audio]
         guard panneau.runModal() == .OK, let url = panneau.url else { return }
+        garder(url)
+    }
+
+    /// The audio is read and written whole, so this goes off the main thread:
+    /// a long file must not freeze the screen.
+    func garder(_ url: URL) {
         let titre = url.deletingPathExtension().lastPathComponent
         let chemin = url.path
+        let outbox = Endroit.outbox.path
         DispatchQueue.global(qos: .userInitiated).async {
-            let résultat = Endroit.outbox.path.withCString { outbox in
+            let résultat = outbox.withCString { outbox in
                 chemin.withCString { fichier in
                     titre.withCString { nom in
                         scribe_keep_audio(outbox, fichier, nom)
@@ -192,13 +229,13 @@ struct MainView: View {
             }
             DispatchQueue.main.async {
                 if résultat == 0 {
-                    message = "« \(titre) » est gardé : il partira au prochain envoi, même après un redémarrage."
+                    self.message = "« \(titre) » est gardé : il part vers le serveur."
+                    self.relancer()
                 } else if résultat == 1 {
-                    message = "Ce fichier est vide : ce n'est pas un audio."
+                    self.message = "Ce fichier est vide : ce n'est pas un audio."
                 } else {
-                    message = "Le fichier n'a pas pu être gardé."
+                    self.message = "Le fichier n'a pas pu être gardé."
                 }
-                rafraîchir()
             }
         }
     }
@@ -207,12 +244,18 @@ struct MainView: View {
     /// off the main thread, and the screen answers when the answer comes
     /// back. Anything the server keeps refusing is still counted as here:
     /// nothing is given up.
-    private func envoyer() {
+    func envoyer() {
+        guard !Réglages.modeDossier else { return }
+        guard !enCours else {
+            encore = true
+            return
+        }
+        prochain?.cancel()
         guard let clé = Trousseau.lire() else {
             message = "La clé n'est plus dans le trousseau : reconnectez le serveur dans Réglages."
             return
         }
-        envoiEnCours = true
+        enCours = true
         let outbox = Endroit.outbox.path
         let serveur = Réglages.serveur
         DispatchQueue.global(qos: .userInitiated).async {
@@ -223,19 +266,41 @@ struct MainView: View {
                     }
                 }
             }
-            DispatchQueue.main.async {
-                envoiEnCours = false
-                rafraîchir()
-                if reste == 0 {
-                    message = "Tout est parti. Le serveur transcrit et la note arrive."
-                } else if reste < 0 {
-                    message = "L'envoi a échoué : rien n'est perdu, réessayez."
-                } else if refusés > 0 {
-                    message = "Le serveur garde \(refusés) audio\(refusés > 1 ? "s" : "") sur \(reste) : la clé a peut-être changé, reconnectez-la dans Réglages. Rien n'est perdu."
-                } else {
-                    message = "Il reste \(reste) audio\(reste > 1 ? "s" : "") : le serveur ne répond pas pour l'instant, rien n'est perdu."
-                }
-            }
+            DispatchQueue.main.async { self.terminé(reste) }
+        }
+    }
+
+    private func terminé(_ reste: Int) {
+        enCours = false
+        rafraîchir()
+        if encore {
+            encore = false
+            envoyer()
+            return
+        }
+        if reste == 0 {
+            délai = Self.premierDélai
+            message = "Tout est parti. Le serveur transcrit et la note arrive."
+            return
+        }
+        if reste < 0 {
+            message = "L'envoi a échoué : rien n'est perdu, il sera retenté."
+        } else if refusés > 0 {
+            message = "Le serveur refuse \(refusés) audio\(refusés > 1 ? "s" : "") sur \(reste) : la clé a peut-être changé, reconnectez-la dans Réglages. Rien n'est perdu."
+        } else {
+            message = "Il reste \(reste) audio\(reste > 1 ? "s" : "") à envoyer : rien n'est perdu, l'envoi sera retenté."
+        }
+        programmer()
+    }
+
+    private func programmer() {
+        let attendre = délai
+        délai = min(délai * 2, Self.délaiMax)
+        prochain?.cancel()
+        prochain = Task { [weak self] in
+            try? await Task.sleep(for: .seconds(attendre))
+            guard !Task.isCancelled else { return }
+            self?.envoyer()
         }
     }
 
@@ -249,6 +314,74 @@ struct MainView: View {
         attente = waiting
         refusés = refused
         envoyés = sent
+    }
+}
+
+/// The main screen, first slice: deposit an audio file, by the button, the
+/// menu or a drop on the window.
+struct MainView: View {
+    @EnvironmentObject private var envoi: Envoi
+    @AppStorage(Réglages.modeDossierSeul) private var dossierSeul = false
+
+    var body: some View {
+        VStack(spacing: 0) {
+            if dossierSeul {
+                ContentUnavailableView(
+                    "Dossier markdown seul",
+                    systemImage: "folder",
+                    description: Text("Aucun audio à déposer dans ce mode. Il arrive avec la prise de notes.")
+                )
+            } else {
+                ContentUnavailableView {
+                    Label("Déposez un fichier audio", systemImage: "waveform")
+                } description: {
+                    Text(envoi.message)
+                } actions: {
+                    Button("Déposer un fichier audio…") { envoi.choisir() }
+                        .buttonStyle(.borderedProminent)
+                    if envoi.refusés > 0 {
+                        SettingsLink { Text("Ouvrir les réglages…") }
+                    } else if envoi.attente > 0 {
+                        Button("Envoyer maintenant") { envoi.envoyer() }
+                            .disabled(envoi.enCours)
+                    }
+                }
+                compte
+            }
+        }
+        .frame(width: 500, height: 380)
+        .dropDestination(for: URL.self) { urls, _ in
+            let audios = urls.filter(estAudio)
+            guard !dossierSeul, !audios.isEmpty else { return false }
+            audios.forEach(envoi.garder)
+            return true
+        }
+        .onAppear { envoi.relancer() }
+    }
+
+    /// The count is said in words and symbols, never by colour alone.
+    private var compte: some View {
+        HStack(spacing: 16) {
+            if envoi.enCours { ProgressView().controlSize(.small) }
+            if envoi.attente > 0 {
+                Label("\(envoi.attente) en attente", systemImage: "clock")
+            }
+            if envoi.refusés > 0 {
+                Label("\(envoi.refusés) refusé\(envoi.refusés > 1 ? "s" : "")", systemImage: "exclamationmark.triangle")
+            }
+            if envoi.envoyés > 0 {
+                Label("\(envoi.envoyés) envoyé\(envoi.envoyés > 1 ? "s" : "")", systemImage: "checkmark.circle")
+            }
+        }
+        .font(.callout)
+        .foregroundStyle(.secondary)
+        .frame(height: 20)
+        .padding(.bottom, 16)
+    }
+
+    private func estAudio(_ url: URL) -> Bool {
+        guard url.isFileURL, let type = UTType(filenameExtension: url.pathExtension) else { return false }
+        return type.conforms(to: .audio)
     }
 }
 
