@@ -1,6 +1,6 @@
 # Clés, mots de passe et récupération
 
-Un compte Arcula peut s'ouvrir de plusieurs façons. Elles mènent toutes au même
+Un compte Scribe peut s'ouvrir de plusieurs façons. Elles mènent toutes au même
 compte et peuvent coexister.
 
 ## Mot de passe et codes de récupération

@@ -64,7 +64,7 @@ pub async fn protected_resource(State(app): State<App>, headers: HeaderMap) -> J
         "authorization_servers": [base],
         "scopes_supported": advertised_scopes(),
         "bearer_methods_supported": ["header"],
-        "resource_name": "Arcula",
+        "resource_name": "Scribe",
         "resource_documentation": format!("{base}/aide")
     }))
 }

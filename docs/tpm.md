@@ -1,7 +1,7 @@
 # Déverrouillage automatique par TPM (Linux)
 
 Avec le stockage chiffré SQLCipher, la base s'ouvre avec une phrase de passe.
-Sur Linux, Arcula peut sceller cette phrase dans la puce TPM 2.0 pour que le
+Sur Linux, Scribe peut sceller cette phrase dans la puce TPM 2.0 pour que le
 service se déverrouille seul au démarrage.
 
 La phrase de passe reste la clé de secours : le TPM n'en est qu'une seconde
@@ -17,7 +17,7 @@ déverrouille à la main, sans perte.
 Sans TPM, l'option est grisée dans **Mon compte > Stockage** avec la raison, et
 les commandes refusent l'enrôlement.
 
-Arcula ne touche ni au démarrage, ni au chargeur d'amorçage, ni à LUKS, ni aux
+Scribe ne touche ni au démarrage, ni au chargeur d'amorçage, ni à LUKS, ni aux
 PCR. Il écrit seulement un fichier credential et un drop-in d'unité.
 
 ## Commandes

@@ -1,8 +1,10 @@
 name: App macOS
 # Builds "Loculus Scribe.app" on every change to the app or to its Rust core,
 # and hands it over as an artifact for review. Nothing is published here.
+# A branch is built once, by its pull request: macOS runners are scarce.
 on:
   push:
+    branches: [main]
     paths: ["apps/macos/**", "crates/bridge/**", "crates/bridge-ffi/**", "crates/core/**", "crates/server/**", "Cargo.toml", "Cargo.lock", ".github/workflows/app-macos.yml"]
   pull_request:
     paths: ["apps/macos/**", "crates/bridge/**", "crates/bridge-ffi/**", "crates/core/**", "crates/server/**", "Cargo.toml", "Cargo.lock", ".github/workflows/app-macos.yml"]

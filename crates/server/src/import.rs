@@ -649,7 +649,7 @@ pub fn sync_incremental_with(
             if existing != &alias.id {
                 // An alias already set on the Arcula side is never overwritten.
                 report.conflicts.push(format!(
-                    "alias {} : Arcula le garde sur {}, la source le donne a {}",
+                    "alias {} : Scribe le garde sur {}, la source le donne a {}",
                     alias.name, existing, alias.id
                 ));
             }
@@ -746,7 +746,7 @@ pub fn sync_incremental_with(
                         report.notes_unchanged += 1;
                     } else if !imported_owned(note_owner.get(&owner_key)) {
                         report.conflicts.push(format!(
-                            "note {}/{} modifiée dans Arcula, non écrasée",
+                            "note {}/{} modifiée dans Scribe, non écrasée",
                             meta.name, id
                         ));
                     } else {
@@ -821,7 +821,7 @@ pub fn sync_incremental_with(
                             report.notes_retracted += 1;
                         } else {
                             report.conflicts.push(format!(
-                                "note {}/{} retirée dans la source mais modifiée dans Arcula, conservée",
+                                "note {}/{} retirée dans la source mais modifiée dans Scribe, conservée",
                                 meta.name, id
                             ));
                         }
@@ -904,7 +904,7 @@ pub fn sync_incremental_with(
                                     ));
                                 } else {
                                     report.conflicts.push(format!(
-                                        "ligne {} de la base {}/{} écrite dans Arcula, conservée",
+                                        "ligne {} de la base {}/{} écrite dans Scribe, conservée",
                                         row.id, meta.name, id
                                     ));
                                 }
@@ -933,7 +933,7 @@ pub fn sync_incremental_with(
                         }
                         if !imported_owned(base_owner.get(&(meta.name.clone(), id.clone()))) {
                             report.conflicts.push(format!(
-                                "base {}/{} modifiée dans Arcula, non écrasée",
+                                "base {}/{} modifiée dans Scribe, non écrasée",
                                 meta.name, id
                             ));
                         } else {
@@ -991,7 +991,7 @@ pub fn sync_incremental_with(
                                 ));
                             } else {
                                 report.conflicts.push(format!(
-                                    "tableau de bord {}/{} modifié dans Arcula, non écrasé",
+                                    "tableau de bord {}/{} modifié dans Scribe, non écrasé",
                                     meta.name, id
                                 ));
                             }

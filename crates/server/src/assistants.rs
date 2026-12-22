@@ -282,14 +282,14 @@ fn guide(kind: Kind, base: &str, language: Language) -> String {
         ),
         Kind::ClaudeCode => steps(&[
             format!(
-                "{}<pre data-copy>claude mcp add --transport http arcula {shown} &amp;&amp; claude mcp login arcula</pre>",
+                "{}<pre data-copy>claude mcp add --transport http scribe {shown} &amp;&amp; claude mcp login scribe</pre>",
                 language.text(i18n::GUIDE_COPY_COMMAND)
             ),
             authorize,
         ]),
         Kind::Codex => steps(&[
             format!(
-                "{}<pre data-copy>codex mcp add arcula --url {shown}</pre>",
+                "{}<pre data-copy>codex mcp add scribe --url {shown}</pre>",
                 language.text(i18n::GUIDE_COPY_COMMAND)
             ),
             authorize,
@@ -316,7 +316,7 @@ fn guide(kind: Kind, base: &str, language: Language) -> String {
             language.text(i18n::GUIDE_MISTRAL_CLI_HEADING),
             steps(&[
                 format!(
-                    "{}<pre data-copy>vibe mcp add arcula --transport streamable-http --url {shown}</pre>",
+                    "{}<pre data-copy>vibe mcp add scribe --transport streamable-http --url {shown}</pre>",
                     language.text(i18n::GUIDE_MISTRAL_CLI_STEP)
                 ),
                 authorize,
@@ -353,13 +353,13 @@ fn guide(kind: Kind, base: &str, language: Language) -> String {
             language.text(i18n::GUIDE_GEMINI_CLI_HEADING),
             steps(&[
                 format!(
-                    "{}<pre data-copy>gemini mcp add --transport http arcula {shown}</pre>",
+                    "{}<pre data-copy>gemini mcp add --transport http scribe {shown}</pre>",
                     language.text(i18n::GUIDE_COPY_COMMAND)
                 ),
                 // The command itself is not translated: it is what the person
                 // types in the terminal.
                 format!(
-                    "{}<pre data-copy>/mcp auth arcula</pre>",
+                    "{}<pre data-copy>/mcp auth scribe</pre>",
                     language.text(i18n::GUIDE_GEMINI_CLI_STEP_2)
                 ),
                 authorize,
