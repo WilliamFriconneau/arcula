@@ -22,6 +22,13 @@ pub enum Reason {
     Refused(u16),
     /// The server failed on its own side.
     Server(u16),
+    /// The machine's own disk refused: not the network, not the server,
+    /// and the deposit must not read it as harmless.
+    Local,
+    /// The server holds the task but it is going nowhere: `error`,
+    /// `cancelled`, or a status the app does not know. The audio stays
+    /// here, and the failure is counted.
+    Dead,
 }
 
 /// A deposit that failed, with what the server said.
@@ -84,6 +91,10 @@ impl Scribe {
         }
         let agent = ureq::Agent::new_with_config(
             ureq::config::Config::builder()
+                // The status codes come back in the answer, not as errors:
+                // the server's own words are in the body, and they are the
+                // ones to show.
+                .http_status_as_error(false)
                 .timeout_connect(Some(Duration::from_secs(10)))
                 .timeout_global(Some(Duration::from_secs(600)))
                 .build(),
@@ -97,12 +108,7 @@ impl Scribe {
 
     /// True when the server answers and the key is accepted.
     pub fn check(&self) -> Result<(), DepositError> {
-        self.agent
-            .get(&format!("{}/v1/models", self.base))
-            .header("Authorization", format!("Bearer {}", self.key))
-            .call()
-            .map_err(error_of)?;
-        Ok(())
+        self.get("/v1/models").map(|_| ())
     }
 
     /// Asks the server to take an audio of `size` bytes. The chunk size the
@@ -163,7 +169,7 @@ impl Scribe {
     }
 
     pub fn put_chunk(&self, task_id: &str, offset: usize, bytes: &[u8]) -> Result<(), DepositError> {
-        let response = self
+        let mut response = self
             .agent
             .put(&format!("{}/voice/upload/{task_id}/{offset}", self.base))
             .header("Authorization", format!("Bearer {}", self.key))
@@ -171,18 +177,27 @@ impl Scribe {
             .send(bytes)
             .map_err(error_of)?;
         let status = response.status().as_u16();
-        if !(200..300).contains(&status) {
-            return Err(DepositError {
-                reason: Reason::Refused(status),
-                message: format!("chunk refused (HTTP {status})"),
-            });
-        }
-        Ok(())
+        let value = response.body_mut().read_json::<Value>().unwrap_or(Value::Null);
+        self.answer_of(status, value).map(|_| ())
     }
 
     pub fn finish(&self, task_id: &str) -> Result<(), DepositError> {
         self.post(&format!("/voice/upload/{task_id}/finish"), &json!({}))?;
         Ok(())
+    }
+
+    /// One answer: the status decides, the server's own words are the
+    /// message. Anything of 4xx is a refusal, anything of 5xx is the
+    /// server's own trouble. A body that is not JSON counts as empty: the
+    /// status alone still says what happened.
+    fn answer_of(&self, status: u16, value: Value) -> Result<Value, DepositError> {
+        if status >= 500 {
+            return Err(DepositError { reason: Reason::Server(status), message: message_of(&value, status) });
+        }
+        if status >= 400 {
+            return Err(DepositError { reason: Reason::Refused(status), message: message_of(&value, status) });
+        }
+        Ok(value)
     }
 
     fn post(&self, path: &str, body: &Value) -> Result<Value, DepositError> {
@@ -194,17 +209,8 @@ impl Scribe {
             .send(serde_json::to_string(body).unwrap_or_default().as_bytes())
             .map_err(error_of)?;
         let status = response.status().as_u16();
-        let value = response
-            .body_mut()
-            .read_json::<Value>()
-            .map_err(|e| DepositError { reason: Reason::Network, message: e.to_string() })?;
-        if status >= 500 {
-            return Err(DepositError { reason: Reason::Server(status), message: message_of(&value, status) });
-        }
-        if status >= 400 {
-            return Err(DepositError { reason: Reason::Refused(status), message: message_of(&value, status) });
-        }
-        Ok(value)
+        let value = response.body_mut().read_json::<Value>().unwrap_or(Value::Null);
+        self.answer_of(status, value)
     }
 
     fn get(&self, path: &str) -> Result<Value, DepositError> {
@@ -215,42 +221,16 @@ impl Scribe {
             .call()
             .map_err(error_of)?;
         let status = response.status().as_u16();
-        let value = response
-            .body_mut()
-            .read_json::<Value>()
-            .map_err(|e| DepositError { reason: Reason::Network, message: e.to_string() })?;
-        if status >= 500 {
-            return Err(DepositError { reason: Reason::Server(status), message: message_of(&value, status) });
-        }
-        if status >= 400 {
-            return Err(DepositError { reason: Reason::Refused(status), message: message_of(&value, status) });
-        }
-        Ok(value)
+        let value = response.body_mut().read_json::<Value>().unwrap_or(Value::Null);
+        self.answer_of(status, value)
     }
 }
 
-/// ureq hands the 4xx and 5xx over as `StatusCode`: the server's own words are
-/// not in the error, its code is. Anything else is the network's.
+/// Only the wire's own troubles reach this: the status codes come back in
+/// the answer itself (`http_status_as_error(false)`), so what lands here is
+/// a connection that never opened or an answer that came too late.
 fn error_of(error: ureq::Error) -> DepositError {
-    match &error {
-        ureq::Error::StatusCode(status) => {
-            let status = *status;
-            let message = match status {
-                401 => "the key was refused".into(),
-                404 => "no such route on this server".into(),
-                409 => "the deposit conflicted".into(),
-                413 => "the audio is too big for one request".into(),
-                s if s >= 500 => format!("the server failed (HTTP {s})"),
-                s => format!("HTTP {s}"),
-            };
-            if status >= 500 {
-                DepositError { reason: Reason::Server(status), message }
-            } else {
-                DepositError { reason: Reason::Refused(status), message }
-            }
-        }
-        other => DepositError { reason: Reason::Network, message: other.to_string() },
-    }
+    DepositError { reason: Reason::Network, message: error.to_string() }
 }
 
 fn message_of(value: &Value, status: u16) -> String {
@@ -263,4 +243,25 @@ fn message_of(value: &Value, status: u16) -> String {
                 .or_else(|| e.as_str().map(String::from))
         })
         .unwrap_or_else(|| format!("HTTP {status}"))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn only_the_wire_and_the_server_are_harmless() {
+        let network = DepositError { reason: Reason::Network, message: "x".into() };
+        let server = DepositError { reason: Reason::Server(500), message: "x".into() };
+        assert!(network.harmless());
+        assert!(server.harmless());
+        // A refusal counts against the item; so does a disk that refuses,
+        // and so does a task the server is not going to treat.
+        let refused = DepositError { reason: Reason::Refused(401), message: "x".into() };
+        let local = DepositError { reason: Reason::Local, message: "x".into() };
+        let dead = DepositError { reason: Reason::Dead, message: "x".into() };
+        assert!(!refused.harmless());
+        assert!(!local.harmless());
+        assert!(!dead.harmless());
+    }
 }

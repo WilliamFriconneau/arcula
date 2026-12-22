@@ -21,6 +21,11 @@ pub use upload::{DepositError, Reason, Scribe};
 /// key may have changed).
 pub(crate) const ATTEMPTS: u32 = 5;
 
+/// The only task states that say the server holds the whole audio and treats
+/// it. Anything else: `error`, `cancelled`, or a status the app does not
+/// know, is not a success; the audio stays and the failure is counted.
+const ACCEPTED: [&str; 3] = ["queued", "running", "done"];
+
 /// A connection to one Scribe server, and the folder where what waits lives.
 /// The key is read from the Keychain by the caller; it is never written here.
 pub struct Config {
@@ -68,11 +73,13 @@ impl Config {
     }
 
     /// Tries to send everything that waits, once, without waiting around.
-    /// One item's failure never stops the next. Returns what still waits,
-    /// the items the server keeps refusing included: they are not given up.
+    /// One item's failure never stops the next, and neither does a record
+    /// that cannot be written: the loop always goes on. Returns what still
+    /// waits, the items the server keeps refusing included: they are not
+    /// given up.
     pub fn flush(&self, now: i64) -> std::io::Result<usize> {
         let outbox = Outbox::open(&self.outbox)?;
-        let _lock = match outbox.acquire_flush()? {
+        let lock = match outbox.acquire_flush()? {
             Some(lock) => lock,
             None => return Ok(outbox.queued().len()),
         };
@@ -80,6 +87,7 @@ impl Config {
             std::io::Error::new(std::io::ErrorKind::InvalidInput, e.to_string())
         })?;
         for entry in outbox.queued() {
+            lock.refresh();
             let bytes = match outbox.bytes_of(&entry) {
                 Ok(bytes) => bytes,
                 Err(e) => {
@@ -88,10 +96,14 @@ impl Config {
                     continue;
                 }
             };
-            match self.deposit_one(&scribe, &outbox, &entry, &bytes) {
-                Ok(()) => outbox.mark_sent(&entry, now)?,
+            match self.deposit_one(&scribe, &outbox, &lock, &entry, &bytes) {
+                // A record that cannot be written is said by the item's
+                // staying: the next flush marks it sent again.
+                Ok(()) => {
+                    let _ = outbox.mark_sent(&entry, now);
+                }
                 Err(e) => {
-                    outbox.mark_failed(&entry, &e.to_string(), e.harmless())?;
+                    let _ = outbox.mark_failed(&entry, &e.to_string(), e.harmless());
                 }
             }
         }
@@ -104,6 +116,7 @@ impl Config {
         &self,
         scribe: &Scribe,
         outbox: &Outbox,
+        lock: &outbox::Guard,
         entry: &Entry,
         bytes: &[u8],
     ) -> Result<(), DepositError> {
@@ -119,9 +132,21 @@ impl Config {
                     (task, pas, 0)
                 }
                 Some((status, next_offset)) => {
-                    if status != "uploading" {
-                        // Done or being treated: nothing left to push.
+                    if ACCEPTED.contains(&status.as_str()) {
+                        // The server holds the whole audio and treats it:
+                        // the deposit is done.
                         return Ok(());
+                    }
+                    if status != "uploading" {
+                        // `error`, `cancelled`, or nothing the app knows:
+                        // not a success. The audio stays here, whole, and
+                        // the failure is counted.
+                        return Err(DepositError {
+                            reason: Reason::Dead,
+                            message: format!(
+                                "the task is \"{status}\" on the server: the audio stays here"
+                            ),
+                        });
                     }
                     let pas = entry.chunk.map_or(DEFAULT_CHUNK, |c| c as usize);
                     (task.clone(), pas, next_offset)
@@ -139,6 +164,9 @@ impl Config {
             return scribe.finish(&task_id);
         }
         while offset < bytes.len() {
+            // A long audio must never look like a dead flush: say it is
+            // alive at every chunk.
+            lock.refresh();
             let fin = (offset + pas).min(bytes.len());
             scribe.put_chunk(&task_id, offset, &bytes[offset..fin])?;
             offset = fin;
@@ -158,11 +186,12 @@ fn start_task(
     let (task_id, chunk_size) =
         scribe.start(&entry.title, &entry.source_name, &entry.mime, bytes.len() as u64)?;
     // The task id must reach the disk before anything heavy is pushed: a
-    // crash resumes, it does not duplicate. A disk that refuses is not the
-    // item's fault.
+    // crash resumes, it does not duplicate. A disk that refuses is the
+    // machine's own trouble, not the network's: it counts, and the server
+    // keeps an empty task that nothing here depends on.
     outbox.set_task(entry, &task_id, chunk_size).map_err(|e| DepositError {
-        reason: Reason::Network,
-        message: format!("the outbox could not remember the task: {e}"),
+        reason: Reason::Local,
+        message: format!("the task could not be remembered: {e}"),
     })?;
     Ok((task_id, chunk_size))
 }

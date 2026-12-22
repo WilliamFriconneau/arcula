@@ -32,8 +32,9 @@ fn texte(ptr: *const c_char) -> Option<String> {
 }
 
 /// Keeps an audio file in the outbox, whatever the server's state is.
-/// 0 when it is safe, 1 otherwise, 2 on a panic in the core. The file is
-/// written whole before this answers; an empty file is refused.
+/// 0 when it is safe, 1 when the file is empty (it is not an audio), 2 on
+/// any other failure, 3 on a panic in the core. The file is written whole
+/// before this answers.
 #[no_mangle]
 pub extern "C" fn scribe_keep_audio(
     outbox: *const c_char,
@@ -43,7 +44,7 @@ pub extern "C" fn scribe_keep_audio(
     let outcome = catch_unwind(AssertUnwindSafe(|| {
         let (Some(outbox), Some(path), Some(title)) = (texte(outbox), texte(path), texte(title))
         else {
-            return 1;
+            return 2;
         };
         let config = bridge::Config {
             server: String::new(),
@@ -52,15 +53,17 @@ pub extern "C" fn scribe_keep_audio(
         };
         match config.keep_audio(PathBuf::from(path).as_path(), &title, now()) {
             Ok(_) => 0,
-            Err(_) => 1,
+            Err(e) if e.kind() == std::io::ErrorKind::InvalidInput => 1,
+            Err(_) => 2,
         }
     }));
-    outcome.unwrap_or(2)
+    outcome.unwrap_or(3)
 }
 
 /// Tries to send everything that waits, once, in one flush at a time.
-/// Returns what still waits, the refused items included (-1 on an error, 2 on
-/// a panic). "Everything went" is what it never says while anything remains.
+/// Returns what still waits, the refused items included; never a negative
+/// count: -1 on an error, -2 on a panic in the core. "Everything went" is
+/// what it never says while anything remains.
 #[no_mangle]
 pub extern "C" fn scribe_flush(
     outbox: *const c_char,
@@ -79,11 +82,11 @@ pub extern "C" fn scribe_flush(
         };
         config.flush(now()).map(|reste| reste as i64).unwrap_or(-1)
     }));
-    outcome.unwrap_or(2)
+    outcome.unwrap_or(-2)
 }
 
-/// 1 when the server answers and the key is accepted; 0 otherwise, 2 on a
-/// panic.
+/// 1 when the server answers and the key is accepted; 0 otherwise, -1 on a
+/// panic in the core.
 #[no_mangle]
 pub extern "C" fn scribe_check(server: *const c_char, key: *const c_char) -> c_int {
     let outcome = catch_unwind(AssertUnwindSafe(|| {
@@ -95,7 +98,7 @@ pub extern "C" fn scribe_check(server: *const c_char, key: *const c_char) -> c_i
             Err(_) => 0,
         }
     }));
-    outcome.unwrap_or(2)
+    outcome.unwrap_or(-1)
 }
 
 /// What the outbox holds: through `waiting`, `refused` and `sent`, the counts
@@ -136,4 +139,56 @@ pub extern "C" fn scribe_outbox_counts(
         0
     }));
     outcome.unwrap_or(1)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use std::ffi::CString;
+
+    #[test]
+    fn the_codes_scribe_keep_audio_answers() {
+        let dossiers = tempfile::tempdir().unwrap();
+        let outbox = CString::new(dossiers.path().join("outbox").to_str().unwrap()).unwrap();
+        let title = CString::new("Dictee").unwrap();
+        // An empty file is its own answer: it is not an audio.
+        let vide = dossiers.path().join("vide.wav");
+        std::fs::write(&vide, b"").unwrap();
+        let chemin = CString::new(vide.to_str().unwrap()).unwrap();
+        assert_eq!(
+            scribe_keep_audio(outbox.as_ptr(), chemin.as_ptr(), title.as_ptr()),
+            1,
+            "an empty file has its own code"
+        );
+        // A file that cannot be read is another failure, with its own code.
+        let absent = CString::new(dossiers.path().join("absent.wav").to_str().unwrap()).unwrap();
+        assert_eq!(
+            scribe_keep_audio(outbox.as_ptr(), absent.as_ptr(), title.as_ptr()),
+            2,
+            "an unreadable file is not the empty-file answer"
+        );
+        // A missing title is a failure too, not a crash.
+        assert_eq!(
+            scribe_keep_audio(outbox.as_ptr(), chemin.as_ptr(), std::ptr::null()),
+            2
+        );
+    }
+
+    #[test]
+    fn the_codes_scribe_flush_answers() {
+        let outbox = CString::new("/nowhere/at/all").unwrap();
+        let server = CString::new("https://scribe.example.net").unwrap();
+        let key = CString::new("k").unwrap();
+        assert_eq!(
+            scribe_flush(outbox.as_ptr(), server.as_ptr(), key.as_ptr()),
+            -1,
+            "a broken outbox is -1, never a count"
+        );
+        assert_eq!(scribe_flush(std::ptr::null(), server.as_ptr(), key.as_ptr()), -1);
+    }
+
+    #[test]
+    fn the_codes_scribe_outbox_counts_answers() {
+        assert_eq!(scribe_outbox_counts(std::ptr::null(), std::ptr::null_mut(), std::ptr::null_mut(), std::ptr::null_mut()), 1);
+    }
 }

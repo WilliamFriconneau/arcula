@@ -16,8 +16,6 @@ jobs:
       - uses: actions/checkout@34e114876b0b11c390a56381ad16ebd13914f8d5
       - name: xcodegen, ffmpeg for the deposit tests
         run: brew install xcodegen ffmpeg
-      - name: Rust core
-        run: cargo build --release --locked -p bridge-ffi
       - name: The app's own deposit tests, against a Scribe server that runs here
         run: cargo test --locked -p bridge
       - name: Build the app

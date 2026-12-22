@@ -18,6 +18,11 @@ use serde::{Deserialize, Serialize};
 /// How many records of what went are kept to show.
 const SENT_KEPT: usize = 50;
 
+/// How long without a heartbeat a flush's lock is judged dead. A single
+/// request is capped at 600 s by the network timeouts, and the flush says
+/// it is alive at every chunk: anything this old is a flush that crashed.
+pub(crate) const FLUSH_STALE: u64 = 20 * 60;
+
 /// One item, as stored.
 #[derive(Clone, Debug, Serialize, Deserialize)]
 pub struct Entry {
@@ -213,24 +218,34 @@ impl Outbox {
     }
 
     /// One flush at a time: the folder is its own lock. `Ok(None)` when
-    /// another flush already runs; the stale guard of a crashed one is
-    /// cleaned after an hour.
+    /// another flush already runs. A flush that runs says it is alive
+    /// ([`Guard::refresh`], at every chunk): a lock whose heartbeat is
+    /// older than [`FLUSH_STALE`] belongs to a flush that died, and the
+    /// next one takes it over.
     pub fn acquire_flush(&self) -> std::io::Result<Option<Guard>> {
         let lock = self.dir.join(".flush");
         match fs::create_dir(&lock) {
-            Ok(()) => Ok(Some(Guard { dir: lock })),
+            Ok(()) => {
+                let guard = Guard { dir: lock };
+                guard.refresh();
+                Ok(Some(guard))
+            }
             Err(e) if e.kind() == std::io::ErrorKind::AlreadyExists => {
-                let fresh = fs::metadata(&lock)
+                let fresh = fs::metadata(lock.join("alive"))
                     .and_then(|m| m.modified())
+                    .or_else(|_| fs::metadata(&lock).and_then(|m| m.modified()))
                     .ok()
                     .and_then(|t| t.elapsed().ok())
-                    .map(|age| age.as_secs() < 3600)
+                    .map(|age| age.as_secs() < FLUSH_STALE)
                     .unwrap_or(true);
                 if fresh {
                     Ok(None)
                 } else {
                     let _ = fs::remove_dir_all(&lock);
-                    fs::create_dir(&lock).map(|_| Some(Guard { dir: lock }))
+                    fs::create_dir(&lock)?;
+                    let guard = Guard { dir: lock };
+                    guard.refresh();
+                    Ok(Some(guard))
                 }
             }
             Err(e) => Err(e),
@@ -254,8 +269,18 @@ impl Outbox {
 }
 
 /// The flush's guard: the folder exists, the lock holds; dropped, it goes.
+/// While the flush runs it says so: [`refresh`](Guard::refresh) touches the
+/// heartbeat file, or a long flush would be judged dead and doubled.
 pub struct Guard {
     dir: PathBuf,
+}
+
+impl Guard {
+    /// Says the flush is still alive. The deposit calls this at every chunk:
+    /// an hour-long audio must never look like a crashed flush.
+    pub fn refresh(&self) {
+        let _ = fs::File::create(self.dir.join("alive"));
+    }
 }
 
 impl Drop for Guard {

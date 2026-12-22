@@ -194,9 +194,9 @@ struct MainView: View {
                 if résultat == 0 {
                     message = "« \(titre) » est gardé : il partira au prochain envoi, même après un redémarrage."
                 } else if résultat == 1 {
-                    message = "Le fichier n'a pas pu être gardé."
+                    message = "Ce fichier est vide : ce n'est pas un audio."
                 } else {
-                    message = "Le fichier est vide, ou la lecture a échoué : rien n'a été gardé."
+                    message = "Le fichier n'a pas pu être gardé."
                 }
                 rafraîchir()
             }

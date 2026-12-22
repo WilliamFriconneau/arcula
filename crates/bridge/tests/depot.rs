@@ -304,3 +304,240 @@ fn un_seul_envoi_a_la_fois() {
     );
     assert_eq!(Outbox::open(&config.outbox).unwrap().queued().len(), 1);
 }
+
+/// A server that opens the task but says nothing about it: no status at all.
+/// The missing answer must not be read as a success.
+fn serveur_muet() -> String {
+    let app = axum::Router::new()
+        .route(
+            "/voice/upload/start",
+            axum::routing::post(|| async {
+                axum::Json(serde_json::json!({
+                    "task_id": "muet",
+                    "chunk_size": 4 * 1024 * 1024,
+                }))
+            }),
+        )
+        .route(
+            "/voice/upload/{id}",
+            axum::routing::get(|| async { axum::Json(serde_json::json!({})) }),
+        );
+    spawn_local(app)
+}
+
+/// A server that fails on start, with its own words.
+fn serveur_cassé() -> String {
+    let app = axum::Router::new().route(
+        "/voice/upload/start",
+        axum::routing::post(|| async {
+            (
+                axum::http::StatusCode::INTERNAL_SERVER_ERROR,
+                axum::Json(serde_json::json!({
+                    "error": { "code": "internal", "message": "le moteur est mort" }
+                })),
+            )
+        }),
+    );
+    spawn_local(app)
+}
+
+/// Serves one router on an ephemeral port, in its own thread.
+fn spawn_local(app: axum::Router) -> String {
+    let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+    let port = listener.local_addr().unwrap().port();
+    std::thread::spawn(move || {
+        let runtime = tokio::runtime::Builder::new_current_thread()
+            .enable_all()
+            .build()
+            .unwrap();
+        runtime.block_on(async move {
+            listener.set_nonblocking(true).unwrap();
+            let listener = tokio::net::TcpListener::from_std(listener).unwrap();
+            axum::serve(listener, app).await.unwrap();
+        });
+    });
+    format!("http://127.0.0.1:{port}")
+}
+
+#[test]
+fn une_tache_que_le_serveur_n_a_pas_finie_est_gardee() {
+    let (app, base, key) = serveur_scribe();
+    let dossiers = tempfile::tempdir().unwrap();
+    let config = Config {
+        server: base,
+        key,
+        outbox: dossiers.path().join("outbox"),
+    };
+    let audio = wav_fictif(1);
+    let chemin = dossiers.path().join("dictee.wav");
+    std::fs::write(&chemin, &audio).unwrap();
+    let entry = config.keep_audio(&chemin, "Dictee", 1_800_000_000).unwrap();
+    // The deposit had begun: the server holds the task, the outbox knows it.
+    let scribe = Scribe::new(&config.server, &config.key).unwrap();
+    let (task, pas) = scribe
+        .start("Dictee", "dictee.wav", "audio/wav", audio.len() as u64)
+        .unwrap();
+    let outbox = Outbox::open(&config.outbox).unwrap();
+    outbox.set_task(&entry, &task, pas).unwrap();
+    // The transcription engine dies on this one.
+    app.store
+        .lock()
+        .unwrap_or_else(|e| e.into_inner())
+        .voice_task_set_status(&task, "error", Some("le moteur est mort"), None)
+        .unwrap();
+    // The deposit must not read "error" as a success: the audio stays,
+    // whole, and the failure is said and counted.
+    assert_eq!(config.flush(1_800_000_010).unwrap(), 1, "the audio stays");
+    let attente = Outbox::open(&config.outbox).unwrap();
+    let queued = attente.queued();
+    assert_eq!(queued.len(), 1);
+    assert_eq!(queued[0].attempts, 1, "a dead task counts as a failure");
+    assert!(
+        queued[0].detail.contains("error"),
+        "the status is said: {}",
+        queued[0].detail
+    );
+    assert_eq!(
+        attente.bytes_of(&queued[0]).unwrap().len(),
+        audio.len(),
+        "nothing is lost"
+    );
+    assert!(attente.sent().is_empty(), "nothing is marked sent");
+    // The engine is fixed, the task is treated: now the deposit is done.
+    app.store
+        .lock()
+        .unwrap_or_else(|e| e.into_inner())
+        .voice_task_set_status(&task, "done", None, Some("note"))
+        .unwrap();
+    assert_eq!(config.flush(1_800_000_020).unwrap(), 0);
+    let attente = Outbox::open(&config.outbox).unwrap();
+    assert!(attente.queued().is_empty());
+    assert_eq!(attente.sent().len(), 1);
+}
+
+#[test]
+fn un_statut_absent_n_est_pas_un_succès() {
+    let base = serveur_muet();
+    let dossiers = tempfile::tempdir().unwrap();
+    let config = Config {
+        server: base,
+        key: "k".into(),
+        outbox: dossiers.path().join("outbox"),
+    };
+    let audio = wav_fictif(1);
+    let chemin = dossiers.path().join("dictee.wav");
+    std::fs::write(&chemin, &audio).unwrap();
+    let entry = config.keep_audio(&chemin, "Dictee", 1_800_000_000).unwrap();
+    // The deposit had begun: the outbox knows the task, the server says
+    // nothing about it. The missing answer must not be read as a success.
+    let outbox = Outbox::open(&config.outbox).unwrap();
+    outbox.set_task(&entry, "muet", 4 * 1024 * 1024).unwrap();
+    assert_eq!(config.flush(1_800_000_001).unwrap(), 1);
+    let attente = Outbox::open(&config.outbox).unwrap();
+    let queued = attente.queued();
+    assert_eq!(queued.len(), 1);
+    assert_eq!(queued[0].attempts, 1, "a missing answer is not a success");
+    assert!(!queued[0].detail.is_empty());
+    assert_eq!(attente.bytes_of(&queued[0]).unwrap().len(), audio.len());
+    assert!(attente.sent().is_empty());
+}
+
+#[test]
+fn le_mot_du_serveur_est_dit() {
+    let base = serveur_cassé();
+    let dossiers = tempfile::tempdir().unwrap();
+    let config = Config {
+        server: base,
+        key: "k".into(),
+        outbox: dossiers.path().join("outbox"),
+    };
+    let audio = wav_fictif(1);
+    let chemin = dossiers.path().join("dictee.wav");
+    std::fs::write(&chemin, &audio).unwrap();
+    config.keep_audio(&chemin, "Dictee", 1_800_000_000).unwrap();
+    assert_eq!(config.flush(1_800_000_001).unwrap(), 1);
+    let attente = Outbox::open(&config.outbox).unwrap();
+    let queued = attente.queued();
+    assert_eq!(queued.len(), 1);
+    assert_eq!(
+        queued[0].attempts, 0,
+        "a server's own failure is not the item's fault"
+    );
+    assert!(
+        queued[0].detail.contains("le moteur est mort"),
+        "the server's own words are kept: {}",
+        queued[0].detail
+    );
+}
+
+#[test]
+fn le_verrou_d_un_flush_mort_ne_bloque_pas_les_suivants() {
+    let (_app, base, key) = serveur_scribe();
+    let dossiers = tempfile::tempdir().unwrap();
+    let outbox_dir = dossiers.path().join("outbox");
+    let config = Config {
+        server: base,
+        key,
+        outbox: outbox_dir.clone(),
+    };
+    let audio = wav_fictif(1);
+    let chemin = dossiers.path().join("dictee.wav");
+    std::fs::write(&chemin, &audio).unwrap();
+    config.keep_audio(&chemin, "Dictee", 1_800_000_000).unwrap();
+    // A flush began and its holder died: the heartbeat is two hours old.
+    let outbox = Outbox::open(&outbox_dir).unwrap();
+    let _mort = outbox.acquire_flush().unwrap().unwrap();
+    let alive = outbox_dir.join(".flush").join("alive");
+    std::fs::write(&alive, b"").unwrap();
+    let hier = std::time::SystemTime::now() - std::time::Duration::from_secs(7300);
+    std::fs::OpenOptions::new()
+        .append(true)
+        .open(&alive)
+        .unwrap()
+        .set_modified(hier)
+        .unwrap();
+    // The next flush takes over: the audio goes, nothing waits.
+    assert_eq!(
+        config.flush(1_800_000_001).unwrap(),
+        0,
+        "a dead flush's lock does not block the next one"
+    );
+    let attente = Outbox::open(&outbox_dir).unwrap();
+    assert!(attente.queued().is_empty());
+    assert_eq!(attente.sent().len(), 1);
+}
+
+#[test]
+fn un_echec_d_ecriture_n_arrete_pas_les_suivants() {
+    let (app, base, key) = serveur_scribe();
+    let dossiers = tempfile::tempdir().unwrap();
+    let outbox_dir = dossiers.path().join("outbox");
+    let config = Config {
+        server: base,
+        key,
+        outbox: outbox_dir.clone(),
+    };
+    let audio = wav_fictif(1);
+    for nom in ["a.wav", "b.wav"] {
+        let chemin = dossiers.path().join(nom);
+        std::fs::write(&chemin, &audio).unwrap();
+        config.keep_audio(&chemin, nom, 1_800_000_000).unwrap();
+    }
+    // The records of what went cannot be written: the sent folder refuses.
+    // Both audios must still reach the server, and neither is lost.
+    use std::os::unix::fs::PermissionsExt;
+    let sent_dir = outbox_dir.join("sent");
+    std::fs::set_permissions(&sent_dir, std::fs::Permissions::from_mode(0o500)).unwrap();
+    let reste = config.flush(1_800_000_001);
+    std::fs::set_permissions(&sent_dir, std::fs::Permissions::from_mode(0o700)).unwrap();
+    assert_eq!(reste.unwrap(), 2, "both stay: no record could be written");
+    let store = app.store.read();
+    let tasks = store.voice_tasks("alice").unwrap();
+    drop(store);
+    assert_eq!(tasks.len(), 2, "the second audio went too");
+    let attente = Outbox::open(&outbox_dir).unwrap();
+    assert_eq!(attente.queued().len(), 2, "nothing is lost");
+    for entry in attente.queued() {
+        assert!(attente.bytes_of(&entry).is_ok());
+    }
+}
