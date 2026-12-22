@@ -20,6 +20,11 @@ const SCOPE: &str = "deposit";
 /// must not outlive the token it left with.
 const MARGIN: i64 = 30 * 60;
 
+/// The service answered at another address before. Its accesses name no
+/// server: the ones it gave there are good here.
+const OLD_HOME: &str = "https://arcula.loculus.dev";
+const HOME: &str = "https://scribe.loculus.dev";
+
 /// Why the person is not in, or not any more. Each has its own words in the
 /// app, and its own way out.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -250,6 +255,42 @@ pub fn revoke(access: &Access) {
             &[("client_id", client_id), ("token", refresh)],
         );
     }
+}
+
+/// The same access at the service's present address; `None` when it is not
+/// one of its old ones.
+pub fn moved(access: &Access) -> Option<Access> {
+    (access.server == OLD_HOME).then(|| Access { server: HOME.into(), ..access.clone() })
+}
+
+/// The account the access is for, as the server names it: the proof, too,
+/// that the server answers and still lets the app in.
+pub fn account(access: &Access) -> Result<String, Failure> {
+    let mut response = upload::agent(30)
+        .post(format!("{}/mcp", access.server))
+        .header("Content-Type", "application/json")
+        .header("Authorization", format!("Bearer {}", access.bearer))
+        .send(
+            json!({
+                "jsonrpc": "2.0", "id": 1, "method": "tools/call",
+                "params": { "name": "whoami", "arguments": {} },
+            })
+            .to_string(),
+        )
+        .map_err(|_| Failure::Unreachable)?;
+    match response.status().as_u16() {
+        200 => {}
+        401 => return Err(Failure::Key),
+        500.. | 429 => return Err(Failure::Server),
+        _ => return Err(Failure::NotScribe),
+    }
+    let answer: Value = response.body_mut().read_json().map_err(|_| Failure::NotScribe)?;
+    answer
+        .pointer("/result/content/0/text")
+        .and_then(Value::as_str)
+        .and_then(|text| serde_json::from_str::<Value>(text).ok())
+        .and_then(|said| said.get("account")?.as_str().map(String::from))
+        .ok_or(Failure::NotScribe)
 }
 
 fn read(server: &str, client_id: &str, answer: &Value, now: i64) -> Result<Access, Failure> {

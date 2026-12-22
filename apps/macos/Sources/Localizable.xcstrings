@@ -31,6 +31,36 @@
         }
       }
     },
+    "Accès": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Access"
+          }
+        }
+      }
+    },
+    "Adresse": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Address"
+          }
+        }
+      }
+    },
+    "Adresse : %@": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Address: %@"
+          }
+        }
+      }
+    },
     "Adresse du serveur": {
       "localizations": {
         "en": {
@@ -61,32 +91,22 @@
         }
       }
     },
+    "Aucun serveur connecté": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "No server connected"
+          }
+        }
+      }
+    },
     "Audio absent": {
       "localizations": {
         "en": {
           "stringUnit": {
             "state": "translated",
             "value": "Audio missing"
-          }
-        }
-      }
-    },
-    "Autre serveur ou clé": {
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Another Server or Key"
-          }
-        }
-      }
-    },
-    "Autre serveur ou clé…": {
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Another Server or Key…"
           }
         }
       }
@@ -141,6 +161,26 @@
         }
       }
     },
+    "Changer de serveur ?": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Change Servers?"
+          }
+        }
+      }
+    },
+    "Changer de serveur…": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Change Server…"
+          }
+        }
+      }
+    },
     "Changer…": {
       "localizations": {
         "en": {
@@ -181,6 +221,16 @@
         }
       }
     },
+    "Choisir un dossier…": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Choose Folder…"
+          }
+        }
+      }
+    },
     "Choisir un fichier audio": {
       "localizations": {
         "en": {
@@ -201,6 +251,16 @@
         }
       }
     },
+    "Choisir un serveur…": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Choose Server…"
+          }
+        }
+      }
+    },
     "Clé (facultative)": {
       "localizations": {
         "en": {
@@ -211,32 +271,42 @@
         }
       }
     },
-    "Connecté à %@": {
+    "Clés d'accès": {
       "localizations": {
         "en": {
           "stringUnit": {
             "state": "translated",
-            "value": "Connected to %@"
+            "value": "Access keys"
           }
         }
       }
     },
-    "Connexion à %@ expirée": {
+    "Compte": {
       "localizations": {
         "en": {
           "stringUnit": {
             "state": "translated",
-            "value": "Session expired on %@"
+            "value": "Account"
           }
         }
       }
     },
-    "Continuer": {
+    "Connecté": {
       "localizations": {
         "en": {
           "stringUnit": {
             "state": "translated",
-            "value": "Continue"
+            "value": "Connected"
+          }
+        }
+      }
+    },
+    "Connexion": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Status"
           }
         }
       }
@@ -251,22 +321,12 @@
         }
       }
     },
-    "Dans un dossier, vos audios sont rangés sans être transcrits.": {
+    "Dossier : %@": {
       "localizations": {
         "en": {
           "stringUnit": {
             "state": "translated",
-            "value": "In a folder, your audio files are kept without being transcribed."
-          }
-        }
-      }
-    },
-    "Dossier des notes": {
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Notes folder"
+            "value": "Folder: %@"
           }
         }
       }
@@ -361,6 +421,16 @@
         }
       }
     },
+    "Envois en attente": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Waiting to be sent"
+          }
+        }
+      }
+    },
     "Envoyer maintenant": {
       "localizations": {
         "en": {
@@ -371,12 +441,32 @@
         }
       }
     },
+    "Expirée": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Expired"
+          }
+        }
+      }
+    },
     "Fichiers qui attendent un serveur : %lld. Ils partiront à la prochaine connexion.": {
       "localizations": {
         "en": {
           "stringUnit": {
             "state": "translated",
             "value": "Files waiting for a server: %lld. They will be sent the next time you sign in."
+          }
+        }
+      }
+    },
+    "Gérer les clés…": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Manage Keys…"
           }
         }
       }
@@ -401,12 +491,42 @@
         }
       }
     },
+    "Interrompue": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Interrupted"
+          }
+        }
+      }
+    },
     "L'accès a été refusé dans le navigateur. Réessayez et choisissez « Autoriser ».": {
       "localizations": {
         "en": {
           "stringUnit": {
             "state": "translated",
             "value": "Access was denied in the browser. Try again and choose “Allow”."
+          }
+        }
+      }
+    },
+    "L'audio part sur %@, qui le transcrit. Vos notes y sont gardées.": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Audio goes to %@, which transcribes it. Your notes are kept there."
+          }
+        }
+      }
+    },
+    "L'audio part à l'adresse que vous indiquez. Ce serveur le transcrit et garde vos notes.": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Audio goes to the address you give. That server transcribes it and keeps your notes."
           }
         }
       }
@@ -514,6 +634,16 @@
         }
       }
     },
+    "Mon serveur Scribe": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "My Scribe Server"
+          }
+        }
+      }
+    },
     "Note prête": {
       "localizations": {
         "en": {
@@ -524,12 +654,12 @@
         }
       }
     },
-    "Ouvrir Loculus Scribe": {
+    "Ouvrir Scribe dans le navigateur": {
       "localizations": {
         "en": {
           "stringUnit": {
             "state": "translated",
-            "value": "Open Loculus Scribe"
+            "value": "Open Scribe in Browser"
           }
         }
       }
@@ -574,6 +704,16 @@
         }
       }
     },
+    "Où garder vos notes ?": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Where Should Your Notes Live?"
+          }
+        }
+      }
+    },
     "Par le navigateur": {
       "localizations": {
         "en": {
@@ -600,26 +740,6 @@
           "stringUnit": {
             "state": "translated",
             "value": "No note: the server could not transcribe this file. Check that it plays, then add it again."
-          }
-        }
-      }
-    },
-    "Pas encore connecté": {
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Not connected yet"
-          }
-        }
-      }
-    },
-    "Passer à un serveur Scribe ?": {
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Switch to a Scribe Server?"
           }
         }
       }
@@ -694,6 +814,16 @@
         }
       }
     },
+    "Saisir l'adresse…": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Enter Address…"
+          }
+        }
+      }
+    },
     "Sans clé, la connexion se fait dans le navigateur. Avec une clé, choisissez « dictée et dépôt de notes » en la créant.": {
       "localizations": {
         "en": {
@@ -720,16 +850,6 @@
           "stringUnit": {
             "state": "translated",
             "value": "Sign In"
-          }
-        }
-      }
-    },
-    "Se connecter…": {
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Sign In…"
           }
         }
       }
@@ -774,12 +894,22 @@
         }
       }
     },
-    "Serveur : %@": {
+    "Serveur": {
       "localizations": {
         "en": {
           "stringUnit": {
             "state": "translated",
-            "value": "Server: %@"
+            "value": "Server"
+          }
+        }
+      }
+    },
+    "Stockage": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Storage"
           }
         }
       }
@@ -834,12 +964,12 @@
         }
       }
     },
-    "Terminez la connexion dans la fenêtre du navigateur.": {
+    "Sur ce Mac": {
       "localizations": {
         "en": {
           "stringUnit": {
             "state": "translated",
-            "value": "Finish signing in using your browser."
+            "value": "On This Mac"
           }
         }
       }
@@ -874,6 +1004,26 @@
         }
       }
     },
+    "Un autre serveur": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Another Server"
+          }
+        }
+      }
+    },
+    "Un autre serveur…": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Another Server…"
+          }
+        }
+      }
+    },
     "Un fichier n'a pas été pris": {
       "localizations": {
         "en": {
@@ -884,32 +1034,62 @@
         }
       }
     },
-    "Utiliser un dossier sur ce Mac…": {
+    "Utiliser": {
       "localizations": {
         "en": {
           "stringUnit": {
             "state": "translated",
-            "value": "Use a Folder on This Mac…"
+            "value": "Use"
           }
         }
       }
     },
-    "Utiliser un serveur Scribe": {
+    "Utilisé": {
       "localizations": {
         "en": {
           "stringUnit": {
             "state": "translated",
-            "value": "Use a Scribe server"
+            "value": "In Use"
           }
         }
       }
     },
-    "Vos notes restent dans leur dossier. Les prochains fichiers iront sur le serveur.": {
+    "Vos notes": {
       "localizations": {
         "en": {
           "stringUnit": {
             "state": "translated",
-            "value": "Your notes stay in their folder. The next files will go to the server."
+            "value": "Your notes"
+          }
+        }
+      }
+    },
+    "Vos notes et vos audios restent dans un dossier de votre choix. Sans serveur, l'audio n'est pas encore transcrit.": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Your notes and audio files stay in a folder you choose. Without a server, audio is not transcribed yet."
+          }
+        }
+      }
+    },
+    "Vos notes restent sur %@. Les fichiers en attente (%lld) et les prochains iront sur le nouveau serveur.": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Your notes stay on %@. Waiting files (%lld) and the next ones will go to the new server."
+          }
+        }
+      }
+    },
+    "Vos notes restent sur %@. Les prochains fichiers iront sur le nouveau serveur.": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Your notes stay on %@. The next files will go to the new server."
           }
         }
       }
@@ -930,6 +1110,26 @@
           "stringUnit": {
             "state": "translated",
             "value": "Your notes stay on the server. Waiting files (%lld) stay on this Mac and will be sent the next time you sign in."
+          }
+        }
+      }
+    },
+    "Vos notes vont dans un dossier de ce Mac : ce serveur n'est pas utilisé en ce moment.": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Your notes go to a folder on this Mac: this server is not in use right now."
+          }
+        }
+      }
+    },
+    "Vérification…": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Checking…"
           }
         }
       }

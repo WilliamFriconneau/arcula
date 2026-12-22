@@ -185,6 +185,29 @@ pub extern "C" fn scribe_access_renew(access: *const c_char, force: c_int) -> *m
     })
 }
 
+/// The same access at the service's present address, to keep in place of the
+/// old one: `{"access"}`, or `{}` when it did not move.
+#[no_mangle]
+pub extern "C" fn scribe_access_moved(access: *const c_char) -> *mut c_char {
+    rendre(|| {
+        let access: connexion::Access = serde_json::from_str(&texte(access)?).ok()?;
+        Some(accès(Ok(connexion::moved(&access))))
+    })
+}
+
+/// Whose access it is, asked to the server: `{"account"}` or `{"error"}`.
+#[no_mangle]
+pub extern "C" fn scribe_account(access: *const c_char) -> *mut c_char {
+    rendre(|| {
+        let access: connexion::Access = serde_json::from_str(&texte(access)?).ok()?;
+        Some(match connexion::account(&access) {
+            Ok(account) => json!({ "account": account }),
+            Err(failure) => json!({ "error": failure.code() }),
+        }
+        .to_string())
+    })
+}
+
 /// Ends the access on the server too, when it answers. It goes to the
 /// network; whatever comes back, the person is out.
 #[no_mangle]
@@ -372,6 +395,13 @@ mod tests {
         assert_eq!(lire(scribe_access_renew(accès.as_ptr(), 0)), json!({}));
         assert_eq!(lire(scribe_access_renew(accès.as_ptr(), 1)), json!({ "error": "ended" }));
         assert!(scribe_access_renew(clé.as_ptr(), 0).is_null());
+        assert_eq!(lire(scribe_access_moved(accès.as_ptr())), json!({}));
+        let ancien = c(r#"{"server":"https://arcula.loculus.dev","bearer":"k"}"#);
+        let neuf = lire(scribe_access_moved(ancien.as_ptr()));
+        assert!(neuf["access"].as_str().unwrap().contains("https://scribe.loculus.dev"));
+        let muet = c(r#"{"server":"http://127.0.0.1:1","bearer":"k"}"#);
+        assert_eq!(lire(scribe_account(muet.as_ptr())), json!({ "error": "unreachable" }));
+        assert!(scribe_account(clé.as_ptr()).is_null());
         scribe_sign_out(std::ptr::null());
         assert_eq!(scribe_outbox_leave(std::ptr::null()), 1);
     }
