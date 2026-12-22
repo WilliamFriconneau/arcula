@@ -63,6 +63,67 @@ pub extern "C" fn scribe_keep_audio(
     outcome.unwrap_or(3)
 }
 
+/// Takes a finished recording: same outbox as [`scribe_keep_audio`], and the
+/// file leaves the recordings folder only once the outbox holds it whole.
+/// The entry is marked as a recording: it has no original elsewhere.
+/// 0 when it is safe, taken now or already held, 1 when the file is empty
+/// (it is not an audio), 2 on any other failure, 3 on a panic.
+#[no_mangle]
+pub extern "C" fn scribe_take_recording(
+    outbox: *const c_char,
+    path: *const c_char,
+    title: *const c_char,
+) -> c_int {
+    let outcome = catch_unwind(AssertUnwindSafe(|| {
+        let (Some(outbox), Some(path), Some(title)) = (texte(outbox), texte(path), texte(title))
+        else {
+            return 2;
+        };
+        let config = bridge::Config {
+            server: String::new(),
+            key: String::new(),
+            outbox: PathBuf::from(outbox),
+        };
+        match config.take_recording(PathBuf::from(path).as_path(), &title, now()) {
+            Ok(_) => 0,
+            Err(e) if e.kind() == std::io::ErrorKind::InvalidInput => 1,
+            Err(_) => 2,
+        }
+    }));
+    outcome.unwrap_or(3)
+}
+
+/// Takes what a crash left in the recordings folder, at launch. The file
+/// being recorded right now, named in `exclude`, is not a leftover: a null
+/// name takes everything. Returns how many were taken; -1 on an error,
+/// -2 on a panic in the core.
+#[no_mangle]
+pub extern "C" fn scribe_sweep_recordings(
+    dir: *const c_char,
+    outbox: *const c_char,
+    exclude: *const c_char,
+) -> i64 {
+    let outcome = catch_unwind(AssertUnwindSafe(|| {
+        let (Some(dir), Some(outbox)) = (texte(dir), texte(outbox)) else {
+            return -1;
+        };
+        let config = bridge::Config {
+            server: String::new(),
+            key: String::new(),
+            outbox: PathBuf::from(outbox),
+        };
+        match config.sweep_recordings(
+            PathBuf::from(dir).as_path(),
+            texte(exclude).as_deref(),
+            now(),
+        ) {
+            Ok(n) => n as i64,
+            Err(_) => -1,
+        }
+    }));
+    outcome.unwrap_or(-2)
+}
+
 /// Tries to send everything that waits, once, in one flush at a time.
 /// Returns what still waits, the refused items included; never a negative
 /// count: -1 on an error, -2 on a panic in the core. "Everything went" is
@@ -282,6 +343,64 @@ pub extern "C" fn scribe_folder_keep(
     outcome.unwrap_or(3)
 }
 
+/// Takes a finished recording into the folder, like [`scribe_folder_keep`]:
+/// the file leaves the recordings folder only once its note is whole.
+/// 0 when it is safe, taken now or already kept, 1 when the file is empty,
+/// 2 on any other failure, 3 on a panic, 4 when the folder is not there,
+/// 5 when it refuses to be written to.
+#[no_mangle]
+pub extern "C" fn scribe_take_recording_to_folder(
+    folder: *const c_char,
+    path: *const c_char,
+    title: *const c_char,
+) -> c_int {
+    let outcome = catch_unwind(AssertUnwindSafe(|| {
+        let (Some(folder), Some(path), Some(title)) = (texte(folder), texte(path), texte(title))
+        else {
+            return 2;
+        };
+        let taken = bridge::Folder::open(folder)
+            .and_then(|f| f.take_recording(PathBuf::from(path).as_path(), &title, now()));
+        match taken {
+            Ok(_) => 0,
+            Err(bridge::FolderError::Empty) => 1,
+            Err(bridge::FolderError::Missing) => 4,
+            Err(bridge::FolderError::ReadOnly) => 5,
+            Err(_) => 2,
+        }
+    }));
+    outcome.unwrap_or(3)
+}
+
+/// Takes what a crash left in the recordings folder into the folder, at
+/// launch. The file being recorded right now, named in `exclude`, is not a
+/// leftover: a null name takes everything. Returns how many were taken;
+/// -1 on an error, -2 on a panic in the core.
+#[no_mangle]
+pub extern "C" fn scribe_sweep_recordings_to_folder(
+    dir: *const c_char,
+    folder: *const c_char,
+    exclude: *const c_char,
+) -> i64 {
+    let outcome = catch_unwind(AssertUnwindSafe(|| {
+        let (Some(dir), Some(folder)) = (texte(dir), texte(folder)) else {
+            return -1;
+        };
+        let sweep = bridge::Folder::open(folder).and_then(|f| {
+            f.sweep_recordings(
+                PathBuf::from(dir).as_path(),
+                texte(exclude).as_deref(),
+                now(),
+            )
+        });
+        match sweep {
+            Ok(n) => n as i64,
+            Err(_) => -1,
+        }
+    }));
+    outcome.unwrap_or(-2)
+}
+
 /// The folder's notes, newest first, as a JSON array of `title`, `created_at`
 /// (Unix time), `path` and `audio` (absent audio: null). Null when the folder
 /// cannot be read. The caller gives the text back to [`scribe_text_free`].
@@ -441,5 +560,136 @@ mod tests {
         assert!(scribe_folder_notes(c(dossiers.path().join("ailleurs")).as_ptr()).is_null());
         assert!(scribe_folder_notes(std::ptr::null()).is_null());
         unsafe { scribe_text_free(std::ptr::null_mut()) };
+    }
+
+    #[test]
+    fn the_codes_scribe_take_recording_answers() {
+        let dossiers = tempfile::tempdir().unwrap();
+        let c = |p: std::path::PathBuf| CString::new(p.to_str().unwrap()).unwrap();
+        let outbox = c(dossiers.path().join("outbox"));
+        let titre = CString::new("Dictée").unwrap();
+        std::fs::create_dir_all(dossiers.path().join("enregistrements")).unwrap();
+        // Taken: same code as a keep, and the file leaves.
+        std::fs::write(dossiers.path().join("enregistrements/a.caf"), b"audio").unwrap();
+        let chemin = c(dossiers.path().join("enregistrements/a.caf"));
+        assert_eq!(
+            scribe_take_recording(outbox.as_ptr(), chemin.as_ptr(), titre.as_ptr()),
+            0
+        );
+        assert!(!dossiers.path().join("enregistrements/a.caf").exists());
+        // The screen sees it as a recording: no original elsewhere.
+        let items = lire(scribe_outbox_items(outbox.as_ptr()));
+        assert_eq!(items[0]["recording"], true);
+        // An empty file is its own answer.
+        std::fs::write(dossiers.path().join("enregistrements/vide.caf"), b"").unwrap();
+        let vide = c(dossiers.path().join("enregistrements/vide.caf"));
+        assert_eq!(
+            scribe_take_recording(outbox.as_ptr(), vide.as_ptr(), titre.as_ptr()),
+            1
+        );
+        assert_eq!(
+            scribe_take_recording(outbox.as_ptr(), c(dossiers.path().join("absent")).as_ptr(), titre.as_ptr()),
+            2
+        );
+    }
+
+    #[test]
+    fn the_sweep_leaves_the_live_recording_alone() {
+        let dossiers = tempfile::tempdir().unwrap();
+        let c = |p: std::path::PathBuf| CString::new(p.to_str().unwrap()).unwrap();
+        let outbox = c(dossiers.path().join("outbox"));
+        let dir = dossiers.path().join("enregistrements");
+        std::fs::create_dir_all(&dir).unwrap();
+        std::fs::write(dir.join("vivant.caf"), b"en cours").unwrap();
+        std::fs::write(dir.join("mort.caf"), b"reliquat").unwrap();
+        // The live file is named: the sweep leaves it alone.
+        let vivant = c(std::path::PathBuf::from("vivant.caf"));
+        assert_eq!(
+            scribe_sweep_recordings(
+                c(dir.clone()).as_ptr(),
+                outbox.as_ptr(),
+                vivant.as_ptr()
+            ),
+            1
+        );
+        assert!(dir.join("vivant.caf").exists());
+        assert!(!dir.join("mort.caf").exists());
+        // A null name takes everything that is left.
+        assert_eq!(
+            scribe_sweep_recordings(c(dir.clone()).as_ptr(), outbox.as_ptr(), std::ptr::null()),
+            1
+        );
+        assert!(!dir.join("vivant.caf").exists());
+        // Nothing more to take: 0, not -1, when the outbox is sound.
+        assert_eq!(
+            scribe_sweep_recordings(c(dir.clone()).as_ptr(), outbox.as_ptr(), std::ptr::null()),
+            0
+        );
+        // A broken outbox says -1, never a count.
+        std::fs::write(dir.join("mort.caf"), b"reliquat").unwrap();
+        let casse = c(dossiers.path().join("outbox-casse"));
+        std::fs::write(dossiers.path().join("outbox-casse"), b"pas un dossier").unwrap();
+        assert_eq!(
+            scribe_sweep_recordings(c(dir.clone()).as_ptr(), casse.as_ptr(), std::ptr::null()),
+            -1
+        );
+        assert!(dir.join("mort.caf").exists(), "the leftover stays");
+    }
+
+    #[test]
+    fn the_codes_scribe_take_recording_to_folder_answers() {
+        let dossiers = tempfile::tempdir().unwrap();
+        let c = |p: std::path::PathBuf| CString::new(p.to_str().unwrap()).unwrap();
+        let notes = dossiers.path().join("notes");
+        std::fs::create_dir_all(&notes).unwrap();
+        let folder = c(notes.clone());
+        let titre = CString::new("Dictée").unwrap();
+        let dir = dossiers.path().join("enregistrements");
+        std::fs::create_dir_all(&dir).unwrap();
+        std::fs::write(dir.join("a.caf"), b"audio").unwrap();
+        let chemin = c(dir.join("a.caf"));
+        assert_eq!(
+            scribe_take_recording_to_folder(folder.as_ptr(), chemin.as_ptr(), titre.as_ptr()),
+            0
+        );
+        assert!(!dir.join("a.caf").exists());
+        assert_eq!(dir.join("pris").join("a.caf").exists(), true);
+        // The same name comes back: it was kept already, no second note.
+        std::fs::write(dir.join("a.caf"), b"audio").unwrap();
+        assert_eq!(
+            scribe_take_recording_to_folder(folder.as_ptr(), chemin.as_ptr(), titre.as_ptr()),
+            0
+        );
+        let lu = lire(scribe_folder_notes(folder.as_ptr()));
+        assert_eq!(lu.as_array().unwrap().len(), 1, "one recording, one note");
+        // The folder away and the empty file keep their own codes.
+        std::fs::write(dir.join("vide.caf"), b"").unwrap();
+        let vide = c(dir.join("vide.caf"));
+        assert_eq!(
+            scribe_take_recording_to_folder(folder.as_ptr(), vide.as_ptr(), titre.as_ptr()),
+            1
+        );
+        assert_eq!(
+            scribe_take_recording_to_folder(
+                c(dossiers.path().join("ailleurs")).as_ptr(),
+                chemin.as_ptr(),
+                titre.as_ptr()
+            ),
+            4
+        );
+        // The sweep, folder side: the live file is left alone.
+        std::fs::write(dir.join("vivant.caf"), b"en cours").unwrap();
+        std::fs::write(dir.join("mort.caf"), b"reliquat").unwrap();
+        let vivant = c(std::path::PathBuf::from("vivant.caf"));
+        assert_eq!(
+            scribe_sweep_recordings_to_folder(
+                c(dir.clone()).as_ptr(),
+                folder.as_ptr(),
+                vivant.as_ptr()
+            ),
+            1
+        );
+        assert!(dir.join("vivant.caf").exists());
+        assert!(!dir.join("mort.caf").exists());
     }
 }

@@ -96,7 +96,7 @@ final class Dossier: ObservableObject {
         Cœur.lireIci([NoteDuDossier].self) { scribe_folder_notes(dossier) }
     }
 
-    private nonisolated static func raison(_ code: Int32, _ titre: String) -> String? {
+    nonisolated static func raison(_ code: Int32, _ titre: String) -> String? {
         switch code {
         case 0: return nil
         case 1: return String(localized: "« \(titre) » est vide : ce n'est pas un audio.")
@@ -118,6 +118,7 @@ struct DossierView: View {
             .frame(maxWidth: .infinity, maxHeight: .infinity)
             .toolbar {
                 ToolbarItemGroup(placement: .primaryAction) {
+                    BoutonMicro()
                     if dossier.enCours > 0 {
                         ProgressView().controlSize(.small)
                     }
@@ -127,7 +128,6 @@ struct DossierView: View {
                     .help("Ouvrir le dossier dans le Finder")
                     .disabled(dossier.notes == nil)
                     if dossier.notes?.isEmpty == false {
-                        // The microphone's button comes beside this one.
                         Button("Choisir un fichier…", systemImage: "plus") { déposer() }
                             .help("Choisir un fichier audio")
                     }

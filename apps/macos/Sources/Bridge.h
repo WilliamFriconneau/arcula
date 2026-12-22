@@ -43,6 +43,24 @@ int scribe_outbox_leave(const char *outbox);
 int scribe_folder_keep(const char *folder, const char *path, const char *title);
 /// The folder's notes, newest first, as JSON; null when it cannot be read.
 char *scribe_folder_notes(const char *folder);
+/// Takes a finished recording: same outbox as scribe_keep_audio, and the file
+/// leaves the recordings folder only once the outbox holds it whole.
+/// 0 when it is safe, 1 when the file is empty, 2 on any other failure,
+/// 3 on a panic in the core.
+int scribe_take_recording(const char *outbox, const char *path, const char *title);
+/// Takes what a crash left in the recordings folder, at launch. The file
+/// being recorded right now, named in `exclude`, is left alone; a null name
+/// takes everything. Returns how many were taken; -1 on an error, -2 on a
+/// panic in the core.
+long scribe_sweep_recordings(const char *dir, const char *outbox, const char *exclude);
+/// Takes a finished recording into a folder, like scribe_folder_keep.
+/// 0 when both are there, 1 when the file is empty, 2 on any other failure,
+/// 3 on a panic, 4 when the folder is not there, 5 when it is read-only.
+int scribe_take_recording_to_folder(const char *folder, const char *path, const char *title);
+/// Takes what a crash left into a folder, at launch; `exclude` as in
+/// scribe_sweep_recordings. Returns how many were taken; -1 on an error,
+/// -2 on a panic in the core.
+long scribe_sweep_recordings_to_folder(const char *dir, const char *folder, const char *exclude);
 /// Every text above goes back here once read.
 void scribe_text_free(char *text);
 

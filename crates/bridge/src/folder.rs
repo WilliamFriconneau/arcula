@@ -20,6 +20,9 @@ use serde::Serialize;
 /// namesake and the extension need their part.
 const TITLE_BYTES: usize = 160;
 
+/// Where the sweep's markers live, inside the recordings folder.
+const MARKER_DIR: &str = "pris";
+
 /// The front matter is at the very top: a note of a hundred pages does not
 /// have to be read whole to be listed.
 const HEAD_BYTES: u64 = 8 * 1024;
@@ -137,6 +140,71 @@ impl Folder {
         waiting.becomes(&place.note)?;
         sync_dir(&month)?;
         Ok(place.kept(title, when.timestamp()))
+    }
+
+    /// A recording the app just finished: kept like any audio, and the file
+    /// leaves the recordings folder only once its note is whole. A marker
+    /// beside the leftovers says it was taken, so a crash between the sweep
+    /// and the removal never takes one twice. Returns false when the marker
+    /// was already there: the leftover just goes.
+    pub fn take_recording(&self, audio: &Path, title: &str, now: i64) -> Result<bool, FolderError> {
+        let name = audio
+            .file_name()
+            .ok_or_else(|| FolderError::Other(ErrorKind::InvalidInput.into()))?
+            .to_os_string();
+        let dir = audio.parent().unwrap_or(Path::new("."));
+        let marker = dir.join(MARKER_DIR).join(&name);
+        if marker.is_file() {
+            fs::remove_file(audio)?;
+            return Ok(false);
+        }
+        self.keep_audio(audio, title, now)?;
+        fs::create_dir_all(dir.join(MARKER_DIR))?;
+        fs::write(&marker, b"")?;
+        fs::remove_file(audio)?;
+        Ok(true)
+    }
+
+    /// What a crash left in the recordings folder is taken at launch, the
+    /// file being recorded right now, named in `exclude`, excepted: it is
+    /// not a leftover. Returns how many were taken.
+    pub fn sweep_recordings(
+        &self,
+        dir: &Path,
+        exclude: Option<&str>,
+        now: i64,
+    ) -> Result<usize, FolderError> {
+        let mut taken = 0;
+        let files = match fs::read_dir(dir) {
+            Ok(files) => files,
+            Err(e) if e.kind() == ErrorKind::NotFound => return Ok(0),
+            Err(e) => return Err(FolderError::Other(e)),
+        };
+        for file in files {
+            let Ok(file) = file else { continue };
+            let path = file.path();
+            if !path.is_file() {
+                continue;
+            }
+            if exclude.map_or(false, |n| {
+                path.file_name().map_or(false, |f| f == n)
+            }) {
+                continue;
+            }
+            match self.take_recording(&path, "", now) {
+                Ok(true) => taken += 1,
+                // Already kept: the leftover just goes.
+                Ok(false) => {}
+                // An empty file is not an audio: it goes, it says nothing.
+                Err(FolderError::Empty) => {
+                    let _ = fs::remove_file(&path);
+                }
+                // What cannot be read stays: the next launch retries.
+                Err(FolderError::Unreadable(_)) => {}
+                Err(e) => return Err(e),
+            }
+        }
+        Ok(taken)
     }
 
     /// The notes this app wrote, newest first. Any other Markdown file of the
