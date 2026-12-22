@@ -76,7 +76,7 @@
         "en": {
           "stringUnit": {
             "state": "translated",
-            "value": "Another server or key"
+            "value": "Another Server or Key"
           }
         }
       }
@@ -137,16 +137,6 @@
           "stringUnit": {
             "state": "translated",
             "value": "This key only allows dictation. Let it deposit notes too, or create another one."
-          }
-        }
-      }
-    },
-    "Changer le droit de la clé": {
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Change the Key’s Rights"
           }
         }
       }
@@ -431,7 +421,7 @@
         }
       }
     },
-    "La connexion a expiré. Vos fichiers restent gardés ici.": {
+    "La connexion a expiré. Vos fichiers sont conservés ici.": {
       "localizations": {
         "en": {
           "stringUnit": {
@@ -510,6 +500,16 @@
           "stringUnit": {
             "state": "translated",
             "value": "MP3, M4A, AAC, WAV, AIFF, FLAC, OGG, OPUS, CAF or AMR"
+          }
+        }
+      }
+    },
+    "Modifier les droits de la clé": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Change the Key’s Rights"
           }
         }
       }
@@ -644,6 +644,26 @@
         }
       }
     },
+    "Retirer": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Remove"
+          }
+        }
+      }
+    },
+    "Retirer %@ de la liste": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Remove %@ from the list"
+          }
+        }
+      }
+    },
     "Retirer de la liste": {
       "localizations": {
         "en": {
@@ -684,12 +704,12 @@
         }
       }
     },
-    "Scribe en fera une note écrite, à ouvrir ici dès qu'elle est prête.": {
+    "Scribe en fera une note écrite, que vous pourrez ouvrir ici dès qu'elle est prête.": {
       "localizations": {
         "en": {
           "stringUnit": {
             "state": "translated",
-            "value": "Scribe will turn it into a written note, to open here as soon as it is ready."
+            "value": "Scribe will turn it into a written note that you can open here as soon as it is ready."
           }
         }
       }

@@ -15,7 +15,8 @@ final class États: Essai {
         relancer(montrer: Self.fichiers)
         attendre(texte(mot("aucune parole", "no speech")))
         attendre(texte(mot("le serveur ne répond pas", "the server is not answering")))
-        XCTAssertTrue(app.windows.links[mot("Changer le droit de la clé", "Change the Key’s Rights")].exists)
+        XCTAssertTrue(app.windows.buttons[mot("Modifier les droits de la clé", "Change the Key’s Rights")].exists)
+        XCTAssertTrue(app.windows.buttons[mot("Retirer silence.m4a de la liste", "Remove silence.m4a from the list")].exists)
         capture("e1-echecs-et-attentes")
 
         // A waiting file is asked about before it goes.
