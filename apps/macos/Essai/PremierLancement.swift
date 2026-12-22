@@ -21,7 +21,7 @@ final class PremierLancement: Essai {
         capture("1-premier-lancement")
 
         // A wrong key is said, and does not open the app.
-        bouton("Autre méthode…", "Another Way…").click()
+        lien("Autre méthode…", "Another Way…").click()
         let clé = app.secureTextFields.firstMatch
         attendre(clé)
         écrire(clé, "mauvaise")

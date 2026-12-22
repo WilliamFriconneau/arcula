@@ -8,7 +8,7 @@ import XCTest
 final class SansServeur: Essai {
     func testUnAudioDevientUneNoteDuDossier() throws {
         try lancer()
-        let dossier = bouton("Utiliser un dossier sur ce Mac…", "")
+        let dossier = lien("Utiliser un dossier sur ce Mac…", "")
         attendre(dossier)
         dossier.click()
         désigner(try variable("SCRIBE_FOLDER"))

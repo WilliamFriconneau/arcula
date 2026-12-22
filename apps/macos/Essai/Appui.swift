@@ -39,6 +39,11 @@ class Essai: XCTestCase {
         app.buttons[mot(français, anglaisMot)].firstMatch
     }
 
+    /// A button drawn as a link is a link for the system.
+    func lien(_ français: String, _ anglaisMot: String) -> XCUIElement {
+        app.links[mot(français, anglaisMot)].firstMatch
+    }
+
     func attendre(_ élément: XCUIElement, _ secondes: TimeInterval = 20, _ ligne: UInt = #line) {
         if !élément.waitForExistence(timeout: secondes) {
             capture("echec")
