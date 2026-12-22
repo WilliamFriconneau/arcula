@@ -1,5 +1,5 @@
 #!/bin/sh
-# Arcula — installation locale sous Linux (Arch, Debian, Ubuntu).
+# Scribe — installation locale sous Linux (Arch, Debian, Ubuntu).
 # Lance le serveur sur 127.0.0.1, sans ouvrir de port vers l'extérieur.
 set -eu
 
@@ -40,7 +40,7 @@ systemctl daemon-reload
 systemctl enable --now arcula.service
 
 say ""
-say "Arcula est installé."
+say "Scribe est installé."
 say "  adresse locale : http://$BIND"
 say "  données        : $DATA"
 say ""

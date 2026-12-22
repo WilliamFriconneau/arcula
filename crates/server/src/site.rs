@@ -93,6 +93,33 @@ pub(crate) fn current_account(app: &App, headers: &HeaderMap) -> Option<String> 
     store.account_for_session(&token).ok().flatten()
 }
 
+/// A page opened without a session answers with a plain redirect to the sign-in
+/// page. Add the address that was asked for, so the person lands on it once
+/// signed in, and not on the memory. One place for every page, present and
+/// future: `/?next=` is checked again by `loculus::safe_next` when it is read.
+pub(crate) async fn keep_asked_page(
+    State(app): State<App>,
+    request: axum::extract::Request,
+    next: axum::middleware::Next,
+) -> Response {
+    let asked = (request.method() == axum::http::Method::GET)
+        .then(|| request.uri().path_and_query().map(|p| p.as_str().to_string()))
+        .flatten()
+        .filter(|p| !matches!(p.split('?').next(), Some("/")) && !p.starts_with("/auth/"));
+    let headers = asked.is_some().then(|| request.headers().clone());
+    let mut response = next.run(request).await;
+    let (Some(asked), Some(headers)) = (asked, headers) else { return response };
+    let to_sign_in = response.status() == StatusCode::SEE_OTHER
+        && response.headers().get(header::LOCATION).is_some_and(|to| to == "/");
+    if to_sign_in && current_account(&app, &headers).is_none() {
+        let target = format!("/?next={}", crate::loculus::encode(&asked));
+        if let Ok(target) = target.parse() {
+            response.headers_mut().insert(header::LOCATION, target);
+        }
+    }
+    response
+}
+
 /// The owner account may be created only from the machine itself, the local
 /// network or the tailnet. Any proxy header, and any instance flagged public,
 /// makes the request public even when it comes from 127.0.0.1.
@@ -244,13 +271,13 @@ pub(crate) fn external_base(app: &App, headers: &HeaderMap) -> String {
 fn key_block(account: &str, key: &str, address: &str, kind: &str, language: Language) -> String {
     let now = chrono::Local::now().format("%d/%m/%Y %H:%M").to_string();
     let file_name = format!(
-        "arcula-cle-{}-{}.txt",
+        "scribe-cle-{}-{}.txt",
         account,
         chrono::Local::now().format("%Y-%m-%d")
     );
     let file_body = match language {
         Language::French => format!(
-        "Arcula — {kind}\n\
+        "Scribe — {kind}\n\
          Compte : {account}\n\
          Instance : {address}\n\
          Créée le : {now}\n\n\
@@ -259,7 +286,7 @@ fn key_block(account: &str, key: &str, address: &str, kind: &str, language: Lang
          Pour la remplacer, ouvrez la page « Mon compte » et choisissez « Renouveler ma clé ».\n"
         ),
         Language::English => format!(
-            "Arcula: {kind}\nAccount: {account}\nInstance: {address}\nCreated: {now}\n\nThis key grants access to your memory. Arcula displays it once. Keep it in a password manager.\n"
+            "Scribe: {kind}\nAccount: {account}\nInstance: {address}\nCreated: {now}\n\nThis key grants access to your memory. Scribe displays it once. Keep it in a password manager.\n"
         ),
     };
     let file_js = serde_json::to_string(&file_body).unwrap_or_else(|_| "\"\"".into());
@@ -300,6 +327,16 @@ pub(crate) fn page(title: &str, body: &str) -> Html<String> {
     shell(title, body, true, Language::French)
 }
 
+/// Page « Session expirée » d'une action refusée, dans la langue du navigateur.
+fn expired_session_page(language: Language) -> Response {
+    let body = format!(
+        "<h1>{}</h1><p>{}</p>",
+        language.text(i18n::SESSION_PAGE_HEADING),
+        language.text(i18n::SESSION_PAGE_HELP),
+    );
+    localized_page(language, language.text(i18n::SESSION_PAGE_TITLE), &body, true)
+}
+
 /// Pages shown before a session exists: the application navigation would
 /// only bounce back to the sign-in form, so it stays hidden.
 pub(crate) fn page_public(title: &str, body: &str) -> Html<String> {
@@ -308,6 +345,12 @@ pub(crate) fn page_public(title: &str, body: &str) -> Html<String> {
 
 pub(crate) fn memory_page(language: Language, title: &str, body: &str) -> Response {
     localized_page(language, title, body, true)
+}
+
+/// Écrans sans session (connexion, autorisation) : la barre de navigation
+/// resterait bloquée sur le formulaire, mais la langue suit le navigateur.
+pub(crate) fn localized_public_page(language: Language, title: &str, body: &str) -> Response {
+    localized_page(language, title, body, false)
 }
 
 pub(crate) fn localized_page(language: Language, title: &str, body: &str, nav: bool) -> Response {
@@ -406,6 +449,7 @@ const SHELL_CSS: &str = r#"
   .accesses li > div { flex: 1 1 14rem; min-width: 0; display: grid; overflow-wrap: anywhere; }
   .accesses span { color: var(--muted); font-size: .9rem; }
   .accesses form { margin: 0; }
+  .accesses button.small { min-height: 44px; }
   .accesses button.danger { min-height: 44px; background: transparent; color: var(--bad); border: 1px solid var(--bad); }
   details.again { border-top: 1px solid var(--line); }
   details.again > summary { cursor: pointer; font-weight: 600; min-height: 48px; display: flex; align-items: center; justify-content: space-between; }
@@ -729,9 +773,10 @@ const SHELL_CSS: &str = r#"
   .mem-main > h1 { font-size: clamp(1.9rem, 1.45rem + 1.7vw, 2.75rem); line-height: 1.1; letter-spacing: -.03em; font-weight: 700; margin: 0 0 .5rem; overflow-wrap: anywhere; }
   .meta { display: inline-flex; flex-wrap: wrap; align-items: center; gap: .3rem; margin: .2rem 0 .4rem; padding: .25rem .85rem; border-radius: 999px; background: var(--soft); font-size: .88rem; line-height: 1.45; }
   .search-summary { display: inline-block; max-width: 100%; overflow-wrap: anywhere; }
-  /* Fil d'Ariane sur une ligne : le dernier niveau cède en premier, avec des points de suspension. */
+  /* Fil d'Ariane sur une ligne : le dernier niveau cède en premier, avec des points de suspension.
+     Chaque niveau reste une cible tactile : le padding épaissit la zone sans toucher à l'ellipse. */
   .crumbs.trail { display: flex; align-items: baseline; gap: .35rem; white-space: nowrap; overflow: hidden; min-width: 0; }
-  .crumbs.trail > a { flex: 0 1 auto; min-width: 1.5rem; overflow: hidden; text-overflow: ellipsis; }
+  .crumbs.trail > a { flex: 0 1 auto; min-width: 1.5rem; overflow: hidden; text-overflow: ellipsis; padding: .45rem 0; }
   .crumbs.trail > a:first-child { flex: none; }
   .crumbs.trail > a:last-child { flex-shrink: 1000; min-width: min(8rem, 40%); }
   .crumbs.trail > .sep { flex: none; }
@@ -760,7 +805,9 @@ const SHELL_CSS: &str = r#"
   .md blockquote { margin: .6rem 0; padding: .1rem 0 .1rem 1rem; border-left: 3px solid var(--line-strong); color: var(--muted); }
   .md :not(pre) > code { background: var(--soft); padding: .1em .35em; border-radius: 6px; }
   .md pre { max-width: 100%; overflow-x: auto; white-space: pre; word-break: normal; overflow-wrap: normal; }
-  .md table { display: block; max-width: 100%; overflow-x: auto; border-collapse: collapse; margin: .6rem 0; }
+  /* Un mot de tableau reste entier : le tableau défile dans son cadre. */
+  .md table { display: block; max-width: 100%; overflow-x: auto; border-collapse: collapse; margin: .6rem 0; word-break: normal; }
+  .md table, .md table code { overflow-wrap: break-word; }
   .md hr { border: 0; border-top: 1px solid var(--line); margin: 1rem 0; }
   /* Épinglées : une ligne compacte, action en icône à droite. */
   ul.pins li { align-items: center; padding-top: .6rem; padding-bottom: .6rem; }
@@ -925,8 +972,6 @@ const SHELL_CSS: &str = r#"
     .top .note-fab { padding-inline: .5rem; gap: .35rem; }
     body:has(.note-home-head) nav.tabs { background: var(--surface); }
   }
-  .rename-banner { margin: 0; padding: .55rem 1rem; background: var(--soft); color: var(--muted); font-size: .85rem; line-height: 1.35; text-align: center; border-bottom: 1px solid var(--line); overflow-wrap: anywhere; }
-  @media (max-width: 40rem) { .rename-banner { padding: .45rem .75rem; font-size: .8rem; } }
 "#;
 
 fn shell(title: &str, body: &str, nav: bool, language: Language) -> Html<String> {
@@ -946,7 +991,7 @@ fn shell(title: &str, body: &str, nav: bool, language: Language) -> Html<String>
 <link rel="apple-touch-icon" sizes="180x180" href="/apple-touch-icon.png">
 <style>@@CSS@@</style>
 </head>
-<body>@@TABS@@<aside class="rename-banner" role="note">@@BANNER@@</aside><main id="contenu" tabindex="-1"><!--arcula-side-open-->@@BODY@@<!--arcula-side-close--></main><script>
+<body>@@TABS@@<main id="contenu" tabindex="-1"><!--arcula-side-open-->@@BODY@@<!--arcula-side-close--></main><script>
 document.addEventListener("click", function (event) {
   document.querySelectorAll("details.acct[open]").forEach(function (menu) { if (!menu.contains(event.target)) { menu.removeAttribute("open"); } });
 });
@@ -1013,7 +1058,6 @@ document.querySelectorAll("[data-secret-toggle]").forEach(function (button) {
             .replace("@@TITLE@@", &escape(title))
             .replace("@@CSS@@", SHELL_CSS)
             .replace("@@TABS@@", tabs)
-            .replace("@@BANNER@@", &escape(language.text(i18n::LOCULUS_MEM_BANNER)))
             .replace("@@BODY@@", body),
     )
 }
@@ -1688,7 +1732,7 @@ pub async fn account_recovery_codes(
     var blob = new Blob([text], {{ type: "text/plain" }});
     var a = document.createElement("a");
     a.href = URL.createObjectURL(blob);
-    a.download = "arcula-codes-recuperation.txt";
+    a.download = "scribe-codes-recuperation.txt";
     document.body.appendChild(a); a.click();
     setTimeout(function () {{ URL.revokeObjectURL(a.href); a.remove(); }}, 1000);
   }}
@@ -1719,8 +1763,9 @@ pub async fn account_oauth_revoke(
     headers: HeaderMap,
     Form(form): Form<OAuthRevokeForm>,
 ) -> Response {
+    let language = Language::negotiate(&headers);
     if !csrf_ok(&headers, &form.csrf) {
-        return (StatusCode::FORBIDDEN, page("Sécurité", "<h1>Session expirée</h1><p>Votre session est ancienne. <a href=\"/\">Reconnectez-vous</a>, puis réessayez.</p>")).into_response();
+        return (StatusCode::FORBIDDEN, expired_session_page(language)).into_response();
     }
     let Some(account) = current_account(&app, &headers) else {
         return Redirect::to("/").into_response();
@@ -1740,8 +1785,9 @@ pub struct AckForm {
 }
 
 pub async fn password_ack(State(app): State<App>, headers: HeaderMap, Form(form): Form<AckForm>) -> Response {
+    let language = Language::negotiate(&headers);
     if !csrf_ok(&headers, &form.csrf) {
-        return (StatusCode::FORBIDDEN, page("Sécurité", "<h1>Session expirée</h1><p>Votre session est ancienne. <a href=\"/\">Reconnectez-vous</a>, puis réessayez.</p>")).into_response();
+        return (StatusCode::FORBIDDEN, expired_session_page(language)).into_response();
     }
 
     let Some(account) = current_account(&app, &headers) else {
@@ -3265,12 +3311,13 @@ pub struct NewKeyForm {
 }
 
 pub async fn create_key(State(app): State<App>, headers: HeaderMap, body: String) -> Response {
+    let language = Language::negotiate(&headers);
     let pairs = crate::ui::form_pairs(&body);
     let one = |name: &str| -> &str {
         pairs.iter().find(|(key, _)| key == name).map(|(_, value)| value.as_str()).unwrap_or("")
     };
     if !csrf_ok(&headers, one("csrf")) {
-        return (StatusCode::FORBIDDEN, page("Sécurité", "<h1>Session expirée</h1><p>Votre session est ancienne. <a href=\"/\">Reconnectez-vous</a>, puis réessayez.</p>")).into_response();
+        return (StatusCode::FORBIDDEN, expired_session_page(language)).into_response();
     }
 
     let Some(account) = current_account(&app, &headers) else {
@@ -3371,12 +3418,14 @@ pub async fn create_key(State(app): State<App>, headers: HeaderMap, body: String
     drop(store);
 
     let address = external_base(&app, &headers);
-    let key_html = key_block(&account, &key, &address, "clé API", Language::French);
+    let key_html = key_block(&account, &key, &address, language.text(i18n::KEY_KIND_API), language);
     let body = format!(
-        r#"<h1>Clé créée</h1><p>{name}</p>{key_html}<p><a href="/connexions#cles-api">Retour à mes clés</a></p>"#,
-        name = escape(name)
+        r#"<h1>{heading}</h1><p>{name}</p>{key_html}<p><a href="/connexions#cles-api">{back}</a></p>"#,
+        heading = language.text(i18n::KEYS_CREATED_PAGE_TITLE),
+        name = escape(name),
+        back = language.text(i18n::KEYS_CREATED_PAGE_BACK),
     );
-    page("Clé créée", &body).into_response()
+    memory_page(language, language.text(i18n::KEYS_CREATED_PAGE_TITLE), &body)
 }
 
 #[derive(Deserialize)]
@@ -3393,8 +3442,9 @@ pub async fn revoke_key(
     headers: HeaderMap,
     Form(form): Form<KeyActionForm>,
 ) -> Response {
+    let language = Language::negotiate(&headers);
     if !csrf_ok(&headers, &form.csrf) {
-        return (StatusCode::FORBIDDEN, page("Sécurité", "<h1>Session expirée</h1><p>Votre session est ancienne. <a href=\"/\">Reconnectez-vous</a>, puis réessayez.</p>")).into_response();
+        return (StatusCode::FORBIDDEN, expired_session_page(language)).into_response();
     }
 
     let Some(account) = current_account(&app, &headers) else {
@@ -3438,8 +3488,9 @@ pub async fn key_expiry(
     headers: HeaderMap,
     Form(form): Form<KeyActionForm>,
 ) -> Response {
+    let language = Language::negotiate(&headers);
     if !csrf_ok(&headers, &form.csrf) {
-        return (StatusCode::FORBIDDEN, page("Sécurité", "<h1>Session expirée</h1><p>Votre session est ancienne. <a href=\"/\">Reconnectez-vous</a>, puis réessayez.</p>")).into_response();
+        return (StatusCode::FORBIDDEN, expired_session_page(language)).into_response();
     }
 
     let Some(account) = current_account(&app, &headers) else {
@@ -3481,8 +3532,9 @@ pub async fn rotate_key(
     headers: HeaderMap,
     Form(form): Form<KeyActionForm>,
 ) -> Response {
+    let language = Language::negotiate(&headers);
     if !csrf_ok(&headers, &form.csrf) {
-        return (StatusCode::FORBIDDEN, page("Sécurité", "<h1>Session expirée</h1><p>Votre session est ancienne. <a href=\"/\">Reconnectez-vous</a>, puis réessayez.</p>")).into_response();
+        return (StatusCode::FORBIDDEN, expired_session_page(language)).into_response();
     }
 
     let Some(account) = current_account(&app, &headers) else {
@@ -3523,12 +3575,14 @@ pub async fn rotate_key(
         );
     }
     let address = external_base(&app, &headers);
-    let key_html = key_block(&account, &key, &address, "nouvelle clé", Language::French);
+    let key_html = key_block(&account, &key, &address, language.text(i18n::KEY_KIND_NEW), language);
     let body = format!(
-        r#"<h1>Nouvelle clé</h1><p>{name} — l'ancienne reste active jusqu'à sa révocation ou sa date de fin.</p>{key_html}<p><a href="/connexions#cles-api">Retour à Connexions</a></p>"#,
-        name = escape(&name)
+        r#"<h1>{heading}</h1><p>{hint}</p>{key_html}<p><a href="/connexions#cles-api">{back}</a></p>"#,
+        heading = language.text(i18n::KEYS_NEW_PAGE_TITLE),
+        hint = language.format(i18n::KEYS_NEW_PAGE_HINT, &[("name", &escape(&name))]),
+        back = language.text(i18n::KEYS_BACK_TO_CONNECTIONS),
     );
-    page("Nouvelle clé", &body).into_response()
+    memory_page(language, language.text(i18n::KEYS_NEW_PAGE_TITLE), &body)
 }
 
 
@@ -3559,7 +3613,7 @@ pub async fn two_factor_page(State(app): State<App>, headers: HeaderMap) -> Resp
             secret
         }
     };
-    let url = format!("otpauth://totp/Arcula:{account}?secret={secret}&issuer=Arcula");
+    let url = format!("otpauth://totp/Scribe:{account}?secret={secret}&issuer=Scribe");
     let qr = qrcode::QrCode::new(url.as_bytes())
         .ok()
         .map(|code| {
@@ -3925,7 +3979,7 @@ fn recovery_panel(
     var blob = new Blob([text], {{ type: "text/plain" }});
     var a = document.createElement("a");
     a.href = URL.createObjectURL(blob);
-    a.download = "arcula-cle-recuperation.txt";
+    a.download = "scribe-cle-recuperation.txt";
     document.body.appendChild(a); a.click();
     setTimeout(function () {{ URL.revokeObjectURL(a.href); a.remove(); }}, 1000);
   }}
@@ -4134,8 +4188,9 @@ pub async fn storage_convert(
     headers: HeaderMap,
     Form(form): Form<ConvertForm>,
 ) -> Response {
+    let language = Language::negotiate(&headers);
     if !csrf_ok(&headers, &form.csrf) {
-        return (StatusCode::FORBIDDEN, page("Sécurité", "<h1>Session expirée</h1><p>Votre session est ancienne. <a href=\"/\">Reconnectez-vous</a>, puis réessayez.</p>")).into_response();
+        return (StatusCode::FORBIDDEN, expired_session_page(language)).into_response();
     }
     let Some(account) = current_account(&app, &headers) else {
         return Redirect::to("/").into_response();
@@ -4995,7 +5050,7 @@ fn webauthn_for(headers: &HeaderMap) -> Option<webauthn_rs::prelude::Webauthn> {
     let origin = Url::parse(&origin).ok()?;
     WebauthnBuilder::new(&rp_id, &origin)
         .ok()?
-        .rp_name("Arcula")
+        .rp_name("Scribe")
         .build()
         .ok()
 }
@@ -5148,8 +5203,9 @@ pub async fn passkey_delete(
     headers: HeaderMap,
     Form(form): Form<PasskeyDelete>,
 ) -> Response {
+    let language = Language::negotiate(&headers);
     if !csrf_ok(&headers, &form.csrf) {
-        return (StatusCode::FORBIDDEN, page("Sécurité", "<h1>Session expirée</h1><p>Votre session est ancienne. <a href=\"/\">Reconnectez-vous</a>, puis réessayez.</p>")).into_response();
+        return (StatusCode::FORBIDDEN, expired_session_page(language)).into_response();
     }
     let Some(account) = current_account(&app, &headers) else {
         return Redirect::to("/").into_response();
@@ -5354,8 +5410,9 @@ pub async fn users_loculus_invite(
     headers: HeaderMap,
     Form(form): Form<LoculusInviteForm>,
 ) -> Response {
+    let language = Language::negotiate(&headers);
     if !csrf_ok(&headers, &form.csrf) {
-        return (StatusCode::FORBIDDEN, page("Sécurité", "<h1>Session expirée</h1><p>Votre session est ancienne. <a href=\"/\">Reconnectez-vous</a>, puis réessayez.</p>")).into_response();
+        return (StatusCode::FORBIDDEN, expired_session_page(language)).into_response();
     }
     let Some(account) = current_account(&app, &headers) else {
         return Redirect::to("/").into_response();
@@ -5392,8 +5449,9 @@ pub async fn users_invite(
     headers: HeaderMap,
     Form(form): Form<CsrfOnly>,
 ) -> Response {
+    let language = Language::negotiate(&headers);
     if !csrf_ok(&headers, &form.csrf) {
-        return (StatusCode::FORBIDDEN, page("Sécurité", "<h1>Session expirée</h1><p>Votre session est ancienne. <a href=\"/\">Reconnectez-vous</a>, puis réessayez.</p>")).into_response();
+        return (StatusCode::FORBIDDEN, expired_session_page(language)).into_response();
     }
     let Some(account) = current_account(&app, &headers) else {
         return Redirect::to("/").into_response();
@@ -6217,10 +6275,10 @@ pub async fn storage_page(State(app): State<App>, headers: HeaderMap) -> Respons
             r#"<div class="bento-card disabled"><strong>Dossier Markdown</strong><p class="muted">Inactif. Activez un dossier ci-dessous.</p></div>"#.to_string(),
             r#"<div class="card">
   <h2>Dossier Markdown</h2>
-  <p>Un dossier sur ce serveur (y compris un dossier OneDrive, Google Drive ou Syncthing synchronisé) reçoit une copie .md de chaque note. Le journal reste l'unique source ; une modification à la main revient comme un événement. Les fichiers ne sont jamais supprimés par Arcula.</p>
+  <p>Un dossier sur ce serveur (y compris un dossier OneDrive, Google Drive ou Syncthing synchronisé) reçoit une copie .md de chaque note. Le journal reste l'unique source ; une modification à la main revient comme un événement. Les fichiers ne sont jamais supprimés par Scribe.</p>
   <form method="post" action="/storage/markdown">
     <label for="markdown-path">Chemin du dossier sur le serveur</label>
-    <input type="text" id="markdown-path" name="path" placeholder="/home/alice/Arcula" required>
+    <input type="text" id="markdown-path" name="path" placeholder="/home/alice/Scribe" required>
     <p class="warn">Le dossier doit déjà exister. En cas de stockages multiples, n'activez qu'un seul dossier synchronisé par mémoire.</p>
     <button type="submit">Activer ce dossier</button>
   </form>
@@ -6336,8 +6394,9 @@ pub async fn storage_tpm(
     headers: HeaderMap,
     Form(form): Form<TpmForm>,
 ) -> Response {
+    let language = Language::negotiate(&headers);
     if !csrf_ok(&headers, &form.csrf) {
-        return (StatusCode::FORBIDDEN, page("Sécurité", "<h1>Session expirée</h1><p>Votre session est ancienne. <a href=\"/\">Reconnectez-vous</a>, puis réessayez.</p>")).into_response();
+        return (StatusCode::FORBIDDEN, expired_session_page(language)).into_response();
     }
 
     let Some(account) = current_account(&app, &headers) else {
@@ -6402,8 +6461,9 @@ pub async fn storage_markdown(
     headers: HeaderMap,
     Form(form): Form<MarkdownForm>,
 ) -> Response {
+    let language = Language::negotiate(&headers);
     if !csrf_ok(&headers, &form.csrf) {
-        return (StatusCode::FORBIDDEN, page("Sécurité", "<h1>Session expirée</h1><p>Votre session est ancienne. <a href=\"/\">Reconnectez-vous</a>, puis réessayez.</p>")).into_response();
+        return (StatusCode::FORBIDDEN, expired_session_page(language)).into_response();
     }
     let Some(account) = current_account(&app, &headers) else {
         return Redirect::to("/").into_response();
@@ -6965,6 +7025,10 @@ pub async fn voice_page(State(app): State<App>, headers: HeaderMap) -> Response 
       <option value="365">{year}</option>
     </select>
   </label>
+  <fieldset><legend>{key_right}</legend>
+    <label><input type="radio" name="deposit" value="" checked> <span>{dictation_only}<br><span class="hint">{dictation_only_hint}</span></span></label>
+    <label><input type="radio" name="deposit" value="1"> <span>{with_deposit}<br><span class="hint">{with_deposit_hint}</span></span></label>
+  </fieldset>
   <button type="submit">{create_key}</button>
 </form>
 {keys_section}"#,
@@ -6997,6 +7061,11 @@ pub async fn voice_page(State(app): State<App>, headers: HeaderMap) -> Response 
         days_90 = language.text(i18n::VOICE_KEY_DAYS_90),
         year = language.text(i18n::VOICE_KEY_YEAR),
         create_key = language.text(i18n::VOICE_KEY_CREATE),
+        key_right = language.text(i18n::VOICE_KEY_RIGHT),
+        dictation_only = language.text(i18n::VOICE_KEY_DICTATION),
+        dictation_only_hint = language.text(i18n::VOICE_KEY_DICTATION_HINT),
+        with_deposit = language.text(i18n::VOICE_KEY_DEPOSIT),
+        with_deposit_hint = language.text(i18n::VOICE_KEY_DEPOSIT_HINT),
         keys_section = keys_section,
     );
     let mut response = memory_page(language, language.text(i18n::TRANSCRIPTION), &body);
@@ -7041,16 +7110,19 @@ fn voice_keys_section(app: &App, account: &str, language: Language) -> String {
             .unwrap_or_default();
         let action = if active {
             format!(
-                r#"<form method="post" action="/voice/keys/revoke/web"><input type="hidden" name="id" value="{}"><button class="second" type="submit">{}</button></form>"#,
-                key.id,
-                language.text(i18n::KEYS_REVOKE),
+                r#"<form method="post" action="/voice/keys/deposit/web"><input type="hidden" name="id" value="{id}"><input type="hidden" name="deposit" value="{value}"><button class="secondary small" type="submit">{change}</button></form><form method="post" action="/voice/keys/revoke/web"><input type="hidden" name="id" value="{id}"><button class="danger small" type="submit">{revoke}</button></form>"#,
+                id = key.id,
+                value = if key.deposit { "" } else { "1" },
+                change = language.text(if key.deposit { i18n::VOICE_KEY_LIMIT } else { i18n::VOICE_KEY_ALLOW }),
+                revoke = language.text(i18n::KEYS_REVOKE),
             )
         } else {
             String::new()
         };
         list.push_str(&format!(
-            r#"<li><strong>{}</strong><br><span class="hint">{}</span>{}</li>"#,
+            r#"<li><div><strong>{}</strong><div>{}</div><span>{}</span></div>{}</li>"#,
             escape(&key.name),
+            language.text(if key.deposit { i18n::VOICE_KEY_DEPOSIT } else { i18n::VOICE_KEY_DICTATION }),
             language.format(
                 i18n::VOICE_KEY_LINE,
                 &[
@@ -7066,7 +7138,7 @@ fn voice_keys_section(app: &App, account: &str, language: Language) -> String {
     if list.is_empty() {
         format!("<p>{}</p>", language.text(i18n::VOICE_KEY_NONE))
     } else {
-        format!("<ul>{list}</ul>")
+        format!(r#"<ul class="accesses">{list}</ul>"#)
     }
 }
 
@@ -7096,11 +7168,21 @@ pub struct VoiceKeyNewForm {
     pub name: String,
     #[serde(default)]
     pub days: String,
+    /// `1` : dictée et dépôt de notes. Autre chose, ou rien : dictée seule.
+    #[serde(default)]
+    pub deposit: String,
 }
 
 #[derive(serde::Deserialize)]
 pub struct VoiceKeyRevokeForm {
     pub id: i64,
+}
+
+#[derive(serde::Deserialize)]
+pub struct VoiceKeyDepositForm {
+    pub id: i64,
+    #[serde(default)]
+    pub deposit: String,
 }
 
 /// Crée une clé de dictée depuis l'écran : la clé en clair est affichée une
@@ -7114,11 +7196,12 @@ pub async fn voice_key_new_web(
         return Redirect::to("/").into_response();
     };
     let days: Option<i64> = form.days.trim().parse().ok();
+    let deposit = form.deposit == "1";
     let key = {
         let Ok(mut store) = app.store.lock() else {
             return Redirect::to("/voice").into_response();
         };
-        match store.voice_key_create(&account, form.name.trim(), days) {
+        match store.voice_key_create(&account, form.name.trim(), days, deposit) {
             Ok(key) => key,
             Err(_) => return Redirect::to("/voice").into_response(),
         }
@@ -7137,7 +7220,7 @@ pub async fn voice_key_new_web(
         created_heading = language.text(i18n::VOICE_KEY_CREATED_HEADING),
         here = language.text(i18n::VOICE_KEY_CREATED_HERE),
         key = escape(&key),
-        copy = language.text(i18n::VOICE_KEY_CREATED_COPY),
+        copy = language.text(if deposit { i18n::VOICE_KEY_CREATED_COPY_DEPOSIT } else { i18n::VOICE_KEY_CREATED_COPY }),
         keys_heading = language.text(i18n::VOICE_KEYS_HEADING),
         keys_section = keys_section,
     );
@@ -7155,6 +7238,21 @@ pub async fn voice_key_revoke_web(
     };
     if let Ok(mut store) = app.store.lock() {
         let _ = store.voice_key_revoke(&account, form.id);
+    }
+    flash_to(&app, "voice-saved", "/voice")
+}
+
+/// Change le droit d'une clé de dictée depuis l'écran.
+pub async fn voice_key_deposit_web(
+    State(app): State<App>,
+    headers: HeaderMap,
+    form: axum::Form<VoiceKeyDepositForm>,
+) -> Response {
+    let Some(account) = current_account(&app, &headers) else {
+        return Redirect::to("/").into_response();
+    };
+    if let Ok(store) = app.store.lock() {
+        let _ = store.voice_key_set_deposit(&account, form.id, form.deposit == "1");
     }
     flash_to(&app, "voice-saved", "/voice")
 }

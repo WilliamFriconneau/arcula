@@ -46,7 +46,8 @@ CREATE TABLE IF NOT EXISTS voice_keys (
     created_at INTEGER NOT NULL,
     expires_at INTEGER,
     revoked_at INTEGER,
-    last_used_at INTEGER
+    last_used_at INTEGER,
+    deposit INTEGER NOT NULL DEFAULT 1
 );
 CREATE TABLE IF NOT EXISTS proposals (
     id TEXT PRIMARY KEY,
@@ -745,6 +746,8 @@ pub struct VoiceKeyInfo {
     pub expires_at: Option<i64>,
     pub revoked_at: Option<i64>,
     pub last_used_at: Option<i64>,
+    /// Dictation and note deposit, or dictation alone.
+    pub deposit: bool,
 }
 
 /// Une cle vocale a importer depuis un service de comptes externe : le hash
@@ -949,6 +952,14 @@ impl Store {
         ] {
             ensure_column(&conn, "accounts", column, ddl)?;
         }
+        // A key from before the choice existed could deposit: it still can. The
+        // default says so, for a row an older server writes too.
+        ensure_column(
+            &conn,
+            "voice_keys",
+            "deposit",
+            "ALTER TABLE voice_keys ADD COLUMN deposit INTEGER NOT NULL DEFAULT 1",
+        )?;
         // Migration backfills: only take a write lock when there is actually
         // something to backfill, so a fresh database opens without locking.
         let needs_key_id: i64 = conn
@@ -1618,23 +1629,51 @@ impl Store {
 
     /// Cree une cle vocale `lv_` : seul le hash SHA-256 est stocke, la cle en
     /// clair est renvoyee une seule fois. `days` a None : la cle n'expire pas.
-    pub fn voice_key_create(&self, owner: &str, name: &str, days: Option<i64>) -> Result<String> {
+    /// `deposit` : la cle depose aussi des notes ; sinon elle transcrit seulement.
+    pub fn voice_key_create(&self, owner: &str, name: &str, days: Option<i64>, deposit: bool) -> Result<String> {
         let name = name.trim();
         let name = if name.is_empty() { "cle vocale" } else { name };
         let key = format!("lv_{}", uuid::Uuid::new_v4().simple());
         let expires_at = days.map(|days| now() + days * 86400);
         self.conn.execute(
-            "INSERT INTO voice_keys (owner, name, key_hash, created_at, expires_at)
-             VALUES (?1, ?2, ?3, ?4, ?5)",
-            params![owner, name, hash_key(&key), now(), expires_at],
+            "INSERT INTO voice_keys (owner, name, key_hash, created_at, expires_at, deposit)
+             VALUES (?1, ?2, ?3, ?4, ?5, ?6)",
+            params![owner, name, hash_key(&key), now(), expires_at, deposit],
         )?;
         Ok(key)
+    }
+
+    /// Change le droit d'une cle vocale encore valable : dictee seule, ou dictee
+    /// et depot de notes. Faux quand la cle est inconnue ou deja revoquee.
+    pub fn voice_key_set_deposit(&self, owner: &str, id: i64, deposit: bool) -> Result<bool> {
+        let changed = self.conn.execute(
+            "UPDATE voice_keys SET deposit = ?3 WHERE owner = ?1 AND id = ?2 AND revoked_at IS NULL",
+            params![owner, id, deposit],
+        )?;
+        Ok(changed > 0)
+    }
+
+    /// Vrai quand cette cle vocale, tenue par ce serveur, peut deposer des notes.
+    /// Une cle inconnue ne le peut pas.
+    pub fn voice_key_may_deposit(&self, key: &str) -> Result<bool> {
+        if !key.starts_with("lv_") || key.len() > 80 {
+            return Ok(false);
+        }
+        let deposit: Option<bool> = self
+            .conn
+            .query_row(
+                "SELECT deposit FROM voice_keys WHERE key_hash = ?1",
+                params![hash_key(key)],
+                |row| row.get(0),
+            )
+            .optional()?;
+        Ok(deposit.unwrap_or(false))
     }
 
     /// Les cles vocales d'un proprietaire, sans le hash ni la cle.
     pub fn voice_keys_list(&self, owner: &str) -> Result<Vec<VoiceKeyInfo>> {
         let mut statement = self.conn.prepare(
-            "SELECT id, name, created_at, expires_at, revoked_at, last_used_at
+            "SELECT id, name, created_at, expires_at, revoked_at, last_used_at, deposit
              FROM voice_keys WHERE owner = ?1 ORDER BY id DESC",
         )?;
         let rows = statement.query_map(params![owner], |row| {
@@ -1645,6 +1684,7 @@ impl Store {
                 expires_at: row.get(3)?,
                 revoked_at: row.get(4)?,
                 last_used_at: row.get(5)?,
+                deposit: row.get(6)?,
             })
         })?;
         rows.collect::<rusqlite::Result<Vec<_>>>().map_err(Error::from)

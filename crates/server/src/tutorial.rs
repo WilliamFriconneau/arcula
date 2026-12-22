@@ -109,12 +109,12 @@ La seconde commande affiche l'adresse HTTPS du serveur, qui se termine par <code
 
 <div class="card">
   <h3>Claude Code (essayé)</h3>
-  <pre data-copy>claude mcp add --transport http arcula @@URL@@
-claude mcp login arcula
-claude mcp get arcula</pre>
+  <pre data-copy>claude mcp add --transport http scribe @@URL@@
+claude mcp login scribe
+claude mcp get scribe</pre>
   <p>Résultat obtenu sur l'instance d'essai :</p>
-  <pre>Authenticated with "arcula". Its tools are now available in Claude Code.
-arcula:
+  <pre>Authenticated with "scribe". Its tools are now available in Claude Code.
+scribe:
   Status: ✔ Connected
   Type: http</pre>
   <p><strong>À demander :</strong> « Cherche dans Scribe ce que j'ai noté sur ce projet. »</p>
@@ -137,12 +137,12 @@ arcula:
 
 <div class="card">
   <h3>Codex, en ligne de commande (essayé)</h3>
-  <pre data-copy>codex mcp add arcula --url @@URL@@
+  <pre data-copy>codex mcp add scribe --url @@URL@@
 codex mcp list</pre>
   <p>L'ajout ouvre de lui-même la page d'autorisation. Résultat obtenu sur l'instance d'essai :</p>
   <pre>Successfully logged in.
 Name    Url                 Bearer Token Env Var  Status   Auth
-arcula  @@URL@@  -  enabled  OAuth</pre>
+scribe  @@URL@@  -  enabled  OAuth</pre>
   <p><strong>À demander :</strong> « Ajoute dans Scribe une note qui résume ce que nous venons de décider. »</p>
   <p class="muted"><a href="https://learn.chatgpt.com/docs/extend/mcp?surface=cli">Documentation officielle</a></p>
 </div>
@@ -161,9 +161,9 @@ arcula  @@URL@@  -  enabled  OAuth</pre>
 
 <div class="card">
   <h3>Gemini CLI</h3>
-  <pre data-copy>gemini mcp add --transport http arcula @@URL@@</pre>
+  <pre data-copy>gemini mcp add --transport http scribe @@URL@@</pre>
   <p>Puis, dans Gemini CLI :</p>
-  <pre data-copy>/mcp auth arcula</pre>
+  <pre data-copy>/mcp auth scribe</pre>
   <p><strong>À demander :</strong> « Liste les espaces de ma mémoire Scribe. »</p>
   <p class="muted"><a href="https://github.com/google-gemini/gemini-cli/blob/main/docs/tools/mcp-server.md">Documentation officielle</a></p>
 </div>
@@ -172,7 +172,7 @@ arcula  @@URL@@  -  enabled  OAuth</pre>
   <h3>Mistral Vibe (mode Work, sur le web)</h3>
   <ol>
     <li>Ouvrez la page <strong>Connectors</strong>, puis <strong>+ Add Connector</strong>, onglet <strong>Custom MCP Connector</strong>.</li>
-    <li>Donnez un nom sans espace (<code>arcula</code>) et collez l'adresse dans <strong>Server URL</strong>.</li>
+    <li>Donnez un nom sans espace (<code>scribe</code>) et collez l'adresse dans <strong>Server URL</strong>.</li>
     <li>Choisissez <strong>Connect</strong>, puis autorisez sur la page Scribe.</li>
   </ol>
   <p class="muted">L'ajout est réservé à l'administrateur. En offre gratuite ou Pro, c'est par défaut le titulaire du compte.</p>
@@ -182,7 +182,7 @@ arcula  @@URL@@  -  enabled  OAuth</pre>
 
 <div class="card">
   <h3>Mistral Vibe, en ligne de commande</h3>
-  <pre data-copy>vibe mcp add arcula --transport streamable-http --url @@URL@@</pre>
+  <pre data-copy>vibe mcp add scribe --transport streamable-http --url @@URL@@</pre>
   <p><strong>À demander :</strong> « Quelles décisions sont notées dans Scribe pour ce projet ? »</p>
   <p class="muted"><a href="https://docs.mistral.ai/vibe/code/cli/mcp-servers">Documentation officielle</a></p>
 </div>
@@ -191,7 +191,7 @@ arcula  @@URL@@  -  enabled  OAuth</pre>
   <h3>VS Code (Copilot)</h3>
   <ol>
     <li>Ouvrez la palette de commandes et lancez <strong>MCP: Add Server</strong>.</li>
-    <li>Choisissez <strong>HTTP</strong>, collez l'adresse, puis donnez le nom <code>arcula</code>.</li>
+    <li>Choisissez <strong>HTTP</strong>, collez l'adresse, puis donnez le nom <code>scribe</code>.</li>
     <li>Acceptez la demande de confiance et autorisez sur la page Scribe.</li>
   </ol>
   <p><strong>À demander :</strong> « Cherche dans Scribe les notes liées à ce dépôt. »</p>
@@ -200,8 +200,8 @@ arcula  @@URL@@  -  enabled  OAuth</pre>
 
 <div class="card">
   <h3>OpenCode</h3>
-  <pre data-copy>opencode mcp add arcula --url @@URL@@
-opencode mcp auth arcula
+  <pre data-copy>opencode mcp add scribe --url @@URL@@
+opencode mcp auth scribe
 opencode mcp list</pre>
   <p><strong>À demander :</strong> « Lis ma todo dans Scribe. »</p>
   <p class="muted"><a href="https://opencode.ai/docs/mcp-servers/">Documentation officielle</a></p>
@@ -214,8 +214,8 @@ opencode mcp list</pre>
 
 <div class="card">
   <h3>Dictée vocale</h3>
-  <p>Votre serveur peut aussi transcrire votre voix. Ouvrez <a href="/voice">Transcription</a>, puis <strong>Clés de dictée</strong> : donnez un nom à la clé, choisissez sa durée, puis <strong>Créer la clé</strong>. La clé commence par <code>lv_</code> et n'est affichée qu'une seule fois : copiez-la tout de suite dans votre application de dictée.</p>
-  <p>L'application l'envoie comme les autres clés (<code>Authorization: Bearer lv_…</code>) à <code>https://scribe.example.com/v1/audio/transcriptions</code>, au format OpenAI. Cette clé transcrit, elle ne donne aucun autre droit : elle ne lit ni n'écrit vos notes. Pour l'arrêter, utilisez <strong>Révoquer</strong> sur la même page. Une clé révoquée ou expirée est refusée aussitôt.</p>
+  <p>Votre serveur peut aussi transcrire votre voix. Ouvrez <a href="/voice">Transcription</a>, puis <strong>Clés de dictée</strong> : donnez un nom à la clé, choisissez sa durée et ce qu'elle peut faire, puis <strong>Créer la clé</strong>. La clé commence par <code>lv_</code> et n'est affichée qu'une seule fois : copiez-la tout de suite dans votre application de dictée.</p>
+  <p>L'application l'envoie comme les autres clés (<code>Authorization: Bearer lv_…</code>) à <code>https://scribe.example.com/v1/audio/transcriptions</code>, au format OpenAI. Avec « Dictée seule », la clé rend le texte et rien d'autre. Avec « Dictée et dépôt de notes », elle peut aussi déposer un enregistrement, qui devient une note. Elle ne lit jamais vos notes. Le droit se change sur la même page. Pour arrêter la clé, utilisez <strong>Révoquer</strong>. Une clé révoquée ou expirée est refusée aussitôt.</p>
 </div>
 
 <h2 id="acces">4. Ce que l'IA peut faire, et comment l'arrêter</h2>
@@ -246,7 +246,7 @@ pub(crate) fn claude_link(address: &str) -> String {
 
 /// Opens VS Code on the installation of the server (code.visualstudio.com/api/extension-guides/ai/mcp).
 pub(crate) fn vscode_link(address: &str) -> String {
-    let server = serde_json::json!({ "name": "arcula", "type": "http", "url": address }).to_string();
+    let server = serde_json::json!({ "name": "scribe", "type": "http", "url": address }).to_string();
     format!("vscode:mcp/install?{}", crate::ui::enc(&server))
 }
 

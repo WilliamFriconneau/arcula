@@ -82,7 +82,7 @@ await context.route("http://127.0.0.1:9/**", (route) => {
   const nom = "Application d'essai";
   const message = q.get("error") === "access_denied"
     ? `<h1>${nom} (simulée)</h1><p><strong>Accès refusé.</strong> Vous avez refusé : rien n'a été partagé avec ${nom}. Vous pouvez réessayer quand vous voulez.</p>`
-    : `<h1>${nom} (simulée)</h1><p><strong>Connexion à Arcula réussie.</strong> ${nom} a reçu votre autorisation.</p>`;
+    : `<h1>${nom} (simulée)</h1><p><strong>Connexion à Scribe réussie.</strong> ${nom} a reçu votre autorisation.</p>`;
   route.fulfill({ contentType: "text/html; charset=utf-8", body: `<!doctype html><meta name="viewport" content="width=device-width"><body style="font:16px system-ui;max-width:30em;margin:2em auto">${message}` });
 });
 const hashes = new Map();
@@ -138,7 +138,7 @@ try {
   const hopsAfterLogin = hops;
   const got = new URL(page.url());
   assert.equal(got.searchParams.get("state"), state1, "l'état revient tel quel");
-  assert.ok((await text(page)).includes("Connexion à Arcula réussie"));
+  assert.ok((await text(page)).includes("Connexion à Scribe réussie"));
   await shoot(page, "3-retour-application");
   const first = await tokenWith(got.searchParams.get("code"), "mauvais-" + verifier);
   assert.equal(first.status, 400, "un mauvais vérificateur PKCE est refusé");

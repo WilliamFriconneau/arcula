@@ -17,7 +17,7 @@ l'archive (age, GPG) avant de la déplacer.
 
 ## 2. Préparer la nouvelle machine
 
-Installez Arcula comme pour une installation neuve, sans lancer le premier
+Installez Scribe comme pour une installation neuve, sans lancer le premier
 compte :
 
 ```sh

@@ -312,6 +312,7 @@ pub fn router_with_app(app: App) -> Router {
         .route("/voice/settings/web", post(site::voice_save_web))
         .route("/voice/keys/web", post(site::voice_key_new_web))
         .route("/voice/keys/revoke/web", post(site::voice_key_revoke_web))
+        .route("/voice/keys/deposit/web", post(site::voice_key_deposit_web))
         .merge(voice::routes())
         .route("/account", get(site::account_page))
         .route("/account/email", post(site::account_email))
@@ -370,6 +371,7 @@ pub fn router_with_app(app: App) -> Router {
         .route("/app/files/{space}/api", post(apps::files_api).layer(axum::extract::DefaultBodyLimit::max(apps::MAX_BODY)))
         .fallback(site::not_found)
         .layer(axum::middleware::from_fn_with_state(app.clone(), ui::nav_middleware))
+        .layer(axum::middleware::from_fn_with_state(app.clone(), site::keep_asked_page))
         .layer(axum::middleware::from_fn_with_state(
             app.clone(),
             ensure_csrf_cookie,

@@ -90,12 +90,12 @@ The second command shows the server's HTTPS address, which ends in <code>ts.net<
 
 <div class="card">
   <h3>Claude Code (tested)</h3>
-  <pre data-copy>claude mcp add --transport http arcula @@URL@@
-claude mcp login arcula
-claude mcp get arcula</pre>
+  <pre data-copy>claude mcp add --transport http scribe @@URL@@
+claude mcp login scribe
+claude mcp get scribe</pre>
   <p>Output from the test server:</p>
-  <pre>Authenticated with "arcula". Its tools are now available in Claude Code.
-arcula:
+  <pre>Authenticated with "scribe". Its tools are now available in Claude Code.
+scribe:
   Status: ✔ Connected
   Type: http</pre>
   <p><strong>Try asking:</strong> “Search Scribe for my notes about this project.”</p>
@@ -118,12 +118,12 @@ arcula:
 
 <div class="card">
   <h3>Codex CLI (tested)</h3>
-  <pre data-copy>codex mcp add arcula --url @@URL@@
+  <pre data-copy>codex mcp add scribe --url @@URL@@
 codex mcp list</pre>
   <p>Adding Scribe automatically opens the authorization page. Output from the test server:</p>
   <pre>Successfully logged in.
 Name    Url                 Bearer Token Env Var  Status   Auth
-arcula  @@URL@@  -  enabled  OAuth</pre>
+scribe  @@URL@@  -  enabled  OAuth</pre>
   <p><strong>Try asking:</strong> “Add a note in Scribe summarizing what we just decided.”</p>
   <p class="muted"><a href="https://learn.chatgpt.com/docs/extend/mcp?surface=cli">Official documentation</a></p>
 </div>
@@ -142,9 +142,9 @@ arcula  @@URL@@  -  enabled  OAuth</pre>
 
 <div class="card">
   <h3>Gemini CLI</h3>
-  <pre data-copy>gemini mcp add --transport http arcula @@URL@@</pre>
+  <pre data-copy>gemini mcp add --transport http scribe @@URL@@</pre>
   <p>Then, in Gemini CLI:</p>
-  <pre data-copy>/mcp auth arcula</pre>
+  <pre data-copy>/mcp auth scribe</pre>
   <p><strong>Try asking:</strong> “List the spaces in my Scribe memory.”</p>
   <p class="muted"><a href="https://github.com/google-gemini/gemini-cli/blob/main/docs/tools/mcp-server.md">Official documentation</a></p>
 </div>
@@ -153,7 +153,7 @@ arcula  @@URL@@  -  enabled  OAuth</pre>
   <h3>Mistral Vibe (Work mode, web)</h3>
   <ol>
     <li>Open the <strong>Connectors</strong> page, choose <strong>+ Add Connector</strong>, then open the <strong>Custom MCP Connector</strong> tab.</li>
-    <li>Enter a name without spaces (<code>arcula</code>) and paste the address into <strong>Server URL</strong>.</li>
+    <li>Enter a name without spaces (<code>scribe</code>) and paste the address into <strong>Server URL</strong>.</li>
     <li>Choose <strong>Connect</strong>, then grant access on the Scribe page.</li>
   </ol>
   <p class="muted">Only administrators can add connectors. On the Free and Pro plans, the account holder is the administrator by default.</p>
@@ -163,7 +163,7 @@ arcula  @@URL@@  -  enabled  OAuth</pre>
 
 <div class="card">
   <h3>Mistral Vibe CLI</h3>
-  <pre data-copy>vibe mcp add arcula --transport streamable-http --url @@URL@@</pre>
+  <pre data-copy>vibe mcp add scribe --transport streamable-http --url @@URL@@</pre>
   <p><strong>Try asking:</strong> “What decisions have I recorded in Scribe for this project?”</p>
   <p class="muted"><a href="https://docs.mistral.ai/vibe/code/cli/mcp-servers">Official documentation</a></p>
 </div>
@@ -172,7 +172,7 @@ arcula  @@URL@@  -  enabled  OAuth</pre>
   <h3>VS Code (Copilot)</h3>
   <ol>
     <li>Open the Command Palette and run <strong>MCP: Add Server</strong>.</li>
-    <li>Choose <strong>HTTP</strong>, paste the address, then enter <code>arcula</code> as the name.</li>
+    <li>Choose <strong>HTTP</strong>, paste the address, then enter <code>scribe</code> as the name.</li>
     <li>Accept the trust prompt and grant access on the Scribe page.</li>
   </ol>
   <p><strong>Try asking:</strong> “Search Scribe for notes about this repository.”</p>
@@ -181,8 +181,8 @@ arcula  @@URL@@  -  enabled  OAuth</pre>
 
 <div class="card">
   <h3>OpenCode</h3>
-  <pre data-copy>opencode mcp add arcula --url @@URL@@
-opencode mcp auth arcula
+  <pre data-copy>opencode mcp add scribe --url @@URL@@
+opencode mcp auth scribe
 opencode mcp list</pre>
   <p><strong>Try asking:</strong> “Read my Scribe to-do list.”</p>
   <p class="muted"><a href="https://opencode.ai/docs/mcp-servers/">Official documentation</a></p>
@@ -195,8 +195,8 @@ opencode mcp list</pre>
 
 <div class="card">
   <h3>Voice dictation</h3>
-  <p>Your server can also transcribe your voice. Open <span lang="fr"><a href="/voice">Transcription</a></span>, then <strong lang="fr">Clés de dictée</strong> (Dictation keys): name the key, choose how long it lasts, then <strong lang="fr">Créer la clé</strong> (Create the key). The key starts with <code>lv_</code> and is shown only once: copy it into your dictation app right away.</p>
-  <p>The app sends it like any other key (<code>Authorization: Bearer lv_…</code>) to <code>https://scribe.example.com/v1/audio/transcriptions</code>, in the OpenAI format. This key transcribes and grants no other right: it neither reads nor writes your notes. To stop it, use <strong lang="fr">Révoquer</strong> (Revoke) on the same page. A revoked or expired key is refused at once.</p>
+  <p>Your server can also transcribe your voice. Open <span lang="fr"><a href="/voice">Transcription</a></span>, then <strong lang="fr">Clés de dictée</strong> (Dictation keys): name the key, choose how long it lasts and what it can do, then <strong lang="fr">Créer la clé</strong> (Create the key). The key starts with <code>lv_</code> and is shown only once: copy it into your dictation app right away.</p>
+  <p>The app sends it like any other key (<code>Authorization: Bearer lv_…</code>) to <code>https://scribe.example.com/v1/audio/transcriptions</code>, in the OpenAI format. With “Dictation only”, the key returns the text and nothing else. With “Dictation and note deposit”, it can also deposit a recording, which becomes a note. It never reads your notes. The right can be changed on the same page. To stop the key, use <strong lang="fr">Révoquer</strong> (Revoke). A revoked or expired key is refused at once.</p>
 </div>
 
 <h2 id="acces">4. What your AI can do and how to revoke access</h2>

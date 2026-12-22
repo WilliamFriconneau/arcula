@@ -1,6 +1,6 @@
 # Mettre en service une version
 
-Cette procédure met en service un binaire Arcula sur le serveur, avec une
+Cette procédure met en service un binaire Scribe sur le serveur, avec une
 sauvegarde vérifiée et un retour arrière automatique. Elle a servi pour la
 première fois le 20/12/2026 pour passer de 0.1.51 à 0.1.52.
 
