@@ -761,7 +761,9 @@ const SHELL_CSS: &str = r#"
   .md blockquote { margin: .6rem 0; padding: .1rem 0 .1rem 1rem; border-left: 3px solid var(--line-strong); color: var(--muted); }
   .md :not(pre) > code { background: var(--soft); padding: .1em .35em; border-radius: 6px; }
   .md pre { max-width: 100%; overflow-x: auto; white-space: pre; word-break: normal; overflow-wrap: normal; }
-  .md table { display: block; max-width: 100%; overflow-x: auto; border-collapse: collapse; margin: .6rem 0; }
+  /* Un mot de tableau reste entier : le tableau défile dans son cadre. */
+  .md table { display: block; max-width: 100%; overflow-x: auto; border-collapse: collapse; margin: .6rem 0; word-break: normal; }
+  .md table, .md table code { overflow-wrap: break-word; }
   .md hr { border: 0; border-top: 1px solid var(--line); margin: 1rem 0; }
   /* Épinglées : une ligne compacte, action en icône à droite. */
   ul.pins li { align-items: center; padding-top: .6rem; padding-bottom: .6rem; }
