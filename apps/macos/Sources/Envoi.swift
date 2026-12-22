@@ -14,7 +14,6 @@ struct Fichier: Decodable, Identifiable, Equatable {
     }
 
     let id: String
-    let title: String
     let source_name: String
     let state: État
     let reason: String
@@ -185,7 +184,7 @@ final class Envoi: ObservableObject {
     func retirer(_ fichier: Fichier) {
         let outbox = Endroit.outbox
         if scribe_outbox_remove(outbox, fichier.id) != 0 {
-            échec = String(localized: "« \(fichier.title) » n'a pas pu être retiré.")
+            échec = String(localized: "« \(fichier.source_name) » n'a pas pu être retiré.")
         }
         rafraîchir()
     }
@@ -330,7 +329,7 @@ struct ServeurView: View {
     var body: some View {
         Group {
             if envoi.fichiers.isEmpty {
-                ChoisirUnFichier(suite: String(localized: "Scribe en fera une note écrite, à ouvrir ici dès qu'elle est prête."), principale: !session.finie) { choisir() }
+                ChoisirUnFichier(suite: String(localized: "Scribe en fera une note écrite, que vous pourrez ouvrir ici dès qu'elle est prête."), principale: !session.finie) { choisir() }
             } else {
                 List(envoi.fichiers, selection: $envoi.choix) { fichier in
                     LigneFichier(fichier: fichier, supprimer: { retirer([fichier]) })
@@ -368,7 +367,7 @@ struct ServeurView: View {
             Button("Annuler", role: .cancel) {}
         } message: { fichiers in
             if fichiers.count == 1 {
-                Text("« \(fichiers[0].title) » ne partira pas. Votre fichier d'origine n'est pas touché.")
+                Text("« \(fichiers[0].source_name) » ne partira pas. Votre fichier d'origine n'est pas touché.")
             } else {
                 Text("Ces fichiers ne partiront pas : \(fichiers.count). Vos fichiers d'origine ne sont pas touchés.")
             }
@@ -386,7 +385,7 @@ struct ServeurView: View {
     private var expirée: some View {
         VStack(alignment: .leading, spacing: 8) {
             HStack {
-                Label("La connexion a expiré. Vos fichiers restent gardés ici.", systemImage: "exclamationmark.triangle.fill")
+                Label("La connexion a expiré. Vos fichiers sont conservés ici.", systemImage: "exclamationmark.triangle.fill")
                     .symbolRenderingMode(.multicolor)
                 Spacer()
                 if session.enCours {
@@ -512,11 +511,14 @@ struct LigneFichier: View {
                 .accessibilityIdentifier("ouvrir-la-note")
         case (.refused, "dictation_only"):
             if let page = session.accès?.page("/voice") {
-                Link("Changer le droit de la clé", destination: page)
+                Button("Modifier les droits de la clé") { NSWorkspace.shared.open(page) }
             }
         case (.refused, "too_large"), (.refused, "unreadable"):
             Button("Supprimer…", action: supprimer)
                 .accessibilityLabel("Supprimer l'envoi de \(fichier.source_name)")
+        case (.failed, _):
+            Button("Retirer", action: supprimer)
+                .accessibilityLabel("Retirer \(fichier.source_name) de la liste")
         case (.waiting, let raison) where !raison.isEmpty && !session.finie, (.refused, let raison) where !session.finie && raison != "unauthorized":
             Button("Réessayer") { envoi.relancer() }
                 .disabled(envoi.enCours)
