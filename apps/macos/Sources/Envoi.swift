@@ -22,9 +22,16 @@ struct Fichier: Decodable, Identifiable, Equatable {
     let progress: Double
     let sent_at: Double
     let note: String?
+    /// The app's own recording: it has no original elsewhere. Absent for
+    /// what the person deposited.
+    let recording: Bool?
 
     /// It has not left this Mac yet.
     var attend: Bool { [.waiting, .sending, .refused].contains(state) }
+
+    /// The line's name: the person's own file name, or the recording's
+    /// readable title.
+    var nom: String { recording == true ? title : source_name }
 }
 
 /// Where it stands, in words: on its line, and said when it changes.
@@ -306,15 +313,14 @@ struct ServeurView: View {
                 .onDeleteCommand { retirer(envoi.choisis) }
             }
         }
-        // The bar below the title, not above the words in the middle.
-        .frame(maxWidth: .infinity, maxHeight: .infinity)
         .safeAreaInset(edge: .top, spacing: 0) {
             if session.finie { expirée }
         }
         .toolbar {
             if !envoi.fichiers.isEmpty {
-                // The microphone's button comes beside this one.
-                ToolbarItem(placement: .primaryAction) {
+                ToolbarItemGroup(placement: .primaryAction) {
+                    BoutonMicro()
+                    // The microphone's button comes beside this one.
                     Button("Choisir un fichier…", systemImage: "plus") { choisir() }
                         .help("Choisir un fichier audio")
                 }
@@ -330,8 +336,14 @@ struct ServeurView: View {
             Button("Supprimer", role: .destructive) { fichiers.forEach(envoi.retirer) }
             Button("Annuler", role: .cancel) {}
         } message: { fichiers in
-            if fichiers.count == 1 {
+            // A recording has no original elsewhere: removing it loses it,
+            // and it must be said, not implied.
+            if fichiers.count == 1, fichiers[0].recording == true {
+                Text("« \(fichiers[0].title) » n'existe pas ailleurs : il sera perdu. Le serveur ne l'a pas encore pris.")
+            } else if fichiers.count == 1 {
                 Text("« \(fichiers[0].title) » ne partira pas. Votre fichier d'origine n'est pas touché.")
+            } else if fichiers.contains(where: { $0.recording == true }) {
+                Text("Ces envois ne partiront pas : \(fichiers.count). Ceux enregistrés avec le micro n'existent pas ailleurs : ils seront perdus.")
             } else {
                 Text("Ces fichiers ne partiront pas : \(fichiers.count). Vos fichiers d'origine ne sont pas touchés.")
             }
@@ -431,7 +443,7 @@ struct LigneFichier: View {
             symbole
                 .frame(width: 18)
             VStack(alignment: .leading, spacing: 3) {
-                Text(fichier.source_name)
+                Text(fichier.nom)
                     .lineLimit(1)
                     .truncationMode(.middle)
                 Text(fichier.explication)
@@ -471,7 +483,7 @@ struct LigneFichier: View {
         switch (fichier.state, fichier.reason) {
         case (.ready, _):
             Button("Ouvrir la note") { envoi.ouvrir(fichier) }
-                .accessibilityLabel("Ouvrir la note de \(fichier.source_name)")
+                .accessibilityLabel("Ouvrir la note de \(fichier.nom)")
                 .accessibilityIdentifier("ouvrir-la-note")
         case (.refused, "dictation_only"):
             if let page = session.accès?.page("/voice") {

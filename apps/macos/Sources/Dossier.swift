@@ -96,7 +96,7 @@ final class Dossier: ObservableObject {
         Cœur.lireIci([NoteDuDossier].self) { scribe_folder_notes(dossier) }
     }
 
-    private nonisolated static func raison(_ code: Int32, _ titre: String) -> String? {
+    nonisolated static func raison(_ code: Int32, _ titre: String) -> String? {
         switch code {
         case 0: return nil
         case 1: return String(localized: "« \(titre) » est vide : ce n'est pas un audio.")
@@ -118,6 +118,7 @@ struct DossierView: View {
             .frame(maxWidth: .infinity, maxHeight: .infinity)
             .toolbar {
                 ToolbarItemGroup(placement: .primaryAction) {
+                    BoutonMicro()
                     if dossier.enCours > 0 {
                         ProgressView().controlSize(.small)
                     }
@@ -157,11 +158,7 @@ struct DossierView: View {
             }
         } else {
             ContentUnavailableView {
-                Label {
-                    Text("Dossier introuvable").foregroundStyle(.primary)
-                } icon: {
-                    Image(systemName: "questionmark.folder")
-                }
+                Label("Dossier introuvable", systemImage: "questionmark.folder")
             } description: {
                 Text("« \(nom) » a été déplacé, ou son disque n'est pas branché. Scribe n'y a rien supprimé.")
             } actions: {
