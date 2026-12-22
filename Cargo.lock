@@ -440,6 +440,7 @@ version = "0.1.59"
 dependencies = [
  "bridge",
  "serde_json",
+ "tempfile",
 ]
 
 [[package]]
