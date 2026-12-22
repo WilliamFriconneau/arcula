@@ -6932,7 +6932,7 @@ fn voice_keys_section(app: &App, account: &str) -> String {
 fn date_fr(epoch: i64) -> String {
     // Une date lisible à l'heure de Paris, comme le journal et les autres
     // écrans : en UTC, une clé créée après minuit portait la veille.
-    let (y, m, d) = civil_from_days(paris_today(epoch));
+    let (y, m, d) = crate::civil::civil_from_days(crate::civil::paris_today(epoch));
     format!("{d:02}/{m:02}/{y}")
 }
 
@@ -6947,19 +6947,6 @@ mod date_fr_tests {
         // 2026-12-21 12 h 00 UTC, le même jour des deux côtés.
         assert_eq!(date_fr(1_797_854_400), "21/12/2026");
     }
-}
-
-fn civil_from_days(z: i64) -> (i64, i64, i64) {
-    let z = z + 719468;
-    let era = z.div_euclid(146097);
-    let doe = z.rem_euclid(146097);
-    let yoe = (doe - doe / 1460 + doe / 36524 - doe / 146096) / 365;
-    let y = yoe + era * 400;
-    let doy = doe - (365 * yoe + yoe / 4 - yoe / 100);
-    let mp = (5 * doy + 2) / 153;
-    let d = doy - (153 * mp + 2) / 5 + 1;
-    let m = if mp < 10 { mp + 3 } else { mp - 9 };
-    (if m <= 2 { y + 1 } else { y }, m, d)
 }
 
 #[derive(serde::Deserialize)]
