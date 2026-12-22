@@ -112,7 +112,7 @@ fn deposit_auth(app: &App, headers: &HeaderMap) -> Result<KeyAuth, Response> {
                 "cette clé est limitée à la dictée : elle ne dépose pas de note. Changez son droit dans Transcription, ou créez une clé « dictée et dépôt de notes »",
             ));
         }
-    } else if !auth.has_deposit_right() {
+    } else if !may_voice(&auth) {
         return Err(err(
             StatusCode::FORBIDDEN,
             "forbidden_scope",
@@ -154,6 +154,16 @@ fn voice_key_active(key: &str) -> bool {
         },
         Err(_) => false,
     }
+}
+
+/// La voix engage des notes : il faut le droit de déposer et au moins un
+/// espace où le faire (une clé d'API « lecture » ne porte que des limites d'espace).
+fn may_voice(auth: &KeyAuth) -> bool {
+    auth.has_deposit_right()
+        && auth
+            .spaces
+            .as_ref()
+            .is_none_or(|grants| grants.iter().any(|grant| grant.write || grant.deposit))
 }
 
 /// Gérer les clés vocales, ou dire où part le son (moteur distant), engage tout
@@ -289,6 +299,9 @@ pub async fn upload_chunk(
     if task.account != auth.account {
         return err(StatusCode::FORBIDDEN, "forbidden", "dépôt d'un autre compte");
     }
+    if !auth.writes_space(&task.space) {
+        return err(StatusCode::FORBIDDEN, "forbidden_scope", "cette clé n'a pas accès à cet espace");
+    }
     if task.status != "uploading" {
         return err(StatusCode::CONFLICT, "wrong_state", "dépôt déjà terminé");
     }
@@ -336,6 +349,9 @@ pub async fn upload_status(
     if task.account != auth.account {
         return err(StatusCode::FORBIDDEN, "forbidden", "dépôt d'un autre compte");
     }
+    if !auth.writes_space(&task.space) {
+        return err(StatusCode::FORBIDDEN, "forbidden_scope", "cette clé n'a pas accès à cet espace");
+    }
     let next_offset = if task.status == "uploading" { task.chunks_done * task.chunk_size } else { task.size_bytes };
     Json(json!({ "task_id": id, "status": task.status, "next_offset": next_offset }))
         .into_response()
@@ -355,6 +371,9 @@ pub async fn upload_finish(
     };
     if task.account != auth.account {
         return err(StatusCode::FORBIDDEN, "forbidden", "dépôt d'un autre compte");
+    }
+    if !auth.writes_space(&task.space) {
+        return err(StatusCode::FORBIDDEN, "forbidden_scope", "cette clé n'a pas accès à cet espace");
     }
     if task.status != "uploading" {
         return err(StatusCode::CONFLICT, "wrong_state", "dépôt déjà terminé");
@@ -389,6 +408,9 @@ pub async fn task_status(
     if task.account != auth.account {
         return err(StatusCode::FORBIDDEN, "forbidden", "tâche d'un autre compte");
     }
+    if !auth.writes_space(&task.space) {
+        return err(StatusCode::FORBIDDEN, "forbidden_scope", "cette clé n'a pas accès à cet espace");
+    }
     Json(task_status_json(&task)).into_response()
 }
 
@@ -401,7 +423,7 @@ pub async fn task_list(
         Err(refusal) => return refusal,
     };
     match app.store.read().voice_tasks(&auth.account) {
-        Ok(tasks) => Json(json!({ "tasks": tasks.iter().map(task_status_json).collect::<Vec<_>>() }))
+        Ok(tasks) => Json(json!({ "tasks": tasks.iter().filter(|task| auth.writes_space(&task.space)).map(task_status_json).collect::<Vec<_>>() }))
             .into_response(),
         Err(e) => err(StatusCode::INTERNAL_SERVER_ERROR, "internal", &e.to_string()),
     }
@@ -421,6 +443,9 @@ pub async fn task_cancel(
     };
     if task.account != auth.account {
         return err(StatusCode::FORBIDDEN, "forbidden", "tâche d'un autre compte");
+    }
+    if !auth.writes_space(&task.space) {
+        return err(StatusCode::FORBIDDEN, "forbidden_scope", "cette clé n'a pas accès à cet espace");
     }
     if matches!(task.status.as_str(), "done" | "error" | "cancelled") {
         return err(StatusCode::CONFLICT, "wrong_state", "tâche déjà terminée");
@@ -578,7 +603,10 @@ pub async fn settings_set(
         Ok(auth) => auth,
         Err(refusal) => return refusal,
     };
-    if (body.get("remote_base").is_some() || body.get("remote_key").is_some()) && !may_manage(&auth) {
+    if bearer(&headers).is_some_and(|key| key.starts_with("lv_")) {
+        return err(StatusCode::FORBIDDEN, "forbidden", "une clé vocale transcrit, elle ne change pas les réglages");
+    }
+    if ["engine", "remote_base", "remote_key"].iter().any(|field| body.get(field).is_some()) && !may_manage(&auth) {
         return err(StatusCode::FORBIDDEN, "forbidden_scope", MANAGE_REFUSAL);
     }
     let mut settings = match app.store.read().voice_settings(&auth.account) {
@@ -701,8 +729,11 @@ pub async fn transcriptions(
     headers: HeaderMap,
     body: Bytes,
 ) -> Response {
-    if auth(&app, &headers).is_none() {
+    let Some(caller) = auth(&app, &headers) else {
         return err(StatusCode::UNAUTHORIZED, "unauthorized", "clé absente, invalide, expirée ou révoquée");
+    };
+    if !bearer(&headers).is_some_and(|key| key.starts_with("lv_")) && !may_voice(&caller) {
+        return err(StatusCode::FORBIDDEN, "forbidden_scope", "cette clé n'a pas le droit de transcrire");
     }
     if body.len() > MAX_SYNC {
         return err(StatusCode::PAYLOAD_TOO_LARGE, "too_large", "taille refusée");
@@ -1448,19 +1479,25 @@ fn tool_task(app: &App, auth: &KeyAuth, args: &Value) -> Result<Value, String> {
         .voice_task(id)
         .map_err(|e| e.to_string())?
         .ok_or_else(|| "tâche inconnue".to_string())?;
-    if task.account != auth.account && auth.scope != KeyScope::Admin {
+    if task.account != auth.account {
         return Err("tâche d'un autre compte".to_string());
+    }
+    if !may_voice(auth) || !auth.writes_space(&task.space) {
+        return Err("forbidden_scope : cette clé n'a pas accès à ce dépôt".to_string());
     }
     Ok(task_status_json(&task))
 }
 
 fn tool_tasks(app: &App, auth: &KeyAuth) -> Result<Value, String> {
+    if !may_voice(auth) {
+        return Err("forbidden_scope : cette clé n'a pas accès aux dépôts".to_string());
+    }
     let tasks = app
         .store
         .read()
         .voice_tasks(&auth.account)
         .map_err(|e| e.to_string())?;
-    Ok(json!({ "tasks": tasks.iter().map(task_status_json).collect::<Vec<_>>() }))
+    Ok(json!({ "tasks": tasks.iter().filter(|task| auth.writes_space(&task.space)).map(task_status_json).collect::<Vec<_>>() }))
 }
 
 fn tool_settings(app: &App, auth: &KeyAuth, args: &Value) -> Result<Value, String> {
@@ -1471,10 +1508,10 @@ fn tool_settings(app: &App, auth: &KeyAuth, args: &Value) -> Result<Value, Strin
         .map_err(|e| e.to_string())?;
     let écrit = !args.as_object().map(|o| o.is_empty()).unwrap_or(true);
     if écrit {
-        if !auth.has_deposit_right() {
+        if !may_voice(auth) {
             return Err("forbidden_scope : cette clé n'a pas le droit de changer les réglages".to_string());
         }
-        if (args.get("remote_base").is_some() || args.get("remote_key").is_some()) && !may_manage(auth) {
+        if ["engine", "remote_base", "remote_key"].iter().any(|field| args.get(field).is_some()) && !may_manage(auth) {
             return Err(format!("forbidden_scope : {MANAGE_REFUSAL}"));
         }
         if let Some(engine) = args.get("engine").and_then(Value::as_str) {

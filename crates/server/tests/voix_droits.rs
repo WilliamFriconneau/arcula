@@ -168,3 +168,48 @@ async fn le_moteur_distant_demande_l_ecriture_sur_tout_le_compte() {
     let (status, body) = post_json(&f.app, &f.ecriture, "/voice/settings", distant).await;
     assert_eq!(status, StatusCode::OK, "{status} {body}");
 }
+
+#[tokio::test]
+async fn une_cle_en_lecture_ou_sante_ne_regle_ne_suit_ni_ne_transcrit() {
+    let f = fixture();
+    for token in [&f.lit_journal, &f.sante] {
+        for (uri, corps) in [("/voice/settings", r#"{ "threads": 2 }"#), ("/v1/audio/transcriptions", "{}")] {
+            let (status, body) = post_json(&f.app, token, uri, corps).await;
+            assert_eq!(status, StatusCode::FORBIDDEN, "{uri} {status} {body}");
+        }
+        for (nom, arguments) in [("voice_settings", r#"{ "threads": 2 }"#), ("voice_tasks", "{}")] {
+            let texte = outil(&f.app, token, nom, arguments).await;
+            assert!(texte.contains("forbidden_scope") || texte.contains("unknown_tool"), "{nom} {texte}");
+        }
+    }
+    let (status, body) = post_json(&f.app, &f.ecrit_journal, "/voice/settings", r#"{ "threads": 2 }"#).await;
+    assert_eq!(status, StatusCode::OK, "{status} {body}");
+}
+
+#[tokio::test]
+async fn une_cle_vocale_avec_depot_ne_change_pas_les_reglages() {
+    let f = fixture();
+    let (status, body) = post_json(&f.app, &f.ecriture, "/voice/keys", r#"{ "deposit": true }"#).await;
+    assert_eq!(status, StatusCode::OK, "{status} {body}");
+    let cle = serde_json::from_str::<serde_json::Value>(&body).unwrap()["key"].as_str().unwrap().to_string();
+    for corps in [r#"{ "remote_base": "http://127.0.0.1:1" }"#, r#"{ "threads": 2 }"#] {
+        let (status, body) = post_json(&f.app, &cle, "/voice/settings", corps).await;
+        assert_eq!(status, StatusCode::FORBIDDEN, "{status} {body}");
+    }
+    let (status, body) = post_json(&f.app, &cle, "/voice/upload/start", DEPART).await;
+    assert_eq!(status, StatusCode::CREATED, "{status} {body}");
+}
+
+#[tokio::test]
+async fn le_suivi_respecte_les_limites_d_espace() {
+    let f = fixture();
+    let (status, body) = post_json(&f.app, &f.ecriture, "/voice/upload/start", r#"{ "size_bytes": 10, "title": "Ailleurs", "space": "prive" }"#).await;
+    assert_eq!(status, StatusCode::CREATED, "{status} {body}");
+    let id = serde_json::from_str::<serde_json::Value>(&body).unwrap()["task_id"].as_str().unwrap().to_string();
+    let texte = outil(&f.app, &f.ecrit_journal, "voice_tasks", "{}").await;
+    assert!(!texte.contains("Ailleurs"), "{texte}");
+    let texte = outil(&f.app, &f.ecrit_journal, "voice_task", &format!(r#"{{ "task_id": "{id}" }}"#)).await;
+    assert!(texte.contains("forbidden_scope"), "{texte}");
+    let (status, body) = post_json(&f.app, &f.ecrit_journal, &format!("/voice/upload/{id}/finish"), "{}").await;
+    assert_eq!(status, StatusCode::FORBIDDEN, "{status} {body}");
+}
