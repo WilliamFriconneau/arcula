@@ -195,8 +195,8 @@ opencode mcp list</pre>
 
 <div class="card">
   <h3>Voice dictation</h3>
-  <p>Your server can also transcribe your voice. Open <span lang="fr"><a href="/voice">Transcription</a></span>, then <strong lang="fr">Clés de dictée</strong> (Dictation keys): name the key, choose how long it lasts, then <strong lang="fr">Créer la clé</strong> (Create the key). The key starts with <code>lv_</code> and is shown only once: copy it into your dictation app right away.</p>
-  <p>The app sends it like any other key (<code>Authorization: Bearer lv_…</code>) to <code>https://scribe.example.com/v1/audio/transcriptions</code>, in the OpenAI format. This key transcribes and grants no other right: it neither reads nor writes your notes. To stop it, use <strong lang="fr">Révoquer</strong> (Revoke) on the same page. A revoked or expired key is refused at once.</p>
+  <p>Your server can also transcribe your voice. Open <span lang="fr"><a href="/voice">Transcription</a></span>, then <strong lang="fr">Clés de dictée</strong> (Dictation keys): name the key, choose how long it lasts and what it can do, then <strong lang="fr">Créer la clé</strong> (Create the key). The key starts with <code>lv_</code> and is shown only once: copy it into your dictation app right away.</p>
+  <p>The app sends it like any other key (<code>Authorization: Bearer lv_…</code>) to <code>https://scribe.example.com/v1/audio/transcriptions</code>, in the OpenAI format. With “Dictation only”, the key returns the text and nothing else. With “Dictation and note deposit”, it can also deposit a recording, which becomes a note. It never reads your notes. The right can be changed on the same page. To stop the key, use <strong lang="fr">Révoquer</strong> (Revoke). A revoked or expired key is refused at once.</p>
 </div>
 
 <h2 id="acces">4. What your AI can do and how to revoke access</h2>

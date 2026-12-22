@@ -1266,9 +1266,24 @@ pub(crate) const VOICE_KEEP: Label =
 pub(crate) const VOICE_SAVE: Label = Label("Enregistrer", "Save");
 pub(crate) const VOICE_KEYS_HEADING: Label = Label("Clés de dictée", "Dictation keys");
 pub(crate) const VOICE_KEYS_INTRO: Label = Label(
-    "Une clé de dictée permet à un assistant de transcrire sur ce serveur : la transcription seule, aucun autre droit. La clé n'est affichée qu'une seule fois, au moment de sa création.",
-    "A dictation key lets an assistant transcribe on this server: transcription only, no other right. The key is shown only once, when it is created.",
+    "Une clé de dictée permet à une application d'envoyer votre voix à ce serveur. Vous choisissez ce qu'elle peut faire. La clé n'est affichée qu'une seule fois, au moment de sa création.",
+    "A dictation key lets an app send your voice to this server. You choose what it can do. The key is shown only once, when it is created.",
 );
+pub(crate) const VOICE_KEY_RIGHT: Label = Label("Ce que la clé peut faire", "What the key can do");
+pub(crate) const VOICE_KEY_DICTATION: Label = Label("Dictée seule", "Dictation only");
+pub(crate) const VOICE_KEY_DICTATION_HINT: Label = Label(
+    "Elle rend le texte de ce que vous dites. Rien n'est écrit dans Scribe.",
+    "It returns the text of what you say. Nothing is written in Scribe.",
+);
+pub(crate) const VOICE_KEY_DEPOSIT: Label =
+    Label("Dictée et dépôt de notes", "Dictation and note deposit");
+pub(crate) const VOICE_KEY_DEPOSIT_HINT: Label = Label(
+    "Elle peut aussi déposer un enregistrement, qui devient une note.",
+    "It can also deposit a recording, which becomes a note.",
+);
+pub(crate) const VOICE_KEY_ALLOW: Label =
+    Label("Permettre le dépôt de notes", "Allow note deposit");
+pub(crate) const VOICE_KEY_LIMIT: Label = Label("Limiter à la dictée", "Limit to dictation");
 pub(crate) const VOICE_KEY_NAME: Label = Label("Nom", "Name");
 pub(crate) const VOICE_KEY_DURATION: Label = Label("Durée", "Duration");
 pub(crate) const VOICE_KEY_UNLIMITED: Label = Label("Illimitée", "Unlimited");
@@ -1291,6 +1306,10 @@ pub(crate) const VOICE_KEY_CREATED_HEADING: Label = Label("Clé créée", "Key c
 pub(crate) const VOICE_KEY_CREATED_HERE: Label =
     Label("La voici, affichée une seule fois :", "Here it is, shown only once:");
 pub(crate) const VOICE_KEY_CREATED_COPY: Label = Label(
-    "Copiez-la maintenant dans votre assistant. Elle transcrit, elle ne fait rien d'autre.",
-    "Copy it into your assistant now. It transcribes, it does nothing else.",
+    "Copiez-la maintenant dans votre application. Elle transcrit, elle ne fait rien d'autre.",
+    "Copy it into your app now. It transcribes, it does nothing else.",
+);
+pub(crate) const VOICE_KEY_CREATED_COPY_DEPOSIT: Label = Label(
+    "Copiez-la maintenant dans votre application. Elle transcrit et peut déposer des notes.",
+    "Copy it into your app now. It transcribes and can deposit notes.",
 );
