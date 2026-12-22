@@ -226,76 +226,6 @@ fn la_boite_ne_prend_pas_deux_fois_le_même_nom() {
 }
 
 #[test]
-fn le_balayage_ne_touche_pas_le_fichier_en_cours() {
-    let dossiers = tempfile::tempdir().unwrap();
-    let enregistrements = dossiers.path().join("enregistrements");
-    std::fs::create_dir_all(&enregistrements).unwrap();
-    let config = Config {
-        server: String::new(),
-        key: String::new(),
-        outbox: dossiers.path().join("outbox"),
-    };
-    // What the screen shows while the microphone runs: a file being written.
-    let en_cours = enregistrement(&enregistrements, "enregistrement-vivant.caf", &caf_coupe_net(3));
-    // What a crash left behind the last time.
-    let reliquat = enregistrement(&enregistrements, "enregistrement-mort.caf", &caf(2));
-    // What a crash left mid-header: not an audio, it says nothing.
-    let vide = enregistrement(&enregistrements, "enregistrement-nul.caf", b"");
-
-    let pris = config
-        .sweep_recordings(&enregistrements, Some("enregistrement-vivant.caf"), 1_800_000_000)
-        .unwrap();
-    assert_eq!(pris, 1, "only the leftover goes");
-    assert!(en_cours.exists(), "the live one is left alone");
-    assert!(!reliquat.exists(), "the leftover was taken");
-    assert!(!vide.exists(), "the empty one says nothing and goes");
-
-    // The recording ends: its own take, not the sweep, is what picks it up.
-    let outbox = Outbox::open(&config.outbox).unwrap();
-    assert_eq!(outbox.queued().len(), 1);
-    assert_eq!(outbox.queued()[0].source_name, "enregistrement-mort.caf");
-    assert!(outbox.queued()[0].recording);
-
-    // A sweep that forgets the live one takes it: the app alone names it.
-    let pris = config
-        .sweep_recordings(&enregistrements, None, 1_800_000_100)
-        .unwrap();
-    assert_eq!(pris, 1);
-    assert!(!en_cours.exists());
-    assert_eq!(outbox.queued().len(), 2);
-}
-
-#[test]
-fn un_reliquat_de_crash_est_repris_au_lancement() {
-    let dossiers = tempfile::tempdir().unwrap();
-    let enregistrements = dossiers.path().join("enregistrements");
-    std::fs::create_dir_all(&enregistrements).unwrap();
-    let config = Config {
-        server: String::new(),
-        key: String::new(),
-        outbox: dossiers.path().join("outbox"),
-    };
-    // A brutally-stopped recorder leaves exactly this: a data chunk that
-    // says its size is unknown, and samples that just stop.
-    let coupe = caf_coupe_net(4);
-    enregistrement(&enregistrements, NOM, &coupe);
-
-    let pris = config.sweep_recordings(&enregistrements, None, 1_800_000_000).unwrap();
-    assert_eq!(pris, 1);
-    let outbox = Outbox::open(&config.outbox).unwrap();
-    assert_eq!(outbox.queued()[0].bytes, coupe.len() as u64);
-    assert!(outbox.queued()[0].recording);
-    assert!(!enregistrements.join(NOM).exists());
-
-    // Nothing left: the next launch takes nothing again.
-    let pris = config.sweep_recordings(&enregistrements, None, 1_800_000_100).unwrap();
-    assert_eq!(pris, 0);
-}
-
-/// ffmpeg, the decoder the server relies on, reads the CAF of a recorder
-/// that died mid-write. Skipped, with a line in the log, when ffmpeg is not
-/// on this machine.
-#[test]
 fn un_caf_coupe_net_restes_un_audio() {
     let dossiers = tempfile::tempdir().unwrap();
     let chemin = enregistrement(dossiers.path(), NOM, &caf_coupe_net(4));
@@ -351,24 +281,5 @@ fn en_mode_dossier_l_enregistrement_devient_une_note_une_seule_fois() {
         .unwrap();
     assert!(!pris);
     assert!(!chemin.exists());
-    assert_eq!(dossier.notes().unwrap().len(), 1);
-}
-
-#[test]
-fn en_mode_dossier_le_balayage_ne_touche_pas_le_fichier_en_cours() {
-    let dossiers = tempfile::tempdir().unwrap();
-    let enregistrements = dossiers.path().join("enregistrements");
-    std::fs::create_dir_all(&enregistrements).unwrap();
-    std::fs::create_dir_all(dossiers.path().join("notes")).unwrap();
-    let dossier = Folder::open(dossiers.path().join("notes")).unwrap();
-
-    let en_cours = enregistrement(&enregistrements, "enregistrement-vivant.caf", &caf_coupe_net(3));
-    let reliquat = enregistrement(&enregistrements, "enregistrement-mort.caf", &caf(2));
-    let pris = dossier
-        .sweep_recordings(&enregistrements, Some("enregistrement-vivant.caf"), 1_800_000_000)
-        .unwrap();
-    assert_eq!(pris, 1);
-    assert!(en_cours.exists());
-    assert!(!reliquat.exists());
     assert_eq!(dossier.notes().unwrap().len(), 1);
 }

@@ -16,11 +16,13 @@ use std::path::{Path, PathBuf};
 use chrono::{DateTime, FixedOffset, Local, SecondsFormat, TimeZone};
 use serde::Serialize;
 
+use crate::heard::{clock, Heard};
+
 /// A name holds 255 bytes on the disks that matter. The date, the number of a
 /// namesake and the extension need their part.
 const TITLE_BYTES: usize = 160;
 
-/// Where the sweep's markers live, inside the recordings folder.
+/// Where the markers of what was taken live, inside the recordings folder.
 const MARKER_DIR: &str = "pris";
 
 /// The front matter is at the very top: a note of a hundred pages does not
@@ -74,6 +76,10 @@ pub struct Note {
     pub path: PathBuf,
     /// The audio beside it; `None` once it was removed.
     pub audio: Option<PathBuf>,
+    /// As the note says it, `04:07`; `None` before the audio was read.
+    pub duration: Option<String>,
+    /// The audio is there and its words are not written yet.
+    pub waiting: bool,
 }
 
 /// The person's folder.
@@ -144,10 +150,10 @@ impl Folder {
 
     /// A recording the app just finished: kept like any audio, and the file
     /// leaves the recordings folder only once its note is whole. A marker
-    /// beside the leftovers says it was taken, so a crash between the sweep
-    /// and the removal never takes one twice. Returns false when the marker
-    /// was already there: the leftover just goes.
-    pub fn take_recording(&self, audio: &Path, title: &str, now: i64) -> Result<bool, FolderError> {
+    /// beside it says it was taken, so a crash before the removal never makes
+    /// two notes. `at` is when the recording began: the note's own date.
+    /// Returns false when the marker was already there: the file just goes.
+    pub fn take_recording(&self, audio: &Path, title: &str, at: i64) -> Result<bool, FolderError> {
         let name = audio
             .file_name()
             .ok_or_else(|| FolderError::Other(ErrorKind::InvalidInput.into()))?
@@ -158,53 +164,57 @@ impl Folder {
             fs::remove_file(audio)?;
             return Ok(false);
         }
-        self.keep_audio(audio, title, now)?;
+        self.keep_audio(audio, title, at)?;
         fs::create_dir_all(dir.join(MARKER_DIR))?;
         fs::write(&marker, b"")?;
         fs::remove_file(audio)?;
         Ok(true)
     }
 
-    /// What a crash left in the recordings folder is taken at launch, the
-    /// file being recorded right now, named in `exclude`, excepted: it is
-    /// not a leftover. Returns how many were taken.
-    pub fn sweep_recordings(
+    /// The words of an audio go into its note: whatever the person wrote
+    /// there meanwhile stays. The audio beside it goes unless it is to be
+    /// kept, or unless nothing was heard in it: then it is all there is.
+    /// `nothing` is what the note says of an audio where nobody speaks.
+    pub fn write_text(
         &self,
-        dir: &Path,
-        exclude: Option<&str>,
-        now: i64,
-    ) -> Result<usize, FolderError> {
-        let mut taken = 0;
-        let files = match fs::read_dir(dir) {
-            Ok(files) => files,
-            Err(e) if e.kind() == ErrorKind::NotFound => return Ok(0),
-            Err(e) => return Err(FolderError::Other(e)),
-        };
-        for file in files {
-            let Ok(file) = file else { continue };
-            let path = file.path();
-            if !path.is_file() {
-                continue;
-            }
-            if exclude.map_or(false, |n| {
-                path.file_name().map_or(false, |f| f == n)
-            }) {
-                continue;
-            }
-            match self.take_recording(&path, "", now) {
-                Ok(true) => taken += 1,
-                // Already kept: the leftover just goes.
-                Ok(false) => {}
-                // An empty file is not an audio: it goes, it says nothing.
-                Err(FolderError::Empty) => {
-                    let _ = fs::remove_file(&path);
-                }
-                // What cannot be read stays: the next launch retries.
-                Err(FolderError::Unreadable(_)) => {}
-                Err(e) => return Err(e),
-            }
+        note: &Path,
+        heard: &Heard,
+        keep_audio: bool,
+        nothing: &str,
+    ) -> Result<(), FolderError> {
+        let known = read_note(note)
+            .filter(|_| note.starts_with(&self.root))
+            .ok_or(FolderError::Missing)?;
+        let audio = known.audio.filter(|_| !keep_audio && !heard.segments.is_empty());
+        let mut text = fs::read_to_string(note).map_err(FolderError::Unreadable)?;
+        text = with_key(&text, "duration", &quote(&clock(heard.seconds)));
+        text = with_key(&text, "transcription", "done");
+        if let Some(name) = audio.as_ref().and_then(|a| a.file_name()) {
+            // Only the link this app wrote.
+            let link = format!("[Audio](<{}>)", name.to_string_lossy());
+            text = text
+                .split_inclusive('\n')
+                .filter(|l| l.trim_end() != link)
+                .collect();
         }
-        Ok(taken)
+        text.truncate(text.trim_end().len());
+        text.push_str("\n\n## Transcription\n\n");
+        if heard.segments.is_empty() {
+            text.push_str(&format!("_{nothing}_\n"));
+        }
+        for segment in &heard.segments {
+            text.push_str(&format!("[{}] {}\n", clock(segment.start), segment.text));
+        }
+        let month = note.parent().ok_or(FolderError::Missing)?;
+        let mut waiting = Waiting::beside(note)?;
+        waiting.file.write_all(text.as_bytes())?;
+        waiting.becomes(note)?;
+        sync_dir(month)?;
+        // Last: the words are on the disk.
+        if let Some(audio) = audio {
+            fs::remove_file(audio)?;
+        }
+        Ok(())
     }
 
     /// The notes this app wrote, newest first. Any other Markdown file of the
@@ -277,13 +287,7 @@ impl Place {
 
     /// Where the bytes go until they are all there.
     fn waiting(&self) -> std::io::Result<Waiting> {
-        let id = uuid::Uuid::new_v4().simple().to_string();
-        let path = self.note.with_file_name(format!(".{id}.part"));
-        let file = OpenOptions::new()
-            .write(true)
-            .create_new(true)
-            .open(&path)?;
-        Ok(Waiting { path, file })
+        Waiting::beside(&self.note)
     }
 
     fn kept(mut self, title: String, created_at: i64) -> Note {
@@ -293,6 +297,8 @@ impl Place {
             created_at,
             path: self.note.clone(),
             audio: Some(self.audio.clone()),
+            duration: None,
+            waiting: true,
         }
     }
 }
@@ -314,6 +320,16 @@ struct Waiting {
 }
 
 impl Waiting {
+    fn beside(name: &Path) -> std::io::Result<Waiting> {
+        let id = uuid::Uuid::new_v4().simple().to_string();
+        let path = name.with_file_name(format!(".{id}.part"));
+        let file = OpenOptions::new()
+            .write(true)
+            .create_new(true)
+            .open(&path)?;
+        Ok(Waiting { path, file })
+    }
+
     fn becomes(self, name: &Path) -> std::io::Result<()> {
         self.file.sync_all()?;
         fs::rename(&self.path, name)
@@ -359,11 +375,29 @@ fn sync_dir(path: &Path) -> std::io::Result<()> {
 fn render(title: &str, when: &DateTime<FixedOffset>, audio: &str) -> String {
     let line = title.split_whitespace().collect::<Vec<_>>().join(" ");
     format!(
-        "---\ntitle: {}\ndate: {}\naudio: {}\n---\n\n# {line}\n\n[Audio](<{audio}>)\n",
+        "---\ntitle: {}\ndate: {}\naudio: {}\ntranscription: waiting\n---\n\n# {line}\n\n[Audio](<{audio}>)\n",
         quote(&line),
         when.to_rfc3339_opts(SecondsFormat::Secs, false),
         quote(audio),
     )
+}
+
+/// The note with one more line in its front matter, or that line changed.
+fn with_key(text: &str, key: &str, value: &str) -> String {
+    let mut out = String::with_capacity(text.len() + 32);
+    let mut lines = text.split_inclusive('\n');
+    out.push_str(lines.next().unwrap_or_default());
+    let mut inside = true;
+    for line in lines {
+        if inside && line.trim_end() == "---" {
+            out.push_str(&format!("{key}: {value}\n"));
+            inside = false;
+        }
+        if !(inside && line.split_once(':').is_some_and(|(k, _)| k == key)) {
+            out.push_str(line);
+        }
+    }
+    out
 }
 
 /// A JSON string is a YAML string.
@@ -389,11 +423,14 @@ fn read_note(path: &Path) -> Option<Note> {
         return None;
     }
     let (mut title, mut date, mut audio) = (None, None, None);
+    let (mut duration, mut waiting) = (None, false);
     for line in lines.take_while(|l| l.trim_end() != "---") {
         match line.split_once(':') {
             Some(("title", value)) => title = Some(unquote(value)),
             Some(("date", value)) => date = DateTime::parse_from_rfc3339(&unquote(value)).ok(),
             Some(("audio", value)) => audio = Some(unquote(value)),
+            Some(("duration", value)) => duration = Some(unquote(value)),
+            Some(("transcription", value)) => waiting = unquote(value) == "waiting",
             _ => {}
         }
     }
@@ -402,7 +439,8 @@ fn read_note(path: &Path) -> Option<Note> {
     let beside = Path::new(&audio)
         .file_name()
         .filter(|name| *name == audio.as_str())
-        .map(|name| path.with_file_name(name));
+        .map(|name| path.with_file_name(name))
+        .filter(|a| a.is_file());
     Some(Note {
         title: title.filter(|t| !t.is_empty()).unwrap_or_else(|| {
             path.file_stem()
@@ -412,7 +450,9 @@ fn read_note(path: &Path) -> Option<Note> {
         }),
         created_at: date?.timestamp(),
         path: path.to_path_buf(),
-        audio: beside.filter(|a| a.is_file()),
+        waiting: waiting && beside.is_some(),
+        audio: beside,
+        duration: duration.filter(|d| !d.is_empty()),
     })
 }
 
@@ -519,12 +559,93 @@ mod tests {
              title: \"Point d'équipe : budget 1/2\"\n\
              date: 2026-12-22T14:05:09+01:00\n\
              audio: \"2026-12-22 14h05 Point d'équipe - budget 1-2.m4a\"\n\
+             transcription: waiting\n\
              ---\n\n\
              # Point d'équipe : budget 1/2\n\n\
              [Audio](<2026-12-22 14h05 Point d'équipe - budget 1-2.m4a>)\n"
         );
         assert_eq!(fs::read(note.audio.unwrap()).unwrap(), b"some audio");
         assert!(file.exists(), "the person's own file stays where it was");
+    }
+
+    fn heard(lines: &[(f64, &str)]) -> Heard {
+        Heard {
+            seconds: 2525.4,
+            segments: lines
+                .iter()
+                .map(|(start, text)| crate::heard::Segment {
+                    start: *start,
+                    end: start + 2.0,
+                    text: text.to_string(),
+                })
+                .collect(),
+        }
+    }
+
+    #[test]
+    fn the_words_come_into_the_note_and_the_audio_goes() {
+        let (src, dir) = (tempfile::tempdir().unwrap(), tempfile::tempdir().unwrap());
+        let folder = Folder::open(dir.path()).unwrap();
+        let note = folder
+            .keep_audio_at(&audio(src.path(), "a.m4a", b"sound"), "Point", at("2026-12-22T14:05:09+01:00"))
+            .unwrap();
+        assert!(note.waiting && folder.notes().unwrap()[0].waiting);
+        // The person wrote in it while it was read.
+        let mine = fs::read_to_string(&note.path).unwrap() + "\nMa remarque : rappeler Léa.\n";
+        fs::write(&note.path, mine).unwrap();
+        folder
+            .write_text(&note.path, &heard(&[(0.4, "Bonjour."), (2461.0, "Au revoir.")]), false, "Rien.")
+            .unwrap();
+        assert_eq!(
+            fs::read_to_string(&note.path).unwrap(),
+            "---\n\
+             title: \"Point\"\n\
+             date: 2026-12-22T14:05:09+01:00\n\
+             audio: \"2026-12-22 14h05 Point.m4a\"\n\
+             duration: \"42:05\"\n\
+             transcription: done\n\
+             ---\n\n\
+             # Point\n\n\n\
+             Ma remarque : rappeler Léa.\n\n\
+             ## Transcription\n\n\
+             [00:00] Bonjour.\n\
+             [41:01] Au revoir.\n"
+        );
+        assert_eq!(tree(dir.path()), ["2026/12/2026-12-22 14h05 Point.md"]);
+        let listed = &folder.notes().unwrap()[0];
+        assert_eq!(listed.duration.as_deref(), Some("42:05"));
+        assert!(!listed.waiting && listed.audio.is_none());
+    }
+
+    #[test]
+    fn the_audio_stays_when_asked_or_when_nobody_speaks() {
+        let (src, dir) = (tempfile::tempdir().unwrap(), tempfile::tempdir().unwrap());
+        let folder = Folder::open(dir.path()).unwrap();
+        let when = at("2026-12-22T14:05:09+01:00");
+        for (name, lines, keep) in [("kept", &[(0.0, "Oui.")][..], true), ("silent", &[][..], false)] {
+            let note = folder
+                .keep_audio_at(&audio(src.path(), "a.m4a", b"sound"), name, when)
+                .unwrap();
+            folder.write_text(&note.path, &heard(lines), keep, "Aucune parole.").unwrap();
+            assert!(note.audio.unwrap().is_file(), "{name}");
+            let text = fs::read_to_string(&note.path).unwrap();
+            assert!(text.contains("[Audio](<"), "{name}");
+            assert_eq!(text.contains("_Aucune parole._"), name == "silent");
+        }
+        assert!(folder.notes().unwrap().iter().all(|n| !n.waiting));
+    }
+
+    #[test]
+    fn words_never_go_outside_the_folder_nor_into_a_foreign_file() {
+        let (src, dir) = (tempfile::tempdir().unwrap(), tempfile::tempdir().unwrap());
+        let folder = Folder::open(dir.path()).unwrap();
+        let foreign = audio(src.path(), "autre.md", b"---\ntitle: a\ndate: 2026-12-22T14:05:09+01:00\naudio: a.m4a\n---\n");
+        let mine = audio(dir.path(), "mine.md", b"# mine\n");
+        for note in [&foreign, &mine] {
+            let before = fs::read(note).unwrap();
+            assert!(folder.write_text(note, &heard(&[(0.0, "Oui.")]), false, "").is_err());
+            assert_eq!(fs::read(note).unwrap(), before);
+        }
     }
 
     #[test]

@@ -13,7 +13,10 @@
 
 pub mod connexion;
 pub mod folder;
+pub mod heard;
 pub mod outbox;
+#[cfg(feature = "speech")]
+pub mod speech;
 pub mod upload;
 
 use std::path::Path;
@@ -22,6 +25,7 @@ use std::sync::Mutex;
 use serde::Serialize;
 
 pub use folder::{Folder, FolderError, Note};
+pub use heard::{Heard, Segment};
 pub use outbox::{Entry, Outbox};
 pub use upload::{DepositError, Fate, Reason, Scribe};
 
@@ -188,51 +192,6 @@ impl Config {
         outbox.keep(&title, &name, &mime, &bytes, now, true)?;
         std::fs::remove_file(path)?;
         Ok(true)
-    }
-
-    /// What a crash or a closed lid left in the recordings folder is taken at
-    /// launch: a stopped recording is never lost. The file being recorded
-    /// right now, named in `exclude`, is not a leftover: the sweep leaves it
-    /// alone. Returns how many were taken.
-    pub fn sweep_recordings(
-        &self,
-        dir: &Path,
-        exclude: Option<&str>,
-        now: i64,
-    ) -> std::io::Result<usize> {
-        let mut taken = 0;
-        // The outbox is opened first: a broken one says so, it does not
-        // quietly leave the leftovers where they are.
-        Outbox::open(&self.outbox)?;
-        let files = match std::fs::read_dir(dir) {
-            Ok(files) => files,
-            Err(e) if e.kind() == std::io::ErrorKind::NotFound => return Ok(0),
-            Err(e) => return Err(e),
-        };
-        for file in files {
-            let Ok(file) = file else { continue };
-            let path = file.path();
-            if !path.is_file() {
-                continue;
-            }
-            if exclude.map_or(false, |n| {
-                path.file_name().map_or(false, |f| f == n)
-            }) {
-                continue;
-            }
-            match self.take_recording(&path, "", now) {
-                Ok(true) => taken += 1,
-                // Already kept: the leftover just goes.
-                Ok(false) => {}
-                // An empty file is not an audio: it goes, it says nothing.
-                Err(e) if e.kind() == std::io::ErrorKind::InvalidInput => {
-                    let _ = std::fs::remove_file(&path);
-                }
-                // A file that cannot be read stays: the next launch retries.
-                Err(_) => {}
-            }
-        }
-        Ok(taken)
     }
 
     /// The outbox already holds this recording: its name is on an entry that

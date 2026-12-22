@@ -9,7 +9,8 @@ racine="$(pwd)"
 cd "$racine/apps/macos"
 
 echo "== Rust core =="
-cargo build --release --locked -p bridge-ffi
+command -v cmake >/dev/null || { echo "cmake manquant (brew install cmake)" >&2; exit 1; }
+cargo build --release --locked -p bridge-ffi --features metal
 
 echo "== Xcode project =="
 command -v xcodegen >/dev/null || { echo "xcodegen manquant (brew install xcodegen)" >&2; exit 1; }

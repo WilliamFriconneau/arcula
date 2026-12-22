@@ -12,5 +12,9 @@ crate-type = ["staticlib"]
 bridge = { path = "../bridge" }
 serde_json = { workspace = true }
 
+[features]
+speech = ["bridge/speech"]
+metal = ["speech", "bridge/metal"]
+
 [dev-dependencies]
 tempfile = { workspace = true }

@@ -93,37 +93,6 @@ pub extern "C" fn scribe_take_recording(
     outcome.unwrap_or(3)
 }
 
-/// Takes what a crash left in the recordings folder, at launch. The file
-/// being recorded right now, named in `exclude`, is not a leftover: a null
-/// name takes everything. Returns how many were taken; -1 on an error,
-/// -2 on a panic in the core.
-#[no_mangle]
-pub extern "C" fn scribe_sweep_recordings(
-    dir: *const c_char,
-    outbox: *const c_char,
-    exclude: *const c_char,
-) -> i64 {
-    let outcome = catch_unwind(AssertUnwindSafe(|| {
-        let (Some(dir), Some(outbox)) = (texte(dir), texte(outbox)) else {
-            return -1;
-        };
-        let config = bridge::Config {
-            server: String::new(),
-            key: String::new(),
-            outbox: PathBuf::from(outbox),
-        };
-        match config.sweep_recordings(
-            PathBuf::from(dir).as_path(),
-            texte(exclude).as_deref(),
-            now(),
-        ) {
-            Ok(n) => n as i64,
-            Err(_) => -1,
-        }
-    }));
-    outcome.unwrap_or(-2)
-}
-
 /// Tries to send everything that waits, once, in one flush at a time.
 /// Returns what still waits, the refused items included; never a negative
 /// count: -1 on an error, -2 on a panic in the core. "Everything went" is
@@ -344,7 +313,8 @@ pub extern "C" fn scribe_folder_keep(
 }
 
 /// Takes a finished recording into the folder, like [`scribe_folder_keep`]:
-/// the file leaves the recordings folder only once its note is whole.
+/// the file leaves the recordings folder only once its note is whole. `at`
+/// is when it began, in Unix time; zero or less is now.
 /// 0 when it is safe, taken now or already kept, 1 when the file is empty,
 /// 2 on any other failure, 3 on a panic, 4 when the folder is not there,
 /// 5 when it refuses to be written to.
@@ -353,6 +323,7 @@ pub extern "C" fn scribe_take_recording_to_folder(
     folder: *const c_char,
     path: *const c_char,
     title: *const c_char,
+    at: i64,
 ) -> c_int {
     let outcome = catch_unwind(AssertUnwindSafe(|| {
         let (Some(folder), Some(path), Some(title)) = (texte(folder), texte(path), texte(title))
@@ -360,7 +331,7 @@ pub extern "C" fn scribe_take_recording_to_folder(
             return 2;
         };
         let taken = bridge::Folder::open(folder)
-            .and_then(|f| f.take_recording(PathBuf::from(path).as_path(), &title, now()));
+            .and_then(|f| f.take_recording(PathBuf::from(path).as_path(), &title, if at > 0 { at } else { now() }));
         match taken {
             Ok(_) => 0,
             Err(bridge::FolderError::Empty) => 1,
@@ -372,35 +343,6 @@ pub extern "C" fn scribe_take_recording_to_folder(
     outcome.unwrap_or(3)
 }
 
-/// Takes what a crash left in the recordings folder into the folder, at
-/// launch. The file being recorded right now, named in `exclude`, is not a
-/// leftover: a null name takes everything. Returns how many were taken;
-/// -1 on an error, -2 on a panic in the core.
-#[no_mangle]
-pub extern "C" fn scribe_sweep_recordings_to_folder(
-    dir: *const c_char,
-    folder: *const c_char,
-    exclude: *const c_char,
-) -> i64 {
-    let outcome = catch_unwind(AssertUnwindSafe(|| {
-        let (Some(dir), Some(folder)) = (texte(dir), texte(folder)) else {
-            return -1;
-        };
-        let sweep = bridge::Folder::open(folder).and_then(|f| {
-            f.sweep_recordings(
-                PathBuf::from(dir).as_path(),
-                texte(exclude).as_deref(),
-                now(),
-            )
-        });
-        match sweep {
-            Ok(n) => n as i64,
-            Err(_) => -1,
-        }
-    }));
-    outcome.unwrap_or(-2)
-}
-
 /// The folder's notes, newest first, as a JSON array of `title`, `created_at`
 /// (Unix time), `path` and `audio` (absent audio: null). Null when the folder
 /// cannot be read. The caller gives the text back to [`scribe_text_free`].
@@ -409,6 +351,70 @@ pub extern "C" fn scribe_folder_notes(folder: *const c_char) -> *mut c_char {
     rendre(|| {
         let notes = bridge::Folder::open(texte(folder)?).ok()?.notes().ok()?;
         serde_json::to_string(&notes).ok()
+    })
+}
+
+/// Writes into a note of the folder what [`scribe_transcribe`] heard in its
+/// audio. The audio goes, unless `keep_audio` or unless nobody speaks in it;
+/// `nothing` is then what the note says. 0 when it is written, 2 on any other
+/// failure, 3 on a panic, 4 when the note or the folder is not there, 5 when
+/// it refuses to be written to.
+#[no_mangle]
+pub extern "C" fn scribe_folder_write_text(
+    folder: *const c_char,
+    note: *const c_char,
+    heard: *const c_char,
+    keep_audio: bool,
+    nothing: *const c_char,
+) -> c_int {
+    let outcome = catch_unwind(AssertUnwindSafe(|| {
+        let (Some(folder), Some(note), Some(heard), Some(nothing)) =
+            (texte(folder), texte(note), texte(heard), texte(nothing))
+        else {
+            return 2;
+        };
+        let Ok(heard) = serde_json::from_str::<bridge::Heard>(&heard) else {
+            return 2;
+        };
+        let written = bridge::Folder::open(folder)
+            .and_then(|f| f.write_text(PathBuf::from(note).as_path(), &heard, keep_audio, &nothing));
+        match written {
+            Ok(()) => 0,
+            Err(bridge::FolderError::Missing) => 4,
+            Err(bridge::FolderError::ReadOnly) => 5,
+            Err(_) => 2,
+        }
+    }));
+    outcome.unwrap_or(3)
+}
+
+/// Reads an audio on this machine: `pcm` is 16 kHz, mono, 32-bit float,
+/// little-endian, no header; `model` a Whisper model. Long: never on the main
+/// thread. `progress` is told the percent done, from the calling thread. Gives
+/// `{"seconds":…,"segments":[{"start":…,"end":…,"text":…}]}`, or null when the
+/// audio or the model cannot be read.
+#[cfg(feature = "speech")]
+#[no_mangle]
+pub extern "C" fn scribe_transcribe(
+    model: *const c_char,
+    pcm: *const c_char,
+    threads: u32,
+    progress: Option<extern "C" fn(c_int)>,
+) -> *mut c_char {
+    rendre(|| {
+        let heard = bridge::speech::transcribe(
+            PathBuf::from(texte(model)?).as_path(),
+            PathBuf::from(texte(pcm)?).as_path(),
+            threads,
+            move |percent| {
+                if let Some(progress) = progress {
+                    progress(percent);
+                }
+            },
+        )
+        .map_err(|e| eprintln!("speech: {e}"))
+        .ok()?;
+        serde_json::to_string(&heard).ok()
     })
 }
 
@@ -594,49 +600,6 @@ mod tests {
     }
 
     #[test]
-    fn the_sweep_leaves_the_live_recording_alone() {
-        let dossiers = tempfile::tempdir().unwrap();
-        let c = |p: std::path::PathBuf| CString::new(p.to_str().unwrap()).unwrap();
-        let outbox = c(dossiers.path().join("outbox"));
-        let dir = dossiers.path().join("enregistrements");
-        std::fs::create_dir_all(&dir).unwrap();
-        std::fs::write(dir.join("vivant.caf"), b"en cours").unwrap();
-        std::fs::write(dir.join("mort.caf"), b"reliquat").unwrap();
-        // The live file is named: the sweep leaves it alone.
-        let vivant = c(std::path::PathBuf::from("vivant.caf"));
-        assert_eq!(
-            scribe_sweep_recordings(
-                c(dir.clone()).as_ptr(),
-                outbox.as_ptr(),
-                vivant.as_ptr()
-            ),
-            1
-        );
-        assert!(dir.join("vivant.caf").exists());
-        assert!(!dir.join("mort.caf").exists());
-        // A null name takes everything that is left.
-        assert_eq!(
-            scribe_sweep_recordings(c(dir.clone()).as_ptr(), outbox.as_ptr(), std::ptr::null()),
-            1
-        );
-        assert!(!dir.join("vivant.caf").exists());
-        // Nothing more to take: 0, not -1, when the outbox is sound.
-        assert_eq!(
-            scribe_sweep_recordings(c(dir.clone()).as_ptr(), outbox.as_ptr(), std::ptr::null()),
-            0
-        );
-        // A broken outbox says -1, never a count.
-        std::fs::write(dir.join("mort.caf"), b"reliquat").unwrap();
-        let casse = c(dossiers.path().join("outbox-casse"));
-        std::fs::write(dossiers.path().join("outbox-casse"), b"pas un dossier").unwrap();
-        assert_eq!(
-            scribe_sweep_recordings(c(dir.clone()).as_ptr(), casse.as_ptr(), std::ptr::null()),
-            -1
-        );
-        assert!(dir.join("mort.caf").exists(), "the leftover stays");
-    }
-
-    #[test]
     fn the_codes_scribe_take_recording_to_folder_answers() {
         let dossiers = tempfile::tempdir().unwrap();
         let c = |p: std::path::PathBuf| CString::new(p.to_str().unwrap()).unwrap();
@@ -649,7 +612,7 @@ mod tests {
         std::fs::write(dir.join("a.caf"), b"audio").unwrap();
         let chemin = c(dir.join("a.caf"));
         assert_eq!(
-            scribe_take_recording_to_folder(folder.as_ptr(), chemin.as_ptr(), titre.as_ptr()),
+            scribe_take_recording_to_folder(folder.as_ptr(), chemin.as_ptr(), titre.as_ptr(), 0),
             0
         );
         assert!(!dir.join("a.caf").exists());
@@ -657,7 +620,7 @@ mod tests {
         // The same name comes back: it was kept already, no second note.
         std::fs::write(dir.join("a.caf"), b"audio").unwrap();
         assert_eq!(
-            scribe_take_recording_to_folder(folder.as_ptr(), chemin.as_ptr(), titre.as_ptr()),
+            scribe_take_recording_to_folder(folder.as_ptr(), chemin.as_ptr(), titre.as_ptr(), 0),
             0
         );
         let lu = lire(scribe_folder_notes(folder.as_ptr()));
@@ -666,30 +629,17 @@ mod tests {
         std::fs::write(dir.join("vide.caf"), b"").unwrap();
         let vide = c(dir.join("vide.caf"));
         assert_eq!(
-            scribe_take_recording_to_folder(folder.as_ptr(), vide.as_ptr(), titre.as_ptr()),
+            scribe_take_recording_to_folder(folder.as_ptr(), vide.as_ptr(), titre.as_ptr(), 0),
             1
         );
         assert_eq!(
             scribe_take_recording_to_folder(
                 c(dossiers.path().join("ailleurs")).as_ptr(),
                 chemin.as_ptr(),
-                titre.as_ptr()
+                titre.as_ptr(),
+                0,
             ),
             4
         );
-        // The sweep, folder side: the live file is left alone.
-        std::fs::write(dir.join("vivant.caf"), b"en cours").unwrap();
-        std::fs::write(dir.join("mort.caf"), b"reliquat").unwrap();
-        let vivant = c(std::path::PathBuf::from("vivant.caf"));
-        assert_eq!(
-            scribe_sweep_recordings_to_folder(
-                c(dir.clone()).as_ptr(),
-                folder.as_ptr(),
-                vivant.as_ptr()
-            ),
-            1
-        );
-        assert!(dir.join("vivant.caf").exists());
-        assert!(!dir.join("mort.caf").exists());
     }
 }

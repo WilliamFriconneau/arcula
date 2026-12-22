@@ -3,6 +3,8 @@
 #ifndef SCRIBE_BRIDGE_H
 #define SCRIBE_BRIDGE_H
 #import <Foundation/Foundation.h>
+#include <stdbool.h>
+#include <stdint.h>
 
 /// Keeps an audio file in the outbox. 0 when it is safe, 1 when the file is
 /// empty (it is not an audio), 2 on any other failure, 3 on a panic in the
@@ -48,19 +50,21 @@ char *scribe_folder_notes(const char *folder);
 /// 0 when it is safe, 1 when the file is empty, 2 on any other failure,
 /// 3 on a panic in the core.
 int scribe_take_recording(const char *outbox, const char *path, const char *title);
-/// Takes what a crash left in the recordings folder, at launch. The file
-/// being recorded right now, named in `exclude`, is left alone; a null name
-/// takes everything. Returns how many were taken; -1 on an error, -2 on a
-/// panic in the core.
-long scribe_sweep_recordings(const char *dir, const char *outbox, const char *exclude);
-/// Takes a finished recording into a folder, like scribe_folder_keep.
+/// Takes a finished recording into a folder, like scribe_folder_keep. `at` is
+/// when it began, in Unix time: the note's date; zero is now.
 /// 0 when both are there, 1 when the file is empty, 2 on any other failure,
 /// 3 on a panic, 4 when the folder is not there, 5 when it is read-only.
-int scribe_take_recording_to_folder(const char *folder, const char *path, const char *title);
-/// Takes what a crash left into a folder, at launch; `exclude` as in
-/// scribe_sweep_recordings. Returns how many were taken; -1 on an error,
-/// -2 on a panic in the core.
-long scribe_sweep_recordings_to_folder(const char *dir, const char *folder, const char *exclude);
+int scribe_take_recording_to_folder(const char *folder, const char *path, const char *title, int64_t at);
+/// Reads an audio (16 kHz, mono, 32-bit float) with a speech model of this
+/// machine. Long: never on the main thread. What was heard, as JSON to hand to
+/// scribe_folder_write_text; null when the audio or the model cannot be read.
+/// `progress` is told the percentage done, from the same thread.
+char *scribe_transcribe(const char *model, const char *pcm, uint32_t threads, void (*progress)(int));
+/// Puts what was heard into its note, then removes the audio unless it is to
+/// be kept or nobody speaks in it; `nothing` is what the note says then.
+/// 0 when it is written, 2 on any other failure, 3 on a panic, 4 when the
+/// note is not there, 5 when it is read-only.
+int scribe_folder_write_text(const char *folder, const char *note, const char *heard, bool keep_audio, const char *nothing);
 /// Every text above goes back here once read.
 void scribe_text_free(char *text);
 
