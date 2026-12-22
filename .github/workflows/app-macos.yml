@@ -1,0 +1,28 @@
+name: App macOS
+# Builds "Loculus Scribe.app" on every change to the app or to its Rust core,
+# and hands it over as an artifact for review. Nothing is published here.
+on:
+  push:
+    paths: ["apps/macos/**", "crates/bridge/**", "crates/bridge-ffi/**", "crates/core/**", "crates/server/**", "Cargo.toml", "Cargo.lock", ".github/workflows/app-macos.yml"]
+  pull_request:
+    paths: ["apps/macos/**", "crates/bridge/**", "crates/bridge-ffi/**", "crates/core/**", "crates/server/**", "Cargo.toml", "Cargo.lock", ".github/workflows/app-macos.yml"]
+permissions:
+  contents: read
+jobs:
+  app:
+    runs-on: macos-latest
+    timeout-minutes: 40
+    steps:
+      - uses: actions/checkout@34e114876b0b11c390a56381ad16ebd13914f8d5
+      - name: xcodegen, ffmpeg for the deposit tests
+        run: brew install xcodegen ffmpeg
+      - name: The app's own deposit tests, against a Scribe server that runs here
+        run: cargo test --locked -p bridge
+      - name: Build the app
+        run: sh apps/macos/build-app.sh
+      - name: Hand the app over
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        with:
+          name: Loculus Scribe
+          path: apps/macos/build/Build/Products/Release/Loculus Scribe.app
+          retention-days: 14

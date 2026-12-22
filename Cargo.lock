@@ -420,6 +420,30 @@ dependencies = [
 ]
 
 [[package]]
+name = "bridge"
+version = "0.1.60"
+dependencies = [
+ "arcula-core",
+ "arcula-server",
+ "axum",
+ "serde",
+ "serde_json",
+ "tempfile",
+ "tokio",
+ "ureq",
+ "uuid",
+]
+
+[[package]]
+name = "bridge-ffi"
+version = "0.1.60"
+dependencies = [
+ "bridge",
+ "serde_json",
+ "tempfile",
+]
+
+[[package]]
 name = "bs58"
 version = "0.5.1"
 source = "registry+https://github.com/rust-lang/crates.io-index"
