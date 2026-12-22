@@ -343,6 +343,8 @@ struct ServeurView: View {
                 .onDeleteCommand { retirer(envoi.choisis) }
             }
         }
+        // The bar below the title, not above the words in the middle.
+        .frame(maxWidth: .infinity, maxHeight: .infinity)
         .safeAreaInset(edge: .top, spacing: 0) {
             if session.finie { expirée }
         }
