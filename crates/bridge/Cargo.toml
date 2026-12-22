@@ -6,6 +6,7 @@ license.workspace = true
 description = "The Loculus Scribe app's Rust core: an offline outbox and the deposit of audio to a Scribe server."
 
 [dependencies]
+chrono = { workspace = true }
 serde = { workspace = true }
 serde_json = { workspace = true }
 uuid = { workspace = true }

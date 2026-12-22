@@ -1,7 +1,7 @@
 #!/bin/sh
 # SPDX-License-Identifier: AGPL-3.0-only
 # The app's trial from first launch to the note, against a server that runs
-# here. It opens windows and types: for a CI machine or a VM, not for a desk
+# here, then in a folder without one. It opens windows and types: for a CI machine or a VM, not for a desk
 # in use. Screens land in build/captures.
 set -eu
 cd "$(dirname "$0")"
@@ -9,6 +9,8 @@ ici="$(pwd)"
 racine="$(cd ../.. && pwd)"
 banc="$(mktemp -d)"
 audio="$banc/reunion.wav"
+dossier="$banc/Mes notes"
+mkdir "$dossier"
 ffmpeg -loglevel error -f lavfi -i "sine=frequency=440:duration=3" -ar 16000 -ac 1 "$audio"
 
 cd "$racine"
@@ -28,7 +30,7 @@ cd "$ici"
 xcodegen generate
 rm -rf build/essai.xcresult build/captures
 fin=0
-TEST_RUNNER_SCRIBE_BASE="$SCRIBE_BASE" TEST_RUNNER_SCRIBE_KEY="$SCRIBE_KEY" TEST_RUNNER_SCRIBE_AUDIO="$audio" \
+TEST_RUNNER_SCRIBE_BASE="$SCRIBE_BASE" TEST_RUNNER_SCRIBE_KEY="$SCRIBE_KEY" TEST_RUNNER_SCRIBE_AUDIO="$audio" TEST_RUNNER_SCRIBE_FOLDER="$dossier" \
   xcodebuild test -project "Loculus Scribe.xcodeproj" -scheme "Loculus Scribe" \
   -destination "platform=macOS" -derivedDataPath build -resultBundlePath build/essai.xcresult \
   CODE_SIGN_IDENTITY=- CODE_SIGN_STYLE=Manual >build/essai.log 2>&1 || fin=$?
@@ -48,3 +50,12 @@ until curl -sf "$SCRIBE_BASE/mcp" -H "Authorization: Bearer $SCRIBE_KEY" -H "Con
   sleep 1
 done
 echo "== Ok : l'audio déposé est arrivé en note =="
+
+# Without a server: one note and its audio, whole, in the folder.
+note="$(find "$dossier" -name '*reunion.md')"
+[ -f "$note" ] && grep -q '^# reunion$' "$note" && cmp "$audio" "${note%.md}.wav" || {
+  echo "la note du dossier manque ou son audio diffère" >&2
+  find "$dossier" >&2
+  exit 1
+}
+echo "== Ok : l'audio déposé est une note du dossier =="

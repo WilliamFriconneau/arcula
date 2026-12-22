@@ -7,12 +7,17 @@
 //! stopped (the task id and the server's offset are kept), a network failure
 //! or the server's own failure never counts against the item, and nothing is
 //! ever given up for good: change the key, flush again, it goes.
+//!
+//! Without a server, the same audio goes to a folder of Markdown notes
+//! instead ([`folder`]).
 
+pub mod folder;
 pub mod outbox;
 pub mod upload;
 
 use std::path::Path;
 
+pub use folder::{Folder, FolderError, Note};
 pub use outbox::{Entry, Outbox};
 pub use upload::{DepositError, Reason, Scribe};
 
