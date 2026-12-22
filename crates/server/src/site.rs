@@ -6930,10 +6930,23 @@ fn voice_keys_section(app: &App, account: &str) -> String {
 }
 
 fn date_fr(epoch: i64) -> String {
-    // Une date lisible, sans dépendance : jours écoulés depuis l'epoch UTC.
-    let days = epoch.div_euclid(86400);
-    let (y, m, d) = civil_from_days(days);
+    // Une date lisible à l'heure de Paris, comme le journal et les autres
+    // écrans : en UTC, une clé créée après minuit portait la veille.
+    let (y, m, d) = civil_from_days(paris_today(epoch));
     format!("{d:02}/{m:02}/{y}")
+}
+
+#[cfg(test)]
+mod date_fr_tests {
+    use super::*;
+
+    #[test]
+    fn une_cle_creee_apres_minuit_porte_le_jour_de_paris() {
+        // 2026-12-21 23 h 39 UTC, donc le 22 à 00 h 39 à Paris.
+        assert_eq!(date_fr(1_797_896_343), "22/12/2026");
+        // 2026-12-21 12 h 00 UTC, le même jour des deux côtés.
+        assert_eq!(date_fr(1_797_854_400), "21/12/2026");
+    }
 }
 
 fn civil_from_days(z: i64) -> (i64, i64, i64) {
