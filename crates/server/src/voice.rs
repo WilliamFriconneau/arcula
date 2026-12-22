@@ -962,7 +962,20 @@ fn run_one(app: &App) -> Result<bool, String> {
     if app.store.read().voice_task(&task.id).ok().flatten().map(|t| t.status) != Some("running".to_string()) {
         return Ok(true); // annulée pendant la préparation
     }
-    let converted = convert(&source)?;
+    // Une conversion refusée ne doit pas laisser la tâche « running » à
+    // jamais : elle passe à « error » avec ce que ffmpeg a dit, et la file
+    // continue.
+    let converted = match convert(&source) {
+        Ok(converted) => converted,
+        Err(message) => {
+            app.store
+                .lock()
+                .unwrap_or_else(|e| e.into_inner())
+                .voice_task_set_status(&task.id, "error", Some(&message), None)
+                .map_err(|e| e.to_string())?;
+            return Ok(true);
+        }
+    };
     if app.store.read().voice_task(&task.id).ok().flatten().map(|t| t.status) != Some("running".to_string()) {
         let _ = std::fs::remove_file(&converted);
         return Ok(true); // annulée pendant la conversion
