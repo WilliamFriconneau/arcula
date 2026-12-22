@@ -70,6 +70,9 @@ final class États: Essai {
     func testFermerPendantUnEnvoi() async throws {
         try lancer()
         try entrerAvecLaClé()
+        // Without its icon in the menu bar, the app goes with its window.
+        relancer(["-icône-barre-des-menus", "NO"])
+        attendre(bouton("Choisir un fichier…", ""))
         let avant = try await arrivés()
         cliquer(bouton("Choisir un fichier…", ""))
         désigner(try variable("SCRIBE_AUDIO"))

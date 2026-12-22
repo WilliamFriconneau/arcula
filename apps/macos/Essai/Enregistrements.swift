@@ -1,113 +1,185 @@
 // SPDX-License-Identifier: AGPL-3.0-only
-// The microphone's own trial, without a microphone: a written source plays
-// the recorder, a planted file plays the crash. What a brutal stop left must
-// come back at the launch, a recording must become a note, and a refused
-// microphone must say so with the way to change the answer.
+// The meetings, without a microphone nor a call: a written source plays both,
+// and the trial says which app holds the microphone. What it cannot show is
+// the real microphone, the real sound of a call, and the system's questions.
 
 import XCTest
 
 final class Enregistrements: Essai {
-    /// The app again, this launch only with a source in place of the
-    /// microphone: `1` writes sound as the recorder does, `refus` answers as
-    /// a microphone the person said no to.
-    private func avecLaSource(_ mode: String) {
-        app.launchEnvironment["SCRIBE_FAKE_MIC"] = mode
-        app.terminate()
+    private static let zoom = "us.zoom.xos"
+
+    private func enregistrer() -> XCUIElement { bouton("Enregistrer une réunion", "Record Meeting") }
+    private func arrêter() -> XCUIElement { bouton("Arrêter l'enregistrement", "Stop Recording") }
+
+    func testRéunionFrançaisClair() throws { try réunion() }
+    func testRéunionAnglaisSombre() throws { try réunion(anglais: true, sombre: true) }
+
+    /// By hand from the window, then with a call; to a server.
+    private func réunion(anglais: Bool = false, sombre: Bool = false) throws {
+        try lancer(anglais: anglais, sombre: sombre)
+        try entrerAvecLaClé()
+        factice()
+        relancer()
+        attendre(enregistrer())
+        capture("m1-pret")
+        cliquer(enregistrer())
+        attendre(arrêter())
+        sleep(4)
+        capture("m2-en-cours")
+        cliquer(arrêter())
+        attendre(texte(mot("Réunion du", "Meeting,")))
+        capture("m3-prise")
+        attendre(app.windows.buttons["ouvrir-la-note"].firstMatch, 90)
+        capture("m4-note-prete")
+
+        // A call starts: offered, never recorded by itself.
+        tient(Self.zoom)
+        attendre(texte(mot("Appel Zoom en cours", "Zoom call in progress")))
+        XCTAssertFalse(arrêter().exists)
+        capture("m5-appel-propose")
+        cliquer(bouton("Enregistrer", "Record"))
+        attendre(texte(mot("Réunion Zoom", "Zoom meeting")))
+        sleep(3)
+        capture("m6-appel-enregistre")
+        // The call ends, and the recording with it.
+        tient(nil)
+        attendre(texte(mot("Réunion Zoom du", "Zoom meeting,")), 40)
+        XCTAssertFalse(arrêter().exists)
+
+        réglages("Réunions", "Meetings")
+        let page = app.windows.staticTexts[mot("Apps surveillées", "Watched apps")].firstMatch
+        attendre(page)
+        capture("m7-reglages-reunions", page)
+    }
+
+    func testDepuisLaBarreDesMenus() throws {
+        try lancer()
+        try entrerAvecLaClé()
+        factice()
+        relancer()
+        attendre(enregistrer())
+        // Its window closed, the app stays: the icon records and stops.
+        app.typeKey("w", modifierFlags: .command)
+        let icône = app.statusItems.firstMatch
+        attendre(icône)
+        XCTAssertFalse(app.wait(for: .notRunning, timeout: 3))
+        icône.click()
+        let commencer = icône.menuItems["Enregistrer une réunion"]
+        attendre(commencer)
+        captureÉcran("m8-barre-des-menus")
+        commencer.click()
+        sleep(4)
+        icône.click()
+        let finir = icône.menuItems["Arrêter l'enregistrement"]
+        attendre(finir)
+        captureÉcran("m9-barre-en-cours")
+        finir.click()
+        icône.click()
+        icône.menuItems["Ouvrir Loculus Scribe"].click()
+        attendre(texte("Réunion du"))
+    }
+
+    func testEnregistrerToutSeulPuisIgnorer() throws {
+        try lancer()
+        try entrerAvecLaClé()
+        factice()
+        // Only once the person asked for it.
+        relancer(["-enregistrer-tout-seul", "YES"])
+        attendre(enregistrer())
+        tient(Self.zoom)
+        attendre(texte("Réunion Zoom"))
+        attendre(arrêter())
+        // Stopped by hand while the call goes on: not taken again.
+        cliquer(arrêter())
+        attendre(enregistrer())
+        sleep(6)
+        XCTAssertFalse(arrêter().exists)
+
+        tient(nil)
+        relancer()
+        attendre(enregistrer())
+        tient(Self.zoom)
+        let ignorer = bouton("Ignorer", "")
+        cliquer(ignorer)
+        sleep(5)
+        XCTAssertFalse(ignorer.exists)
+        XCTAssertFalse(arrêter().exists)
+        tient(nil)
+    }
+
+    /// The Mac stopped in the middle: the next launch makes the note.
+    func testUneRéunionCoupéeRevient() throws {
+        try lancer()
+        try entrerAvecLaClé()
+        relancer(["-reunion-coupee"])
+        attendre(texte("Réunion du"))
+        capture("m10-reunion-reprise")
+        attendre(app.windows.buttons["ouvrir-la-note"].firstMatch, 90)
+    }
+
+    /// The app is killed while it records, and nothing is planted.
+    func testLAppTuéePendantLaRéunion() throws {
+        try lancer()
+        try entrerAvecLaClé()
+        factice()
+        // Not a quit: the app has no moment to put anything away.
+        relancer(["-tuee-en-reunion"])
+        cliquer(enregistrer())
+        attendre(arrêter())
+        XCTAssertTrue(app.wait(for: .notRunning, timeout: 30))
         app.launch()
+        attendre(texte("Réunion du"))
+        attendre(app.windows.buttons["ouvrir-la-note"].firstMatch, 90)
     }
 
-    /// The CAF a killed recorder leaves: its data chunk still says its size
-    /// is unknown, and the samples just stop.
-    private func cafCoupe() -> Data {
-        var caf = Data("caff".utf8)
-        caf.append(contentsOf: [0x00, 0x01, 0x00, 0x00]) // version 1, flags 0
-        caf.append(Data("desc".utf8))
-        var trenteEtDeux: Int64 = 32
-        withUnsafeBytes(of: trenteEtDeux.bigEndian) { caf.append(contentsOf: $0) }
-        var débit: Double = 16_000
-        withUnsafeBytes(of: débit.bigEndian) { caf.append(contentsOf: $0) }
-        caf.append(Data("lpcm".utf8))
-        for champ: UInt32 in [0, 2, 1, 1, 16] {
-            withUnsafeBytes(of: champ.bigEndian) { caf.append(contentsOf: $0) }
-        }
-        caf.append(Data("data".utf8))
-        var inconnue: Int64 = -1
-        withUnsafeBytes(of: inconnue.bigEndian) { caf.append(contentsOf: $0) }
-        caf.append(Data(repeating: 0x11, count: 24_000)) // three quarters of a second
-        return caf
+    func testLeMicroRefuséSeDitFrançais() throws { try refusé() }
+    func testLeMicroRefuséSeDitAnglais() throws { try refusé(anglais: true, sombre: true) }
+
+    private func refusé(anglais: Bool = false, sombre: Bool = false) throws {
+        try lancer(anglais: anglais, sombre: sombre)
+        try entrerAvecLaClé()
+        factice("refus")
+        relancer()
+        cliquer(enregistrer())
+        attendre(texte(mot("Le micro est refusé", "Microphone Access Denied")), 10)
+        capture("m11-micro-refuse")
+        XCTAssertFalse(arrêter().exists)
     }
 
-    func testCeQuUnArretBrutalAEcritRevient() throws {
-        // The machine died mid-recording: the file is still in the app's
-        // recordings folder, whole header, unknown length.
-        let dossier = FileManager.default.urls(for: .applicationSupportDirectory, in: .userDomainMask)[0]
-            .appendingPathComponent("Loculus Scribe", isDirectory: true)
-            .appendingPathComponent("enregistrements", isDirectory: true)
-        try FileManager.default.createDirectory(at: dossier, withIntermediateDirectories: true)
-        try cafCoupe().write(to: dossier.appendingPathComponent("enregistrement-brutal.caf"))
+    /// Without a server: the words are written on this Mac. `essai.sh` then
+    /// checks them in the note, and that the audio is gone.
+    func testSurCeMacFrançaisClair() throws { try surCeMac() }
+    func testSurCeMacAnglaisSombre() throws { try surCeMac(anglais: true, sombre: true) }
 
-        try lancer()
-        entrerAvecLaClé()
-        // Taken at the launch, under the same send as a chosen file.
-        attendre(texte("enregistrement-brutal"))
-        capture("m1-reliquat-repris")
-        // Then it becomes a note, like anything the server takes.
-        attendre(texte(mot("Note prête", "Note ready")), 120)
-        capture("m2-note-du-reliquat")
-    }
+    private func surCeMac(anglais: Bool = false, sombre: Bool = false) throws {
+        try lancer(anglais: anglais, sombre: sombre)
+        let dossier = bouton("Choisir un dossier…", "Choose Folder…")
+        cliquer(dossier)
+        désigner(try variable("SCRIBE_FOLDER_REUNIONS"))
+        attendre(bouton("Choisir un fichier…", "Choose File…"))
 
-    func testUnEnregistrementDevientUneNote() throws {
-        try lancer()
-        entrerAvecLaClé()
-        avecLaSource("1")
-        attendre(bouton("Enregistrer", "Record"))
-        let enregistrer = bouton("Enregistrer", "Record")
-        attendre(enregistrer)
-        capture("m3-repos")
-        enregistrer.click()
-        let arrêter = bouton("Arrêter", "Stop")
-        attendre(arrêter)
-        capture("m4-en-cours")
-        sleep(3)
-        arrêter.click()
-        // The line says the readable title, not the file's name.
-        attendre(texte("Enregistrement du"))
-        capture("m5-prise")
-        attendre(texte(mot("Note prête", "Note ready")), 120)
-        capture("m6-note-prete")
-    }
+        // No model yet: the meeting is kept, and what is missing is said.
+        factice(voix: try variable("SCRIBE_VOICE"))
+        relancer()
+        cliquer(enregistrer())
+        attendre(arrêter())
+        sleep(12)
+        cliquer(arrêter())
+        attendre(texte(mot("En attente de transcription", "Waiting for transcription")))
+        capture("m12-sans-modele")
+        réglages("Réunions", "Meetings")
+        let page = app.windows.staticTexts[mot("Transcription sur ce Mac", "Transcription on this Mac")].firstMatch
+        attendre(page)
+        capture("m13-reglages-sur-ce-mac", page)
 
-    func testUnMicroRefuseSeDit() throws {
-        try lancer()
-        entrerAvecLaClé()
-        // This launch only: the source answers as a microphone the person
-        // said no to.
-        avecLaSource("refus")
-        attendre(bouton("Enregistrer", "Record"))
-        let enregistrer = bouton("Enregistrer", "Record")
-        attendre(enregistrer)
-        enregistrer.click()
-        // The refusal is said, with the way to change the answer.
-        attendre(app.alerts.firstMatch, 10)
-        capture("m7-refuse")
-    }
-
-    func testEnModeDossierAussi() throws {
-        try lancer()
-        avecLaSource("1")
-        let dossier = lien("Utiliser un dossier sur ce Mac…", "")
-        attendre(dossier)
-        dossier.click()
-        désigner(try variable("SCRIBE_FOLDER"))
-        let enregistrer = bouton("Enregistrer", "Record")
-        attendre(enregistrer)
-        enregistrer.click()
-        let arrêter = bouton("Arrêter", "Stop")
-        attendre(arrêter)
-        capture("m8-dossier-en-cours")
-        sleep(3)
-        arrêter.click()
-        attendre(texte("Enregistrement du"))
-        capture("m9-dossier-note")
+        factice(voix: try variable("SCRIBE_VOICE"), modèle: try variable("SCRIBE_MODEL"))
+        relancer()
+        attendre(texte(mot("Réunion du", "Meeting,")))
+        let attente = texte(mot("En attente de transcription", "Waiting for transcription"))
+        let limite = Date().addingTimeInterval(120)
+        while attente.exists || texte(mot("Transcription :", "Transcribing:")).exists, Date() < limite { sleep(1) }
+        XCTAssertFalse(attente.exists, "la note attend toujours son texte")
+        XCTAssertFalse(texte(mot("Transcription impossible", "Transcription failed")).exists)
+        capture("m14-texte-ecrit")
     }
 }

@@ -27,6 +27,8 @@ struct ScribeApp: App {
             Réglages.recommencer()
             UserDefaults.standard.removeObject(forKey: Page.choisie)
             try? FileManager.default.removeItem(atPath: Endroit.outbox)
+            try? FileManager.default.removeItem(at: Endroit.enregistrements)
+            Préférences.recommencer()
             // Everything was set, and the access is gone.
             if CommandLine.arguments.contains("-acces-perdu") { Réglages.utiliserServeur() }
             // Signed in before the service changed its address.
@@ -35,6 +37,7 @@ struct ScribeApp: App {
                 Réglages.utiliserServeur()
             }
         }
+        if CommandLine.arguments.contains("-reunion-coupee") { SourceFactice.laisserUneRéunionCoupée() }
         #endif
     }
 

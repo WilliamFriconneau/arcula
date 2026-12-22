@@ -155,7 +155,7 @@ final class Envoi: ObservableObject {
     func retirer(_ fichier: Fichier) {
         let outbox = Endroit.outbox
         if scribe_outbox_remove(outbox, fichier.id) != 0 {
-            échec = String(localized: "« \(fichier.source_name) » n'a pas pu être retiré.")
+            échec = String(localized: "« \(fichier.nom) » n'a pas pu être retiré.")
         }
         rafraîchir()
     }
@@ -217,7 +217,7 @@ final class Envoi: ObservableObject {
     private func annoncer(_ lus: [Fichier]) {
         let finis = lus.filter { [.ready, .failed, .refused].contains($0.state) }
         for fichier in finis where dit != nil && dit?[fichier.id] != fichier.explication {
-            Annonce.dire("\(fichier.source_name). \(fichier.explication)")
+            Annonce.dire("\(fichier.nom). \(fichier.explication)")
         }
         var suite = (dit ?? [:]).filter { ancien in lus.contains { $0.id == ancien.key } }
         for fichier in finis { suite[fichier.id] = fichier.explication }
@@ -509,14 +509,14 @@ struct LigneFichier: View {
             }
         case (.refused, "too_large"), (.refused, "unreadable"):
             Button("Supprimer…", action: supprimer)
-                .accessibilityLabel("Supprimer l'envoi de \(fichier.source_name)")
+                .accessibilityLabel("Supprimer l'envoi de \(fichier.nom)")
         case (.failed, _):
             Button("Retirer", action: supprimer)
-                .accessibilityLabel("Retirer \(fichier.source_name) de la liste")
+                .accessibilityLabel("Retirer \(fichier.nom) de la liste")
         case (.waiting, let raison) where !raison.isEmpty && !session.finie, (.refused, let raison) where !session.finie && raison != "unauthorized":
             Button("Réessayer") { envoi.relancer() }
                 .disabled(envoi.enCours)
-                .accessibilityLabel("Réessayer l'envoi de \(fichier.source_name)")
+                .accessibilityLabel("Réessayer l'envoi de \(fichier.nom)")
         default:
             EmptyView()
         }

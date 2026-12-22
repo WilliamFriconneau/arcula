@@ -52,9 +52,10 @@ final class Appels: NSObject, ObservableObject {
 
     private static func tenants() -> [String] {
         #if DEBUG
-        // The trials write here who holds the microphone.
-        if let écrit = ProcessInfo.processInfo.environment["SCRIBE_FAKE_CALL"] {
-            return ((try? String(contentsOfFile: écrit, encoding: .utf8)) ?? "")
+        // The trials say on this pasteboard who holds the microphone: they
+        // run in a sandbox, and share no file with the app.
+        if let tableau = ProcessInfo.processInfo.environment["SCRIBE_FAKE_CALL"] {
+            return (NSPasteboard(name: .init(tableau)).string(forType: .string) ?? "")
                 .split(whereSeparator: \.isNewline).map(String.init)
         }
         #endif
@@ -177,8 +178,17 @@ enum Préférences {
     }
 
     private static func lu(_ clef: String, _ défaut: Bool) -> Bool {
-        UserDefaults.standard.object(forKey: clef) as? Bool ?? défaut
+        // Not a cast: what a launch argument says is a text.
+        UserDefaults.standard.object(forKey: clef) == nil ? défaut : UserDefaults.standard.bool(forKey: clef)
     }
+
+    #if DEBUG
+    static func recommencer() {
+        for clef in [clefProposer, clefAutomatique, clefIgnorées, clefGarder, clefBarre] {
+            UserDefaults.standard.removeObject(forKey: clef)
+        }
+    }
+    #endif
 }
 
 /// The menu bar's icon: record and stop without the window.

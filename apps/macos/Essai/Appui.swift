@@ -2,6 +2,7 @@
 // What the trials share: the app in a language and an appearance, the words
 // on its buttons, the system's panels, and the screens to keep.
 
+import AppKit
 import XCTest
 
 @MainActor
@@ -67,6 +68,34 @@ class Essai: XCTestCase {
         app.launch()
         app.launchArguments = habituels
         app.launchEnvironment["SCRIBE_FICHIERS_MONTRES"] = nil
+    }
+
+    /// From now on, `voix` in place of the microphone and of the call
+    /// (`refus`: the microphone the person said no to).
+    func factice(_ mode: String = "1", voix: String? = nil, modèle: String? = nil) {
+        app.launchEnvironment["SCRIBE_FAKE_MIC"] = mode
+        app.launchEnvironment["SCRIBE_FAKE_VOICE"] = voix
+        app.launchEnvironment["SCRIBE_FAKE_MODEL"] = modèle
+        app.launchEnvironment["SCRIBE_FAKE_CALL"] = Self.tableau
+        tient(nil)
+    }
+
+    private static let tableau = "dev.scribe.essai.appel"
+
+    /// The app that holds the microphone, by its identifier.
+    func tient(_ identifiant: String?) {
+        let tableau = NSPasteboard(name: .init(Self.tableau))
+        tableau.clearContents()
+        tableau.setString(identifiant ?? "", forType: .string)
+    }
+
+    /// The whole screen: the menu bar's own menu is in no window.
+    func captureÉcran(_ nom: String) {
+        usleep(600_000)
+        let image = XCTAttachment(screenshot: XCUIScreen.main.screenshot())
+        image.name = "\(suffixe)-\(nom)"
+        image.lifetime = .keepAlways
+        add(image)
     }
 
     func mot(_ français: String, _ anglaisMot: String) -> String {

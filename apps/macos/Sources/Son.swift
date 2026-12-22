@@ -371,6 +371,9 @@ final class SourceFactice: Source {
     func démarrer(vers piste: Piste) throws {
         let voix = ProcessInfo.processInfo.environment["SCRIBE_FAKE_VOICE"]
         let côté = piste.côté
+        if côté == .moi, CommandLine.arguments.contains("-tuee-en-reunion") {
+            DispatchQueue.global().asyncAfter(deadline: .now() + 6) { kill(getpid(), SIGKILL) }
+        }
         tâche = Task.detached(priority: .userInitiated) {
             let lue = côté == .appel ? voix.flatMap { try? AVAudioFile(forReading: URL(fileURLWithPath: $0)) } : nil
             let format = lue?.processingFormat
@@ -397,6 +400,26 @@ final class SourceFactice: Source {
 
     func arrêter() {
         tâche?.cancel()
+    }
+
+    /// What a Mac that stops leaves of a meeting: a file whose header still
+    /// says its size is unknown, and the sound that just ends.
+    static func laisserUneRéunionCoupée() {
+        func octets<T: FixedWidthInteger>(_ valeur: T) -> Data {
+            withUnsafeBytes(of: valeur.bigEndian) { Data($0) }
+        }
+        var caf = Data("caff".utf8) + octets(UInt16(1)) + octets(UInt16(0))
+        caf += Data("desc".utf8) + octets(Int64(32)) + octets(Double(16_000).bitPattern) + Data("lpcm".utf8)
+        for champ: UInt32 in [0, 2, 1, 1, 16] { caf += octets(champ) }
+        caf += Data("data".utf8) + octets(Int64(-1)) + octets(UInt32(0))
+        // Two seconds of a tone, and half a sample.
+        for i in 0..<32_000 { caf += octets(Int16(3_000 * sin(Double(i) * 0.17))) }
+        caf.append(0x11)
+        let début = Date(timeIntervalSinceNow: -3_600)
+        let dossier = Endroit.enregistrements.appendingPathComponent("\(Int(début.timeIntervalSince1970))-0000abcd", isDirectory: true)
+        try? FileManager.default.createDirectory(at: dossier, withIntermediateDirectories: true)
+        try? Fiche(titre: Fiche.nommer(nil, début), début: début).écrire(dossier)
+        try? caf.write(to: dossier.appendingPathComponent("moi-0.caf"))
     }
 }
 #endif
