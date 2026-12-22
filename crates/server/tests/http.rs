@@ -672,6 +672,10 @@ async fn pages_offer_a_skip_link_and_a_visible_focus_ring() {
     assert!(text.contains(":where(main li > a:first-child, main td > a:first-child) { display: inline-flex; align-items: center; min-height: 44px; padding: 0; }"));
     assert!(text.contains(".daynav a { min-height: 44px; }"));
     assert!(text.contains(".daynav { flex-wrap: nowrap; justify-content: space-between; gap: .5rem; }"));
+    // Le fil d'Ariane d'une note ou d'un espace garde une cible de la taille
+    // d'un doigt : le padding épaissit la zone sans casser l'ellipse du dernier
+    // niveau (23 px mesurés avant, ~36 px après).
+    assert!(text.contains(".crumbs.trail > a { flex: 0 1 auto; min-width: 1.5rem; overflow: hidden; text-overflow: ellipsis; padding: .45rem 0; }"));
     assert!(text.contains(r#"enterkeyhint="search""#));
     // The current tab is scrolled into view when the menu is wider than the screen.
     assert!(text.contains("nav.scrollLeft += tab.left - box.left"));

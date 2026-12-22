@@ -76,8 +76,13 @@ const measure = () => {
     const links = [...trail.querySelectorAll("a")];
     const last = links[links.length - 1];
     const tops = new Set(links.map((a) => Math.round(box(a).top)));
+    // Une ligne = tous les niveaux sur la même rangée. Le padding vertical des
+    // liens (leur cible tactile) épaissit le fil sans le replier : la rangée
+    // se compte sur les hauts des liens, pas sur la hauteur du fil.
+    const lineHeight = parseFloat(cs(trail).lineHeight);
+    const rows = new Set(links.map((a) => Math.round(box(a).top / lineHeight)));
     out.trail = {
-      lines: Math.round(box(trail).height / parseFloat(cs(trail).lineHeight)),
+      lines: rows.size,
       distinctTops: tops.size,
       whiteSpace: cs(trail).whiteSpace,
       lastTextOverflow: cs(last).textOverflow,
