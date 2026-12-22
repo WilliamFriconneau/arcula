@@ -268,7 +268,7 @@ async fn the_authorize_flow_says_the_current_name() {
         .unwrap();
     let (_, _, body) = read(response).await;
     let metadata: Value = serde_json::from_str(&body).unwrap();
-    assert_eq!(metadata["resource_name"], "Loculus Scribe");
+    assert_eq!(metadata["resource_name"], "Scribe");
 
     // The screens themselves never present the old name as the asking service.
     let response = app
@@ -313,7 +313,7 @@ async fn key_pages_follow_the_browser_language() {
     assert!(html.contains("New key"), "{html}");
     assert!(html.contains("the old one stays active until it is revoked or expires"));
     assert!(html.contains("Back to Connections"));
-    assert!(html.contains("Loculus Scribe: new key"));
+    assert!(html.contains("Scribe: new key"));
     assert!(html.contains("<html lang=\"en\">"));
     assert_eq!(headers["content-language"], "en");
     assert!(!html.contains("Nouvelle clé"));
@@ -323,7 +323,7 @@ async fn key_pages_follow_the_browser_language() {
     assert!(html.contains("Nouvelle clé"), "{html}");
     assert!(html.contains("l'ancienne reste active jusqu'à sa révocation ou sa date de fin"));
     assert!(html.contains("Retour à Connexions"));
-    assert!(html.contains("Loculus Scribe — nouvelle clé"));
+    assert!(html.contains("Scribe — nouvelle clé"));
     assert!(html.contains("<html lang=\"fr\">"));
     assert_eq!(headers["content-language"], "fr");
 

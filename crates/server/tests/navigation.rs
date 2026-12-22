@@ -197,7 +197,7 @@ async fn account_settings_and_setup_follow_the_browser_language() {
         ("/account", f.admin.as_str(), "Identity and password", "Identité et mot de passe"),
         ("/settings", f.admin.as_str(), "Server settings", "Paramètres du serveur"),
         ("/setup", f.admin.as_str(), "Choose where to store your memory.", "Choisissez où vit votre mémoire."),
-        ("/", "", "Connect Loculus Scribe to your AI", "Brancher Loculus Scribe à votre IA"),
+        ("/", "", "Connect Scribe to your AI", "Brancher Scribe à votre IA"),
     ] {
         for (requested, lang, label) in [
             (Some("en-GB"), "en", english),
@@ -215,6 +215,25 @@ async fn account_settings_and_setup_follow_the_browser_language() {
             if route == "/" {
                 assert!(!html.contains("<nav"), "the public page has no account navigation");
             }
+        }
+    }
+}
+
+/// The product is called Scribe: its former name stays only in technical identifiers (lowercase).
+#[tokio::test]
+async fn pages_only_use_the_current_product_name() {
+    let f = fixture();
+    let public = ["/", "/login", "/login/key", "/login/recovery", "/brancher", "/missing-page"];
+    let private = [
+        "/app", "/account", "/settings", "/setup", "/storage", "/connexions", "/providers", "/voice", "/aide",
+        "/set-password", "/admin", "/regles", "/users", "/import", "/janitor", "/journal", "/app/bases", "/app/files",
+        "/app/dashboards", "/app/search?q=note", "/account/2fa", "/onboarding", "/missing-page",
+    ];
+    let routes = public.map(|route| (route, "")).into_iter().chain(private.map(|route| (route, f.admin.as_str())));
+    for (route, cookie) in routes {
+        for language in ["fr", "en"] {
+            let (_, _, html) = get_language(&f, route, cookie, Some(language)).await;
+            assert!(!html.contains("Arcula"), "{route} ({language}) shows the former name");
         }
     }
 }

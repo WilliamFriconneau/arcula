@@ -6,7 +6,7 @@ use clap::{Parser, Subcommand};
 use serde_json::{json, Value};
 
 #[derive(Parser)]
-#[command(name = "arcula", version, about = "Loculus Scribe — personal memory server")]
+#[command(name = "arcula", version, about = "Scribe — personal memory server")]
 pub struct Cli {
     /// Database file. Defaults to the data directory of this OS.
     #[arg(long, global = true, env = "ARCULA_DB")]
@@ -47,14 +47,14 @@ pub enum Command {
     },
     /// Check the journal hash chain.
     Verify,
-    /// Connect this machine to an Arcula instance.
+    /// Connect this machine to a Scribe instance.
     Login {
         url: String,
         /// API key; asked on the terminal when omitted.
         #[arg(long)]
         key: Option<String>,
     },
-    /// Import an Arcula export (folder) into an account.
+    /// Import a Scribe export (folder) into an account.
     Import {
         path: PathBuf,
         #[arg(long)]

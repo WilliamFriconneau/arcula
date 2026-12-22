@@ -36,7 +36,7 @@ pub fn render(bin: &Path, data: &Path, listen: &str) -> String {
 
     format!(
         r#"[Unit]
-Description=Loculus Scribe memory server
+Description=Scribe memory server
 After=network-online.target
 
 [Service]

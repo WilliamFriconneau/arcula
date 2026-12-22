@@ -80,5 +80,5 @@ curl http://127.0.0.1:8791/healthz
 
 Avec une base SQLCipher et une puce TPM 2.0, le service peut se déverrouiller
 seul au démarrage. Voir [tpm.md](tpm.md) : `arcula tpm status`, `enroll`,
-`disable`, `reenroll`, et `arcula unlock` en secours. Arcula ne modifie ni le
+`disable`, `reenroll`, et `arcula unlock` en secours. Scribe ne modifie ni le
 démarrage, ni le chargeur, ni LUKS.

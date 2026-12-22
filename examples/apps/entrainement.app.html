@@ -74,7 +74,7 @@ ol.list li>button{min-width:44px;min-height:44px}
 .tag{font-size:.75rem;border:1px solid currentColor;border-radius:6px;padding:0 .3rem;margin-left:.3rem}
 label.check{display:flex;gap:.6rem;align-items:center;min-height:44px}
 label.check input{width:1.4rem;height:1.4rem}
-/* Interface mobile, branchée sur les données Arcula */
+/* Interface mobile, branchée sur les données Scribe */
 :root{--p-card2:color-mix(in srgb,var(--card) 82%,var(--ink) 10%);--p-t1:var(--ink);--p-bg:var(--bg);--p-t2:var(--muted);--p-green:#15803d;--p-orange:#b45309;--p-blue:#1d4ed8;--p-red:var(--bad);--p-t3:color-mix(in srgb,var(--muted) 65%,transparent);--p-sep:var(--line)}
 @media(prefers-color-scheme:dark){:root{--p-card2:#2c2c2e;--p-green:#30d158;--p-orange:#ff9f0a;--p-blue:#0a84ff;--p-red:#ff453a;--p-t3:rgba(235,235,245,.3)}}
 #today,#journal,#stats,#manage,#signes{padding-bottom:.5rem}
@@ -420,7 +420,7 @@ nav.tabs button.on{background:transparent;color:var(--p-blue);font-weight:500}
 <div id="rest" hidden></div>
 <div class="ash-bg" id="ash" onclick="if(event.target===this)this.classList.remove('on')"><div class="ash" id="ashc"></div><button class="ash-cancel" onclick="document.getElementById('ash').classList.remove('on')">Annuler</button></div>
 <script>
-// Stockage de l'appareil. Le cadre isolé d'Arcula (origine opaque) refuse localStorage :
+// Stockage de l'appareil. Le cadre isolé de Scribe (origine opaque) refuse localStorage :
 // on garde alors en mémoire le temps de la page, sans jamais lever d'erreur.
 const LS=(()=>{try{const s=window.localStorage;s.setItem('__t','1');s.removeItem('__t');return s}catch(e){const m=new Map();return{getItem:k=>m.has(k)?m.get(k):null,setItem:(k,v)=>{m.set(k,String(v))},removeItem:k=>{m.delete(k)}}}})();
 (()=>{
@@ -485,7 +485,7 @@ async function load(){
     let c=null;try{c=JSON.parse(LS.getItem(CK)||'null')}catch(_){}
     if(!c) throw e;
     ({B,bankRows,planRows,goals,log}=c);sleepBy=c.sleepBy||{};health=c.health||health;night=c.night||null;sync();overlay();
-    error='Hors ligne : séance reprise depuis le téléphone, envoi à Arcula au retour du réseau.';
+    error='Hors ligne : séance reprise depuis le téléphone, envoi à Scribe au retour du réseau.';
   }
   await applyRestDecisions();
   rows=setsOf(date);
@@ -503,7 +503,7 @@ async function load(){
   if(view==='session'&&rows.some(r=>r.values.statut===DONE)&&rows.some(r=>r.values.statut===TODO)) $('#today').scrollIntoView();
   flush();
 }
-// Les séries pas encore envoyées passent devant ce qu'Arcula renvoie.
+// Les séries pas encore envoyées passent devant ce que Scribe renvoie.
 function overlay(){
   for(const q of queue){
     const r=log.find(x=>x.id===q.id);
@@ -1162,7 +1162,7 @@ function finished(){
 
 const put=(list,r)=>{const i=list.findIndex(x=>x.id===r.replaced);if(i>=0)list[i]=r.row;else list.push(r.row)};
 const keep=r=>{put(rows,r);put(log,r)};
-// Hors ligne : chaque série est d'abord gardée sur le téléphone, puis envoyée à Arcula dès que possible.
+// Hors ligne : chaque série est d'abord gardée sur le téléphone, puis envoyée à Scribe dès que possible.
 const QK='entr-queue-v1', CK='entr-cache-v1', DK='entr-draft-v1', RK='entr-rest-v1';
 let queue=[];try{queue=JSON.parse(LS.getItem(QK)||'[]')}catch(e){}
 // Série en cours : la saisie non validée survit à une fermeture ou un rechargement de l'onglet.
@@ -2085,7 +2085,7 @@ ${pgPending()?`<button class="pg-card" disabled><span class="pg-ico">${ICON_PEN}
 <li><span class="pg-num" aria-hidden="true">2</span><span>Ouvrez l’IA de votre choix (ChatGPT, Claude, Gemini…), collez le texte, envoyez-le. Joignez-lui <span class="pg-nb">vous-même</span> votre programme, si vous en avez un. Le texte est long, c’est normal\u00a0: il contient les consignes pour l’IA.</span></li>
 <li><span class="pg-num" aria-hidden="true">3</span><span>Collez sa réponse dans Robustus. Vous relirez le programme avant de l’enregistrer.</span></li>
 </ol>
-<p class="pg-foot">${ICON_SHIELD}<span>Votre programme sera enregistré ici, dans Arcula, votre coffre de données. Robustus n’envoie rien à l’IA.</span></p>
+<p class="pg-foot">${ICON_SHIELD}<span>Votre programme sera enregistré ici, dans Scribe, votre coffre de données. Robustus n’envoie rien à l’IA.</span></p>
 ${has0?'':`<button class="pg-link pg-quiet" data-act="pg-skip">Voir mes séances sans programme</button>`}</div>`;
 }
 const MAT=['Salle de sport complète','Haltères et banc','Barre et rack','Poids du corps seulement','Élastiques'];
@@ -2204,14 +2204,14 @@ function pgPreview(){
 ${pgNotes(r.warn)}
 ${seances.map(s=>{const g=r.lines.map((v,i)=>[v,i]).filter(([v])=>v.seance===s);return `<h2 class="cal-h">${esc(s)} · ${pl(g.length,'exercice','exercices')}</h2><div class="pg-list">${g.map(([v,i])=>rows(v,i)).join('')}</div>`}).join('')}${gone}${newOnly}
 ${r.man.length?`<h2 class="cal-h">${manTitle}</h2><div class="pg-notes"><ul>${r.man.map(x=>`<li>${esc(x)}</li>`).join('')}</ul></div>`:''}
-<div class="card pg-confirm">${r.hasProg&&old?`<p>Votre programme actuel (${pl(old,'ligne','lignes')}) sera retiré. Arcula en garde une trace dans son historique ; Robustus ne permet pas de le restaurer.</p>`:''}<p>Aucun exercice de votre banque (la liste de vos exercices) n’est supprimé.</p>${r.hasProg?`<p>Les nouvelles lignes sont enregistrées d’abord, l’ancien programme est retiré ensuite. Si une étape échoue, l’application indique ce qui est fait et ce qui reste.</p>`:''}</div>
+<div class="card pg-confirm">${r.hasProg&&old?`<p>Votre programme actuel (${pl(old,'ligne','lignes')}) sera retiré. Scribe en garde une trace dans son historique ; Robustus ne permet pas de le restaurer.</p>`:''}<p>Aucun exercice de votre banque (la liste de vos exercices) n’est supprimé.</p>${r.hasProg?`<p>Les nouvelles lignes sont enregistrées d’abord, l’ancien programme est retiré ensuite. Si une étape échoue, l’application indique ce qui est fait et ce qui reste.</p>`:''}</div>
 <p class="pg-msg" id="pg-net" role="alert">${esc(PG.zeroErr)}</p>
 <button class="primary big" data-act="pg-apply" style="margin-top:6px">${esc(btn)}</button>${r.hasProg&&old?'<button class="big" data-act="pg-back" style="margin-top:8px">Annuler</button>':''}</div>`;
 }
 function pgZero(){
   const n=programme.length;
   return `<div class="cal pg">${pgBack('Retour')}<h1>Repartir d’un programme vide ?</h1>
-<p class="pg-p">Votre programme actuel (${pl(n,'ligne','lignes')}) sera retiré. Arcula en garde une trace dans son historique ; Robustus ne permet pas de le restaurer.</p>
+<p class="pg-p">Votre programme actuel (${pl(n,'ligne','lignes')}) sera retiré. Scribe en garde une trace dans son historique ; Robustus ne permet pas de le restaurer.</p>
 <p class="pg-p">Aucun exercice de votre banque (la liste de vos exercices) n’est supprimé.</p>
 <p class="pg-msg" id="pg-zerr" role="alert">${esc(PG.zeroErr)}</p>
 <button class="primary big" data-act="pg-zerogo" style="margin-top:6px">Repartir d’un programme vide</button><button class="big" data-act="pg-back" style="margin-top:8px">Annuler</button></div>`;
@@ -2230,7 +2230,7 @@ function pgDone(){
   if(R.ok){
     const prog=R.lines>0;
     return `<div class="cal pg"><h1 role="status">${prog?`Programme ${R.hadOld?'remplacé':'enregistré'} (${pl(R.lines,'ligne','lignes')})`:'Banque mise à jour'}</h1>
-${prog?`<p class="pg-p">Votre nouveau programme est enregistré dans Arcula.${R.hadOld?` L’ancien programme (${pl(R.oldN,'ligne','lignes')}) est retiré ; Arcula en garde une trace dans son historique.`:''}</p>`:''}${nb}
+${prog?`<p class="pg-p">Votre nouveau programme est enregistré dans Scribe.${R.hadOld?` L’ancien programme (${pl(R.oldN,'ligne','lignes')}) est retiré ; Scribe en garde une trace dans son historique.`:''}</p>`:''}${nb}
 <p class="pg-p">${prog?'Votre programme est prêt. Touchez «\u00a0Voir mon programme\u00a0» pour le relire, ou «\u00a0Voir mes séances\u00a0» pour commencer.':'Ces exercices sont dans le Dossier, rubrique Banque d’exercices.'}</p>
 <button class="primary big" data-act="pg-see">${prog?'Voir mon programme':'Voir ma banque'}</button><button class="big" data-act="pg-cal" style="margin-top:8px">Voir mes séances</button></div>`;
   }
@@ -2240,7 +2240,7 @@ ${R.stage===2?`<p class="pg-p">${R.n>0?`${pl(R.n,'ligne avait','lignes avaient')
   const done=R.act>=R.lines&&R.ret>=R.oldN;
   if(done)return `<div class="cal pg"><h1>Remplacement fait</h1><p class="pg-p">Le remplacement est fait, mais l’affichage n’a pas pu être actualisé. Vérifiez votre connexion, puis touchez «\u00a0Actualiser\u00a0».</p>${nb}
 <button class="primary big" data-act="pg-actualiser">Actualiser</button><button class="big" data-act="pg-see" style="margin-top:8px">Voir le Dossier</button></div>`;
-  return `<div class="cal pg"><h1>Remplacement à terminer</h1><p class="pg-p">Le remplacement n’est pas terminé.</p><p class="pg-p">Rien n’est perdu\u00a0: les nouvelles lignes sont enregistrées dans Arcula.</p><p class="pg-p">En attendant, l’ancien et le nouveau programme sont tous les deux actifs. Vous pouvez continuer vos séances : le programme affiché peut mélanger les anciens et les nouveaux exercices.</p>
+  return `<div class="cal pg"><h1>Remplacement à terminer</h1><p class="pg-p">Le remplacement n’est pas terminé.</p><p class="pg-p">Rien n’est perdu\u00a0: les nouvelles lignes sont enregistrées dans Scribe.</p><p class="pg-p">En attendant, l’ancien et le nouveau programme sont tous les deux actifs. Vous pouvez continuer vos séances : le programme affiché peut mélanger les anciens et les nouveaux exercices.</p>
 <p class="pg-p">Fait\u00a0: ${R.act} sur ${R.lines} nouvelles lignes actives, ${R.ret} sur ${R.oldN} anciennes lignes retirées.</p><p class="pg-p">Reste\u00a0: ${R.lines-R.act} à activer, ${R.oldN-R.ret} à retirer.</p>${nb}
 <button class="primary big" data-act="pg-resume">Terminer le remplacement</button><button class="big" data-act="pg-see" style="margin-top:8px">Voir le Dossier</button></div>`;
 }
