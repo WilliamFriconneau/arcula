@@ -10,9 +10,9 @@ ici="$(pwd)"
 racine="$(cd ../.. && pwd)"
 banc="$(mktemp -d)"
 audio="$banc/reunion.wav"
-dossier="$banc/Mes notes"
 reunions="$banc/Mes reunions"
-mkdir "$dossier" "$reunions"
+mkdir "$reunions"
+for qui in fr-clair fr-sombre en-clair en-sombre; do mkdir -p "$banc/$qui/Mes notes"; done
 ffmpeg -loglevel error -f lavfi -i "sine=frequency=440:duration=120" -ar 48000 -ac 2 "$audio"
 
 # What the other side says in the meetings of the trial, and a small speech
@@ -50,7 +50,7 @@ rm -rf build/essai.xcresult build/captures
 fin=0
 TEST_RUNNER_SCRIBE_BASE="$SCRIBE_BASE" TEST_RUNNER_SCRIBE_KEY="$SCRIBE_KEY" \
   TEST_RUNNER_SCRIBE_LOGIN="$SCRIBE_LOGIN" TEST_RUNNER_SCRIBE_PASSWORD="$SCRIBE_PASSWORD" \
-  TEST_RUNNER_SCRIBE_AUDIO="$audio" TEST_RUNNER_SCRIBE_FOLDER="$dossier" \
+  TEST_RUNNER_SCRIBE_AUDIO="$audio" TEST_RUNNER_SCRIBE_FOLDERS="$banc" \
   TEST_RUNNER_SCRIBE_FOLDER_REUNIONS="$reunions" TEST_RUNNER_SCRIBE_VOICE="$voix" TEST_RUNNER_SCRIBE_MODEL="$modele" \
   xcodebuild test -project "Loculus Scribe.xcodeproj" -scheme "Loculus Scribe" \
   -destination "platform=macOS" -derivedDataPath build -resultBundlePath build/essai.xcresult \
@@ -75,13 +75,16 @@ until curl -sf "$SCRIBE_BASE/mcp" -H "Authorization: Bearer $SCRIBE_KEY" -H "Con
 done
 echo "== Ok : l'audio déposé est arrivé en note =="
 
-# Without a server: one note and its audio, whole, in the folder.
-note="$(find "$dossier" -name '*reunion.md')"
-[ -f "$note" ] && grep -q '^# reunion$' "$note" && cmp "$audio" "${note%.md}.wav" || {
-  echo "la note du dossier manque ou son audio diffère" >&2
-  find "$dossier" >&2
-  exit 1
-}
+# Without a server: one note and its audio, whole, in each folder.
+for qui in fr-clair fr-sombre en-clair en-sombre; do
+  dossier="$banc/$qui/Mes notes"
+  note="$(find "$dossier" -name '*reunion.md')"
+  [ -f "$note" ] && grep -q '^# reunion$' "$note" && cmp "$audio" "${note%.md}.wav" || {
+    echo "la note du dossier manque ou son audio diffère ($qui)" >&2
+    find "$dossier" >&2
+    exit 1
+  }
+done
 echo "== Ok : l'audio déposé est une note du dossier =="
 
 # The meetings kept here: their words written, their sound gone.

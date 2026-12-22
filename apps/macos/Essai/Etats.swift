@@ -33,7 +33,7 @@ final class États: Essai {
         capture("e1-echecs-et-attentes")
 
         // A waiting file is asked about before it goes.
-        let supprimer = app.windows.buttons[mot("Supprimer l'envoi de trop-long.wav", "Delete the upload of trop-long.wav")].firstMatch
+        let supprimer = app.windows.buttons[mot("Supprimer l’envoi de trop-long.wav", "Delete the upload of trop-long.wav")].firstMatch
         attendre(supprimer)
         cliquer(supprimer)
         let annuler = bouton("Annuler", "Cancel")

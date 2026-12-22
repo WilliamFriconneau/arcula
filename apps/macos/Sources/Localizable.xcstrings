@@ -21,7 +21,7 @@
         }
       }
     },
-    "%@ répond, mais ce n'est pas un serveur Scribe. Vérifiez l'adresse.": {
+    "%@ répond, mais ce n’est pas un serveur Scribe. Vérifiez l’adresse.": {
       "localizations": {
         "en": {
           "stringUnit": {
@@ -151,7 +151,7 @@
         }
       }
     },
-    "Arrêter l'enregistrement": {
+    "Arrêter l’enregistrement": {
       "localizations": {
         "en": {
           "stringUnit": {
@@ -161,7 +161,7 @@
         }
       }
     },
-    "Arrêter l'enregistrement et quitter ?": {
+    "Arrêter l’enregistrement et quitter ?": {
       "localizations": {
         "en": {
           "stringUnit": {
@@ -181,12 +181,22 @@
         }
       }
     },
-    "Aucun son de l'appel pour l'instant : seul le micro est enregistré.": {
+    "Aucun son de l’appel pour l’instant : seul le micro est enregistré.": {
       "localizations": {
         "en": {
           "stringUnit": {
             "state": "translated",
             "value": "No sound from the call so far: only the microphone is being recorded."
+          }
+        }
+      }
+    },
+    "Aucun son n’a été reçu : il n’y a rien à garder.": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "No sound was received: there is nothing to keep."
           }
         }
       }
@@ -211,7 +221,7 @@
         }
       }
     },
-    "Autoriser l'enregistrement du son dans les Réglages Système": {
+    "Autoriser l’enregistrement du son dans les Réglages Système": {
       "localizations": {
         "en": {
           "stringUnit": {
@@ -231,7 +241,7 @@
         }
       }
     },
-    "Avec l'icône, Scribe reste ouvert quand vous fermez sa fenêtre et remarque vos appels.": {
+    "Avec l’icône, Scribe reste ouvert quand vous fermez sa fenêtre et remarque vos appels.": {
       "localizations": {
         "en": {
           "stringUnit": {
@@ -261,7 +271,7 @@
         }
       }
     },
-    "Ces envois ne partiront pas : %lld. Ceux enregistrés avec le micro n'existent pas ailleurs : ils seront perdus.": {
+    "Ces envois ne partiront pas : %lld. Ceux enregistrés avec le micro n’existent pas ailleurs : ils seront perdus.": {
       "localizations": {
         "en": {
           "stringUnit": {
@@ -271,7 +281,7 @@
         }
       }
     },
-    "Ces fichiers ne partiront pas : %lld. Vos fichiers d'origine ne sont pas touchés.": {
+    "Ces fichiers ne partiront pas : %lld. Vos fichiers d’origine ne sont pas touchés.": {
       "localizations": {
         "en": {
           "stringUnit": {
@@ -281,22 +291,12 @@
         }
       }
     },
-    "Cette adresse n'est pas valable : elle doit commencer par https://.": {
+    "Cette adresse n’est pas valable : elle doit commencer par https://.": {
       "localizations": {
         "en": {
           "stringUnit": {
             "state": "translated",
             "value": "This address is not valid: it must start with https://."
-          }
-        }
-      }
-    },
-    "Cette clé n'est pas reconnue. Copiez-la de nouveau, ou créez-en une autre.": {
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "This key is not recognized. Copy it again, or create another one."
           }
         }
       }
@@ -307,6 +307,16 @@
           "stringUnit": {
             "state": "translated",
             "value": "This key only allows dictation. Let it deposit notes too, or create another one."
+          }
+        }
+      }
+    },
+    "Cette clé n’est pas reconnue. Copiez-la de nouveau, ou créez-en une autre.": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "This key is not recognized. Copy it again, or create another one."
           }
         }
       }
@@ -421,7 +431,7 @@
         }
       }
     },
-    "Clés d'accès": {
+    "Clés d’accès": {
       "localizations": {
         "en": {
           "stringUnit": {
@@ -491,7 +501,7 @@
         }
       }
     },
-    "En attente : ce Mac n'a plus la place d'écrire. Libérez de l'espace, puis réessayez.": {
+    "En attente : ce Mac n’a plus la place d’écrire. Libérez de l’espace, puis réessayez.": {
       "localizations": {
         "en": {
           "stringUnit": {
@@ -511,7 +521,7 @@
         }
       }
     },
-    "En attente : le serveur a un problème. L'envoi reprendra tout seul.": {
+    "En attente : le serveur a un problème. L’envoi reprendra tout seul.": {
       "localizations": {
         "en": {
           "stringUnit": {
@@ -521,22 +531,12 @@
         }
       }
     },
-    "En attente : le serveur ne répond pas. L'envoi reprendra tout seul.": {
+    "En attente : le serveur ne répond pas. L’envoi reprendra tout seul.": {
       "localizations": {
         "en": {
           "stringUnit": {
             "state": "translated",
             "value": "Waiting: the server is not answering. Sending will resume on its own."
-          }
-        }
-      }
-    },
-    "En attente d'envoi": {
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Waiting to be sent"
           }
         }
       }
@@ -551,12 +551,22 @@
         }
       }
     },
+    "En attente d’envoi": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Waiting to be sent"
+          }
+        }
+      }
+    },
     "Enregistrement arrêté": {
       "localizations": {
         "en": {
           "stringUnit": {
             "state": "translated",
-            "value": "Recording stopped"
+            "value": "Recording Stopped"
           }
         }
       }
@@ -567,6 +577,16 @@
           "stringUnit": {
             "state": "translated",
             "value": "Recording started"
+          }
+        }
+      }
+    },
+    "Enregistrement vide": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Empty Recording"
           }
         }
       }
@@ -591,12 +611,12 @@
         }
       }
     },
-    "Enregistrer le micro et le son de l'appel": {
+    "Enregistrer le micro et le son de l’appel": {
       "localizations": {
         "en": {
           "stringUnit": {
             "state": "translated",
-            "value": "Record the microphone and the call's sound"
+            "value": "Record the microphone and the call’s sound"
           }
         }
       }
@@ -691,7 +711,7 @@
         }
       }
     },
-    "Garder l'audio après la transcription": {
+    "Garder l’audio après la transcription": {
       "localizations": {
         "en": {
           "stringUnit": {
@@ -721,7 +741,7 @@
         }
       }
     },
-    "Il manque le droit d'ajouter des notes. Réessayez et laissez cette case cochée.": {
+    "Il manque le droit d’ajouter des notes. Réessayez et laissez cette case cochée.": {
       "localizations": {
         "en": {
           "stringUnit": {
@@ -731,7 +751,7 @@
         }
       }
     },
-    "Il reste moins de 3 Go sur ce Mac : libérez de la place avant d'enregistrer une réunion.": {
+    "Il reste moins de 3 Go sur ce Mac : libérez de la place avant d’enregistrer une réunion.": {
       "localizations": {
         "en": {
           "stringUnit": {
@@ -761,76 +781,6 @@
         }
       }
     },
-    "L'accès a été refusé dans le navigateur. Réessayez et choisissez « Autoriser ».": {
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Access was denied in the browser. Try again and choose “Allow”."
-          }
-        }
-      }
-    },
-    "L'audio part sur %@, qui le transcrit. Vos notes y sont gardées.": {
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Audio goes to %@, which transcribes it. Your notes are kept there."
-          }
-        }
-      }
-    },
-    "L'audio part à l'adresse que vous indiquez. Ce serveur le transcrit et garde vos notes.": {
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Audio goes to the address you give. That server transcribes it and keeps your notes."
-          }
-        }
-      }
-    },
-    "L'audio reste sur ce Mac et sera repris à la prochaine ouverture de Scribe.": {
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "The audio stays on this Mac and will be picked up the next time you open Scribe."
-          }
-        }
-      }
-    },
-    "L'enregistrement est vide : il n'a pas été gardé.": {
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "The recording is empty: it was not kept."
-          }
-        }
-      }
-    },
-    "L'enregistrement n'a pas été gardé": {
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "The recording was not kept"
-          }
-        }
-      }
-    },
-    "L'enregistrement s'est arrêté : le disque de ce Mac est plein. Ce qui a été dit avant est gardé.": {
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "The recording stopped: this Mac's disk is full. What was said before is kept."
-          }
-        }
-      }
-    },
     "La connexion a expiré. Vos fichiers sont conservés ici.": {
       "localizations": {
         "en": {
@@ -841,7 +791,7 @@
         }
       }
     },
-    "La connexion n'a pas abouti. Réessayez.": {
+    "La connexion n’a pas abouti. Réessayez.": {
       "localizations": {
         "en": {
           "stringUnit": {
@@ -851,17 +801,27 @@
         }
       }
     },
-    "La durée de conservation de l'audio se choisit dans les réglages de votre serveur.": {
+    "La durée de conservation de l’audio se choisit dans les réglages de votre serveur.": {
       "localizations": {
         "en": {
           "stringUnit": {
             "state": "translated",
-            "value": "How long the audio is kept is set in your server's settings."
+            "value": "How long the audio is kept is set in your server’s settings."
           }
         }
       }
     },
-    "La page de connexion n'a pas pu s'ouvrir. Vérifiez votre navigateur par défaut, puis réessayez.": {
+    "La note n’a pas été créée": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "The Note Was Not Created"
+          }
+        }
+      }
+    },
+    "La page de connexion n’a pas pu s’ouvrir. Vérifiez votre navigateur par défaut, puis réessayez.": {
       "localizations": {
         "en": {
           "stringUnit": {
@@ -881,6 +841,16 @@
         }
       }
     },
+    "Le disque de ce Mac est plein. Ce qui a été dit avant est gardé.": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "This Mac’s disk is full. What was said before is kept."
+          }
+        }
+      }
+    },
     "Le micro est refusé": {
       "localizations": {
         "en": {
@@ -891,22 +861,12 @@
         }
       }
     },
-    "Le micro n'a pas pu être ouvert. Réessayez, et si cela persiste, vérifiez le micro de ce Mac.": {
+    "Le micro n’a pas pu être ouvert. Réessayez, et si cela persiste, vérifiez le micro de ce Mac.": {
       "localizations": {
         "en": {
           "stringUnit": {
             "state": "translated",
-            "value": "The microphone could not be opened. Try again, and if it persists, check this Mac's microphone."
-          }
-        }
-      }
-    },
-    "Le serveur n'a pas pu prendre ce fichier. L'envoi reprendra tout seul.": {
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "The server could not take this file. Sending will resume on its own."
+            "value": "The microphone could not be opened. Try again, and if it persists, check this Mac’s microphone."
           }
         }
       }
@@ -921,7 +881,17 @@
         }
       }
     },
-    "Le trousseau du Mac n'a pas pu garder la connexion. Déverrouillez-le, puis réessayez.": {
+    "Le serveur n’a pas pu prendre ce fichier. L’envoi reprendra tout seul.": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "The server could not take this file. Sending will resume on its own."
+          }
+        }
+      }
+    },
+    "Le trousseau du Mac n’a pas pu garder la connexion. Déverrouillez-le, puis réessayez.": {
       "localizations": {
         "en": {
           "stringUnit": {
@@ -954,12 +924,62 @@
         }
       }
     },
+    "L’accès a été refusé dans le navigateur. Réessayez et choisissez « Autoriser ».": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Access was denied in the browser. Try again and choose “Allow”."
+          }
+        }
+      }
+    },
+    "L’audio part sur %@, qui le transcrit. Vos notes y sont gardées.": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Audio goes to %@, which transcribes it. Your notes are kept there."
+          }
+        }
+      }
+    },
+    "L’audio part à l’adresse que vous indiquez. Ce serveur le transcrit et garde vos notes.": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Audio goes to the address you give. That server transcribes it and keeps your notes."
+          }
+        }
+      }
+    },
+    "L’audio reste sur ce Mac et sera repris à la prochaine ouverture de Scribe.": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "The audio stays on this Mac and will be picked up the next time you open Scribe."
+          }
+        }
+      }
+    },
     "MP3, M4A, AAC, WAV, AIFF, FLAC, OGG, OPUS, CAF ou AMR": {
       "localizations": {
         "en": {
           "stringUnit": {
             "state": "translated",
             "value": "MP3, M4A, AAC, WAV, AIFF, FLAC, OGG, OPUS, CAF or AMR"
+          }
+        }
+      }
+    },
+    "Micro indisponible": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Microphone Unavailable"
           }
         }
       }
@@ -1034,7 +1054,7 @@
         }
       }
     },
-    "Ouvrir Scribe à l'ouverture de session": {
+    "Ouvrir Scribe à l’ouverture de session": {
       "localizations": {
         "en": {
           "stringUnit": {
@@ -1114,6 +1134,16 @@
         }
       }
     },
+    "Pas assez de place": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Not Enough Space"
+          }
+        }
+      }
+    },
     "Pas de note : aucune parole dans cet enregistrement.": {
       "localizations": {
         "en": {
@@ -1124,7 +1154,7 @@
         }
       }
     },
-    "Pas de note : le serveur n'a pas pu transcrire ce fichier. Vérifiez qu'il s'écoute bien, puis déposez-le de nouveau.": {
+    "Pas de note : le serveur n’a pas pu transcrire ce fichier. Vérifiez qu’il s’écoute bien, puis déposez-le de nouveau.": {
       "localizations": {
         "en": {
           "stringUnit": {
@@ -1154,7 +1184,7 @@
         }
       }
     },
-    "Proposer d'enregistrer quand un appel commence": {
+    "Proposer d’enregistrer quand un appel commence": {
       "localizations": {
         "en": {
           "stringUnit": {
@@ -1164,7 +1194,7 @@
         }
       }
     },
-    "Préparation de l'enregistrement…": {
+    "Préparation de l’enregistrement…": {
       "localizations": {
         "en": {
           "stringUnit": {
@@ -1264,7 +1294,7 @@
         }
       }
     },
-    "Réessayer l'envoi de %@": {
+    "Réessayer l’envoi de %@": {
       "localizations": {
         "en": {
           "stringUnit": {
@@ -1304,7 +1334,7 @@
         }
       }
     },
-    "Réunion %@ en cours d'enregistrement": {
+    "Réunion %@ en cours d’enregistrement": {
       "localizations": {
         "en": {
           "stringUnit": {
@@ -1324,7 +1354,7 @@
         }
       }
     },
-    "Réunion en cours d'enregistrement": {
+    "Réunion en cours d’enregistrement": {
       "localizations": {
         "en": {
           "stringUnit": {
@@ -1344,7 +1374,7 @@
         }
       }
     },
-    "Saisir l'adresse…": {
+    "Saisir l’adresse…": {
       "localizations": {
         "en": {
           "stringUnit": {
@@ -1374,7 +1404,7 @@
         }
       }
     },
-    "Scribe en fera une note écrite, que vous pourrez ouvrir ici dès qu'elle est prête.": {
+    "Scribe en fera une note écrite, que vous pourrez ouvrir ici dès qu’elle est prête.": {
       "localizations": {
         "en": {
           "stringUnit": {
@@ -1384,7 +1414,7 @@
         }
       }
     },
-    "Scribe regarde quelle app utilise le micro, sans rien écouter. L'enregistrement s'arrête à la fin de l'appel, ou après 3 minutes de silence.": {
+    "Scribe regarde quelle app utilise le micro, sans rien écouter. L’enregistrement s’arrête à la fin de l’appel, ou après 3 minutes de silence.": {
       "localizations": {
         "en": {
           "stringUnit": {
@@ -1474,7 +1504,7 @@
         }
       }
     },
-    "Supprimer l'envoi ?": {
+    "Supprimer l’envoi ?": {
       "localizations": {
         "en": {
           "stringUnit": {
@@ -1484,7 +1514,7 @@
         }
       }
     },
-    "Supprimer l'envoi de %@": {
+    "Supprimer l’envoi de %@": {
       "localizations": {
         "en": {
           "stringUnit": {
@@ -1494,7 +1524,7 @@
         }
       }
     },
-    "Supprimer l'envoi…": {
+    "Supprimer l’envoi…": {
       "localizations": {
         "en": {
           "stringUnit": {
@@ -1634,7 +1664,7 @@
         }
       }
     },
-    "Un fichier n'a pas été pris": {
+    "Un fichier n’a pas été pris": {
       "localizations": {
         "en": {
           "stringUnit": {
@@ -1674,7 +1704,7 @@
         }
       }
     },
-    "Vos notes et vos audios vont dans un dossier de votre choix. Ce Mac transcrit, rien n'est envoyé.": {
+    "Vos notes et vos audios vont dans un dossier de votre choix. Ce Mac transcrit, rien n’est envoyé.": {
       "localizations": {
         "en": {
           "stringUnit": {
@@ -1724,7 +1754,7 @@
         }
       }
     },
-    "Vos notes vont dans un dossier de ce Mac : ce serveur n'est pas utilisé en ce moment.": {
+    "Vos notes vont dans un dossier de ce Mac : ce serveur n’est pas utilisé en ce moment.": {
       "localizations": {
         "en": {
           "stringUnit": {
@@ -1744,7 +1774,7 @@
         }
       }
     },
-    "« %@ » a été déplacé, ou son disque n'est pas branché. Scribe n'y a rien supprimé.": {
+    "« %@ » a été déplacé, ou son disque n’est pas branché. Scribe n’y a rien supprimé.": {
       "localizations": {
         "en": {
           "stringUnit": {
@@ -1754,7 +1784,7 @@
         }
       }
     },
-    "« %@ » est vide : ce n'est pas un audio.": {
+    "« %@ » est vide : ce n’est pas un audio.": {
       "localizations": {
         "en": {
           "stringUnit": {
@@ -1764,87 +1794,7 @@
         }
       }
     },
-    "« %@ » n'a pas pu devenir une note. Son audio est gardé sur ce Mac, dans « %@ ».": {
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "“%1$@” could not become a note. Its audio is kept on this Mac, in “%2$@”."
-          }
-        }
-      }
-    },
-    "« %@ » n'a pas pu être lu ou copié. Vérifiez le fichier et la place sur le disque.": {
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "“%@” could not be read or copied. Check the file and the space on the disk."
-          }
-        }
-      }
-    },
-    "« %@ » n'a pas pu être rangé. Vérifiez la place sur le disque.": {
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "“%@” could not be stored. Check the space on the disk."
-          }
-        }
-      }
-    },
-    "« %@ » n'a pas pu être retiré.": {
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "“%@” could not be removed."
-          }
-        }
-      }
-    },
-    "« %@ » n'a pas été gardé : le dossier est en lecture seule.": {
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "“%@” was not kept: the folder is read-only."
-          }
-        }
-      }
-    },
-    "« %@ » n'a pas été gardé : le dossier est introuvable.": {
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "“%@” was not kept: the folder cannot be found."
-          }
-        }
-      }
-    },
-    "« %@ » n'est pas un fichier audio.": {
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "“%@” is not an audio file."
-          }
-        }
-      }
-    },
-    "« %@ » n'existe pas ailleurs : il sera perdu. Le serveur ne l'a pas encore pris.": {
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "“%@” does not exist anywhere else: it will be lost. The server has not taken it yet."
-          }
-        }
-      }
-    },
-    "« %@ » ne partira pas. Votre fichier d'origine n'est pas touché.": {
+    "« %@ » ne partira pas. Votre fichier d’origine n’est pas touché.": {
       "localizations": {
         "en": {
           "stringUnit": {
@@ -1854,7 +1804,87 @@
         }
       }
     },
-    "Écouter l'audio": {
+    "« %@ » n’a pas pu devenir une note. Son audio est gardé sur ce Mac, dans « %@ ».": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "“%1$@” could not become a note. Its audio is kept on this Mac, in “%2$@”."
+          }
+        }
+      }
+    },
+    "« %@ » n’a pas pu être lu ou copié. Vérifiez le fichier et la place sur le disque.": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "“%@” could not be read or copied. Check the file and the space on the disk."
+          }
+        }
+      }
+    },
+    "« %@ » n’a pas pu être rangé. Vérifiez la place sur le disque.": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "“%@” could not be stored. Check the space on the disk."
+          }
+        }
+      }
+    },
+    "« %@ » n’a pas pu être retiré.": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "“%@” could not be removed."
+          }
+        }
+      }
+    },
+    "« %@ » n’a pas été gardé : le dossier est en lecture seule.": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "“%@” was not kept: the folder is read-only."
+          }
+        }
+      }
+    },
+    "« %@ » n’a pas été gardé : le dossier est introuvable.": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "“%@” was not kept: the folder cannot be found."
+          }
+        }
+      }
+    },
+    "« %@ » n’est pas un fichier audio.": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "“%@” is not an audio file."
+          }
+        }
+      }
+    },
+    "« %@ » n’existe pas ailleurs : il sera perdu. Le serveur ne l’a pas encore pris.": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "“%@” does not exist anywhere else: it will be lost. The server has not taken it yet."
+          }
+        }
+      }
+    },
+    "Écouter l’audio": {
       "localizations": {
         "en": {
           "stringUnit": {

@@ -48,7 +48,7 @@ struct Lieux: View {
     var body: some View {
         Section {
             ligne(.mac, "Sur ce Mac", "laptopcomputer") {
-                Text("Vos notes et vos audios vont dans un dossier de votre choix. Ce Mac transcrit, rien n'est envoyé.")
+                Text("Vos notes et vos audios vont dans un dossier de votre choix. Ce Mac transcrit, rien n’est envoyé.")
                 if utilisé == .mac {
                     Text("Dossier : \(FileManager.default.displayName(atPath: dossier))")
                         .help(dossier)
@@ -59,7 +59,7 @@ struct Lieux: View {
                     : Button("Choisir un dossier…") { choisirUnDossier() }
             }
             ligne(.scribe, "Mon serveur Scribe", "server.rack") {
-                Text("L'audio part sur \(Session.nom(Session.adresseParDéfaut)), qui le transcrit. Vos notes y sont gardées.")
+                Text("L’audio part sur \(Session.nom(Session.adresseParDéfaut)), qui le transcrit. Vos notes y sont gardées.")
                 if enLigne {
                     Text("Terminez la connexion dans le navigateur.")
                 }
@@ -91,7 +91,7 @@ struct Lieux: View {
                 }
             }
             ligne(.autre, "Un autre serveur", "network") {
-                Text("L'audio part à l'adresse que vous indiquez. Ce serveur le transcrit et garde vos notes.")
+                Text("L’audio part à l’adresse que vous indiquez. Ce serveur le transcrit et garde vos notes.")
                 if connecté == .autre, let accès = session.accès {
                     Text("Adresse : \(accès.nom)")
                 }
@@ -101,7 +101,7 @@ struct Lieux: View {
                 }
                 connecté == .autre
                     ? Button("Changer…") { saisirUneAdresse() }
-                    : Button("Saisir l'adresse…") { saisirUneAdresse() }
+                    : Button("Saisir l’adresse…") { saisirUneAdresse() }
             }
         } header: {
             Text("Où garder vos notes ?")

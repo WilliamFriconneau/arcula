@@ -45,7 +45,13 @@ final class Réunion: ObservableObject {
     @Published private(set) var sansAppel = false
     /// The microphone was refused: how to change the answer.
     @Published var refusé = false
-    @Published var échec: String?
+    @Published var échec: Échec?
+
+    /// What went wrong, and what became of the words said.
+    struct Échec {
+        let titre: String
+        let détail: String
+    }
 
     /// A recording ended by itself or by hand: its call is over for the app.
     var finie: ((AppDAppel?) -> Void)?
@@ -85,8 +91,8 @@ final class Réunion: ObservableObject {
             } catch {
                 état = .repos
                 échec = error as? Refus == .place
-                    ? String(localized: "Il reste moins de 3 Go sur ce Mac : libérez de la place avant d'enregistrer une réunion.")
-                    : String(localized: "Le micro n'a pas pu être ouvert. Réessayez, et si cela persiste, vérifiez le micro de ce Mac.")
+                    ? Échec(titre: String(localized: "Pas assez de place"), détail: String(localized: "Il reste moins de 3 Go sur ce Mac : libérez de la place avant d’enregistrer une réunion."))
+                    : Échec(titre: String(localized: "Micro indisponible"), détail: String(localized: "Le micro n’a pas pu être ouvert. Réessayez, et si cela persiste, vérifiez le micro de ce Mac."))
             }
         }
     }
@@ -176,7 +182,10 @@ final class Réunion: ObservableObject {
         let maintenant = Date()
         if prise.moi.panne || prise.autres.panne || (Endroit.libre ?? .max) < RèglesDeRéunion.placePourContinuer {
             arrêter()
-            échec = String(localized: "L'enregistrement s'est arrêté : le disque de ce Mac est plein. Ce qui a été dit avant est gardé.")
+            échec = Échec(
+                titre: String(localized: "Enregistrement arrêté"),
+                détail: String(localized: "Le disque de ce Mac est plein. Ce qui a été dit avant est gardé.")
+            )
             return
         }
         // A headset came or went, or the device fell silent: a new file, on
@@ -262,9 +271,12 @@ final class Réunion: ObservableObject {
                     Vie.envoi.relancer()
                 }
             case .vide:
-                échec = String(localized: "L'enregistrement est vide : il n'a pas été gardé.")
+                échec = Échec(
+                    titre: String(localized: "Enregistrement vide"),
+                    détail: String(localized: "Aucun son n’a été reçu : il n’y a rien à garder.")
+                )
             case .ratée(let raison):
-                échec = raison
+                échec = Échec(titre: String(localized: "La note n’a pas été créée"), détail: raison)
             }
             Veille.partir()
         }
@@ -292,7 +304,7 @@ final class Réunion: ObservableObject {
                 if case ErreurDeSon.illisible = error {
                     try? Data().write(to: dossier.appendingPathComponent("illisible"))
                 }
-                return .ratée(String(localized: "« \(fiche.titre) » n'a pas pu devenir une note. Son audio est gardé sur ce Mac, dans « \(dossier.path) »."))
+                return .ratée(String(localized: "« \(fiche.titre) » n’a pas pu devenir une note. Son audio est gardé sur ce Mac, dans « \(dossier.path) »."))
             }
         }
         let ici = Réglages.modeDossier
@@ -301,9 +313,9 @@ final class Réunion: ObservableObject {
             : scribe_take_recording(Endroit.outbox, audio.path, fiche.titre)
         guard code == 0 else {
             let raison = ici ? Dossier.raison(code, fiche.titre) : nil
-            let attente = String(localized: "L'audio reste sur ce Mac et sera repris à la prochaine ouverture de Scribe.")
+            let attente = String(localized: "L’audio reste sur ce Mac et sera repris à la prochaine ouverture de Scribe.")
             return .ratée([
-                raison ?? String(localized: "« \(fiche.titre) » n'a pas pu être rangé. Vérifiez la place sur le disque."), attente,
+                raison ?? String(localized: "« \(fiche.titre) » n’a pas pu être rangé. Vérifiez la place sur le disque."), attente,
             ].joined(separator: " "))
         }
         // Held whole elsewhere: only now does its folder go.
@@ -320,13 +332,13 @@ struct BoutonRéunion: View {
 
     var body: some View {
         if réunion.état == .enregistre {
-            Button("Arrêter l'enregistrement", systemImage: "stop.circle.fill") { réunion.arrêter() }
+            Button("Arrêter l’enregistrement", systemImage: "stop.circle.fill") { réunion.arrêter() }
                 .labelStyle(.titleAndIcon)
-                .help("Arrêter l'enregistrement")
+                .help("Arrêter l’enregistrement")
         } else {
             Button("Enregistrer une réunion", systemImage: "record.circle") { réunion.démarrer(Vie.appels.appel) }
                 .labelStyle(.titleAndIcon)
-                .help("Enregistrer le micro et le son de l'appel")
+                .help("Enregistrer le micro et le son de l’appel")
                 .disabled(réunion.état == .ouverture)
         }
     }
@@ -355,7 +367,7 @@ struct BandeauRéunion: View {
             bandeau {
                 HStack(spacing: 8) {
                     ProgressView().controlSize(.small)
-                    Text("Préparation de l'enregistrement…")
+                    Text("Préparation de l’enregistrement…")
                     Spacer()
                 }
             }
@@ -372,7 +384,7 @@ struct BandeauRéunion: View {
                     if let app = réunion.app {
                         Text("Réunion \(app.nom)")
                     } else {
-                        Text("Réunion en cours d'enregistrement")
+                        Text("Réunion en cours d’enregistrement")
                     }
                     Text(réunion.début, style: .timer)
                         .monospacedDigit()
@@ -387,16 +399,16 @@ struct BandeauRéunion: View {
                     }
                 }
                 Button("Arrêter", systemImage: "stop.fill") { réunion.arrêter() }
-                    .accessibilityLabel("Arrêter l'enregistrement")
+                    .accessibilityLabel("Arrêter l’enregistrement")
             }
             if réunion.sansAppel {
                 HStack(alignment: .firstTextBaseline, spacing: 8) {
-                    Label("Aucun son de l'appel pour l'instant : seul le micro est enregistré.", systemImage: "exclamationmark.triangle.fill")
+                    Label("Aucun son de l’appel pour l’instant : seul le micro est enregistré.", systemImage: "exclamationmark.triangle.fill")
                         .symbolRenderingMode(.multicolor)
                         .fixedSize(horizontal: false, vertical: true)
                     Spacer()
                     Button("Autoriser…") { ouvrirRéglages("Privacy_ScreenCapture") }
-                        .accessibilityLabel("Autoriser l'enregistrement du son dans les Réglages Système")
+                        .accessibilityLabel("Autoriser l’enregistrement du son dans les Réglages Système")
                 }
                 .font(.callout)
             }

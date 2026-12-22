@@ -104,10 +104,10 @@ final class Dossier: ObservableObject {
     nonisolated static func raison(_ code: Int32, _ titre: String) -> String? {
         switch code {
         case 0: return nil
-        case 1: return String(localized: "« \(titre) » est vide : ce n'est pas un audio.")
-        case 4: return String(localized: "« \(titre) » n'a pas été gardé : le dossier est introuvable.")
-        case 5: return String(localized: "« \(titre) » n'a pas été gardé : le dossier est en lecture seule.")
-        default: return String(localized: "« \(titre) » n'a pas pu être lu ou copié. Vérifiez le fichier et la place sur le disque.")
+        case 1: return String(localized: "« \(titre) » est vide : ce n’est pas un audio.")
+        case 4: return String(localized: "« \(titre) » n’a pas été gardé : le dossier est introuvable.")
+        case 5: return String(localized: "« \(titre) » n’a pas été gardé : le dossier est en lecture seule.")
+        default: return String(localized: "« \(titre) » n’a pas pu être lu ou copié. Vérifiez le fichier et la place sur le disque.")
         }
     }
 }
@@ -146,7 +146,7 @@ struct DossierView: View {
                 }
             }
             .modifier(Dépôt(actif: dossier.notes != nil) { dossier.garder($0) })
-            .alert("Un fichier n'a pas été pris", isPresented: échoué) {
+            .alert("Un fichier n’a pas été pris", isPresented: échoué) {
                 Button("OK", role: .cancel) {}
             } message: {
                 Text(dossier.échec ?? "")
@@ -175,7 +175,7 @@ struct DossierView: View {
                     Image(systemName: "questionmark.folder")
                 }
             } description: {
-                Text("« \(nom) » a été déplacé, ou son disque n'est pas branché. Scribe n'y a rien supprimé.")
+                Text("« \(nom) » a été déplacé, ou son disque n’est pas branché. Scribe n’y a rien supprimé.")
             } actions: {
                 Button("Réessayer") { dossier.rafraîchir() }
                 Button("Choisir un autre dossier…") {
@@ -212,7 +212,7 @@ struct DossierView: View {
             if !visées.isEmpty {
                 Button("Ouvrir la note") { visées.forEach { dossier.ouvrir($0.fichier) } }
                 if visées.count == 1, let audio = visées[0].audio {
-                    Button("Écouter l'audio") { dossier.ouvrir(URL(fileURLWithPath: audio)) }
+                    Button("Écouter l’audio") { dossier.ouvrir(URL(fileURLWithPath: audio)) }
                 }
                 Divider()
                 Button("Afficher dans le Finder") {

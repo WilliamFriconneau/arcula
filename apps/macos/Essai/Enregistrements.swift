@@ -9,7 +9,7 @@ final class Enregistrements: Essai {
     private static let zoom = "us.zoom.xos"
 
     private func enregistrer() -> XCUIElement { bouton("Enregistrer une réunion", "Record Meeting") }
-    private func arrêter() -> XCUIElement { bouton("Arrêter l'enregistrement", "Stop Recording") }
+    private func arrêter() -> XCUIElement { bouton("Arrêter l’enregistrement", "Stop Recording") }
 
     func testRéunionFrançaisClair() throws { try réunion() }
     func testRéunionAnglaisSombre() throws { try réunion(anglais: true, sombre: true) }
@@ -70,7 +70,7 @@ final class Enregistrements: Essai {
         commencer.click()
         sleep(4)
         icône.click()
-        let finir = icône.menuItems["Arrêter l'enregistrement"]
+        let finir = icône.menuItems["Arrêter l’enregistrement"]
         attendre(finir)
         captureÉcran("m9-barre-en-cours")
         finir.click()
@@ -144,6 +144,53 @@ final class Enregistrements: Essai {
         attendre(texte(mot("Le micro est refusé", "Microphone Access Denied")), 10)
         capture("m11-micro-refuse")
         XCTAssertFalse(arrêter().exists)
+    }
+
+    /// macOS gives silence when the sound of the Mac was refused: said during
+    /// the call, with the way to allow it, and the microphone goes on.
+    func testLeSonDuMacRefuséSeDitFrançais() throws { try sonRefusé() }
+    func testLeSonDuMacRefuséSeDitAnglais() throws { try sonRefusé(anglais: true, sombre: true) }
+
+    private func sonRefusé(anglais: Bool = false, sombre: Bool = false) throws {
+        try lancer(anglais: anglais, sombre: sombre)
+        try entrerAvecLaClé()
+        factice("son-refuse")
+        relancer()
+        attendre(enregistrer())
+        tient(Self.zoom)
+        cliquer(bouton("Enregistrer", "Record"))
+        attendre(texte(mot("Aucun son de l’appel", "No sound from the call")), 50)
+        XCTAssertTrue(arrêter().exists)
+        capture("m15-son-du-mac-refuse")
+        cliquer(arrêter())
+        attendre(texte(mot("Réunion Zoom du", "Zoom meeting,")))
+        tient(nil)
+    }
+
+    /// Too little room to start, then none left on the way: what was said
+    /// before still becomes a note.
+    func testLeDisquePleinSeDitFrançais() throws { try disquePlein() }
+    func testLeDisquePleinSeDitAnglais() throws { try disquePlein(anglais: true, sombre: true) }
+
+    private func disquePlein(anglais: Bool = false, sombre: Bool = false) throws {
+        try lancer(anglais: anglais, sombre: sombre)
+        try entrerAvecLaClé()
+        factice("disque-plein")
+        relancer()
+        cliquer(enregistrer())
+        attendre(texte(mot("moins de 3 Go", "Less than 3 GB")))
+        capture("m16-disque-trop-plein")
+        XCTAssertFalse(arrêter().exists)
+
+        factice("disque-se-remplit")
+        relancer()
+        cliquer(enregistrer())
+        attendre(texte(mot("Le disque de ce Mac est plein", "disk is full")), 30)
+        capture("m17-disque-plein-en-cours")
+        cliquer(bouton("OK", "OK"))
+        XCTAssertFalse(arrêter().exists)
+        attendre(texte(mot("Réunion du", "Meeting,")))
+        attendre(app.windows.buttons["ouvrir-la-note"].firstMatch, 90)
     }
 
     /// Without a server: the words are written on this Mac. `essai.sh` then

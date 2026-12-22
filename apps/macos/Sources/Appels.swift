@@ -68,7 +68,7 @@ final class Appels: NSObject, ObservableObject {
             réunion.rattacher(app)
         } else if Préférences.automatique {
             réunion.démarrer(app)
-            Avis.dire(String(localized: "Réunion \(app.nom) en cours d'enregistrement"))
+            Avis.dire(String(localized: "Réunion \(app.nom) en cours d’enregistrement"))
         } else if Préférences.proposer {
             proposé = app
             Avis.proposer(app)
@@ -201,7 +201,7 @@ struct MenuDeLaBarre: View {
     var body: some View {
         if réunion.état == .enregistre {
             if let app = réunion.app { Text("Réunion \(app.nom)") }
-            Button("Arrêter l'enregistrement") { réunion.arrêter() }
+            Button("Arrêter l’enregistrement") { réunion.arrêter() }
         } else {
             if let app = appels.appel { Text("Appel \(app.nom) en cours") }
             Button("Enregistrer une réunion") { réunion.démarrer(appels.appel) }
@@ -232,7 +232,7 @@ struct PageRéunions: View {
     var body: some View {
         Form {
             Section {
-                Toggle("Proposer d'enregistrer quand un appel commence", isOn: $proposer)
+                Toggle("Proposer d’enregistrer quand un appel commence", isOn: $proposer)
                 Toggle("Enregistrer les appels automatiquement", isOn: $automatique)
                 LabeledContent("Apps surveillées") {
                     Menu(surveillées) {
@@ -243,18 +243,18 @@ struct PageRéunions: View {
                     .fixedSize()
                 }
             } footer: {
-                Text("Scribe regarde quelle app utilise le micro, sans rien écouter. L'enregistrement s'arrête à la fin de l'appel, ou après 3 minutes de silence.")
+                Text("Scribe regarde quelle app utilise le micro, sans rien écouter. L’enregistrement s’arrête à la fin de l’appel, ou après 3 minutes de silence.")
             }
             Section {
                 Toggle("Afficher Scribe dans la barre des menus", isOn: $barre)
-                Toggle("Ouvrir Scribe à l'ouverture de session", isOn: $ouverture)
+                Toggle("Ouvrir Scribe à l’ouverture de session", isOn: $ouverture)
                     .onChange(of: ouverture) { régler(ouverture) }
             } footer: {
-                Text("Avec l'icône, Scribe reste ouvert quand vous fermez sa fenêtre et remarque vos appels.")
+                Text("Avec l’icône, Scribe reste ouvert quand vous fermez sa fenêtre et remarque vos appels.")
             }
             if dossierSeul {
                 Section {
-                    Toggle("Garder l'audio après la transcription", isOn: $garder)
+                    Toggle("Garder l’audio après la transcription", isOn: $garder)
                     LabeledContent("Transcription sur ce Mac") { ÉtatDuModèle() }
                 } footer: {
                     if modèle.état != .prêt {
@@ -264,7 +264,7 @@ struct PageRéunions: View {
             } else {
                 Section {
                 } footer: {
-                    Text("La durée de conservation de l'audio se choisit dans les réglages de votre serveur.")
+                    Text("La durée de conservation de l’audio se choisit dans les réglages de votre serveur.")
                 }
             }
         }

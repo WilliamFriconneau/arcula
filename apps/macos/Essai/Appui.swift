@@ -9,7 +9,7 @@ import XCTest
 class Essai: XCTestCase {
     private(set) var app: XCUIApplication!
     private var anglais = false
-    private var suffixe = ""
+    private(set) var suffixe = ""
 
     override func setUp() async throws {
         continueAfterFailure = false
@@ -39,7 +39,7 @@ class Essai: XCTestCase {
     /// The sheet for another server, with the trial's address in it; its key
     /// is still to type.
     func ouvrirUnAutreServeur() throws -> XCUIElement {
-        let autre = bouton("Saisir l'adresse…", "Enter Address…")
+        let autre = bouton("Saisir l’adresse…", "Enter Address…")
         attendre(autre)
         cliquer(autre)
         let clé = app.secureTextFields.firstMatch

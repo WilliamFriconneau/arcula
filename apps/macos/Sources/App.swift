@@ -113,7 +113,7 @@ final class Veille: NSObject, NSApplicationDelegate {
     func applicationShouldTerminate(_ sender: NSApplication) -> NSApplication.TerminateReply {
         guard Vie.réunion.état == .enregistre else { return .terminateNow }
         let question = NSAlert()
-        question.messageText = String(localized: "Arrêter l'enregistrement et quitter ?")
+        question.messageText = String(localized: "Arrêter l’enregistrement et quitter ?")
         question.informativeText = String(localized: "Ce qui est déjà enregistré est gardé. La note se fera à la prochaine ouverture de Scribe.")
         question.addButton(withTitle: String(localized: "Arrêter et quitter"))
         question.addButton(withTitle: String(localized: "Annuler"))
@@ -152,6 +152,9 @@ enum Endroit {
 
     /// What the disk can still take; `nil` when it does not say.
     static var libre: Int64? {
+        #if DEBUG
+        if let factice = SourceFactice.libre { return factice }
+        #endif
         // Asked again each time: a URL remembers its first answer.
         try? URL(fileURLWithPath: base.path)
             .resourceValues(forKeys: [.volumeAvailableCapacityForImportantUsageKey])
@@ -222,7 +225,7 @@ enum Audio {
 
     /// Why a dropped file is left aside, by its name: never in silence.
     static func refus(_ url: URL) -> String? {
-        est(url) ? nil : String(localized: "« \(url.lastPathComponent) » n'est pas un fichier audio.")
+        est(url) ? nil : String(localized: "« \(url.lastPathComponent) » n’est pas un fichier audio.")
     }
 }
 
@@ -255,10 +258,10 @@ struct RootView: View {
         }
         // A recording that could not be kept is never lost in silence: the
         // file stays in the recordings folder, and it is said.
-        .alert("L'enregistrement n'a pas été gardé", isPresented: raté) {
+        .alert(réunion.échec?.titre ?? "", isPresented: raté) {
             Button("OK", role: .cancel) {}
         } message: {
-            Text(réunion.échec ?? "")
+            Text(réunion.échec?.détail ?? "")
         }
         // The first screen shows its three places at once.
         .frame(minWidth: 520, maxWidth: .infinity, minHeight: faits ? 420 : 580, maxHeight: .infinity)
@@ -332,7 +335,7 @@ struct CommandesFichier: View {
         }
         // The keyboard has it too: one hand records, without the mouse.
         if réunion.état == .enregistre {
-            Button("Arrêter l'enregistrement") { réunion.arrêter() }
+            Button("Arrêter l’enregistrement") { réunion.arrêter() }
                 .keyboardShortcut("r")
         } else {
             Button("Enregistrer une réunion") { réunion.démarrer(Vie.appels.appel) }

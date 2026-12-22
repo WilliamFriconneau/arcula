@@ -365,12 +365,26 @@ enum SonDuMac {
 final class SourceFactice: Source {
     static var mode: String? { ProcessInfo.processInfo.environment["SCRIBE_FAKE_MIC"] }
 
+    /// The disk of a trial: too full to start, or that fills up on the way.
+    static var libre: Int64? {
+        switch mode {
+        case "disque-plein": 2_000_000_000
+        case "disque-se-remplit": commencé.map { Date().timeIntervalSince($0) > 6 } == true ? 0 : 50_000_000_000
+        default: nil
+        }
+    }
+
+    nonisolated(unsafe) private static var commencé: Date?
+
     private var tâche: Task<Void, Never>?
     let dépassée = false
 
     func démarrer(vers piste: Piste) throws {
         let voix = ProcessInfo.processInfo.environment["SCRIBE_FAKE_VOICE"]
         let côté = piste.côté
+        if côté == .moi { Self.commencé = Date() }
+        // What macOS gives when the person said no: silence, and no error.
+        let muet = côté == .appel && Self.mode == "son-refuse"
         if côté == .moi, CommandLine.arguments.contains("-tuee-en-reunion") {
             DispatchQueue.global().asyncAfter(deadline: .now() + 6) { kill(getpid(), SIGKILL) }
         }
@@ -384,7 +398,7 @@ final class SourceFactice: Source {
                 if let lue {
                     try? lue.read(into: tampon, frameCount: n)
                 } else if let données = tampon.floatChannelData?[0] {
-                    for i in 0..<Int(n) { données[i] = voix == nil ? 0.1 * sin(Float(i) * 0.17) : 0 }
+                    for i in 0..<Int(n) { données[i] = voix == nil && !muet ? 0.1 * sin(Float(i) * 0.17) : 0 }
                 }
                 if tampon.frameLength == 0 {
                     tampon.frameLength = n

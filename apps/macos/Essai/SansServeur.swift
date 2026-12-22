@@ -6,15 +6,21 @@
 import XCTest
 
 final class SansServeur: Essai {
-    func testUnAudioDevientUneNoteDuDossier() throws {
-        try lancer()
-        let dossier = bouton("Choisir un dossier…", "")
+    func testFrançaisClair() throws { try parcours(jusquAuServeur: true) }
+    func testFrançaisSombre() throws { try parcours(sombre: true) }
+    func testAnglaisClair() throws { try parcours(anglais: true) }
+    func testAnglaisSombre() throws { try parcours(anglais: true, sombre: true) }
+
+    private func parcours(anglais: Bool = false, sombre: Bool = false, jusquAuServeur: Bool = false) throws {
+        try lancer(anglais: anglais, sombre: sombre)
+        let dossier = bouton("Choisir un dossier…", "Choose Folder…")
         attendre(dossier)
         cliquer(dossier)
-        désigner(try variable("SCRIBE_FOLDER"))
+        // One folder per trial: `essai.sh` looks into each.
+        désigner(try variable("SCRIBE_FOLDERS") + "/\(suffixe)/Mes notes")
 
         // An empty folder says what to do.
-        let choisir = bouton("Choisir un fichier…", "")
+        let choisir = bouton("Choisir un fichier…", "Choose File…")
         attendre(choisir)
         capture("d1-dossier-vide")
         cliquer(choisir)
@@ -22,12 +28,12 @@ final class SansServeur: Essai {
         attendre(texte("reunion"))
         capture("d2-note-du-dossier")
 
-        réglages("Serveur", "")
-        let choisirUnServeur = bouton("Choisir un serveur…", "")
+        réglages("Serveur", "Server")
+        let choisirUnServeur = bouton("Choisir un serveur…", "Choose Server…")
         attendre(choisirUnServeur)
         capture("d3-reglages-sans-serveur", choisirUnServeur)
         cliquer(choisirUnServeur)
-        let connecter = bouton("Se connecter", "")
+        let connecter = bouton("Se connecter", "Sign In")
         attendre(connecter)
         capture("d4-reglages-dossier", connecter)
 
@@ -36,10 +42,11 @@ final class SansServeur: Essai {
         app.launch()
         attendre(texte("reunion"))
 
+        guard jusquAuServeur else { return }
         // To a server, from the settings: the window follows, and the folder
         // is one button away.
-        réglages("Stockage", "")
+        réglages("Stockage", "Storage")
         try entrerAvecLaClé()
-        attendre(bouton("Choisir un dossier…", ""))
+        attendre(bouton("Choisir un dossier…", "Choose Folder…"))
     }
 }

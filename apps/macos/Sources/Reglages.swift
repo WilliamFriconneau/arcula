@@ -99,7 +99,7 @@ private struct PageServeur: View {
             if let motif { MotifPanne(texte: motif, côté: .leading) }
         } footer: {
             if dossierSeul {
-                Text("Vos notes vont dans un dossier de ce Mac : ce serveur n'est pas utilisé en ce moment.")
+                Text("Vos notes vont dans un dossier de ce Mac : ce serveur n’est pas utilisé en ce moment.")
             }
         }
     }
@@ -158,7 +158,7 @@ private struct PageServeur: View {
             LabeledContent("Vos notes") {
                 Button("Ouvrir Scribe dans le navigateur") { ouvrir(accès.page("/app")) }
             }
-            LabeledContent("Clés d'accès") {
+            LabeledContent("Clés d’accès") {
                 Button("Gérer les clés…") { ouvrir(accès.page("/voice")) }
             }
         }
