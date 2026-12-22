@@ -214,8 +214,8 @@ opencode mcp list</pre>
 
 <div class="card">
   <h3>Dictée vocale</h3>
-  <p>Votre serveur peut aussi transcrire votre voix. Ouvrez <a href="/voice">Transcription</a>, puis <strong>Clés de dictée</strong> : donnez un nom à la clé, choisissez sa durée, puis <strong>Créer la clé</strong>. La clé commence par <code>lv_</code> et n'est affichée qu'une seule fois : copiez-la tout de suite dans votre application de dictée.</p>
-  <p>L'application l'envoie comme les autres clés (<code>Authorization: Bearer lv_…</code>) à <code>https://scribe.example.com/v1/audio/transcriptions</code>, au format OpenAI. Cette clé transcrit, elle ne donne aucun autre droit : elle ne lit ni n'écrit vos notes. Pour l'arrêter, utilisez <strong>Révoquer</strong> sur la même page. Une clé révoquée ou expirée est refusée aussitôt.</p>
+  <p>Votre serveur peut aussi transcrire votre voix. Ouvrez <a href="/voice">Transcription</a>, puis <strong>Clés de dictée</strong> : donnez un nom à la clé, choisissez sa durée et ce qu'elle peut faire, puis <strong>Créer la clé</strong>. La clé commence par <code>lv_</code> et n'est affichée qu'une seule fois : copiez-la tout de suite dans votre application de dictée.</p>
+  <p>L'application l'envoie comme les autres clés (<code>Authorization: Bearer lv_…</code>) à <code>https://scribe.example.com/v1/audio/transcriptions</code>, au format OpenAI. Avec « Dictée seule », la clé rend le texte et rien d'autre. Avec « Dictée et dépôt de notes », elle peut aussi déposer un enregistrement, qui devient une note. Elle ne lit jamais vos notes. Le droit se change sur la même page. Pour arrêter la clé, utilisez <strong>Révoquer</strong>. Une clé révoquée ou expirée est refusée aussitôt.</p>
 </div>
 
 <h2 id="acces">4. Ce que l'IA peut faire, et comment l'arrêter</h2>
