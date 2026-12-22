@@ -1,8 +1,8 @@
 // SPDX-License-Identifier: AGPL-3.0-only
-// The Loculus Scribe macOS app: first slice. A settings screen at first
-// launch (the server's address, or a markdown-folder-only mode, and the
-// connection), and the deposit of an audio file to the server by its own
-// /voice/upload route. Swift only wraps the Rust core; the network and the
+// The Loculus Scribe macOS app. A settings screen at first launch (the
+// server's address and the connection, or a Markdown folder alone), and the
+// deposit of an audio file: to the server by its own /voice/upload route, or
+// to the folder (Dossier.swift). Swift only wraps the Rust core; the network and the
 // disk never run on the main thread.
 
 import SwiftUI
@@ -13,15 +13,17 @@ import UniformTypeIdentifiers
 struct ScribeApp: App {
     @NSApplicationDelegateAdaptor(AppDelegate.self) private var delegate
     @StateObject private var envoi = Envoi()
+    @StateObject private var dossier = Dossier()
 
     var body: some Scene {
         Window("Loculus Scribe", id: "principale") {
             RootView()
                 .environmentObject(envoi)
+                .environmentObject(dossier)
         }
         .windowResizability(.contentSize)
         .commands {
-            CommandGroup(replacing: .newItem) { CommandeDéposer(envoi: envoi) }
+            CommandGroup(replacing: .newItem) { CommandeDéposer(envoi: envoi, dossier: dossier) }
         }
 
         Settings {
@@ -47,6 +49,7 @@ enum Endroit {
 enum Réglages {
     static let modeDossierSeul = "mode-dossier-seul"
     static let adresse = "adresse-serveur"
+    static let dossierMarkdown = "dossier-markdown"
     static let faits = "réglages-faits"
 
     static var modeDossier: Bool {
@@ -56,6 +59,26 @@ enum Réglages {
     static var serveur: String {
         UserDefaults.standard.string(forKey: adresse) ?? ""
     }
+
+    static var dossier: String {
+        UserDefaults.standard.string(forKey: dossierMarkdown) ?? ""
+    }
+}
+
+/// The audio the person points at, whichever mode takes it.
+@MainActor
+func choisirAudio() -> URL? {
+    let panneau = NSOpenPanel()
+    panneau.canChooseFiles = true
+    panneau.canChooseDirectories = false
+    panneau.allowsMultipleSelection = false
+    panneau.allowedContentTypes = [.audio]
+    return panneau.runModal() == .OK ? panneau.url : nil
+}
+
+func estAudio(_ url: URL) -> Bool {
+    guard url.isFileURL, let type = UTType(filenameExtension: url.pathExtension) else { return false }
+    return type.conforms(to: .audio)
 }
 
 /// The screen follows the setting: once the first launch is done, the main
@@ -75,13 +98,20 @@ struct RootView: View {
 /// File > deposit: every action of the window is in the menu bar too.
 struct CommandeDéposer: View {
     @ObservedObject var envoi: Envoi
+    @ObservedObject var dossier: Dossier
     @AppStorage(Réglages.faits) private var faits = false
     @AppStorage(Réglages.modeDossierSeul) private var dossierSeul = false
 
     var body: some View {
-        Button("Déposer un fichier audio…") { envoi.choisir() }
-            .keyboardShortcut("o")
-            .disabled(!faits || dossierSeul)
+        Button("Déposer un fichier audio…") {
+            if !dossierSeul {
+                envoi.choisir()
+            } else if let url = choisirAudio() {
+                dossier.garder([url])
+            }
+        }
+        .keyboardShortcut("o")
+        .disabled(!faits || (dossierSeul && dossier.notes == nil))
     }
 }
 
@@ -91,6 +121,7 @@ struct RéglagesServeur: View {
     let premierLancement: Bool
     @EnvironmentObject private var envoi: Envoi
     @AppStorage(Réglages.modeDossierSeul) private var dossierSeul = false
+    @AppStorage(Réglages.dossierMarkdown) private var dossier = ""
     @AppStorage(Réglages.faits) private var faits = false
     @State private var adresse = Réglages.serveur
     @State private var clé = ""
@@ -103,11 +134,24 @@ struct RéglagesServeur: View {
             Section {
                 Picker("Mode", selection: $dossierSeul) {
                     Text("Serveur Scribe").tag(false)
-                    Text("Dossier markdown seul").tag(true)
+                    Text("Dossier Markdown").tag(true)
+                }
+                if dossierSeul {
+                    LabeledContent("Dossier") {
+                        if !dossier.isEmpty {
+                            Text(FileManager.default.displayName(atPath: dossier))
+                                .help(dossier)
+                        }
+                        Button("Choisir…") {
+                            if let choisi = Dossier.choisir() { dossier = choisi }
+                        }
+                    }
                 }
             } footer: {
                 if dossierSeul {
-                    Text("Les notes iront dans un dossier markdown, sans serveur. Ce mode arrive avec la prise de notes.")
+                    Text(envoi.attente == 0
+                        ? "Chaque audio devient une note dans ce dossier, sans serveur ni transcription."
+                        : "Chaque audio devient une note dans ce dossier, sans serveur ni transcription. Ce qui attendait le serveur (\(envoi.attente)) reste gardé et partira au retour dans ce mode.")
                 }
             }
             if !dossierSeul {
@@ -132,7 +176,7 @@ struct RéglagesServeur: View {
                     LabeledContent("") {
                         Button("C'est réglé") { faits = true }
                             .buttonStyle(.borderedProminent)
-                            .disabled(!dossierSeul && !estConnecté)
+                            .disabled(dossierSeul ? dossier.isEmpty : !estConnecté)
                     }
                 }
             }
@@ -140,6 +184,7 @@ struct RéglagesServeur: View {
         .formStyle(.grouped)
         .frame(width: 500)
         .fixedSize(horizontal: false, vertical: true)
+        .onAppear { envoi.rafraîchir() }
     }
 
     /// The check goes to the network: it runs off the main thread, and the
@@ -204,13 +249,7 @@ final class Envoi: ObservableObject {
     }
 
     func choisir() {
-        let panneau = NSOpenPanel()
-        panneau.canChooseFiles = true
-        panneau.canChooseDirectories = false
-        panneau.allowsMultipleSelection = false
-        panneau.allowedContentTypes = [.audio]
-        guard panneau.runModal() == .OK, let url = panneau.url else { return }
-        garder(url)
+        if let url = choisirAudio() { garder(url) }
     }
 
     /// The audio is read and written whole, so this goes off the main thread:
@@ -304,7 +343,7 @@ final class Envoi: ObservableObject {
         }
     }
 
-    private func rafraîchir() {
+    func rafraîchir() {
         var waiting = 0
         var refused = 0
         var sent = 0
@@ -317,42 +356,45 @@ final class Envoi: ObservableObject {
     }
 }
 
-/// The main screen, first slice: deposit an audio file, by the button, the
-/// menu or a drop on the window.
+/// The main screen: deposit an audio file, by the button, the menu or a drop
+/// on the window. Without a server, the folder's notes take its place.
 struct MainView: View {
-    @EnvironmentObject private var envoi: Envoi
     @AppStorage(Réglages.modeDossierSeul) private var dossierSeul = false
 
     var body: some View {
+        if dossierSeul {
+            DossierView()
+        } else {
+            ServeurView()
+        }
+    }
+}
+
+struct ServeurView: View {
+    @EnvironmentObject private var envoi: Envoi
+
+    var body: some View {
         VStack(spacing: 0) {
-            if dossierSeul {
-                ContentUnavailableView(
-                    "Dossier markdown seul",
-                    systemImage: "folder",
-                    description: Text("Aucun audio à déposer dans ce mode. Il arrive avec la prise de notes.")
-                )
-            } else {
-                ContentUnavailableView {
-                    Label("Déposez un fichier audio", systemImage: "waveform")
-                } description: {
-                    Text(envoi.message)
-                } actions: {
-                    Button("Déposer un fichier audio…") { envoi.choisir() }
-                        .buttonStyle(.borderedProminent)
-                    if envoi.refusés > 0 {
-                        SettingsLink { Text("Ouvrir les réglages…") }
-                    } else if envoi.attente > 0 {
-                        Button("Envoyer maintenant") { envoi.envoyer() }
-                            .disabled(envoi.enCours)
-                    }
+            ContentUnavailableView {
+                Label("Déposez un fichier audio", systemImage: "waveform")
+            } description: {
+                Text(envoi.message)
+            } actions: {
+                Button("Déposer un fichier audio…") { envoi.choisir() }
+                    .buttonStyle(.borderedProminent)
+                if envoi.refusés > 0 {
+                    SettingsLink { Text("Ouvrir les réglages…") }
+                } else if envoi.attente > 0 {
+                    Button("Envoyer maintenant") { envoi.envoyer() }
+                        .disabled(envoi.enCours)
                 }
-                compte
             }
+            compte
         }
         .frame(width: 500, height: 380)
         .dropDestination(for: URL.self) { urls, _ in
             let audios = urls.filter(estAudio)
-            guard !dossierSeul, !audios.isEmpty else { return false }
+            guard !audios.isEmpty else { return false }
             audios.forEach(envoi.garder)
             return true
         }
@@ -377,11 +419,6 @@ struct MainView: View {
         .foregroundStyle(.secondary)
         .frame(height: 20)
         .padding(.bottom, 16)
-    }
-
-    private func estAudio(_ url: URL) -> Bool {
-        guard url.isFileURL, let type = UTType(filenameExtension: url.pathExtension) else { return false }
-        return type.conforms(to: .audio)
     }
 }
 

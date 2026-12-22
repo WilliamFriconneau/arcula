@@ -6,7 +6,7 @@
 //! Every entry point is wrapped: a panic in the core is an error code, never
 //! a crash of the app that called it.
 
-use std::ffi::CStr;
+use std::ffi::{CStr, CString};
 use std::os::raw::{c_char, c_int};
 use std::panic::{AssertUnwindSafe, catch_unwind};
 use std::path::PathBuf;
@@ -118,14 +118,8 @@ pub extern "C" fn scribe_outbox_counts(
             return 1;
         };
         let queued = outbox.queued();
-        let waiting_items = queued
-            .iter()
-            .filter(|e| e.state == "queued")
-            .count() as i64;
-        let refused_items = queued
-            .iter()
-            .filter(|e| e.state == "refused")
-            .count() as i64;
+        let waiting_items = queued.iter().filter(|e| e.state == "queued").count() as i64;
+        let refused_items = queued.iter().filter(|e| e.state == "refused").count() as i64;
         let sent_items = outbox.sent().len() as i64;
         if !waiting.is_null() {
             unsafe { *waiting = waiting_items + refused_items };
@@ -141,10 +135,64 @@ pub extern "C" fn scribe_outbox_counts(
     outcome.unwrap_or(1)
 }
 
+/// Writes an audio and its note in the person's own folder, without a server.
+/// 0 when both are there, 1 when the file is empty (it is not an audio), 2 on
+/// any other failure, 3 on a panic in the core, 4 when the folder is not
+/// there, 5 when it cannot be written to. Nothing is left behind by a
+/// failure, and nothing that was there is written over.
+#[no_mangle]
+pub extern "C" fn scribe_folder_keep(
+    folder: *const c_char,
+    path: *const c_char,
+    title: *const c_char,
+) -> c_int {
+    let outcome = catch_unwind(AssertUnwindSafe(|| {
+        let (Some(folder), Some(path), Some(title)) = (texte(folder), texte(path), texte(title))
+        else {
+            return 2;
+        };
+        let kept = bridge::Folder::open(folder)
+            .and_then(|f| f.keep_audio(PathBuf::from(path).as_path(), &title, now()));
+        match kept {
+            Ok(_) => 0,
+            Err(bridge::FolderError::Empty) => 1,
+            Err(bridge::FolderError::Missing) => 4,
+            Err(bridge::FolderError::ReadOnly) => 5,
+            Err(_) => 2,
+        }
+    }));
+    outcome.unwrap_or(3)
+}
+
+/// The folder's notes, newest first, as a JSON array of `title`, `created_at`
+/// (Unix time), `path` and `audio` (absent audio: null). Null when the folder
+/// cannot be read. The caller gives the text back to [`scribe_text_free`].
+#[no_mangle]
+pub extern "C" fn scribe_folder_notes(folder: *const c_char) -> *mut c_char {
+    let outcome = catch_unwind(AssertUnwindSafe(|| {
+        let notes = bridge::Folder::open(texte(folder)?).ok()?.notes().ok()?;
+        CString::new(serde_json::to_string(&notes).ok()?).ok()
+    }));
+    outcome
+        .ok()
+        .flatten()
+        .map_or(std::ptr::null_mut(), CString::into_raw)
+}
+
+/// Frees a text this library handed out; null is fine.
+///
+/// # Safety
+/// `text` comes from this library and is freed once.
+#[no_mangle]
+pub unsafe extern "C" fn scribe_text_free(text: *mut c_char) {
+    if !text.is_null() {
+        drop(unsafe { CString::from_raw(text) });
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
-    use std::ffi::CString;
 
     #[test]
     fn the_codes_scribe_keep_audio_answers() {
@@ -184,11 +232,59 @@ mod tests {
             -1,
             "a broken outbox is -1, never a count"
         );
-        assert_eq!(scribe_flush(std::ptr::null(), server.as_ptr(), key.as_ptr()), -1);
+        assert_eq!(
+            scribe_flush(std::ptr::null(), server.as_ptr(), key.as_ptr()),
+            -1
+        );
     }
 
     #[test]
     fn the_codes_scribe_outbox_counts_answers() {
-        assert_eq!(scribe_outbox_counts(std::ptr::null(), std::ptr::null_mut(), std::ptr::null_mut(), std::ptr::null_mut()), 1);
+        assert_eq!(
+            scribe_outbox_counts(
+                std::ptr::null(),
+                std::ptr::null_mut(),
+                std::ptr::null_mut(),
+                std::ptr::null_mut()
+            ),
+            1
+        );
+    }
+
+    #[test]
+    fn the_codes_scribe_folder_keep_answers() {
+        let dossiers = tempfile::tempdir().unwrap();
+        let c = |p: PathBuf| CString::new(p.to_str().unwrap()).unwrap();
+        let racine = c(dossiers.path().to_path_buf());
+        let titre = CString::new("Dictée").unwrap();
+        std::fs::write(dossiers.path().join("a.wav"), b"audio").unwrap();
+        std::fs::write(dossiers.path().join("vide.wav"), b"").unwrap();
+        let garder = |racine: &CString, nom: &str| {
+            let chemin = c(dossiers.path().join(nom));
+            scribe_folder_keep(racine.as_ptr(), chemin.as_ptr(), titre.as_ptr())
+        };
+        assert_eq!(garder(&racine, "a.wav"), 0);
+        assert_eq!(garder(&racine, "vide.wav"), 1);
+        assert_eq!(garder(&racine, "absent.wav"), 2);
+        assert_eq!(garder(&c(dossiers.path().join("ailleurs")), "a.wav"), 4);
+        assert_eq!(
+            scribe_folder_keep(std::ptr::null(), titre.as_ptr(), titre.as_ptr()),
+            2
+        );
+
+        let texte = scribe_folder_notes(racine.as_ptr());
+        assert!(!texte.is_null());
+        let lu: serde_json::Value =
+            serde_json::from_str(unsafe { CStr::from_ptr(texte) }.to_str().unwrap()).unwrap();
+        unsafe { scribe_text_free(texte) };
+        assert_eq!(lu.as_array().unwrap().len(), 1);
+        assert_eq!(lu[0]["title"], "Dictée");
+        assert!(lu[0]["created_at"].as_i64().unwrap() > 0);
+        assert!(lu[0]["path"].as_str().unwrap().ends_with("Dictée.md"));
+        assert!(lu[0]["audio"].as_str().unwrap().ends_with("Dictée.wav"));
+
+        assert!(scribe_folder_notes(c(dossiers.path().join("ailleurs")).as_ptr()).is_null());
+        assert!(scribe_folder_notes(std::ptr::null()).is_null());
+        unsafe { scribe_text_free(std::ptr::null_mut()) };
     }
 }
