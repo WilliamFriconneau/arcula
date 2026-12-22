@@ -327,6 +327,16 @@ pub(crate) fn page(title: &str, body: &str) -> Html<String> {
     shell(title, body, true, Language::French)
 }
 
+/// Page « Session expirée » d'une action refusée, dans la langue du navigateur.
+fn expired_session_page(language: Language) -> Response {
+    let body = format!(
+        "<h1>{}</h1><p>{}</p>",
+        language.text(i18n::SESSION_PAGE_HEADING),
+        language.text(i18n::SESSION_PAGE_HELP),
+    );
+    localized_page(language, language.text(i18n::SESSION_PAGE_TITLE), &body, true)
+}
+
 /// Pages shown before a session exists: the application navigation would
 /// only bounce back to the sign-in form, so it stays hidden.
 pub(crate) fn page_public(title: &str, body: &str) -> Html<String> {
@@ -335,6 +345,12 @@ pub(crate) fn page_public(title: &str, body: &str) -> Html<String> {
 
 pub(crate) fn memory_page(language: Language, title: &str, body: &str) -> Response {
     localized_page(language, title, body, true)
+}
+
+/// Écrans sans session (connexion, autorisation) : la barre de navigation
+/// resterait bloquée sur le formulaire, mais la langue suit le navigateur.
+pub(crate) fn localized_public_page(language: Language, title: &str, body: &str) -> Response {
+    localized_page(language, title, body, false)
 }
 
 pub(crate) fn localized_page(language: Language, title: &str, body: &str, nav: bool) -> Response {
@@ -1747,8 +1763,9 @@ pub async fn account_oauth_revoke(
     headers: HeaderMap,
     Form(form): Form<OAuthRevokeForm>,
 ) -> Response {
+    let language = Language::negotiate(&headers);
     if !csrf_ok(&headers, &form.csrf) {
-        return (StatusCode::FORBIDDEN, page("Sécurité", "<h1>Session expirée</h1><p>Votre session est ancienne. <a href=\"/\">Reconnectez-vous</a>, puis réessayez.</p>")).into_response();
+        return (StatusCode::FORBIDDEN, expired_session_page(language)).into_response();
     }
     let Some(account) = current_account(&app, &headers) else {
         return Redirect::to("/").into_response();
@@ -1768,8 +1785,9 @@ pub struct AckForm {
 }
 
 pub async fn password_ack(State(app): State<App>, headers: HeaderMap, Form(form): Form<AckForm>) -> Response {
+    let language = Language::negotiate(&headers);
     if !csrf_ok(&headers, &form.csrf) {
-        return (StatusCode::FORBIDDEN, page("Sécurité", "<h1>Session expirée</h1><p>Votre session est ancienne. <a href=\"/\">Reconnectez-vous</a>, puis réessayez.</p>")).into_response();
+        return (StatusCode::FORBIDDEN, expired_session_page(language)).into_response();
     }
 
     let Some(account) = current_account(&app, &headers) else {
@@ -3293,12 +3311,13 @@ pub struct NewKeyForm {
 }
 
 pub async fn create_key(State(app): State<App>, headers: HeaderMap, body: String) -> Response {
+    let language = Language::negotiate(&headers);
     let pairs = crate::ui::form_pairs(&body);
     let one = |name: &str| -> &str {
         pairs.iter().find(|(key, _)| key == name).map(|(_, value)| value.as_str()).unwrap_or("")
     };
     if !csrf_ok(&headers, one("csrf")) {
-        return (StatusCode::FORBIDDEN, page("Sécurité", "<h1>Session expirée</h1><p>Votre session est ancienne. <a href=\"/\">Reconnectez-vous</a>, puis réessayez.</p>")).into_response();
+        return (StatusCode::FORBIDDEN, expired_session_page(language)).into_response();
     }
 
     let Some(account) = current_account(&app, &headers) else {
@@ -3399,12 +3418,14 @@ pub async fn create_key(State(app): State<App>, headers: HeaderMap, body: String
     drop(store);
 
     let address = external_base(&app, &headers);
-    let key_html = key_block(&account, &key, &address, "clé API", Language::French);
+    let key_html = key_block(&account, &key, &address, language.text(i18n::KEY_KIND_API), language);
     let body = format!(
-        r#"<h1>Clé créée</h1><p>{name}</p>{key_html}<p><a href="/connexions#cles-api">Retour à mes clés</a></p>"#,
-        name = escape(name)
+        r#"<h1>{heading}</h1><p>{name}</p>{key_html}<p><a href="/connexions#cles-api">{back}</a></p>"#,
+        heading = language.text(i18n::KEYS_CREATED_PAGE_TITLE),
+        name = escape(name),
+        back = language.text(i18n::KEYS_CREATED_PAGE_BACK),
     );
-    page("Clé créée", &body).into_response()
+    memory_page(language, language.text(i18n::KEYS_CREATED_PAGE_TITLE), &body)
 }
 
 #[derive(Deserialize)]
@@ -3421,8 +3442,9 @@ pub async fn revoke_key(
     headers: HeaderMap,
     Form(form): Form<KeyActionForm>,
 ) -> Response {
+    let language = Language::negotiate(&headers);
     if !csrf_ok(&headers, &form.csrf) {
-        return (StatusCode::FORBIDDEN, page("Sécurité", "<h1>Session expirée</h1><p>Votre session est ancienne. <a href=\"/\">Reconnectez-vous</a>, puis réessayez.</p>")).into_response();
+        return (StatusCode::FORBIDDEN, expired_session_page(language)).into_response();
     }
 
     let Some(account) = current_account(&app, &headers) else {
@@ -3466,8 +3488,9 @@ pub async fn key_expiry(
     headers: HeaderMap,
     Form(form): Form<KeyActionForm>,
 ) -> Response {
+    let language = Language::negotiate(&headers);
     if !csrf_ok(&headers, &form.csrf) {
-        return (StatusCode::FORBIDDEN, page("Sécurité", "<h1>Session expirée</h1><p>Votre session est ancienne. <a href=\"/\">Reconnectez-vous</a>, puis réessayez.</p>")).into_response();
+        return (StatusCode::FORBIDDEN, expired_session_page(language)).into_response();
     }
 
     let Some(account) = current_account(&app, &headers) else {
@@ -3509,8 +3532,9 @@ pub async fn rotate_key(
     headers: HeaderMap,
     Form(form): Form<KeyActionForm>,
 ) -> Response {
+    let language = Language::negotiate(&headers);
     if !csrf_ok(&headers, &form.csrf) {
-        return (StatusCode::FORBIDDEN, page("Sécurité", "<h1>Session expirée</h1><p>Votre session est ancienne. <a href=\"/\">Reconnectez-vous</a>, puis réessayez.</p>")).into_response();
+        return (StatusCode::FORBIDDEN, expired_session_page(language)).into_response();
     }
 
     let Some(account) = current_account(&app, &headers) else {
@@ -3551,12 +3575,14 @@ pub async fn rotate_key(
         );
     }
     let address = external_base(&app, &headers);
-    let key_html = key_block(&account, &key, &address, "nouvelle clé", Language::French);
+    let key_html = key_block(&account, &key, &address, language.text(i18n::KEY_KIND_NEW), language);
     let body = format!(
-        r#"<h1>Nouvelle clé</h1><p>{name} — l'ancienne reste active jusqu'à sa révocation ou sa date de fin.</p>{key_html}<p><a href="/connexions#cles-api">Retour à Connexions</a></p>"#,
-        name = escape(&name)
+        r#"<h1>{heading}</h1><p>{hint}</p>{key_html}<p><a href="/connexions#cles-api">{back}</a></p>"#,
+        heading = language.text(i18n::KEYS_NEW_PAGE_TITLE),
+        hint = language.format(i18n::KEYS_NEW_PAGE_HINT, &[("name", &escape(&name))]),
+        back = language.text(i18n::KEYS_BACK_TO_CONNECTIONS),
     );
-    page("Nouvelle clé", &body).into_response()
+    memory_page(language, language.text(i18n::KEYS_NEW_PAGE_TITLE), &body)
 }
 
 
@@ -4162,8 +4188,9 @@ pub async fn storage_convert(
     headers: HeaderMap,
     Form(form): Form<ConvertForm>,
 ) -> Response {
+    let language = Language::negotiate(&headers);
     if !csrf_ok(&headers, &form.csrf) {
-        return (StatusCode::FORBIDDEN, page("Sécurité", "<h1>Session expirée</h1><p>Votre session est ancienne. <a href=\"/\">Reconnectez-vous</a>, puis réessayez.</p>")).into_response();
+        return (StatusCode::FORBIDDEN, expired_session_page(language)).into_response();
     }
     let Some(account) = current_account(&app, &headers) else {
         return Redirect::to("/").into_response();
@@ -5176,8 +5203,9 @@ pub async fn passkey_delete(
     headers: HeaderMap,
     Form(form): Form<PasskeyDelete>,
 ) -> Response {
+    let language = Language::negotiate(&headers);
     if !csrf_ok(&headers, &form.csrf) {
-        return (StatusCode::FORBIDDEN, page("Sécurité", "<h1>Session expirée</h1><p>Votre session est ancienne. <a href=\"/\">Reconnectez-vous</a>, puis réessayez.</p>")).into_response();
+        return (StatusCode::FORBIDDEN, expired_session_page(language)).into_response();
     }
     let Some(account) = current_account(&app, &headers) else {
         return Redirect::to("/").into_response();
@@ -5382,8 +5410,9 @@ pub async fn users_loculus_invite(
     headers: HeaderMap,
     Form(form): Form<LoculusInviteForm>,
 ) -> Response {
+    let language = Language::negotiate(&headers);
     if !csrf_ok(&headers, &form.csrf) {
-        return (StatusCode::FORBIDDEN, page("Sécurité", "<h1>Session expirée</h1><p>Votre session est ancienne. <a href=\"/\">Reconnectez-vous</a>, puis réessayez.</p>")).into_response();
+        return (StatusCode::FORBIDDEN, expired_session_page(language)).into_response();
     }
     let Some(account) = current_account(&app, &headers) else {
         return Redirect::to("/").into_response();
@@ -5420,8 +5449,9 @@ pub async fn users_invite(
     headers: HeaderMap,
     Form(form): Form<CsrfOnly>,
 ) -> Response {
+    let language = Language::negotiate(&headers);
     if !csrf_ok(&headers, &form.csrf) {
-        return (StatusCode::FORBIDDEN, page("Sécurité", "<h1>Session expirée</h1><p>Votre session est ancienne. <a href=\"/\">Reconnectez-vous</a>, puis réessayez.</p>")).into_response();
+        return (StatusCode::FORBIDDEN, expired_session_page(language)).into_response();
     }
     let Some(account) = current_account(&app, &headers) else {
         return Redirect::to("/").into_response();
@@ -6364,8 +6394,9 @@ pub async fn storage_tpm(
     headers: HeaderMap,
     Form(form): Form<TpmForm>,
 ) -> Response {
+    let language = Language::negotiate(&headers);
     if !csrf_ok(&headers, &form.csrf) {
-        return (StatusCode::FORBIDDEN, page("Sécurité", "<h1>Session expirée</h1><p>Votre session est ancienne. <a href=\"/\">Reconnectez-vous</a>, puis réessayez.</p>")).into_response();
+        return (StatusCode::FORBIDDEN, expired_session_page(language)).into_response();
     }
 
     let Some(account) = current_account(&app, &headers) else {
@@ -6430,8 +6461,9 @@ pub async fn storage_markdown(
     headers: HeaderMap,
     Form(form): Form<MarkdownForm>,
 ) -> Response {
+    let language = Language::negotiate(&headers);
     if !csrf_ok(&headers, &form.csrf) {
-        return (StatusCode::FORBIDDEN, page("Sécurité", "<h1>Session expirée</h1><p>Votre session est ancienne. <a href=\"/\">Reconnectez-vous</a>, puis réessayez.</p>")).into_response();
+        return (StatusCode::FORBIDDEN, expired_session_page(language)).into_response();
     }
     let Some(account) = current_account(&app, &headers) else {
         return Redirect::to("/").into_response();

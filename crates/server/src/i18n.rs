@@ -1313,3 +1313,149 @@ pub(crate) const VOICE_KEY_CREATED_COPY_DEPOSIT: Label = Label(
     "Copiez-la maintenant dans votre application. Elle transcrit et peut déposer des notes.",
     "Copy it into your app now. It transcribes and can deposit notes.",
 );
+
+// Écrans d'autorisation (connexion, consentement, retour au client) : la langue
+// suit le navigateur, et les textes disent le nom du service.
+pub(crate) const OAUTH_TITLE_AUTHORIZE: Label = Label("Autorisation", "Authorization");
+pub(crate) const OAUTH_TITLE_LOGIN: Label = Label("Connexion", "Sign in");
+pub(crate) const OAUTH_TITLE_BACK: Label =
+    Label("Retour à l'application", "Back to the application");
+pub(crate) const OAUTH_CONSENT_HEADING: Label = Label("Autoriser l'accès", "Allow access");
+pub(crate) const OAUTH_CONSENT_ASKS: Label = Label(
+    "<strong>{client}</strong> demande l'accès à votre mémoire{who}.",
+    "<strong>{client}</strong> asks for access to your memory{who}.",
+);
+pub(crate) const OAUTH_CONSENT_RETURN: Label = Label(
+    "Après votre choix, vous reviendrez dans <strong>{client}</strong>.",
+    "After your choice, you will go back to <strong>{client}</strong>.",
+);
+/// Dite seulement quand la connexion Loculus est configurée sur ce serveur.
+pub(crate) const OAUTH_LOCULUS_PITCH: Label = Label(
+    "<strong>Loculus</strong> est votre connexion unique : un seul compte pour tous vos services.",
+    "<strong>Loculus</strong> is your single sign-on: one account for all your services.",
+);
+pub(crate) const OAUTH_SCRIBE_PITCH: Label = Label(
+    "<strong>Loculus Scribe</strong> est votre mémoire personnelle : vos applications et votre IA peuvent y lire ou la compléter, seulement avec votre accord.",
+    "<strong>Loculus Scribe</strong> is your personal memory: your apps and your AI can read it or add to it, only with your consent.",
+);
+pub(crate) const OAUTH_RIGHTS_HEADING: Label = Label(
+    "Ce que {client} pourra faire",
+    "What {client} will be able to do",
+);
+pub(crate) const OAUTH_SCOPE_READ: Label = Label(
+    "Lire vos notes et vos tableaux",
+    "Read your notes and tables",
+);
+pub(crate) const OAUTH_SCOPE_WRITE: Label = Label(
+    "Écrire, modifier et ranger vos notes et vos tableaux",
+    "Write, edit and organize your notes and tables",
+);
+pub(crate) const OAUTH_SCOPE_DEPOSIT: Label = Label(
+    "Ajouter de nouvelles notes, sans pouvoir lire les vôtres",
+    "Add new notes, without being able to read yours",
+);
+pub(crate) const OAUTH_HEALTH_HEADING: Label =
+    Label("Envoi des données de bien-être", "Health data upload");
+pub(crate) const OAUTH_HEALTH_TEXT: Label = Label(
+    "L'application pourra ajouter des relevés (sommeil, activité, séances, poids, symptômes) dans l'espace choisi et savoir jusqu'à quelle date ils sont arrivés. Elle ne lit aucune valeur.",
+    "The app will add records (sleep, activity, workouts, weight, symptoms) to the chosen space and know how far they have come. It reads no value.",
+);
+pub(crate) const OAUTH_HEALTH_SPACE: Label = Label("Espace", "Space");
+pub(crate) const OAUTH_ALLOW: Label = Label("Autoriser", "Allow");
+pub(crate) const OAUTH_DENY: Label = Label("Refuser", "Deny");
+pub(crate) const OAUTH_REVOKE_HINT: Label = Label(
+    "Vous pouvez retirer cet accès à tout moment depuis la page Connexions.",
+    "You can revoke this access at any time from the Connections page.",
+);
+pub(crate) const OAUTH_LOGIN_HEADING: Label =
+    Label("Connexion à Loculus Scribe", "Sign in to Loculus Scribe");
+pub(crate) const OAUTH_LOGIN_ASKS: Label = Label(
+    "<strong>{client}</strong> demande l'accès à votre mémoire.",
+    "<strong>{client}</strong> asks for access to your memory.",
+);
+pub(crate) const OAUTH_LOGIN_ACCOUNT: Label = Label("Identifiant", "Username");
+pub(crate) const OAUTH_LOGIN_PASSWORD: Label = Label("Mot de passe", "Password");
+pub(crate) const OAUTH_LOGIN_2FA: Label = Label(
+    "Code à deux facteurs (si activé)",
+    "Two-factor code (if enabled)",
+);
+pub(crate) const OAUTH_LOGIN_SUBMIT: Label = Label("Se connecter", "Sign in");
+pub(crate) const OAUTH_ERROR_HEADING: Label =
+    Label("Autorisation impossible", "Authorization failed");
+pub(crate) const OAUTH_BACK_ACCOUNT: Label = Label("Retour au compte", "Back to account");
+pub(crate) const OAUTH_BACK_DONE: Label =
+    Label("C’est fait, retour dans {name}", "Done, going back to {name}");
+pub(crate) const OAUTH_BACK_ALLOWED: Label = Label(
+    "Vous avez autorisé <strong>{name}</strong>. Retour dans l’application…",
+    "You allowed <strong>{name}</strong>. Going back to the app…",
+);
+pub(crate) const OAUTH_BACK_REFUSED_TITLE: Label = Label("Accès refusé", "Access refused");
+pub(crate) const OAUTH_BACK_REFUSED: Label = Label(
+    "Vous avez refusé l’accès à <strong>{name}</strong>. Retour dans {name}…",
+    "You refused access to <strong>{name}</strong>. Going back to {name}…",
+);
+pub(crate) const OAUTH_BACK_MANUAL_IF: Label =
+    Label("Si rien ne se passe,", "If nothing happens,");
+pub(crate) const OAUTH_BACK_MANUAL: Label = Label(
+    "retournez dans {name}",
+    "go back to {name}",
+);
+pub(crate) const OAUTH_ERR_SESSION: Label = Label(
+    "Session expirée. Recommencez l'ajout du serveur.",
+    "Your session has expired. Start adding the server again.",
+);
+pub(crate) const OAUTH_ERR_SESSION_AGAIN: Label =
+    Label("Session expirée. Reconnectez-vous.", "Your session has expired. Sign in again.");
+pub(crate) const OAUTH_ERR_ATTEMPTS: Label = Label(
+    "Trop de tentatives. Réessayez dans une minute.",
+    "Too many attempts. Try again in a minute.",
+);
+pub(crate) const OAUTH_ERR_CREDENTIALS: Label =
+    Label("Identifiant ou mot de passe incorrect.", "Incorrect username or password.");
+pub(crate) const OAUTH_ERR_SPACE: Label = Label("Choisissez un autre espace.", "Choose another space.");
+pub(crate) const OAUTH_ERR_RIGHTS: Label =
+    Label("Choisissez au moins un droit.", "Choose at least one right.");
+pub(crate) const OAUTH_ERR_CLIENT_ID: Label =
+    Label("Paramètre client_id manquant.", "Missing client_id parameter.");
+pub(crate) const OAUTH_ERR_RESPONSE_TYPE: Label =
+    Label("response_type=code attendu.", "response_type=code expected.");
+pub(crate) const OAUTH_ERR_REDIRECT_URI: Label =
+    Label("Paramètre redirect_uri manquant.", "Missing redirect_uri parameter.");
+pub(crate) const OAUTH_ERR_CHALLENGE: Label = Label(
+    "code_challenge manquant : PKCE (S256) est obligatoire.",
+    "Missing code_challenge: PKCE (S256) is required.",
+);
+pub(crate) const OAUTH_ERR_METHOD: Label = Label(
+    "Seule la méthode PKCE S256 est acceptée.",
+    "Only the PKCE S256 method is accepted.",
+);
+pub(crate) const OAUTH_ERR_STORE: Label = Label("Base indisponible.", "Storage unavailable.");
+pub(crate) const OAUTH_ERR_UNKNOWN_CLIENT: Label = Label(
+    "Client inconnu : recommencez l'ajout du serveur.",
+    "Unknown client: start adding the server again.",
+);
+pub(crate) const OAUTH_ERR_REDIRECT_MISMATCH: Label = Label(
+    "Adresse de retour non déclarée pour ce client.",
+    "Return address not declared for this client.",
+);
+
+// Pages de clés créées après un clic dans Connexions : mêmes textes localisés
+// que la page qui les envoie.
+pub(crate) const KEYS_CREATED_PAGE_TITLE: Label = Label("Clé créée", "Key created");
+pub(crate) const KEYS_CREATED_PAGE_BACK: Label =
+    Label("Retour à mes clés", "Back to my keys");
+pub(crate) const KEYS_NEW_PAGE_TITLE: Label = Label("Nouvelle clé", "New key");
+pub(crate) const KEYS_NEW_PAGE_HINT: Label = Label(
+    "{name} — l'ancienne reste active jusqu'à sa révocation ou sa date de fin.",
+    "{name} — the old one stays active until it is revoked or expires.",
+);
+pub(crate) const KEYS_BACK_TO_CONNECTIONS: Label =
+    Label("Retour à Connexions", "Back to Connections");
+pub(crate) const KEY_KIND_API: Label = Label("clé API", "API key");
+pub(crate) const KEY_KIND_NEW: Label = Label("nouvelle clé", "new key");
+pub(crate) const SESSION_PAGE_TITLE: Label = Label("Sécurité", "Security");
+pub(crate) const SESSION_PAGE_HEADING: Label = Label("Session expirée", "Session expired");
+pub(crate) const SESSION_PAGE_HELP: Label = Label(
+    "Votre session est ancienne. <a href=\"/\">Reconnectez-vous</a>, puis réessayez.",
+    "Your session is old. <a href=\"/\">Sign in again</a>, then retry.",
+);

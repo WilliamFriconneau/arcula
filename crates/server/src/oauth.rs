@@ -17,6 +17,7 @@ use serde_json::{json, Value};
 use sha2::{Digest, Sha256};
 
 use arcula_core::EventKind;
+use crate::i18n::{self, Language};
 use crate::site::{self, csrf_ok, csrf_token, current_account, escape, oauth_base};
 use crate::App;
 
@@ -95,15 +96,53 @@ fn json_error(status: StatusCode, error: &str, description: &str) -> Response {
         .into_response()
 }
 
-fn page_error(message: &str) -> Response {
-    site::page_public(
-        "Autorisation",
+/// Les messages d'erreur des écrans d'autorisation existent en français et en
+/// anglais ; un message inconnu reste tel quel.
+fn translate(message: &str, language: Language) -> String {
+    if matches!(language, Language::French) {
+        return message.to_string();
+    }
+    let english = match message {
+        "Paramètre client_id manquant." => language.text(i18n::OAUTH_ERR_CLIENT_ID),
+        "response_type=code attendu." => language.text(i18n::OAUTH_ERR_RESPONSE_TYPE),
+        "Paramètre redirect_uri manquant." => language.text(i18n::OAUTH_ERR_REDIRECT_URI),
+        "code_challenge manquant : PKCE (S256) est obligatoire." => {
+            language.text(i18n::OAUTH_ERR_CHALLENGE)
+        }
+        "Seule la méthode PKCE S256 est acceptée." => language.text(i18n::OAUTH_ERR_METHOD),
+        "Base indisponible." => language.text(i18n::OAUTH_ERR_STORE),
+        "Client inconnu : recommencez l'ajout du serveur." => {
+            language.text(i18n::OAUTH_ERR_UNKNOWN_CLIENT)
+        }
+        "Adresse de retour non déclarée pour ce client." => {
+            language.text(i18n::OAUTH_ERR_REDIRECT_MISMATCH)
+        }
+        "Session expirée. Recommencez l'ajout du serveur." => {
+            language.text(i18n::OAUTH_ERR_SESSION)
+        }
+        "Session expirée. Reconnectez-vous." => language.text(i18n::OAUTH_ERR_SESSION_AGAIN),
+        "Trop de tentatives. Réessayez dans une minute." => {
+            language.text(i18n::OAUTH_ERR_ATTEMPTS)
+        }
+        "Identifiant ou mot de passe incorrect." => language.text(i18n::OAUTH_ERR_CREDENTIALS),
+        "Choisissez un autre espace." => language.text(i18n::OAUTH_ERR_SPACE),
+        "Choisissez au moins un droit." => language.text(i18n::OAUTH_ERR_RIGHTS),
+        _ => return message.to_string(),
+    };
+    english.to_string()
+}
+
+fn page_error(language: Language, message: &str) -> Response {
+    site::localized_public_page(
+        language,
+        language.text(i18n::OAUTH_TITLE_AUTHORIZE),
         &format!(
-            "<h1>Autorisation impossible</h1><p class=\"warn\">{}</p><p class=\"muted\"><a href=\"/account\">Retour au compte</a></p>",
-            escape(message)
+            "<h1>{}</h1><p class=\"warn\">{}</p><p class=\"muted\"><a href=\"/account\">{}</a></p>",
+            language.text(i18n::OAUTH_ERROR_HEADING),
+            escape(&translate(message, language)),
+            language.text(i18n::OAUTH_BACK_ACCOUNT),
         ),
     )
-    .into_response()
 }
 
 /// Autorite (hote[:port]) d'une adresse de retour, sans l'analyser davantage.
@@ -415,37 +454,42 @@ fn authorize_next(request: &Request) -> String {
     )
 }
 
-fn login_page(request: &Request, message: &str, csrf: &str) -> Response {
+fn login_page(language: Language, request: &Request, message: &str, csrf: &str) -> Response {
     let error = if message.is_empty() {
         String::new()
     } else {
-        format!("<p class=\"warn\"><strong>{}</strong></p>", escape(message))
+        format!("<p class=\"warn\"><strong>{}</strong></p>", escape(&translate(message, language)))
     };
     let body = format!(
-        r#"<h1>Connexion à Loculus Scribe</h1>
-<p class="muted"><strong>{client}</strong> demande l'accès à votre mémoire.</p>
+        r#"<h1>{heading}</h1>
+<p class="muted">{asks}</p>
 {error}
 {loculus}
 <form method="post" action="/authorize">
   {hidden}
   <input type="hidden" name="_csrf" value="{csrf}">
   <div class="card">
-    <label for="account">Identifiant</label>
+    <label for="account">{account}</label>
     <input type="text" id="account" name="account" required autocomplete="username" autocapitalize="none" spellcheck="false">
-    <label for="password">Mot de passe</label>
+    <label for="password">{password}</label>
     <input type="password" id="password" name="password" required autocomplete="current-password">
-    <label for="code">Code à deux facteurs (si activé)</label>
+    <label for="code">{code}</label>
     <input type="text" id="code" name="code" inputmode="numeric" autocomplete="one-time-code">
-    <button type="submit">Se connecter</button>
+    <button type="submit">{submit}</button>
   </div>
 </form>"#,
-        client = escape(&request.client_name),
+        heading = language.text(i18n::OAUTH_LOGIN_HEADING),
+        asks = language.format(i18n::OAUTH_LOGIN_ASKS, &[("client", &escape(&request.client_name))]),
         hidden = hidden_request(request),
         error = error,
         csrf = csrf,
-        loculus = crate::loculus::button_html(&authorize_next(request))
+        loculus = crate::loculus::button_html_in_language(&authorize_next(request), language),
+        account = language.text(i18n::OAUTH_LOGIN_ACCOUNT),
+        password = language.text(i18n::OAUTH_LOGIN_PASSWORD),
+        code = language.text(i18n::OAUTH_LOGIN_2FA),
+        submit = language.text(i18n::OAUTH_LOGIN_SUBMIT),
     );
-    site::page_public("Connexion", &body).into_response()
+    site::localized_public_page(language, language.text(i18n::OAUTH_TITLE_LOGIN), &body)
 }
 
 /// Live spaces of an account, for the choice of a health destination.
@@ -479,7 +523,7 @@ fn health_space(app: &App, account: &str, space: &str) -> bool {
             .is_ok()
 }
 
-fn health_choice(app: &App, account: &str) -> String {
+fn health_choice(app: &App, account: &str, language: Language) -> String {
     let mut names = live_spaces(app, account);
     if !names.iter().any(|name| name == HEALTH_SCOPE) {
         names.insert(0, HEALTH_SCOPE.to_string());
@@ -493,19 +537,29 @@ fn health_choice(app: &App, account: &str) -> String {
         })
         .collect();
     format!(
-        r#"<h2>Envoi des données de bien-être</h2>
-<p>L'application pourra ajouter des relevés (sommeil, activité, séances, poids, symptômes) dans l'espace choisi et savoir jusqu'à quelle date ils sont arrivés. Elle ne lit aucune valeur.</p>
-<p><label for="space">Espace</label> <select id="space" name="space">{options}</select></p>"#
+        r#"<h2>{}</h2>
+<p>{}</p>
+<p><label for="space">{}</label> <select id="space" name="space">{options}</select></p>"#,
+        language.text(i18n::OAUTH_HEALTH_HEADING),
+        language.text(i18n::OAUTH_HEALTH_TEXT),
+        language.text(i18n::OAUTH_HEALTH_SPACE),
     )
 }
 
-fn consent_page(app: &App, account: &str, request: &Request, message: &str, csrf: &str) -> Response {
+fn consent_page(
+    app: &App,
+    account: &str,
+    request: &Request,
+    message: &str,
+    csrf: &str,
+    language: Language,
+) -> Response {
     let health = request.scopes == [HEALTH_SCOPE];
     let mut boxes = String::new();
     for (scope, label) in [
-        ("read", "Lire vos notes et vos tableaux"),
-        ("write", "Écrire, modifier et ranger vos notes et vos tableaux"),
-        ("deposit", "Ajouter de nouvelles notes, sans pouvoir lire les vôtres"),
+        ("read", i18n::OAUTH_SCOPE_READ),
+        ("write", i18n::OAUTH_SCOPE_WRITE),
+        ("deposit", i18n::OAUTH_SCOPE_DEPOSIT),
     ] {
         let wanted = request.scopes.iter().any(|granted| granted == scope);
         // The deposit-only right is shown only to an application that asks for it.
@@ -514,18 +568,22 @@ fn consent_page(app: &App, account: &str, request: &Request, message: &str, csrf
         }
         let checked = if wanted { "checked" } else { "" };
         boxes.push_str(&format!(
-            r#"<p><label style="font-weight:400"><input type="checkbox" name="scope_{scope}" value="yes" {checked}> {label}</label></p>"#
+            r#"<p><label style="font-weight:400"><input type="checkbox" name="scope_{scope}" value="yes" {checked}> {}</label></p>"#,
+            language.text(label)
         ));
     }
     let rights = if health {
-        health_choice(app, account)
+        health_choice(app, account, language)
     } else {
-        format!("<h2>Ce que {} pourra faire</h2>\n    {boxes}", escape(&request.client_name))
+        format!(
+            "<h2>{}</h2>\n    {boxes}",
+            language.format(i18n::OAUTH_RIGHTS_HEADING, &[("client", &escape(&request.client_name))])
+        )
     };
     let error = if message.is_empty() {
         String::new()
     } else {
-        format!("<p class=\"warn\"><strong>{}</strong></p>", escape(message))
+        format!("<p class=\"warn\"><strong>{}</strong></p>", escape(&translate(message, language)))
     };
     // The person is named by their address when known, never by an internal identifier.
     let who = app
@@ -536,11 +594,22 @@ fn consent_page(app: &App, account: &str, request: &Request, message: &str, csrf
         .filter(|email| !email.trim().is_empty())
         .map(|email| format!(" (<strong>{}</strong>)", escape(&email)))
         .unwrap_or_default();
+    // The single sign-on sentence is true only where the Loculus connection is
+    // really configured; a personal install says only what it offers.
+    let pitch = if crate::loculus::enabled() {
+        format!(
+            "<p class=\"muted\">{} {}</p>",
+            language.text(i18n::OAUTH_LOCULUS_PITCH),
+            language.text(i18n::OAUTH_SCRIBE_PITCH),
+        )
+    } else {
+        format!("<p class=\"muted\">{}</p>", language.text(i18n::OAUTH_SCRIBE_PITCH))
+    };
     let body = format!(
-        r#"<h1>Autoriser l'accès</h1>
-<p><strong>{client}</strong> demande l'accès à votre mémoire{who}.</p>
-<p class="muted">Après votre choix, vous reviendrez dans <strong>{client}</strong>.</p>
-<p class="muted"><strong>Loculus</strong> est votre connexion unique : un seul compte pour tous vos services. <strong>Loculus Scribe</strong> est votre mémoire personnelle : vos applications et votre IA peuvent y lire ou la compléter, seulement avec votre accord.</p>
+        r#"<h1>{heading}</h1>
+<p>{asks}</p>
+<p class="muted">{back}</p>
+{pitch}
 {error}
 <form method="post" action="/authorize/consent">
   {hidden}
@@ -548,18 +617,26 @@ fn consent_page(app: &App, account: &str, request: &Request, message: &str, csrf
   <div class="card">
     {rights}
   </div>
-  <p><button type="submit" name="decision" value="allow">Autoriser</button>
-  <button type="submit" class="secondary" name="decision" value="deny" formnovalidate>Refuser</button></p>
+  <p><button type="submit" name="decision" value="allow">{allow}</button>
+  <button type="submit" class="secondary" name="decision" value="deny" formnovalidate>{deny}</button></p>
 </form>
-<p class="muted">Vous pouvez retirer cet accès à tout moment depuis la page Connexions.</p>"#,
-        client = escape(&request.client_name),
-        who = who,
+<p class="muted">{revoke}</p>"#,
+        heading = language.text(i18n::OAUTH_CONSENT_HEADING),
+        asks = language.format(i18n::OAUTH_CONSENT_ASKS, &[
+            ("client", &escape(&request.client_name)),
+            ("who", &who),
+        ]),
+        back = language.format(i18n::OAUTH_CONSENT_RETURN, &[("client", &escape(&request.client_name))]),
+        pitch = pitch,
         hidden = hidden_request(request),
         rights = rights,
         error = error,
-        csrf = escape(csrf)
+        csrf = escape(csrf),
+        allow = language.text(i18n::OAUTH_ALLOW),
+        deny = language.text(i18n::OAUTH_DENY),
+        revoke = language.text(i18n::OAUTH_REVOKE_HINT),
     );
-    site::page_public("Autorisation", &body).into_response()
+    site::localized_public_page(language, language.text(i18n::OAUTH_TITLE_AUTHORIZE), &body)
 }
 
 pub async fn authorize(
@@ -567,12 +644,13 @@ pub async fn authorize(
     headers: HeaderMap,
     Query(params): Query<HashMap<String, String>>,
 ) -> Response {
+    let language = Language::negotiate(&headers);
     let request = match authorize_request(&app, &params) {
         Ok(request) => request,
-        Err(message) => return page_error(&message),
+        Err(message) => return page_error(language, &message),
     };
     match current_account(&app, &headers) {
-        Some(account) => consent_page(&app, &account, &request, "", &csrf_token(&headers)),
+        Some(account) => consent_page(&app, &account, &request, "", &csrf_token(&headers), language),
         // Single sign-on: without a session the request goes straight to Loculus and comes back to this
         // same request (`next`). The local password form stays reachable only on purpose (`idp=password`)
         // or when Loculus is not configured on this instance.
@@ -587,10 +665,10 @@ pub async fn authorize(
         None => {
             let known = csrf_token(&headers);
             if !known.is_empty() {
-                return login_page(&request, "", &known);
+                return login_page(language, &request, "", &known);
             }
             let csrf = uuid::Uuid::new_v4().simple().to_string();
-            site::attach_csrf(&app, login_page(&request, "", &csrf), &csrf)
+            site::attach_csrf(&app, login_page(language, &request, "", &csrf), &csrf)
         }
     }
 }
@@ -602,15 +680,16 @@ pub async fn authorize_submit(
     headers: HeaderMap,
     Form(form): Form<HashMap<String, String>>,
 ) -> Response {
+    let language = Language::negotiate(&headers);
     let request = match authorize_request(&app, &form) {
         Ok(request) => request,
-        Err(message) => return page_error(&message),
+        Err(message) => return page_error(language, &message),
     };
     if let Some(account) = current_account(&app, &headers) {
-        return consent_page(&app, &account, &request, "", &csrf_token(&headers));
+        return consent_page(&app, &account, &request, "", &csrf_token(&headers), language);
     }
     if !csrf_ok(&headers, form.get("_csrf").map(String::as_str).unwrap_or("")) {
-        return (StatusCode::FORBIDDEN, page_error("Session expirée. Recommencez l'ajout du serveur."))
+        return (StatusCode::FORBIDDEN, page_error(language, "Session expirée. Recommencez l'ajout du serveur."))
             .into_response();
     }
     let account = form
@@ -620,7 +699,7 @@ pub async fn authorize_submit(
     let password = form.get("password").cloned().unwrap_or_default();
     let code = form.get("code").cloned().unwrap_or_default();
     if site::too_many_attempts(&app, &account) {
-        return login_page(&request, "Trop de tentatives. Réessayez dans une minute.", &csrf_token(&headers));
+        return login_page(language, &request, "Trop de tentatives. Réessayez dans une minute.", &csrf_token(&headers));
     }
     // Reading the credentials and the slow password check happen outside the write lock.
     let verified: bool = {
@@ -651,11 +730,11 @@ pub async fn authorize_submit(
     };
     let Some((account, token)) = result else {
         site::record_failure(&app, &account);
-        return login_page(&request, "Identifiant ou mot de passe incorrect.", &csrf_token(&headers));
+        return login_page(language, &request, "Identifiant ou mot de passe incorrect.", &csrf_token(&headers));
     };
     site::clear_failures(&app, &account);
     let csrf = uuid::Uuid::new_v4().simple().to_string();
-    let response = consent_page(&app, &account, &request, "", &csrf);
+    let response = consent_page(&app, &account, &request, "", &csrf, language);
     site::attach_session_with_csrf(&app, response, &token, &csrf)
 }
 
@@ -664,16 +743,17 @@ pub async fn consent(
     headers: HeaderMap,
     Form(form): Form<HashMap<String, String>>,
 ) -> Response {
+    let language = Language::negotiate(&headers);
     let request = match authorize_request(&app, &form) {
         Ok(request) => request,
-        Err(message) => return page_error(&message),
+        Err(message) => return page_error(language, &message),
     };
     if !csrf_ok(&headers, form.get("_csrf").map(String::as_str).unwrap_or("")) {
-        return (StatusCode::FORBIDDEN, page_error("Session expirée. Recommencez l'ajout du serveur."))
+        return (StatusCode::FORBIDDEN, page_error(language, "Session expirée. Recommencez l'ajout du serveur."))
             .into_response();
     }
     let Some(account) = current_account(&app, &headers) else {
-        return login_page(&request, "Session expirée. Reconnectez-vous.", &csrf_token(&headers));
+        return login_page(language, &request, "Session expirée. Reconnectez-vous.", &csrf_token(&headers));
     };
     let mut redirect = request.redirect_uri.clone();
     let separator = if redirect.contains('?') { '&' } else { '?' };
@@ -685,7 +765,7 @@ pub async fn consent(
                 url_encode(&request.state)
             ));
         }
-        return back_to_client(&redirect, &request.client_name, false);
+        return back_to_client(&redirect, &request.client_name, false, language);
     }
     let mut scopes: Vec<String> = Vec::new();
     for scope in SCOPES {
@@ -696,11 +776,11 @@ pub async fn consent(
     let scopes = if request.scopes == [HEALTH_SCOPE] {
         let space = form.get("space").map(String::as_str).unwrap_or(HEALTH_SCOPE);
         if !health_space(&app, &account, space) {
-            return consent_page(&app, &account, &request, "Choisissez un autre espace.", &csrf_token(&headers));
+            return consent_page(&app, &account, &request, "Choisissez un autre espace.", &csrf_token(&headers), language);
         }
         format!("{HEALTH_SCOPE}:{space}")
     } else if scopes.is_empty() {
-        return consent_page(&app, &account, &request, "Choisissez au moins un droit.", &csrf_token(&headers));
+        return consent_page(&app, &account, &request, "Choisissez au moins un droit.", &csrf_token(&headers), language);
     } else {
         scopes.join(" ")
     };
@@ -725,7 +805,7 @@ pub async fn consent(
     if !request.state.is_empty() {
         redirect.push_str(&format!("&state={}", url_encode(&request.state)));
     }
-    back_to_client(&redirect, &request.client_name, true)
+    back_to_client(&redirect, &request.client_name, true, language)
 }
 
 /// Sends the browser back to the client after the consent form. A plain HTTP
@@ -733,21 +813,33 @@ pub async fn consent(
 /// `form-action 'self'` policy when the client listens on another origin
 /// (loopback callback of a desktop or server MCP client), so the return goes
 /// through a page that navigates on its own.
-fn back_to_client(target: &str, client: &str, accepted: bool) -> Response {
+fn back_to_client(target: &str, client: &str, accepted: bool, language: Language) -> Response {
     let url = escape(target);
     let name = escape(client);
     let (title, message) = if accepted {
-        (format!("C’est fait, retour dans {name}"), format!("Vous avez autorisé <strong>{name}</strong>. Retour dans l’application…"))
+        (
+            language.format(i18n::OAUTH_BACK_DONE, &[("name", &name)]),
+            language.format(i18n::OAUTH_BACK_ALLOWED, &[("name", &name)]),
+        )
     } else {
-        ("Accès refusé".to_string(), format!("Vous avez refusé l’accès à <strong>{name}</strong>. Retour dans {name}…"))
+        (
+            language.text(i18n::OAUTH_BACK_REFUSED_TITLE).to_string(),
+            language.format(i18n::OAUTH_BACK_REFUSED, &[("name", &name)]),
+        )
     };
     let body = format!(
         "<meta http-equiv=\"refresh\" content=\"0;url={url}\">\n<h1>{title}</h1>\n<p>{message}</p>\n\
-         <p>Si rien ne se passe, <a class=\"button\" href=\"{url}\">retournez dans {name}</a>.</p>"
+         <p>{} <a class=\"button\" href=\"{url}\">{}</a>.</p>",
+        language.text(i18n::OAUTH_BACK_MANUAL_IF),
+        language.format(i18n::OAUTH_BACK_MANUAL, &[("name", &name)]),
     );
     let mut response = (
         [(axum::http::header::CACHE_CONTROL, "no-store")],
-        crate::site::page_public("Retour à l’application", &body),
+        crate::site::localized_public_page(
+            language,
+            language.text(i18n::OAUTH_TITLE_BACK),
+            &body,
+        ),
     )
         .into_response();
     // Kept for non-browser clients and tests; browsers ignore it on a 200.
