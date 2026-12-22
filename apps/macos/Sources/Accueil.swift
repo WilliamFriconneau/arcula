@@ -5,11 +5,9 @@
 
 import SwiftUI
 import AppKit
-import AuthenticationServices
 
 struct Accueil: View {
     @EnvironmentObject private var session: Session
-    @Environment(\.webAuthenticationSession) private var navigateur
     @State private var échec: Panne?
     @State private var autreMéthode = false
     @State private var connexion: Task<Void, Never>?
@@ -86,7 +84,7 @@ struct Accueil: View {
 
     private func connecter() {
         échec = nil
-        connexion = Task { échec = await session.parNavigateur(Session.adresseParDéfaut, navigateur) }
+        connexion = Task { échec = await session.parNavigateur(Session.adresseParDéfaut) }
     }
 }
 
@@ -115,7 +113,6 @@ enum Annonce {
 /// Another server, or a key instead of the browser.
 struct AutreMéthode: View {
     @EnvironmentObject private var session: Session
-    @Environment(\.webAuthenticationSession) private var navigateur
     @Environment(\.dismiss) private var fermer
     @State var adresse: String
     @State private var clé = ""
@@ -180,7 +177,7 @@ struct AutreMéthode: View {
         connexion = Task {
             let secret = clé.trimmingCharacters(in: .whitespacesAndNewlines)
             échec = secret.isEmpty
-                ? await session.parNavigateur(saisie, navigateur)
+                ? await session.parNavigateur(saisie)
                 : await session.parClé(saisie, secret)
             if !Task.isCancelled, échec == nil, session.accès != nil, !session.finie { fermer() }
         }

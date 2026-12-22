@@ -322,7 +322,6 @@ final class Envoi: ObservableObject {
 struct ServeurView: View {
     @EnvironmentObject private var session: Session
     @EnvironmentObject private var envoi: Envoi
-    @Environment(\.webAuthenticationSession) private var navigateur
     @State private var àSupprimer: [Fichier] = []
     @State private var reconnexion = false
     @State private var panne: Panne?
@@ -416,7 +415,7 @@ struct ServeurView: View {
         if session.accès?.parClé == true {
             reconnexion = true
         } else {
-            connexion = Task { panne = await session.parNavigateur(adresse, navigateur) }
+            connexion = Task { panne = await session.parNavigateur(adresse) }
         }
     }
 
