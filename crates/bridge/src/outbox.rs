@@ -53,6 +53,10 @@ pub struct Entry {
     /// The note the audio became: `space/id`.
     #[serde(default)]
     pub note: Option<String>,
+    /// The app's own recording: it has no original elsewhere, and the screen
+    /// says so when it is about to be removed.
+    #[serde(default)]
+    pub recording: bool,
 }
 
 /// The outbox of one app install: a folder of its own.
@@ -76,6 +80,7 @@ impl Outbox {
         mime: &str,
         bytes: &[u8],
         now: i64,
+        recording: bool,
     ) -> std::io::Result<Entry> {
         let id = format!(
             "{}-{}",
@@ -97,6 +102,7 @@ impl Outbox {
             chunk: None,
             reason: String::new(),
             note: None,
+            recording,
         };
         write_whole(self.dir.join("queue").join(format!("{id}.bin.tmp")), bytes)?;
         write_whole(

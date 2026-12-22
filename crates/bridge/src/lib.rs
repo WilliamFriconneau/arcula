@@ -66,6 +66,8 @@ pub struct Item {
     pub sent_at: i64,
     /// `space/id`, once the note is there.
     pub note: Option<String>,
+    /// The app's own recording: no original elsewhere.
+    pub recording: bool,
 }
 
 /// Everything the outbox holds, newest first.
@@ -100,6 +102,7 @@ pub fn items(outbox: &Outbox) -> Vec<Item> {
             detail: entry.detail,
             sent_at: entry.sent_at,
             note: entry.note,
+            recording: entry.recording,
         });
     }
     // Several files dropped at once share their second: the id keeps the
@@ -151,7 +154,96 @@ impl Config {
             title.trim().to_string()
         };
         let outbox = Outbox::open(&self.outbox)?;
-        outbox.keep(&title, &source_name, &mime, &bytes, now)
+        outbox.keep(&title, &source_name, &mime, &bytes, now, false)
+    }
+
+    /// A recording the app just finished: it goes through the same outbox as
+    /// a deposit, and the file leaves the recordings folder only once the
+    /// outbox holds it whole. A recording the outbox already has (its file
+    /// name) is not taken twice: the leftover is just removed. The entry is
+    /// marked as a recording: it has no original elsewhere.
+    pub fn take_recording(&self, path: &Path, title: &str, now: i64) -> std::io::Result<bool> {
+        let name = path
+            .file_name()
+            .map(|n| n.to_string_lossy().to_string())
+            .unwrap_or_default();
+        if self.outbox_holds(&name)? {
+            std::fs::remove_file(path)?;
+            return Ok(false);
+        }
+        let bytes = std::fs::read(path)?;
+        if bytes.is_empty() {
+            return Err(std::io::Error::new(
+                std::io::ErrorKind::InvalidInput,
+                "the file is empty",
+            ));
+        }
+        let mime = mime_of(&name);
+        let title = if title.trim().is_empty() {
+            name.rsplit_once('.').map_or(name.as_str(), |(s, _)| s).to_string()
+        } else {
+            title.trim().to_string()
+        };
+        let outbox = Outbox::open(&self.outbox)?;
+        outbox.keep(&title, &name, &mime, &bytes, now, true)?;
+        std::fs::remove_file(path)?;
+        Ok(true)
+    }
+
+    /// What a crash or a closed lid left in the recordings folder is taken at
+    /// launch: a stopped recording is never lost. The file being recorded
+    /// right now, named in `exclude`, is not a leftover: the sweep leaves it
+    /// alone. Returns how many were taken.
+    pub fn sweep_recordings(
+        &self,
+        dir: &Path,
+        exclude: Option<&str>,
+        now: i64,
+    ) -> std::io::Result<usize> {
+        let mut taken = 0;
+        // The outbox is opened first: a broken one says so, it does not
+        // quietly leave the leftovers where they are.
+        Outbox::open(&self.outbox)?;
+        let files = match std::fs::read_dir(dir) {
+            Ok(files) => files,
+            Err(e) if e.kind() == std::io::ErrorKind::NotFound => return Ok(0),
+            Err(e) => return Err(e),
+        };
+        for file in files {
+            let Ok(file) = file else { continue };
+            let path = file.path();
+            if !path.is_file() {
+                continue;
+            }
+            if exclude.map_or(false, |n| {
+                path.file_name().map_or(false, |f| f == n)
+            }) {
+                continue;
+            }
+            match self.take_recording(&path, "", now) {
+                Ok(true) => taken += 1,
+                // Already kept: the leftover just goes.
+                Ok(false) => {}
+                // An empty file is not an audio: it goes, it says nothing.
+                Err(e) if e.kind() == std::io::ErrorKind::InvalidInput => {
+                    let _ = std::fs::remove_file(&path);
+                }
+                // A file that cannot be read stays: the next launch retries.
+                Err(_) => {}
+            }
+        }
+        Ok(taken)
+    }
+
+    /// The outbox already holds this recording: its name is on an entry that
+    /// waits or one that went.
+    fn outbox_holds(&self, name: &str) -> std::io::Result<bool> {
+        let outbox = Outbox::open(&self.outbox)?;
+        Ok(outbox
+            .queued()
+            .iter()
+            .chain(outbox.sent().iter())
+            .any(|entry| entry.source_name == name))
     }
 
     /// Tries to send everything that waits, once, without waiting around.
