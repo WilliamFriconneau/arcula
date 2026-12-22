@@ -934,8 +934,12 @@ pub fn worker_step(app: &App) -> Result<bool, String> {
 
 /// Traite une tâche, ou rend la main quand la file est vide.
 fn run_one(app: &App) -> Result<bool, String> {
-    let next = app.store.read().voice_task_next().map_err(|e| e.to_string())?;
-    let Some(task) = next else { return Ok(false) };
+    let queued = app.store.read().voice_tasks_queued().map_err(|e| e.to_string())?;
+    // Une mémoire verrouillée ne peut pas recevoir sa note : sa tâche attend le déverrouillage et
+    // laisse passer celles des autres comptes.
+    let Some(task) = queued.into_iter().find(|task| app.memory(&task.account).is_some()) else {
+        return Ok(false);
+    };
     {
         let store = app.store.lock().unwrap_or_else(|e| e.into_inner());
         store.voice_task_set_status(&task.id, "running", None, None).map_err(|e| e.to_string())?;
@@ -992,8 +996,9 @@ fn run_one(app: &App) -> Result<bool, String> {
         return Ok(true);
     }
     let body = note_body(&task, &segments, &engine_label);
+    let note_id = crate::compat::new_id();
     let payload = NotePayload {
-        note_id: None,
+        note_id: Some(note_id.clone()),
         title: task.title.clone(),
         body,
         tags: vec!["transcription".to_string()],
@@ -1003,21 +1008,21 @@ fn run_one(app: &App) -> Result<bool, String> {
         replaces: None,
     };
     let payload = serde_json::to_value(payload).map_err(|e| e.to_string())?;
-    let created = {
-        let mut store = app.store.lock().unwrap_or_else(|e| e.into_inner());
-        store.append(&task.account, &task.space, arcula_core::EventKind::NoteCreated, "voice", payload)
+    // La note va dans la mémoire du compte, celle que lisent le site et les assistants.
+    let created = match app.memory(&task.account) {
+        Some(mut memory) => memory
+            .append(&task.account, &task.space, arcula_core::EventKind::NoteCreated, "voice", payload)
+            .map_err(|e| e.to_string()),
+        None => Err("mémoire indisponible".to_string()),
     };
-    let note_id = match created {
-        Ok(event) => event.id,
-        Err(e) => {
-            app.store
-                .lock()
-                .unwrap_or_else(|e| e.into_inner())
-                .voice_task_set_status(&task.id, "error", Some(&format!("note refusée : {e}")), None)
-                .map_err(|e| e.to_string())?;
-            return Ok(true);
-        }
-    };
+    if let Err(e) = created {
+        app.store
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .voice_task_set_status(&task.id, "error", Some(&format!("note refusée : {e}")), None)
+            .map_err(|e| e.to_string())?;
+        return Ok(true);
+    }
     app.store
         .lock()
         .unwrap_or_else(|e| e.into_inner())

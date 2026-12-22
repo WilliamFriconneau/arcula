@@ -29,7 +29,7 @@ Exemple de configuration MCP :
   "mcpServers": {
     "arcula": {
       "type": "http",
-      "url": "https://arcula.example.com/mcp",
+      "url": "https://scribe.example.com/mcp",
       "headers": { "Authorization": "Bearer ark_..." }
     }
   }

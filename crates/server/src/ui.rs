@@ -3,7 +3,7 @@
 //! (Connexions, Administration). Le menu est inséré après coup par un intergiciel : les pages posent
 //! des repères, il met le menu qui correspond à la personne connectée.
 //!
-//! Les icônes sont des tracés SVG simples dessinés pour Arcula (aucune bibliothèque d'icônes).
+//! Les icônes sont des tracés SVG simples dessinés pour Scribe (aucune bibliothèque d'icônes).
 
 use std::collections::{HashMap, HashSet};
 
