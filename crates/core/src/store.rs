@@ -1452,7 +1452,7 @@ impl Store {
         Ok(())
     }
 
-    /// Compte Arcula lie a un identifiant Loculus (le `sub` du jeton d'identite).
+    /// Compte Scribe lie a un identifiant Loculus (le `sub` du jeton d'identite).
     pub fn identity_account(&self, sub: &str) -> Result<Option<String>> {
         self.conn
             .query_row("SELECT account FROM identities WHERE sub = ?1", params![sub], |row| row.get(0))
@@ -2499,19 +2499,18 @@ impl Store {
         Ok(())
     }
 
-    /// La plus ancienne tâche en file, ou rien.
-    pub fn voice_task_next(&self) -> Result<Option<VoiceTask>> {
-        self.conn
-            .query_row(
-                "SELECT id, account, status, title, space, source_name, mime, size_bytes,
-                        chunk_size, chunks_done, engine, keep_audio, error, note_id,
-                        created_at, started_at, finished_at
-                 FROM voice_tasks WHERE status = 'queued' ORDER BY created_at LIMIT 1",
-                [],
-                voice_task_row,
-            )
-            .optional()
-            .map_err(Into::into)
+    /// Les tâches en file, la plus ancienne d'abord.
+    pub fn voice_tasks_queued(&self) -> Result<Vec<VoiceTask>> {
+        let mut stmt = self.conn.prepare(
+            "SELECT id, account, status, title, space, source_name, mime, size_bytes,
+                    chunk_size, chunks_done, engine, keep_audio, error, note_id,
+                    created_at, started_at, finished_at
+             FROM voice_tasks WHERE status = 'queued' ORDER BY created_at",
+        )?;
+        let rows = stmt
+            .query_map([], voice_task_row)?
+            .collect::<std::result::Result<Vec<_>, _>>()?;
+        Ok(rows)
     }
 
     pub fn voice_tasks(&self, account: &str) -> Result<Vec<VoiceTask>> {

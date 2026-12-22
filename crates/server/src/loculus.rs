@@ -445,7 +445,7 @@ fn fresh_account_name(store: &arcula_core::Store) -> String {
 }
 
 /// Une reprise est permise sauf si elle vise le compte proprietaire sans confirmation locale
-/// (`arcula account allow-claim <compte>`, valable une fois).
+/// (`scribe account allow-claim <compte>`, valable une fois).
 ///
 /// Pour un compte qui n'est pas le proprietaire, aucun second facteur n'est demande ici : le droit `claim`
 /// n'est cree que par l'administration du service de comptes (invitation en ligne de commande), il est

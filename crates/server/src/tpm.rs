@@ -23,7 +23,7 @@ use serde::Serialize;
 /// server at boot (`$CREDENTIALS_DIRECTORY/arcula-db-key`).
 pub const CREDENTIAL_NAME: &str = "arcula-db-key";
 
-/// File name of the systemd drop-in written by `arcula tpm enroll`.
+/// File name of the systemd drop-in written by `scribe tpm enroll`.
 const DROPIN_NAME: &str = "10-tpm.conf";
 
 #[derive(Debug, thiserror::Error)]
@@ -100,7 +100,7 @@ impl TpmPaths {
     }
 }
 
-/// Observed state of the option. Serialized as `arcula tpm status --json`.
+/// Observed state of the option. Serialized as `scribe tpm status --json`.
 #[derive(Clone, Debug, Serialize)]
 pub struct Status {
     /// A usable TPM 2.0 was found.
@@ -207,7 +207,7 @@ pub fn reenroll(tpm: &dyn Tpm, paths: &TpmPaths, passphrase: &str) -> Result<(),
 }
 
 /// Unseal the stored passphrase. On failure the error is kept in the state file
-/// so `arcula tpm status` can report the last unseal error.
+/// so `scribe tpm status` can report the last unseal error.
 pub fn unseal(tpm: &dyn Tpm, paths: &TpmPaths) -> Result<Vec<u8>, TpmError> {
     let blob = std::fs::read(paths.credential()).map_err(|error| {
         if error.kind() == std::io::ErrorKind::NotFound {
@@ -245,7 +245,7 @@ pub fn unseal_passphrase(tpm: &dyn Tpm, paths: &TpmPaths) -> Result<String, TpmE
 /// The systemd drop-in text, exposed for documentation and tests.
 pub fn dropin_content(credential: &Path) -> String {
     format!(
-        "# Managed by `arcula tpm enroll`. Remove with `arcula tpm disable`.\n\
+        "# Managed by `scribe tpm enroll`. Remove with `scribe tpm disable`.\n\
 [Service]\n\
 LoadCredentialEncrypted={CREDENTIAL_NAME}:{}\n",
         credential.display()

@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: AGPL-3.0-only
-//! `arcula-buffer` : tampon frontal d'Arcula (voir `arcula_server::buffer`).
+//! `arcula-buffer` : tampon frontal de Scribe (voir `arcula_server::buffer`).
 use std::path::PathBuf;
 use std::time::Duration;
 

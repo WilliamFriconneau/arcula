@@ -1,8 +1,8 @@
-# Framework de tableaux Arcula — fichiers externes vendoriés
+# Framework de tableaux Scribe — fichiers externes vendoriés
 
-Vega-Lite est le framework de graphiques des tableaux de bord Arcula (choix du
+Vega-Lite est le framework de graphiques des tableaux de bord Scribe (choix du
 12/12, voir `arcula-tableaux-html-conception.md`). Les fichiers sont **vendoriés**
-dans ce dossier et servis par le serveur Arcula (route locale, aucun CDN), puis
+dans ce dossier et servis par le serveur Scribe (route locale, aucun CDN), puis
 injectés dans la page de tableau de bord. Aucun chargement réseau à l'exécution :
 les données des graphiques arrivent par le pont local, jamais par `fetch`.
 
@@ -33,7 +33,7 @@ Copies intégrales conservées ci-contre.
 ## Note sur le chargement réseau
 
 `vega.min.js` contient un chargeur de données externes (`fetch`) utilisé par
-Vega quand une spec demande une URL de données. Les specs Arcula n'utilisent que
+Vega quand une spec demande une URL de données. Les specs Scribe n'utilisent que
 des données **inline** (JSON passé par le pont), donc aucun `fetch` n'est émis à
 l'exécution ; la CSP de la page coupe de toute façon `connect-src`.
 
