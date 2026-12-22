@@ -384,7 +384,7 @@ async fn review_cases() {
     let page = call(&f.app, &limited, "daily_read", json!({ "date": DAY })).await.unwrap();
     assert!(!page.to_string().contains("\"space\":\"autre\""), "{page}");
 
-    // A text ending in ^abc keeps it: only Arcula's own markers are markers.
+    // A text ending in ^abc keeps it: only Scribe's own markers are markers.
     f.admin("daily_append", json!({ "date": "2026-12-11", "text": "- calcul x ^abc #docs" })).await.unwrap();
     let page = f.admin("daily_read", json!({ "date": "2026-12-11" })).await.unwrap();
     assert_eq!(page["blocks"][0]["text"], "calcul x ^abc #docs");

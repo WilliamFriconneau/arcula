@@ -24,7 +24,7 @@ pub const VEGA_EMBED_LICENSE: &str = include_str!("../vendor/vega/vega-embed-LIC
 /// Début exact des balises de `script_tags`, auxquelles la politique de sécurité ajoute son nonce.
 pub const SCRIPT_OPEN: &str = "<script src=\"/dash/vendor/";
 
-/// Les trois balises de chargement. Le numéro de version d'Arcula est dans l'adresse :
+/// Les trois balises de chargement. Le numéro de version de Scribe est dans l'adresse :
 /// une mise à jour change l'adresse, donc jamais de vieille copie.
 pub fn script_tags() -> String {
     ["vega.min.js", "vega-lite.min.js", "vega-embed.min.js"]
