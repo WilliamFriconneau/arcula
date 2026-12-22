@@ -1,4 +1,4 @@
-/* Site public d'Arcula : statique, sans script, sans ressource externe.
+/* Site public de Scribe : statique, sans script, sans ressource externe.
    Palette de l'app : fond #f9f7f1, encre #2a261f, bouton #2e2a22, mode sombre.
    Échelle de texte (rem) : note 0,9 · corps 1,0625 · chapô 1,125 (mobile) puis 1,1875 · h3 1,35 (1,2 sous 44 rem) · h2 1,5 à 2 · h1 1,875 à 2,5 (toujours au moins 1,25 fois le h2). */
 :root {

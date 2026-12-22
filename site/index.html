@@ -3,9 +3,9 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
-<title>Arcula&nbsp;: une mémoire pour mon IA et mes mini-applis</title>
+<title>Scribe&nbsp;: une mémoire pour mon IA et mes mini-applis</title>
 <meta name="description" content="Une mémoire pour mon IA et des mini-applis. Projet perso&nbsp;: Robustus en service, la mémoire décrite dans le dépôt, le reste en chantier ou en idée.">
-<meta property="og:title" content="Arcula&nbsp;: une mémoire pour mon IA et mes mini-applis">
+<meta property="og:title" content="Scribe&nbsp;: une mémoire pour mon IA et mes mini-applis">
 <meta property="og:description" content="Une mémoire pour mon IA et des mini-applis. Projet perso&nbsp;: Robustus en service, la mémoire décrite dans le dépôt, le reste en chantier ou en idée.">
 <meta property="og:type" content="website">
 <meta property="og:locale" content="fr_FR">
@@ -18,7 +18,7 @@
 <body>
 <a class="skip" href="#contenu">Aller au contenu</a>
 <header class="site-header">
-  <a class="brand" href="./">Arcula</a>
+  <a class="brand" href="./">Scribe</a>
   <nav class="site-nav" aria-label="Pages du site">
     <a href="./" aria-current="page">Accueil</a>
     <a href="robustus/">Robustus</a>
@@ -28,16 +28,16 @@
 
 <section class="hero">
   <h1 class="tagline">Une mémoire pour mon IA, et les <span class="nw">mini-applis</span> du quotidien qu’elle me construit.</h1>
-  <p>Je suis infirmier et je bidouille l’informatique&nbsp;: Arcula est mon projet perso et ne donne aucun avis médical. Il permet à mon IA de ranger et de retrouver mes notes, et de me construire des <span class="nw">mini-applis</span> (un petit écran du quotidien, avec sa propre base de données). Pour l’instant, une seule est faite&nbsp;: Robustus, ma <span class="nw">mini-appli</span>&nbsp;d’entraînement.</p>
+  <p>Je suis infirmier et je bidouille l’informatique&nbsp;: Scribe est mon projet perso et ne donne aucun avis médical. Il permet à mon IA de ranger et de retrouver mes notes, et de me construire des <span class="nw">mini-applis</span> (un petit écran du quotidien, avec sa propre base de données). Pour l’instant, une seule est faite&nbsp;: Robustus, ma <span class="nw">mini-appli</span>&nbsp;d’entraînement.</p>
   <div class="actions">
-    <a class="btn" href="https://github.com/WilliamFriconneau/arcula#d%C3%A9marrage-rapide-local">Lire le guide d’installation (GitHub)</a>
-    <a class="btn secondary" href="https://github.com/WilliamFriconneau/arcula">Voir le code (GitHub)</a>
+    <a class="btn" href="https://github.com/WilliamFriconneau/scribe#d%C3%A9marrage-rapide-local">Lire le guide d’installation (GitHub)</a>
+    <a class="btn secondary" href="https://github.com/WilliamFriconneau/scribe">Voir le code (GitHub)</a>
   </div>
-  <p id="prerequis"><strong>Prérequis&nbsp;:</strong> savoir ouvrir un terminal (la fenêtre où l’on tape des commandes) et copier des commandes. Le guide du dépôt (la page GitHub qui contient le code) commence par compiler Arcula (le transformer en programme utilisable) avec <code>cargo</code>, l’outil du langage Rust. Il faut aussi une IA qui se branche par MCP (Model Context Protocol, une prise standard entre une IA et un outil).</p>
+  <p id="prerequis"><strong>Prérequis&nbsp;:</strong> savoir ouvrir un terminal (la fenêtre où l’on tape des commandes) et copier des commandes. Le guide du dépôt (la page GitHub qui contient le code) commence par compiler Scribe (le transformer en programme utilisable) avec <code>cargo</code>, l’outil du langage Rust. Il faut aussi une IA qui se branche par MCP (Model Context Protocol, une prise standard entre une IA et un outil).</p>
   <div class="state" id="etat">
     <p>État au 12&nbsp;décembre&nbsp;2026. Où en est chaque chose&nbsp;:</p>
     <ul role="list">
-      <li><strong>En service chez moi</strong> (utilisable aujourd’hui)&nbsp;: Robustus, ma mini-appli d’entraînement. Le guide installe Arcula, pas Robustus&nbsp;; je ne dis pas encore comment l’obtenir.</li>
+      <li><strong>En service chez moi</strong> (utilisable aujourd’hui)&nbsp;: Robustus, ma mini-appli d’entraînement. Le guide installe Scribe, pas Robustus&nbsp;; je ne dis pas encore comment l’obtenir.</li>
       <li><strong>Décrit dans le dépôt</strong>, sans capture ici&nbsp;: la mémoire (les notes que l’IA range et retrouve).</li>
       <li><strong>En chantier</strong> (j’y travaille, pas encore utilisable)&nbsp;: le calendrier de Robustus.</li>
       <li><strong>Idée</strong> (pas commencée)&nbsp;: les autres exemples (hors un exemple de suivi de dépenses présent dans le dépôt, sans capture) et, dans Robustus, «&nbsp;prévu ou faisable&nbsp;».</li>
@@ -47,14 +47,14 @@
     <span>Sur cette page&nbsp;:</span>
     <ul role="list">
       <li><a href="#pourquoi">Pourquoi</a></li>
-      <li><a href="#piliers">Ce que fait Arcula</a></li>
+      <li><a href="#piliers">Ce que fait Scribe</a></li>
       <li><a href="#exemples">Mes exemples</a></li>
       <li><a href="#comment">Comment ça marche</a></li>
       <li><a href="#libre">Code ouvert et licence</a></li>
       <li><a href="#faq">Questions</a></li>
     </ul>
   </nav>
-  <p class="note">Captures de Robustus, ma mini-appli d’entraînement, faite avec Arcula, sur données fictives. Touchez ou cliquez sur une capture pour l’agrandir.</p>
+  <p class="note">Captures de Robustus, ma mini-appli d’entraînement, faite avec Scribe, sur données fictives. Touchez ou cliquez sur une capture pour l’agrandir.</p>
   <ul class="captures" role="list">
     <li><figure class="capture"><a href="img/robustus-seance.webp" aria-label="Agrandir la capture&nbsp;: Robustus, l’onglet Séance"><img src="img/robustus-seance.webp" width="780" height="1688" loading="lazy" decoding="async" alt="Onglet Séance&nbsp;: Développé incliné, 43&nbsp;kg&nbsp;×&nbsp;10, trois boutons d’effort (5, 6, 7) et gros bouton vert «&nbsp;Développé incl. S2 43&nbsp;kg&nbsp;×&nbsp;10&nbsp;@&nbsp;7&nbsp;». Données fictives."></a><figcaption>Robustus&nbsp;: l’onglet Séance</figcaption></figure></li>
     <li class="extra"><figure class="capture"><a href="img/tableau-de-bord-progres.webp" aria-label="Agrandir la capture&nbsp;: Robustus, l’onglet Progrès"><img src="img/tableau-de-bord-progres.webp" width="780" height="1688" loading="lazy" decoding="async" alt="Onglet Progrès&nbsp;: cinq cases, courbe de charge par exercice et diagramme en barres par séance. Données fictives."></a><figcaption>Robustus&nbsp;: l’onglet Progrès</figcaption></figure></li>
@@ -65,17 +65,17 @@
 
 <section class="section" id="pourquoi">
   <h2>Pourquoi je l’ai construit</h2>
-  <p>J’ai construit Arcula parce que je voulais que mon IA se souvienne de moi&nbsp;: mon sommeil, mes séances, mes notes, ce que je lui ai dit hier.</p>
+  <p>J’ai construit Scribe parce que je voulais que mon IA se souvienne de moi&nbsp;: mon sommeil, mes séances, mes notes, ce que je lui ai dit hier.</p>
   <p>Puis j’ai eu envie de plus&nbsp;: des <span class="nw">mini-applis</span> à moi, pour saisir mes données en deux appuis et suivre quelques indicateurs. Pas un gros logiciel de santé qui fait tout à ma place. Juste ce dont j’ai besoin, comme je le veux.</p>
 </section>
 
 <section class="section" id="piliers">
-  <h2>Ce que fait Arcula</h2>
+  <h2>Ce que fait Scribe</h2>
   <div class="grid two">
     <div class="card pillar">
       <h3>Une mémoire pour mon&nbsp;IA</h3>
-      <p>L’IA se branche à Arcula par MCP, y range des notes, et les retrouve d’une conversation à l’autre. Arcula tient aussi un journal de tout ce qui est enregistré&nbsp;: chaque ajout est écrit à la suite, sans effacer l’ancien.</p>
-      <p><a class="more" href="https://github.com/WilliamFriconneau/arcula#ce-quarcula-sait-faire">Ce qu’Arcula sait faire (GitHub)</a></p>
+      <p>L’IA se branche à Scribe par MCP, y range des notes, et les retrouve d’une conversation à l’autre. Scribe tient aussi un journal de tout ce qui est enregistré&nbsp;: chaque ajout est écrit à la suite, sans effacer l’ancien.</p>
+      <p><a class="more" href="https://github.com/WilliamFriconneau/scribe#ce-que-scribe-sait-faire">Ce qu’Scribe sait faire (GitHub)</a></p>
     </div>
     <div class="card pillar">
       <h3>Des <span class="nw">mini-applis</span> qui sont à moi</h3>
@@ -85,7 +85,7 @@
   <div class="card wide">
     <h3>Où sont les notes, et sont-elles chiffrées&nbsp;?</h3>
     <p>Par défaut, la base est un fichier SQLite (un format de base de données), non chiffré&nbsp;: lisible par quiconque accède au disque. Le chiffrement (SQLCipher, avec une phrase de passe) est une option à choisir.</p>
-    <p><a class="more" href="https://github.com/WilliamFriconneau/arcula/blob/main/docs/storage.md">Stockages et chiffrement (GitHub)</a></p>
+    <p><a class="more" href="https://github.com/WilliamFriconneau/scribe/blob/main/docs/storage.md">Stockages et chiffrement (GitHub)</a></p>
   </div>
 </section>
 
@@ -104,17 +104,17 @@
 <section class="section" id="comment">
   <h2>Comment ça marche</h2>
   <ol class="steps" role="list">
-    <li>Je connecte mon IA à Arcula, par MCP (voir <a href="#prerequis">les prérequis</a>). Elle peut alors lire et écrire dans ma mémoire.</li>
+    <li>Je connecte mon IA à Scribe, par MCP (voir <a href="#prerequis">les prérequis</a>). Elle peut alors lire et écrire dans ma mémoire.</li>
     <li>Je décris à mon IA la <span class="nw">mini-appli</span> que je veux, par exemple un écran pour saisir mes séries et suivre ma charge, comme Robustus.</li>
     <li>Elle crée la base, les règles de calcul et l’écran.</li>
   </ol>
-  <p>Les étapes&nbsp;2 et&nbsp;3 sont le récit de ma pratique&nbsp;: le dépôt décrit le format d’une mini-appli (<a href="https://github.com/WilliamFriconneau/arcula/blob/main/docs/pages.md">pages applicatives, GitHub</a>) mais pas la façon dont je la demande à mon IA, et je n’ai de capture ni de l’une ni de l’autre. L’étape&nbsp;1 est décrite dans le dépôt.</p>
-  <p><a class="more" href="https://github.com/WilliamFriconneau/arcula/blob/main/docs/connect-assistant.md">Brancher une IA à Arcula (GitHub)</a></p>
+  <p>Les étapes&nbsp;2 et&nbsp;3 sont le récit de ma pratique&nbsp;: le dépôt décrit le format d’une mini-appli (<a href="https://github.com/WilliamFriconneau/scribe/blob/main/docs/pages.md">pages applicatives, GitHub</a>) mais pas la façon dont je la demande à mon IA, et je n’ai de capture ni de l’une ni de l’autre. L’étape&nbsp;1 est décrite dans le dépôt.</p>
+  <p><a class="more" href="https://github.com/WilliamFriconneau/scribe/blob/main/docs/connect-assistant.md">Brancher une IA à Scribe (GitHub)</a></p>
 </section>
 
 <section class="section" id="libre">
   <h2>Code ouvert et licence</h2>
-  <p>Arcula est un logiciel libre, sous licence GNU Affero General Public License (AGPL) version&nbsp;3 (<a href="https://www.gnu.org/licenses/agpl-3.0.html">lire le texte de la licence (gnu.org)</a>)&nbsp;: le code est ouvert, chacun peut le lire, l’installer sur sa machine et l’adapter. Quiconque modifie Arcula et le propose à d’autres, par copie ou comme service en ligne, doit leur donner le code de sa version sous la même licence. Cette licence concerne Arcula&nbsp;; je ne précise pas encore celle de Robustus.</p>
+  <p>Scribe est un logiciel libre, sous licence GNU Affero General Public License (AGPL) version&nbsp;3 (<a href="https://www.gnu.org/licenses/agpl-3.0.html">lire le texte de la licence (gnu.org)</a>)&nbsp;: le code est ouvert, chacun peut le lire, l’installer sur sa machine et l’adapter. Quiconque modifie Scribe et le propose à d’autres, par copie ou comme service en ligne, doit leur donner le code de sa version sous la même licence. Cette licence concerne Scribe&nbsp;; je ne précise pas encore celle de Robustus.</p>
 </section>
 
 <section class="section" id="faq">
@@ -123,13 +123,13 @@
     <dt>Que montre ce site de la mémoire pour l’IA&nbsp;?</dt>
     <dd>Rien, pour l’instant&nbsp;: seul un résultat, Robustus, est montré ici (voir <a href="#etat">où en est chaque chose</a>).</dd>
     <dt>Faut-il savoir programmer&nbsp;?</dt>
-    <dd>D’après le guide, pas de code à écrire pour installer Arcula, mais il faut suivre un guide en ligne de commande&nbsp;: voir <a href="#prerequis">les prérequis</a>. Je n’ai pas de capture de l’installation. Une fois Arcula en place, je décris ce que je veux à mon IA (récit de ma pratique).</dd>
+    <dd>D’après le guide, pas de code à écrire pour installer Scribe, mais il faut suivre un guide en ligne de commande&nbsp;: voir <a href="#prerequis">les prérequis</a>. Je n’ai pas de capture de l’installation. Une fois Scribe en place, je décris ce que je veux à mon IA (récit de ma pratique).</dd>
     <dt>Avec quelle IA ça marche&nbsp;?</dt>
-    <dd>En principe, avec une IA qui sait se brancher par MCP. Je n’ai pas de liste de compatibilité&nbsp;: vérifiez que votre IA gère bien MCP. <a href="https://github.com/WilliamFriconneau/arcula/blob/main/docs/connect-assistant.md">Le dépôt décrit trois façons de la brancher (GitHub)</a>.</dd>
+    <dd>En principe, avec une IA qui sait se brancher par MCP. Je n’ai pas de liste de compatibilité&nbsp;: vérifiez que votre IA gère bien MCP. <a href="https://github.com/WilliamFriconneau/scribe/blob/main/docs/connect-assistant.md">Le dépôt décrit trois façons de la brancher (GitHub)</a>.</dd>
     <dt>Où sont les données&nbsp;?</dt>
-    <dd>D’après <a href="https://github.com/WilliamFriconneau/arcula/blob/main/docs/local.md">la documentation du dépôt (GitHub)</a>, Arcula fonctionne par défaut sur l’ordinateur où on l’installe et n’accepte que les connexions venant de cet ordinateur. Mon raisonnement, pas une garantie&nbsp;: les notes qu’Arcula transmet à l’IA vont là où cette IA est exécutée. Si c’est un service en ligne, elles vont chez son fournisseur. Si elle est installée en local (sur le même ordinateur qu’Arcula, sans passer par Internet), elles restent sur cet ordinateur.</dd>
+    <dd>D’après <a href="https://github.com/WilliamFriconneau/scribe/blob/main/docs/local.md">la documentation du dépôt (GitHub)</a>, Scribe fonctionne par défaut sur l’ordinateur où on l’installe et n’accepte que les connexions venant de cet ordinateur. Mon raisonnement, pas une garantie&nbsp;: les notes qu’Scribe transmet à l’IA vont là où cette IA est exécutée. Si c’est un service en ligne, elles vont chez son fournisseur. Si elle est installée en local (sur le même ordinateur qu’Scribe, sans passer par Internet), elles restent sur cet ordinateur.</dd>
     <dt>Combien ça coûte&nbsp;?</dt>
-    <dd>Le code d’Arcula est libre (AGPL, voir <a href="#libre">Code ouvert et licence</a>), ce qui n’est pas la même chose que gratuit. Prix&nbsp;: <span data-a-fixer="prix">[prix à fixer]</span>.</dd>
+    <dd>Le code de Scribe est libre (AGPL, voir <a href="#libre">Code ouvert et licence</a>), ce qui n’est pas la même chose que gratuit. Prix&nbsp;: <span data-a-fixer="prix">[prix à fixer]</span>.</dd>
     <dt>Mes <span class="nw">mini-applis</span> donnent-elles un avis médical&nbsp;?</dt>
     <dd>Non. Les chiffres de Robustus sont un repère personnel, indicatif&nbsp;; la batterie corporelle, si je la construis, le sera aussi. Ni l’un ni l’autre ne remplace l’avis d’un professionnel de santé.</dd>
   </dl>
@@ -138,7 +138,7 @@
 </main>
 <footer class="site-footer">
   <div class="footer-inner">
-    <a href="./" aria-current="page">Arcula</a>
+    <a href="./" aria-current="page">Scribe</a>
     <nav aria-label="Pied de page">
       <a href="robustus/">Robustus</a>
       <a href="mentions-legales/">Mentions légales</a>

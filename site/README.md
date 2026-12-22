@@ -1,4 +1,4 @@
-# Site public d'Arcula
+# Site public de Scribe
 
 Site statique : HTML et CSS, aucun script, aucune ressource externe, aucun build.
 
@@ -16,7 +16,7 @@ Aperçu local : `python3 -m http.server --directory site 8123`.
 
 ## À brancher et à compléter
 
-- « Installer Arcula » mène à la section « Démarrage rapide (local) » du README du dépôt public ; « Voir le code » mène à la racine du dépôt. Si l'une des deux cibles change, modifier les liens des trois pages.
+- « Installer Scribe » mène à la section « Démarrage rapide (local) » du README du dépôt public ; « Voir le code » mène à la racine du dépôt. Si l'une des deux cibles change, modifier les liens des trois pages.
 - Champs `data-a-fixer` : `prix` (FAQ) ; `editeur`, `directeur`, `contact`, `hebergeur`, `journaux` (mentions légales).
 - Les captures (`img/*.webp`) sont de vraies captures de l'app (iPhone 13, 390×844, x2) sur
   données fictives uniquement. Aucune capture du calendrier en cartes ni de « prévu / faisable » :
