@@ -1365,14 +1365,14 @@ pub(crate) const OAUTH_ERROR_HEADING: Label =
     Label("Autorisation impossible", "Authorization failed");
 pub(crate) const OAUTH_BACK_ACCOUNT: Label = Label("Retour au compte", "Back to account");
 pub(crate) const OAUTH_BACK_DONE: Label =
-    Label("C'est fait, retour dans {name}", "Done, going back to {name}");
+    Label("C’est fait, retour dans {name}", "Done, going back to {name}");
 pub(crate) const OAUTH_BACK_ALLOWED: Label = Label(
-    "Vous avez autorisé <strong>{name}</strong>. Retour dans l'application…",
+    "Vous avez autorisé <strong>{name}</strong>. Retour dans l’application…",
     "You allowed <strong>{name}</strong>. Going back to the app…",
 );
 pub(crate) const OAUTH_BACK_REFUSED_TITLE: Label = Label("Accès refusé", "Access refused");
 pub(crate) const OAUTH_BACK_REFUSED: Label = Label(
-    "Vous avez refusé l'accès à <strong>{name}</strong>. Retour dans {name}…",
+    "Vous avez refusé l’accès à <strong>{name}</strong>. Retour dans {name}…",
     "You refused access to <strong>{name}</strong>. Going back to {name}…",
 );
 pub(crate) const OAUTH_BACK_MANUAL_IF: Label =
