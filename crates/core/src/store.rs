@@ -556,7 +556,7 @@ pub struct KeyAuth {
 
 /// Réglages de transcription d'un compte. Le vocabulaire personnel vit ici,
 /// en base, jamais dans une ligne de commande ni dans le code.
-#[derive(Clone, Debug, Default, serde::Serialize)]
+#[derive(Clone, Debug, serde::Serialize)]
 pub struct VoiceSettings {
     pub engine: String,
     pub model: Option<String>,
@@ -567,6 +567,24 @@ pub struct VoiceSettings {
     pub remote_base: Option<String>,
     /// Secret du moteur distant : jamais journalisé, jamais renvoyé tel quel.
     pub remote_key: Option<String>,
+}
+
+/// Un compte sans réglages enregistrés part sur quatre fils, comme la colonne
+/// `threads` de la base. Un zéro par défaut sortait de la plage du champ
+/// (1 à 16) et le navigateur refusait alors d'envoyer tout le formulaire.
+impl Default for VoiceSettings {
+    fn default() -> Self {
+        Self {
+            engine: String::new(),
+            model: None,
+            language: None,
+            vocabulary: None,
+            threads: 4,
+            keep_audio: false,
+            remote_base: None,
+            remote_key: None,
+        }
+    }
 }
 
 /// Une tâche de transcription asynchrone.

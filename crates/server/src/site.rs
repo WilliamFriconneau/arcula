@@ -6858,7 +6858,9 @@ fois, au moment de sa création.</p>
         model = escape(&model),
         lang = escape(&lang),
         vocab = escape(&vocab),
-        threads = settings.threads,
+        // Le champ impose 1 a 16 : une valeur enregistree hors plage ferait
+        // refuser l'envoi du formulaire par le navigateur, sans message.
+        threads = settings.threads.clamp(1, 16),
         keep = keep,
         keys_section = keys_section,
     );
