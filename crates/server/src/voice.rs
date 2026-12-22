@@ -97,7 +97,9 @@ fn bearer(headers: &HeaderMap) -> Option<String> {
 }
 
 /// Le compte qui dépose, suit ou règle : une clé `lv_` limitée à la dictée
-/// est reconnue, mais refusée ici (403), avec ce qu'il faut faire.
+/// est reconnue, mais refusée ici (403), avec ce qu'il faut faire ; toute autre
+/// clé sans droit de dépôt (un jeton OAuth « lecture », une clé d'ingestion
+/// santé) l'est tout autant.
 fn deposit_auth(app: &App, headers: &HeaderMap) -> Result<KeyAuth, Response> {
     let Some(auth) = auth(app, headers) else {
         return Err(err(StatusCode::UNAUTHORIZED, "unauthorized", "clé absente ou invalide"));
@@ -110,6 +112,12 @@ fn deposit_auth(app: &App, headers: &HeaderMap) -> Result<KeyAuth, Response> {
                 "cette clé est limitée à la dictée : elle ne dépose pas de note. Changez son droit dans Transcription, ou créez une clé « dictée et dépôt de notes »",
             ));
         }
+    } else if !auth.has_deposit_right() {
+        return Err(err(
+            StatusCode::FORBIDDEN,
+            "forbidden_scope",
+            "cette clé n'a pas le droit de déposer : accordez-lui le droit de dépôt ou d'écriture, ou utilisez une clé qui l'a",
+        ));
     }
     Ok(auth)
 }
