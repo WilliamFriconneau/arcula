@@ -156,6 +156,14 @@ fn voice_key_active(key: &str) -> bool {
     }
 }
 
+/// Gérer les clés vocales, ou dire où part le son (moteur distant), engage tout
+/// le compte : il faut un droit d'écriture sans limite d'espace.
+fn may_manage(auth: &KeyAuth) -> bool {
+    auth.has_write_right() && auth.spaces.is_none()
+}
+
+const MANAGE_REFUSAL: &str = "cette action demande un droit d'écriture sur tout le compte";
+
 fn task_dir(app: &App, account: &str, id: &str) -> PathBuf {
     app.accounts_dir.join(account).join("voice").join(id)
 }
@@ -218,6 +226,9 @@ pub async fn upload_start(
         .and_then(Value::as_str)
         .unwrap_or("application/octet-stream")
         .to_string();
+    if !auth.writes_space(&space) {
+        return err(StatusCode::FORBIDDEN, "forbidden_scope", "cette clé ne peut pas déposer dans cet espace");
+    }
     let settings = match app.store.read().voice_settings(&auth.account) {
         Ok(s) => s,
         Err(e) => return err(StatusCode::INTERNAL_SERVER_ERROR, "internal", &e.to_string()),
@@ -454,6 +465,9 @@ pub async fn keys_create(
     if bearer(&headers).as_deref().map(|k| k.starts_with("lv_")) == Some(true) {
         return err(StatusCode::FORBIDDEN, "forbidden", "une clé vocale transcrit, elle ne gère pas les clés");
     }
+    if !may_manage(&auth) {
+        return err(StatusCode::FORBIDDEN, "forbidden_scope", MANAGE_REFUSAL);
+    }
     let name = body.get("name").and_then(Value::as_str).unwrap_or("cle vocale");
     let days = body.get("days").and_then(Value::as_i64);
     let deposit = body.get("deposit").and_then(Value::as_bool).unwrap_or(false);
@@ -480,6 +494,9 @@ pub async fn keys_set_deposit(
     };
     if bearer(&headers).as_deref().map(|k| k.starts_with("lv_")) == Some(true) {
         return err(StatusCode::FORBIDDEN, "forbidden", "une clé vocale transcrit, elle ne gère pas les clés");
+    }
+    if !may_manage(&auth) {
+        return err(StatusCode::FORBIDDEN, "forbidden_scope", MANAGE_REFUSAL);
     }
     let Some(deposit) = body.get("deposit").and_then(Value::as_bool) else {
         return err(StatusCode::BAD_REQUEST, "bad_request", "deposit requis (true ou false)");
@@ -509,6 +526,9 @@ pub async fn keys_revoke(
     };
     if bearer(&headers).as_deref().map(|k| k.starts_with("lv_")) == Some(true) {
         return err(StatusCode::FORBIDDEN, "forbidden", "une clé vocale transcrit, elle ne gère pas les clés");
+    }
+    if !may_manage(&auth) {
+        return err(StatusCode::FORBIDDEN, "forbidden_scope", MANAGE_REFUSAL);
     }
     let revoked = {
         let mut store = app.store.lock().unwrap_or_else(|e| e.into_inner());
@@ -558,6 +578,9 @@ pub async fn settings_set(
         Ok(auth) => auth,
         Err(refusal) => return refusal,
     };
+    if (body.get("remote_base").is_some() || body.get("remote_key").is_some()) && !may_manage(&auth) {
+        return err(StatusCode::FORBIDDEN, "forbidden_scope", MANAGE_REFUSAL);
+    }
     let mut settings = match app.store.read().voice_settings(&auth.account) {
         Ok(s) => s,
         Err(e) => return err(StatusCode::INTERNAL_SERVER_ERROR, "internal", &e.to_string()),
@@ -968,10 +991,11 @@ fn run_one(app: &App) -> Result<bool, String> {
     let converted = match convert(&source) {
         Ok(converted) => converted,
         Err(message) => {
+            eprintln!("voice task {}: {message}", task.id);
             app.store
                 .lock()
                 .unwrap_or_else(|e| e.into_inner())
-                .voice_task_set_status(&task.id, "error", Some(&message), None)
+                .voice_task_set_status(&task.id, "error", Some("conversion impossible : fichier audio illisible"), None)
                 .map_err(|e| e.to_string())?;
             return Ok(true);
         }
@@ -1364,6 +1388,9 @@ fn tool_upload_start(app: &App, auth: &KeyAuth, args: &Value) -> Result<Value, S
         .and_then(Value::as_str)
         .unwrap_or("application/octet-stream")
         .to_string();
+    if !auth.has_deposit_right() || !auth.writes_space(&space) {
+        return Err("forbidden_scope : cette clé n'a pas le droit de déposer dans cet espace".to_string());
+    }
     let settings = app
         .store
         .read()
@@ -1439,6 +1466,12 @@ fn tool_settings(app: &App, auth: &KeyAuth, args: &Value) -> Result<Value, Strin
         .map_err(|e| e.to_string())?;
     let écrit = !args.as_object().map(|o| o.is_empty()).unwrap_or(true);
     if écrit {
+        if !auth.has_deposit_right() {
+            return Err("forbidden_scope : cette clé n'a pas le droit de changer les réglages".to_string());
+        }
+        if (args.get("remote_base").is_some() || args.get("remote_key").is_some()) && !may_manage(auth) {
+            return Err(format!("forbidden_scope : {MANAGE_REFUSAL}"));
+        }
         if let Some(engine) = args.get("engine").and_then(Value::as_str) {
             if !matches!(engine, "local" | "remote") {
                 return Err("moteur inconnu (local ou remote)".to_string());
