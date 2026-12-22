@@ -7,7 +7,7 @@
 //! and stored through `health_ingest` under the source `google-health`: its own rows, never
 //! added to those of another source.
 
-use std::collections::{BTreeMap, HashMap};
+use std::collections::{BTreeMap, HashMap, HashSet};
 use std::sync::{Mutex, OnceLock};
 use std::time::Duration;
 
@@ -24,11 +24,13 @@ use sha2::{Digest, Sha256};
 
 use crate::civil;
 use crate::loculus::encode;
-use crate::site::{csrf_ok, current_account, escape, is_owner, page};
+use crate::site::{csrf_ok, escape, page};
 use crate::App;
 
 pub const SOURCE: &str = "google-health";
 const SETTING: &str = "google_health";
+// Google’s authorization endpoint requires openid plus email or profile.
+const IDENTITY_SCOPES: &str = "openid email";
 const CALLBACK_PATH: &str = "/sources/google-health/callback";
 const STATE_COOKIE: &str = "arcula_ghstate";
 
@@ -95,6 +97,8 @@ fn cfg() -> Option<&'static Cfg> {
 #[serde(default)]
 struct Link {
     account: String,
+    subject_hash: String,
+    revision: String,
     refresh: String,
     connected_at: i64,
     last_try: i64,
@@ -103,31 +107,66 @@ struct Link {
     last_complete: i64,
     last_error: String,
     reconnect: bool,
+    revoke_unconfirmed: bool,
+}
+
+fn read_link(store: &arcula_core::Store) -> Result<Option<Link>, arcula_core::Error> {
+    store.setting(SETTING)?.filter(|text| !text.is_empty())
+        .map(|text| serde_json::from_str(&text).map_err(arcula_core::Error::from))
+        .transpose()
+}
+
+fn stored_link(app: &App) -> Option<Link> {
+    read_link(&app.store.read()).ok().flatten()
 }
 
 fn load(app: &App) -> Option<Link> {
-    let text = app.store.read().setting(SETTING).ok().flatten()?;
-    serde_json::from_str::<Link>(&text).ok().filter(|link| !link.refresh.is_empty())
+    stored_link(app).filter(|link| !link.refresh.is_empty())
 }
 
-fn save(app: &App, link: Option<&Link>) -> Result<(), String> {
-    let text = match link {
-        Some(link) => serde_json::to_string(link).map_err(|error| error.to_string())?,
-        None => String::new(),
-    };
-    let store = app.store.lock().map_err(|_| "base indisponible")?;
-    store.set_setting(SETTING, &text).map_err(|error| error.to_string())
+fn write_link(store: &arcula_core::Store, link: &Link) -> Result<(), arcula_core::Error> {
+    store.set_setting(SETTING, &serde_json::to_string(link)?)
+}
+
+#[cfg(test)]
+fn clear_test_link(app: &App) {
+    app.store.lock().unwrap().set_setting(SETTING, "").unwrap();
+}
+
+// Order connection changes and deposits without holding a lock during Google requests.
+static LINK_CHANGE: Mutex<()> = Mutex::new(());
+// Exchange, rotation and revocation are ordered so revocation cannot hit a newer grant.
+static GRANT_CHANGE: Mutex<Option<Rotation>> = Mutex::new(None);
+
+struct Rotation {
+    previous: String,
+    next: String,
+}
+
+fn unavailable() -> Failure {
+    Failure::Other("état local Google Health indisponible".into())
+}
+
+fn changed() -> Failure {
+    Failure::Other("connexion modifiée pendant la lecture".into())
+}
+
+fn connection_unchanged(app: &App, link: &Link) -> Result<(), Failure> {
+    if load(app).is_some_and(|stored| stored.refresh == link.refresh) {
+        Ok(())
+    } else {
+        Err(changed())
+    }
 }
 
 /// Change the stored connection, unless it was removed or replaced since `refresh` was read.
-fn update(app: &App, refresh: &str, change: impl FnOnce(&mut Link)) {
-    let Ok(store) = app.store.lock() else { return };
-    let stored = store.setting(SETTING).ok().flatten().and_then(|text| serde_json::from_str::<Link>(&text).ok());
-    let Some(mut link) = stored.filter(|link| link.refresh == refresh) else { return };
+fn update(app: &App, refresh: &str, change: impl FnOnce(&mut Link)) -> Result<(), Failure> {
+    let store = app.store.lock().map_err(|_| unavailable())?;
+    let Some(mut link) = read_link(&store).map_err(|_| unavailable())?.filter(|link| link.refresh == refresh) else {
+        return Err(changed());
+    };
     change(&mut link);
-    if let Ok(text) = serde_json::to_string(&link) {
-        let _ = store.set_setting(SETTING, &text);
-    }
+    write_link(&store, &link).map_err(|_| unavailable())
 }
 
 // --- Google -----------------------------------------------------------------------------------
@@ -136,6 +175,8 @@ fn update(app: &App, refresh: &str, change: impl FnOnce(&mut Link)) {
 enum Failure {
     /// The authorization ended: only the person can give it again.
     Reconnect,
+    WrongAccount,
+    UnboundHistory,
     Other(String),
 }
 
@@ -143,6 +184,8 @@ impl Failure {
     fn text(&self) -> String {
         match self {
             Failure::Reconnect => "autorisation Google expirée ou retirée".into(),
+            Failure::WrongAccount => "Ce compte Google diffère de celui lié à cette source.".into(),
+            Failure::UnboundHistory => "L’identité du compte à l’origine des relevés ne peut pas être vérifiée.".into(),
             Failure::Other(text) => text.clone(),
         }
     }
@@ -152,6 +195,8 @@ fn agent() -> ureq::Agent {
     ureq::Agent::config_builder()
         .timeout_global(Some(Duration::from_secs(30)))
         .http_status_as_error(false)
+        .max_redirects(0)
+        .proxy(None)
         .build()
         .into()
 }
@@ -173,22 +218,65 @@ fn read_answer(answer: Answer) -> Result<Value, Failure> {
     if code == "invalid_grant" {
         return Err(Failure::Reconnect);
     }
-    let code: String = code.chars().filter(|c| c.is_ascii_alphanumeric() || *c == '_').take(60).collect();
-    Err(Failure::Other(format!("HTTP {status} {code}").trim_end().to_owned()))
+    let detail = match code {
+        "PERMISSION_DENIED" => " PERMISSION_DENIED",
+        "RESOURCE_EXHAUSTED" => " RESOURCE_EXHAUSTED",
+        "UNAUTHENTICATED" => " UNAUTHENTICATED",
+        _ => "",
+    };
+    Err(Failure::Other(format!("HTTP {status}{detail}")))
 }
 
-fn authorize_url(c: &Cfg, state: &str, challenge: &str) -> String {
+fn authorize_url(c: &Cfg, state: &str, challenge: &str, nonce: &str) -> String {
     format!(
-        "{}?client_id={}&redirect_uri={}&response_type=code&scope={}&access_type=offline&prompt=consent&state={state}&code_challenge={challenge}&code_challenge_method=S256",
+        "{}?client_id={}&redirect_uri={}&response_type=code&scope={}&access_type=offline&prompt=consent&state={state}&nonce={nonce}&code_challenge={challenge}&code_challenge_method=S256",
         c.authorize_url,
         encode(&c.client_id),
         encode(&c.redirect_uri),
-        encode(&SCOPES.join(" ")),
+        encode(&format!("{IDENTITY_SCOPES} {}", SCOPES.join(" "))),
     )
 }
 
-/// The refresh token given for an authorization code; the three rights must have been granted.
-fn exchange(c: &Cfg, code: &str, verifier: &str) -> Result<String, Failure> {
+#[derive(PartialEq)]
+struct Grant {
+    subject_hash: String,
+    refresh: String,
+}
+
+/// Only consume this ID token directly from the fixed Google token endpoint over authenticated TLS.
+/// OpenID Connect Core §3.1.3.7 permits that connection to authenticate the issuer.
+fn subject_hash(body: &Value, client_id: &str, nonce: &str) -> Option<String> {
+    let [header, payload, signature] = body["id_token"].as_str()?.split('.').collect::<Vec<_>>().try_into().ok()?;
+    if [header, payload, signature].into_iter().any(str::is_empty) {
+        return None;
+    }
+    let decoder = base64::engine::general_purpose::URL_SAFE_NO_PAD;
+    let claims: Value = serde_json::from_slice(&decoder.decode(payload).ok()?).ok()?;
+    let audience = match &claims["aud"] {
+        Value::String(audience) => audience == client_id,
+        Value::Array(audience) => audience.len() == 1 && audience[0].as_str() == Some(client_id),
+        _ => false,
+    };
+    let now = arcula_core::now();
+    if !matches!(claims["iss"].as_str(), Some("https://accounts.google.com" | "accounts.google.com"))
+        || !audience
+        || claims.get("azp").is_some_and(|azp| azp.as_str() != Some(client_id))
+        || claims["exp"].as_i64()? <= now
+        || claims["iat"].as_i64()? > now + 60
+        || claims["nonce"].as_str()? != nonce
+    {
+        return None;
+    }
+    let access = body["access_token"].as_str().filter(|access| !access.is_empty())?;
+    if claims["at_hash"].as_str()? != decoder.encode(&Sha256::digest(access)[..16]) {
+        return None;
+    }
+    let subject = claims["sub"].as_str().filter(|sub| !sub.is_empty() && sub.len() <= 255 && sub.is_ascii())?;
+    Some(decoder.encode(Sha256::digest(subject)))
+}
+
+/// The three health permissions and receipts come from the same authorized exchange.
+fn exchange(c: &Cfg, code: &str, verifier: &str, nonce: &str) -> Result<Grant, Failure> {
     let body = read_answer(agent().post(&c.token_url).send_form([
         ("grant_type", "authorization_code"),
         ("code", code),
@@ -201,11 +289,11 @@ fn exchange(c: &Cfg, code: &str, verifier: &str) -> Result<String, Failure> {
     if SCOPES.iter().any(|scope| !granted.contains(scope)) {
         return Err(Failure::Other("les trois droits de lecture demandés n'ont pas tous été acceptés".into()));
     }
-    body["refresh_token"]
-        .as_str()
-        .filter(|token| !token.is_empty())
-        .map(str::to_owned)
-        .ok_or_else(|| Failure::Other("Google n'a pas donné de jeton durable".into()))
+    let subject_hash = subject_hash(&body, &c.client_id, nonce)
+        .ok_or_else(|| Failure::Other("identité Google non vérifiée".into()))?;
+    let refresh = body["refresh_token"].as_str().filter(|token| !token.is_empty())
+        .ok_or_else(|| Failure::Other("Google n'a pas donné de jeton durable".into()))?;
+    Ok(Grant { subject_hash, refresh: refresh.to_owned() })
 }
 
 /// A fresh access token, and the new refresh token when Google replaces it.
@@ -216,9 +304,36 @@ fn renew(c: &Cfg, refresh: &str) -> Result<(String, Option<String>), Failure> {
         ("client_id", c.client_id.as_str()),
         ("client_secret", c.client_secret.as_str()),
     ]))?;
-    let access = body["access_token"].as_str().ok_or_else(|| Failure::Other("jeton absent".into()))?;
+    let access = body["access_token"].as_str().filter(|token| !token.is_empty())
+        .ok_or_else(|| Failure::Other("jeton absent".into()))?;
     let next = body["refresh_token"].as_str().filter(|token| !token.is_empty() && *token != refresh);
     Ok((access.to_owned(), next.map(str::to_owned)))
+}
+
+fn access_token(app: &App, c: &Cfg, link: &mut Link) -> Result<String, Failure> {
+    let mut rotation = GRANT_CHANGE.lock().unwrap_or_else(|error| error.into_inner());
+    connection_unchanged(app, link)?;
+    if rotation.as_ref().is_some_and(|saved| saved.previous == link.refresh) {
+        persist_rotation(app, link, &mut rotation)?;
+    }
+    let base = crate::providers::base_dir(&app.db_path);
+    // Acquire the key before asking Google to rotate the token.
+    let refresh = crate::providers::decrypt(&base, &link.refresh).ok_or(Failure::Reconnect)?;
+    let (access, replaced) = renew(c, &refresh)?;
+    if let Some(next) = replaced {
+        let next = crate::providers::encrypt_checked(&base, &next).map_err(|_| unavailable())?;
+        *rotation = Some(Rotation { previous: link.refresh.clone(), next });
+        persist_rotation(app, link, &mut rotation)?;
+    }
+    Ok(access)
+}
+
+fn persist_rotation(app: &App, link: &mut Link, rotation: &mut Option<Rotation>) -> Result<(), Failure> {
+    let Some(saved) = rotation.as_ref() else { return Ok(()) };
+    update(app, &saved.previous, |stored| stored.refresh.clone_from(&saved.next))?;
+    link.refresh.clone_from(&saved.next);
+    *rotation = None;
+    Ok(())
 }
 
 struct Reader<'a> {
@@ -228,27 +343,27 @@ struct Reader<'a> {
 }
 
 impl Reader<'_> {
-    fn points(&self, kind: &str, filter: &str, size: usize) -> Result<Vec<Value>, Failure> {
+    fn points(&self, kind: &str, field: &str, filter: &str, size: usize) -> Result<Vec<Value>, Failure> {
         let base = format!(
             "{}/{kind}/dataPoints:reconcile?pageSize={size}&dataSourceFamily={}&filter={}",
             self.c.api,
             encode(FAMILY),
             encode(filter),
         );
-        self.pages("dataPoints", |token| {
+        self.pages("dataPoints", |point| reconciled_key(point, field), |token| {
             let url = if token.is_empty() { base.clone() } else { format!("{base}&pageToken={}", encode(token)) };
             self.agent.get(&url).header("Authorization", &self.bearer).call()
         })
     }
 
     /// One total per civil day of `from..to` (day numbers, `to` excluded).
-    fn days(&self, kind: &str, from: i64, to: i64) -> Result<Vec<Value>, Failure> {
+    fn days(&self, kind: &str, fields: &[Total], from: i64, to: i64) -> Result<Vec<Value>, Failure> {
         let date = |days: i64| {
             let (year, month, day) = civil::civil_from_days(days);
             json!({ "date": { "year": year, "month": month, "day": day } })
         };
         let url = format!("{}/{kind}/dataPoints:dailyRollUp", self.c.api);
-        self.pages("rollupDataPoints", |token| {
+        self.pages("rollupDataPoints", |point| rollup_key(point, fields), |token| {
             let mut body = json!({
                 "range": { "start": date(from), "end": date(to) },
                 "windowSizeDays": 1,
@@ -261,26 +376,111 @@ impl Reader<'_> {
         })
     }
 
-    fn pages(&self, list: &str, fetch: impl Fn(&str) -> Answer) -> Result<Vec<Value>, Failure> {
-        let mut all = Vec::new();
+    fn pages(
+        &self,
+        list: &str,
+        key: impl Fn(&Value) -> Option<String>,
+        fetch: impl Fn(&str) -> Answer,
+    ) -> Result<Vec<Value>, Failure> {
+        let mut points = Vec::new();
+        let mut indexes: HashMap<String, usize> = HashMap::new();
+        let mut tokens = HashSet::new();
         let mut token = String::new();
         for _ in 0..MAX_PAGES {
             std::thread::sleep(self.c.pace);
-            let mut body = read_answer(fetch(&token))?;
-            if let Value::Array(points) = body[list].take() {
-                all.extend(points);
+            let mut answer = read_answer(fetch(&token))?;
+            let body = answer.as_object_mut().ok_or_else(malformed_page)?;
+            if body.contains_key("error") {
+                return Err(malformed_page());
             }
-            let next = body["nextPageToken"].as_str().unwrap_or("").to_owned();
+            // Protobuf JSON may omit empty lists and the final page token.
+            let next = match body.remove("nextPageToken") {
+                Some(Value::String(next)) => next,
+                None => String::new(),
+                _ => return Err(malformed_page()),
+            };
+            let page = match body.remove(list) {
+                Some(Value::Array(page)) => page,
+                None if body.is_empty() => Vec::new(),
+                _ => return Err(malformed_page()),
+            };
+            for point in page {
+                let key = key(&point).ok_or_else(malformed_page)?;
+                if let Some(&index) = indexes.get(&key) {
+                    if points[index] != point {
+                        return Err(Failure::Other("points Google contradictoires".into()));
+                    }
+                } else {
+                    indexes.insert(key, points.len());
+                    points.push(point);
+                }
+            }
             if next.is_empty() {
-                return Ok(all);
+                return Ok(points);
             }
-            if next == token {
-                break;
+            if !tokens.insert(next.clone()) {
+                return Err(Failure::Other("curseur de pagination Google répété".into()));
             }
             token = next;
         }
         Err(Failure::Other("trop de pages".into()))
     }
+}
+
+fn malformed_page() -> Failure {
+    Failure::Other("page de résultats Google inexploitable".into())
+}
+
+fn reconciled_key(point: &Value, field: &str) -> Option<String> {
+    let metric = point.get(field)?;
+    metric.as_object()?;
+    let time_key = match field {
+        "steps" | "sleep" => {
+            let interval = &metric["interval"];
+            let instant = |field: &str| chrono::DateTime::parse_from_rfc3339(interval[field].as_str()?).ok();
+            let start = instant("startTime")?;
+            let end = instant("endTime")?;
+            if end < start || local(interval, "startTime", "startUtcOffset").is_none()
+                || local(interval, "endTime", "endUtcOffset").is_none()
+            {
+                return None;
+            }
+            if field == "steps" && !metric["count"].is_null() && number(&metric["count"]).is_none() {
+                return None;
+            }
+            if field == "sleep" && !metric["summary"]["minutesAsleep"].is_null()
+                && number(&metric["summary"]["minutesAsleep"]).is_none()
+            {
+                return None;
+            }
+            format!("interval:{start}:{end}")
+        }
+        _ => {
+            let (_, _, value, _) = DAILY.iter().find(|(_, object, _, _)| *object == field)?;
+            if !metric[*value].is_null() && number(&metric[*value]).is_none() {
+                return None;
+            }
+            format!("day:{}", civil_day(&metric["date"])?)
+        }
+    };
+    match point.get("dataPointName") {
+        Some(Value::String(name)) if !name.is_empty() => Some(format!("name:{name}")),
+        None | Some(Value::String(_)) => Some(time_key),
+        _ => None,
+    }
+}
+
+fn rollup_key(point: &Value, fields: &[Total]) -> Option<String> {
+    let day = civil_day(&point["civilStartTime"]["date"])?;
+    for (object, field, _, _) in fields {
+        if let Some(value) = point.get(*object) {
+            value.as_object()?;
+            if !value[*field].is_null() {
+                number(&value[*field])?;
+            }
+        }
+    }
+    Some(day)
 }
 
 // --- Mapping, pure ----------------------------------------------------------------------------
@@ -299,7 +499,7 @@ fn rounded(value: f64) -> Value {
 
 fn seconds(value: &Value) -> Option<i64> {
     let text = value.as_str()?.strip_suffix('s')?;
-    text.split('.').next()?.parse().ok()
+    text.split('.').next()?.parse::<i64>().ok().filter(|offset| (-OFFSET_MARGIN..=OFFSET_MARGIN).contains(offset))
 }
 
 /// The local time of an instant, in seconds since 1970 on the wall clock of the person.
@@ -416,6 +616,15 @@ const HEART_RATE: [Total; 3] = [
     ("heartRate", "beatsPerMinuteMax", "heart_rate_max", 1.0),
 ];
 const DISTANCE: [Total; 1] = [("distance", "millimetersSum", "distance_walking_running", 1_000_000.0)];
+const STEP_TOTAL: [Total; 1] = [("steps", "countSum", "steps", 1.0)];
+
+fn step_totals(points: &[Value], days: &mut Days) {
+    for point in points {
+        let Some(day) = civil_day(&point["civilStartTime"]["date"]) else { continue };
+        let Some(count) = number(&point["steps"]["countSum"]).filter(|count| *count >= 0.0) else { continue };
+        days.entry(day).or_default().insert("steps".into(), json!(count.round() as i64));
+    }
+}
 
 fn totals(points: &[Value], wanted: &[Total], days: &mut Days) {
     for point in points {
@@ -450,22 +659,28 @@ fn read_days(reader: &Reader, from: i64, to: i64) -> Result<(Days, Vec<String>),
     let (low, high) = (instant(from * 86_400 - OFFSET_MARGIN), instant(to * 86_400 + OFFSET_MARGIN));
     let between = |member: &str, low: &str, high: &str| format!("{member} >= \"{low}\" AND {member} < \"{high}\"");
 
-    let points = keep("pas", reader.points("steps", &between("steps.interval.start_time", &low, &high), 10_000))?;
+    let points = keep("pas", reader.points("steps", "steps", &between("steps.interval.start_time", &low, &high), 10_000))?;
     steps(&points, &mut days);
-    let points = keep("sommeil", reader.points("sleep", &between("sleep.interval.end_time", &low, &high), 25))?;
+    for day in days.values_mut() {
+        // Keep the hourly histogram when the authoritative civil total is unavailable.
+        day.remove("steps");
+    }
+    let points = keep("total des pas", reader.days("steps", &STEP_TOTAL, from, to))?;
+    step_totals(&points, &mut days);
+    let points = keep("sommeil", reader.points("sleep", "sleep", &between("sleep.interval.end_time", &low, &high), 25))?;
     sleep(&points, &mut days);
     let (first, last) = (civil::format_date(from), civil::format_date(to));
     for (kind, object, field, key) in DAILY {
         let filter = between(&format!("{}.date", kind.replace('-', "_")), &first, &last);
-        let points = keep(kind, reader.points(kind, &filter, 1_000))?;
+        let points = keep(kind, reader.points(kind, object, &filter, 1_000))?;
         daily(&points, object, field, key, &mut days);
     }
-    let points = keep("heart-rate", reader.days("heart-rate", from, to))?;
+    let points = keep("heart-rate", reader.days("heart-rate", &HEART_RATE, from, to))?;
     totals(&points, &HEART_RATE, &mut days);
-    let points = keep("distance", reader.days("distance", from, to))?;
+    let points = keep("distance", reader.days("distance", &DISTANCE, from, to))?;
     totals(&points, &DISTANCE, &mut days);
 
-    if errors.len() == DAILY.len() + 4 {
+    if errors.len() == DAILY.len() + 5 {
         return Err(Failure::Other(errors.swap_remove(0)));
     }
     // The margin reads parts of the days around the range: a partial total is never stored.
@@ -482,22 +697,19 @@ fn first_day(link: &Link, today: i64) -> i64 {
 
 /// Read and store the missing days. Returns the number of days stored, and the types that failed.
 fn run(app: &App, c: &Cfg, link: &mut Link, now: i64) -> Result<(usize, Vec<String>), Failure> {
-    let base = crate::providers::base_dir(&app.db_path);
-    let refresh = crate::providers::decrypt(&base, &link.refresh)
-        .ok_or_else(|| Failure::Other("jeton illisible : reconnectez la source".into()))?;
-    let (access, replaced) = renew(c, &refresh)?;
-    if let Some(next) = replaced {
-        let sealed = crate::providers::encrypt_checked(&base, &next).map_err(Failure::Other)?;
-        update(app, &link.refresh, |stored| stored.refresh = sealed.clone());
-        link.refresh = sealed;
+    if link.subject_hash.is_empty() {
+        return Err(Failure::UnboundHistory);
     }
+    let access = access_token(app, c, link)?;
     let reader = Reader { c, agent: agent(), bearer: format!("Bearer {access}") };
     let mut auth = arcula_core::KeyAuth::local(&link.account);
     auth.name = SOURCE.into();
-    let end = civil::paris_today(now) + 1;
-    let mut from = first_day(link, end - 1);
+    let today = civil::paris_today(now);
+    let end = (now + OFFSET_MARGIN).div_euclid(86_400) + 1;
+    let mut from = first_day(link, today);
     let (mut stored, mut errors) = (0, Vec::new());
     while from < end {
+        connection_unchanged(app, link)?;
         let to = (from + CHUNK_DAYS).min(end);
         let (days, failed) = read_days(&reader, from, to)?;
         errors.extend(failed);
@@ -506,6 +718,8 @@ fn run(app: &App, c: &Cfg, link: &mut Link, now: i64) -> Result<(usize, Vec<Stri
                 days.into_iter().map(|(day, data)| json!({ "kind": "vitals_day", "id": day, "data": data })).collect();
             stored += records.len();
             let args = json!({ "space": c.space, "source": SOURCE, "records": records });
+            let _guard = LINK_CHANGE.lock().unwrap_or_else(|error| error.into_inner());
+            connection_unchanged(app, link)?;
             let answer = crate::health::call(app, &auth, "health_ingest", &args)
                 .map_err(|(code, _)| Failure::Other(format!("dépôt refusé ({code})")))?;
             if answer["errors_total"].as_u64().unwrap_or(0) > 0 {
@@ -520,7 +734,7 @@ fn run(app: &App, c: &Cfg, link: &mut Link, now: i64) -> Result<(usize, Vec<Stri
 }
 
 fn due(link: &Link, now: i64) -> bool {
-    !link.reconnect && now - link.last_try >= SYNC_EVERY
+    !needs_reconnect(link) && now - link.last_try >= SYNC_EVERY
 }
 
 /// One run at a time: a second caller waits, then finds nothing due.
@@ -535,7 +749,7 @@ fn sync(app: &App, c: &Cfg, now: i64) {
         Err(error) => error.text(),
     };
     eprintln!("google-health: {line}");
-    update(app, &link.refresh, |stored| {
+    if update(app, &link.refresh, |stored| {
         stored.last_try = now;
         match outcome {
             Ok((_, errors)) => {
@@ -550,7 +764,9 @@ fn sync(app: &App, c: &Cfg, now: i64) {
                 stored.last_error = error.text();
             }
         }
-    });
+    }).is_err() {
+        eprintln!("google-health: état de la lecture non enregistré");
+    }
 }
 
 /// Called every minute; reads once an hour, and only when a Google account is connected.
@@ -567,6 +783,8 @@ pub fn tick(app: &App) {
 struct Pending {
     account: String,
     verifier: String,
+    nonce: String,
+    revision: String,
     expires: i64,
 }
 
@@ -580,30 +798,34 @@ fn random() -> String {
 }
 
 fn message(status: StatusCode, text: &str) -> Response {
-    let body = format!("<h1>Google Health</h1><p>{}</p><p><a href=\"/app\">Retour</a></p>", escape(text));
+    let body = format!("<h1>Google Health</h1><p>{}</p><p><a href=\"/sources\">Retour aux sources</a></p>", escape(text));
     (status, page("Google Health", &body)).into_response()
-}
-
-/// The signed-in owner, or the answer to give instead.
-fn owner(app: &App, headers: &HeaderMap) -> Result<String, Response> {
-    let account = current_account(app, headers).ok_or_else(|| Redirect::to("/").into_response())?;
-    if is_owner(app, &account) {
-        Ok(account)
-    } else {
-        Err(StatusCode::FORBIDDEN.into_response())
-    }
 }
 
 fn enabled() -> Result<&'static Cfg, Response> {
     cfg().ok_or_else(|| message(StatusCode::NOT_FOUND, "Google Health n'est pas configuré sur ce serveur."))
 }
 
-pub async fn start(State(app): State<App>, headers: HeaderMap) -> Response {
-    let (account, c) = match owner(&app, &headers).and_then(|account| Ok((account, enabled()?))) {
-        Ok(ready) => ready,
+pub async fn start(State(app): State<App>, headers: HeaderMap, Form(form): Form<SourceForm>) -> Response {
+    start_with_config(&app, &headers, &form.csrf, cfg())
+}
+
+fn start_with_config(app: &App, headers: &HeaderMap, csrf: &str, config: Option<&Cfg>) -> Response {
+    let account = match crate::sources::owner(app, headers) {
+        Ok(account) => account,
         Err(response) => return response,
     };
-    let (state, verifier) = (random(), random());
+    if !csrf_ok(headers, csrf) {
+        return message(StatusCode::FORBIDDEN, "Session expirée. Rechargez la page Sources.");
+    }
+    let Some(c) = config else {
+        return message(StatusCode::NOT_FOUND, "Google Health n'est pas configuré sur ce serveur.");
+    };
+    let (state, verifier, nonce) = (random(), random(), random());
+    let revision = match read_link(&app.store.read()) {
+        Ok(link) => link.map_or_else(String::new, |link| link.revision),
+        Err(_) => return message(StatusCode::SERVICE_UNAVAILABLE, "État local Google Health indisponible."),
+    };
     let challenge = base64::engine::general_purpose::URL_SAFE_NO_PAD.encode(Sha256::digest(verifier.as_bytes()));
     {
         let mut waiting = pending().lock().unwrap_or_else(|poisoned| poisoned.into_inner());
@@ -612,10 +834,10 @@ pub async fn start(State(app): State<App>, headers: HeaderMap) -> Response {
         if waiting.len() >= 20 {
             return message(StatusCode::TOO_MANY_REQUESTS, "Trop de demandes en cours. Réessayez dans dix minutes.");
         }
-        waiting.insert(state.clone(), Pending { account, verifier, expires: now + 600 });
+        waiting.insert(state.clone(), Pending { account, verifier, nonce: nonce.clone(), revision, expires: now + 600 });
     }
     let secure = if app.public { "; Secure" } else { "" };
-    let mut response = Redirect::to(&authorize_url(c, &state, &challenge)).into_response();
+    let mut response = Redirect::to(&authorize_url(c, &state, &challenge, &nonce)).into_response();
     let cookie = format!("{STATE_COOKIE}={state}; HttpOnly; SameSite=Lax; Path={CALLBACK_PATH}; Max-Age=600{secure}");
     if let Ok(cookie) = HeaderValue::from_str(&cookie) {
         response.headers_mut().append(header::SET_COOKIE, cookie);
@@ -639,7 +861,7 @@ pub async fn callback(
     headers: HeaderMap,
     Query(query): Query<HashMap<String, String>>,
 ) -> Response {
-    let (account, c) = match owner(&app, &headers).and_then(|account| Ok((account, enabled()?))) {
+    let (account, c) = match crate::sources::owner(&app, &headers).and_then(|account| Ok((account, enabled()?))) {
         Ok(ready) => ready,
         Err(response) => return response,
     };
@@ -651,9 +873,10 @@ pub async fn callback(
         return message(StatusCode::BAD_REQUEST, "Connexion annulée : rien n'a changé.");
     };
     let worker = app.clone();
-    let linked = tokio::task::spawn_blocking(move || -> Result<(), String> {
-        let refresh = exchange(c, &code, &entry.verifier).map_err(|error| error.text())?;
-        connect(&worker, &account, &refresh)
+    let linked = tokio::task::spawn_blocking(move || {
+        let _grant = GRANT_CHANGE.lock().unwrap_or_else(|error| error.into_inner());
+        let grant = exchange(c, &code, &entry.verifier, &entry.nonce)?;
+        connect(&worker, &account, &entry.revision, grant)
     })
     .await;
     match linked {
@@ -661,83 +884,170 @@ pub async fn callback(
             tokio::task::spawn_blocking(move || sync(&app, c, arcula_core::now()));
             message(StatusCode::OK, "Compte Google connecté. La première lecture est en cours.")
         }
-        Ok(Err(error)) => {
-            eprintln!("google-health: connexion refusée : {error}");
-            message(StatusCode::BAD_GATEWAY, &format!("Connexion impossible : {error}."))
+        Ok(Err(error @ (Failure::WrongAccount | Failure::UnboundHistory))) => {
+            message(StatusCode::CONFLICT, &error.text())
         }
+        Ok(Err(_)) => message(StatusCode::BAD_GATEWAY, "Connexion Google impossible. Retournez aux sources pour réessayer."),
         Err(_) => message(StatusCode::INTERNAL_SERVER_ERROR, "Connexion impossible : erreur interne."),
     }
 }
 
-fn connect(app: &App, account: &str, refresh: &str) -> Result<(), String> {
-    let sealed = crate::providers::encrypt_checked(&crate::providers::base_dir(&app.db_path), refresh)?;
-    // A new consent of the same person goes on from the last reading.
-    let before = load(app).filter(|link| link.account == account).unwrap_or_default();
+fn connect(app: &App, account: &str, revision: &str, grant: Grant) -> Result<(), Failure> {
+    let _guard = LINK_CHANGE.lock().unwrap_or_else(|error| error.into_inner());
+    let store = app.store.lock().map_err(|_| unavailable())?;
+    let before = read_link(&store).map_err(|_| unavailable())?.unwrap_or_default();
+    if before.revision != revision {
+        return Err(changed());
+    }
+    if before.subject_hash.is_empty() && !before.account.is_empty() {
+        return Err(Failure::UnboundHistory);
+    }
+    if !before.subject_hash.is_empty() && (before.subject_hash != grant.subject_hash || before.account != account) {
+        return Err(Failure::WrongAccount);
+    }
+    let sealed = crate::providers::encrypt_checked(&crate::providers::base_dir(&app.db_path), &grant.refresh)
+        .map_err(|_| unavailable())?;
     let link = Link {
         account: account.into(),
+        subject_hash: grant.subject_hash,
+        revision: random(),
         refresh: sealed,
         connected_at: arcula_core::now(),
         last_success: before.last_success,
         last_complete: before.last_complete,
         ..Link::default()
     };
-    save(app, Some(&link))
+    write_link(&store, &link).map_err(|_| unavailable())
 }
 
 #[derive(Deserialize)]
-pub struct DisconnectForm {
+pub struct SourceForm {
     #[serde(default)]
     csrf: String,
 }
 
 /// Forget the authorization here and at Google. The days already read stay.
-pub async fn disconnect(State(app): State<App>, headers: HeaderMap, Form(form): Form<DisconnectForm>) -> Response {
+pub async fn disconnect(State(app): State<App>, headers: HeaderMap, Form(form): Form<SourceForm>) -> Response {
+    let account = match crate::sources::owner(&app, &headers) {
+        Ok(account) => account,
+        Err(response) => return response,
+    };
     if !csrf_ok(&headers, &form.csrf) {
-        return message(StatusCode::FORBIDDEN, "Session expirée. Reconnectez-vous, puis réessayez.");
+        return message(StatusCode::FORBIDDEN, "Session expirée. Rechargez la page Sources.");
     }
-    if let Err(response) = owner(&app, &headers) {
-        return response;
-    }
-    let done = tokio::task::spawn_blocking(move || {
-        let link = load(&app);
-        save(&app, None)?;
-        let refresh = link.and_then(|link| crate::providers::decrypt(&crate::providers::base_dir(&app.db_path), &link.refresh));
-        if let (Some(c), Some(refresh)) = (cfg(), refresh) {
-            if let Err(error) = read_answer(agent().post(&c.revoke_url).send_form([("token", refresh.as_str())])) {
-                eprintln!("google-health: retrait chez Google non confirmé ({})", error.text());
-            }
-        }
-        Ok::<(), String>(())
-    })
-    .await;
+    let done = tokio::task::spawn_blocking(move || disconnect_link(&app, &account, cfg())).await;
     match done {
-        Ok(Ok(())) => message(StatusCode::OK, "Compte Google déconnecté. Les relevés déjà lus sont gardés."),
+        Ok(Ok(true)) => message(StatusCode::OK, "Compte Google déconnecté. Les relevés déjà lus sont gardés."),
+        Ok(Ok(false)) => message(StatusCode::OK, "Déconnexion locale effectuée. Google n’a pas confirmé le retrait. Vous pouvez retirer l’accès depuis votre compte Google."),
         _ => message(StatusCode::INTERNAL_SERVER_ERROR, "Déconnexion impossible. Réessayez."),
     }
 }
 
-/// State of the source, without any secret.
-pub async fn status(State(app): State<App>, headers: HeaderMap) -> Response {
-    if let Err(response) = owner(&app, &headers) {
-        return response;
+fn disconnect_link(app: &App, account: &str, config: Option<&Cfg>) -> Result<bool, Failure> {
+    let mut rotation = GRANT_CHANGE.lock().unwrap_or_else(|error| error.into_inner());
+    let (sealed, revision) = {
+        let _guard = LINK_CHANGE.lock().unwrap_or_else(|error| error.into_inner());
+        let store = app.store.lock().map_err(|_| unavailable())?;
+        let Some(mut link) = read_link(&store).map_err(|_| unavailable())?.filter(|link| link.account == account) else {
+            return Ok(true);
+        };
+        if link.refresh.is_empty() {
+            return Ok(!link.revoke_unconfirmed);
+        }
+        let previous = std::mem::take(&mut link.refresh);
+        let staged = rotation.as_ref().filter(|saved| saved.previous == previous);
+        let sealed = staged.map_or_else(|| previous.clone(), |saved| saved.next.clone());
+        link.reconnect = false;
+        link.revision = random();
+        link.revoke_unconfirmed = true;
+        write_link(&store, &link).map_err(|_| unavailable())?;
+        if staged.is_some() {
+            *rotation = None;
+        }
+        (sealed, link.revision)
+    };
+
+    let refresh = crate::providers::decrypt(&crate::providers::base_dir(&app.db_path), &sealed);
+    let revoked = config.zip(refresh).is_some_and(|(c, token)| {
+        agent().post(&c.revoke_url).send_form([("token", token.as_str())])
+            .is_ok_and(|response| response.status() == StatusCode::OK)
+    });
+    if revoked && confirm_revocation(app, &revision).is_err() {
+        eprintln!("google-health: confirmation de retrait non enregistrée");
     }
-    Json(state_of(&app, cfg().is_some())).into_response()
+    Ok(revoked)
 }
 
-fn state_of(app: &App, configured: bool) -> Value {
-    let link = load(app);
+fn confirm_revocation(app: &App, revision: &str) -> Result<(), Failure> {
+    let store = app.store.lock().map_err(|_| unavailable())?;
+    if let Some(mut link) = read_link(&store).map_err(|_| unavailable())?.filter(|link| link.revision == revision) {
+        link.revoke_unconfirmed = false;
+        write_link(&store, &link).map_err(|_| unavailable())?;
+    }
+    Ok(())
+}
+
+/// State of the source, without any secret.
+pub async fn status(State(app): State<App>, headers: HeaderMap) -> Response {
+    let account = match crate::sources::owner(&app, &headers) {
+        Ok(account) => account,
+        Err(response) => return response,
+    };
+    Json(state_of(&app, &account, cfg().is_some())).into_response()
+}
+
+fn state_of(app: &App, account: &str, configured: bool) -> Value {
+    let shown = stored_link(app).filter(|link| link.account == account).unwrap_or_default();
+    let linked = !shown.refresh.is_empty();
     let at = |time: i64| if time > 0 { json!(time) } else { Value::Null };
-    let shown = link.clone().unwrap_or_default();
     json!({
         "source": SOURCE,
         "configured": configured,
-        "connected": link.is_some() && !shown.reconnect,
-        "reconnect": shown.reconnect,
+        "connected": linked && !needs_reconnect(&shown),
+        "reconnect": needs_reconnect(&shown),
+        "revoke_unconfirmed": shown.revoke_unconfirmed,
         "connected_at": at(shown.connected_at),
         "last_try": at(shown.last_try),
         "last_success": at(shown.last_success),
-        "last_error": shown.last_error,
+        "last_error": safe_error(&shown),
     })
+}
+
+fn needs_reconnect(link: &Link) -> bool {
+    link.reconnect || (!link.refresh.is_empty() && link.subject_hash.is_empty())
+}
+
+fn safe_error(link: &Link) -> &'static str {
+    if !link.account.is_empty() && link.subject_hash.is_empty() {
+        "Identité du compte Google historique non vérifiable"
+    } else if link.revoke_unconfirmed {
+        "Retrait de l’autorisation chez Google non confirmé"
+    } else if link.reconnect {
+        "Autorisation Google expirée ou retirée"
+    } else if link.last_error.is_empty() {
+        ""
+    } else {
+        "La dernière lecture Google a échoué ou est incomplète"
+    }
+}
+
+pub(crate) struct SourceState {
+    pub configured: bool,
+    pub linked: bool,
+    pub reconnect: bool,
+    pub last_success: i64,
+    pub last_error: &'static str,
+}
+
+pub(crate) fn source_state(app: &App, account: &str) -> SourceState {
+    let link = stored_link(app).filter(|link| link.account == account).unwrap_or_default();
+    SourceState {
+        configured: cfg().is_some(),
+        linked: !link.refresh.is_empty(),
+        reconnect: needs_reconnect(&link),
+        last_success: link.last_success,
+        last_error: safe_error(&link),
+    }
 }
 
 #[cfg(test)]

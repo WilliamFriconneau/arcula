@@ -62,6 +62,11 @@ impl Rules {
         })
     }
 
+    pub(super) fn source_priority(&self, source: &str) -> (Option<usize>, usize) {
+        let rank = self.rank(source).0;
+        ((rank < self.order.len()).then_some(rank + 1), (self.complete * 100.0).round() as usize)
+    }
+
     /// Lower is stronger. The sources not listed come last, alphabetically.
     fn rank(&self, source: &str) -> (usize, String) {
         let place = self.order.iter().position(|name| name == source);
