@@ -1,0 +1,21 @@
+{
+  "manifest_version": 3,
+  "name": "Loculus Scribe : réunions",
+  "version": "0.3.0",
+  "description": "Voit sur la page qu’une réunion Meet, Teams ou Zoom commence ou finit, et son titre. Rien d’autre.",
+  "background": { "service_worker": "background.js" },
+  "content_scripts": [
+    {
+      "matches": [
+        "https://meet.google.com/*",
+        "https://teams.microsoft.com/*",
+        "https://teams.live.com/*",
+        "https://teams.cloud.microsoft/*",
+        "https://app.zoom.us/wc/*"
+      ],
+      "js": ["detection.js", "content.js"],
+      "run_at": "document_idle",
+      "all_frames": true
+    }
+  ]
+}
