@@ -1071,6 +1071,9 @@ fn run_one(app: &App) -> Result<bool, String> {
             .map_err(|e| e.to_string())?;
         return Ok(true);
     }
+    if app.store.read().voice_task(&task.id).ok().flatten().map(|t| t.status) != Some("running".to_string()) {
+        return Ok(true); // annulée pendant la transcription
+    }
     let body = note_body(&task, &segments, &engine_label);
     let note_id = crate::compat::new_id();
     let payload = NotePayload {

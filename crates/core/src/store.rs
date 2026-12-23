@@ -2471,7 +2471,8 @@ impl Store {
         match status {
             "running" => {
                 self.conn.execute(
-                    "UPDATE voice_tasks SET status = ?2, error = ?3, started_at = ?4 WHERE id = ?1",
+                    "UPDATE voice_tasks SET status = ?2, error = ?3, started_at = ?4
+                     WHERE id = ?1 AND status != 'cancelled'",
                     params![id, status, error, stamp],
                 )?;
             }
@@ -2479,7 +2480,7 @@ impl Store {
                 self.conn.execute(
                     "UPDATE voice_tasks SET status = ?2, error = ?3, note_id = ?4,
                             finished_at = ?5
-                     WHERE id = ?1",
+                     WHERE id = ?1 AND status != 'cancelled'",
                     params![id, status, error, note_id, stamp],
                 )?;
             }
