@@ -59,6 +59,11 @@ pub fn run_replace(
         state.error = Some(error);
         return;
     }
+    if let Err(error) = keep_cards(&db, &temp) {
+        let _ = std::fs::remove_file(&temp);
+        state.error = Some(format!("cartes non recopiées, la base actuelle est conservée : {error}"));
+        return;
+    }
     let backup = db.with_extension(format!(
         "backup-{}",
         arcula_core::now()
@@ -68,6 +73,16 @@ pub fn run_replace(
         let _ = std::fs::rename(&backup, &db);
         return;
     }
+}
+
+/// The fresh import rebuilds the journal only: the task cards of the current database follow.
+fn keep_cards(current: &Path, fresh: &Path) -> std::result::Result<(), String> {
+    if !current.exists() {
+        return Ok(());
+    }
+    Store::open(fresh)
+        .and_then(|store| store.copy_cards_from(current))
+        .map_err(|error| error.to_string())
 }
 
 pub fn run(export: PathBuf, db: PathBuf, account: String, progress: Arc<Mutex<ImportProgress>>) {

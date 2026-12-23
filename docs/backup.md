@@ -2,6 +2,7 @@
 
 La mémoire vit dans un seul fichier SQLite, `arcula.db`, et ses fichiers
 `-wal` / `-shm`. Une sauvegarde correcte inclut les trois.
+Les cartes de tâches (tables `card*`) sont dans le même fichier.
 
 ## À froid (simple)
 

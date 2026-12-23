@@ -18,6 +18,8 @@ fn replace_import_swaps_atomically_and_keeps_a_backup() {
                 serde_json::json!({ "title": "ancienne", "body": "a" }),
             )
             .unwrap();
+        let card = arcula_core::NewCard { space: "inbox", title: "Trier", ..Default::default() };
+        store.card_add("alice", &card, "alice", 1).unwrap();
     }
 
     let export = dir.path().join("export");
@@ -48,6 +50,7 @@ fn replace_import_swaps_atomically_and_keeps_a_backup() {
         .notes_in("alice", "inbox")
         .iter()
         .any(|note| note.title == "Nouvelle note"));
+    assert_eq!(store.cards("alice", None, 2).unwrap().len(), 1);
 
     let backups: Vec<_> = std::fs::read_dir(dir.path())
         .unwrap()
