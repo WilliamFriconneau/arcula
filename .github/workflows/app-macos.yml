@@ -50,7 +50,16 @@ jobs:
       # screen and cover the app. Closing them grants nothing.
       - name: Clear the screen
         if: runner.environment == 'self-hosted'
-        run: killall UserNotificationCenter NotificationCenter 2>/dev/null || true
+        # A permission prompt comes back when only its window is closed: the
+        # service that asks is restarted too. Stop early if one is still there.
+        run: |
+          killall tccd UserNotificationCenter NotificationCenter 2>/dev/null || true
+          sleep 5
+          left=$(osascript -l JavaScript -e 'ObjC.import("CoreGraphics"); ObjC.deepUnwrap(ObjC.castRefToObject($.CGWindowListCopyWindowInfo($.kCGWindowListOptionOnScreenOnly, 0))).filter(function (w) { return w.kCGWindowOwnerName === "UserNotificationCenter" }).length')
+          if [ "$left" != 0 ]; then
+            echo "::error::a system prompt still covers the screen"
+            exit 1
+          fi
       - name: First launch to the note, in the app itself
         run: sh apps/macos/essai.sh
       - name: The screens of that trial
