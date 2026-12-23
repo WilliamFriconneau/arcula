@@ -89,11 +89,13 @@ echo "== Ok : l'audio déposé est une note du dossier =="
 
 # The meetings kept here: their words written, their sound gone.
 ecrites=0
-for note in "$reunions"/*.md; do
+# Filed by year and month, like every note of a folder.
+find "$reunions" -type f -name '*.md' >"$banc/ecrites"
+while IFS= read -r note; do
   grep -q '^transcription: waiting' "$note" && { echo "sans texte : $note" >&2; exit 1; }
   grep -qi 'budget' "$note" || { echo "sans ses mots : $note" >&2; cat "$note" >&2; exit 1; }
   ecrites=$((ecrites + 1))
-done
+done <"$banc/ecrites"
 [ "$ecrites" -eq 2 ] || { echo "2 notes de réunion attendues, $ecrites trouvées" >&2; exit 1; }
 [ -z "$(find "$reunions" -type f ! -name '*.md' ! -name '.*')" ] || { echo "un audio est resté" >&2; find "$reunions" >&2; exit 1; }
 echo "== Ok : les réunions sont écrites sur ce Mac, leur audio effacé =="
