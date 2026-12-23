@@ -841,7 +841,18 @@ async fn every_space_shows_in_the_tree_even_with_a_parent_cycle_and_deep_chains(
     }
     tool(&f, "space_create", json!({"name": "boucle-a"})).await;
     tool(&f, "space_create", json!({"name": "boucle-b", "parent": "boucle-a"})).await;
-    tool(&f, "space_move", json!({"name": "boucle-a", "parent": "boucle-b"})).await;
+    // The tools refuse a loop now; journals written before may hold one.
+    arcula_core::Store::open(f._dir.path().join("accounts/alice/arcula.db"))
+        .unwrap()
+        .append_batch(vec![arcula_core::NewEvent {
+            account: "alice".to_string(),
+            space: "boucle-a".to_string(),
+            kind: arcula_core::EventKind::SpaceLabeled,
+            at: arcula_core::now(),
+            actor: "test".to_string(),
+            payload: json!({"label": null, "parent": "boucle-b"}),
+        }])
+        .unwrap();
     let (_, html) = get(&f, "/app", &f.admin).await;
     for name in std::iter::once("racine".to_string()).chain((0..20).map(|l| format!("niveau-{l}"))).chain(["boucle-a".to_string(), "boucle-b".to_string()]) {
         assert!(html.contains(&format!("href=\"/app/space/{name}\"")), "{name} absent de l'arbre");
