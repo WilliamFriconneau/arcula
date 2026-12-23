@@ -109,10 +109,23 @@ class Essai: XCTestCase {
     }
 
     func attendre(_ élément: XCUIElement, _ secondes: TimeInterval = 20, _ ligne: UInt = #line) {
-        if !élément.waitForExistence(timeout: secondes) {
+        if !élément.waitForExistence(timeout: secondes),
+           !(refuserLeMicro() && élément.waitForExistence(timeout: secondes))
+        {
             capture("echec")
             XCTFail("absent : \(élément)", line: ligne)
         }
+    }
+
+    /// macOS 27 may ask for the microphone while the app only reads back its
+    /// own recordings, and the question covers the app. It is refused, never
+    /// granted: the trials use a pretend microphone.
+    @discardableResult
+    func refuserLeMicro() -> Bool {
+        let refus = XCUIApplication(bundleIdentifier: "com.apple.UserNotificationCenter").buttons["Don’t Allow"]
+        guard refus.waitForExistence(timeout: 2) else { return false }
+        refus.click()
+        return true
     }
 
     func texte(_ morceau: String) -> XCUIElement {
@@ -135,6 +148,7 @@ class Essai: XCTestCase {
         attendre(élément)
         let limite = Date().addingTimeInterval(5)
         while !élément.isHittable, Date() < limite { usleep(100_000) }
+        if !élément.isHittable { refuserLeMicro() }
         usleep(400_000)
         élément.click()
     }
