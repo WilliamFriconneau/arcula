@@ -8,15 +8,13 @@ use http_body_util::BodyExt;
 use serde_json::Value;
 use tower::ServiceExt;
 
-fn app() -> (axum::Router, String) {
+fn app() -> (tempfile::TempDir, axum::Router, String) {
     let dir = tempfile::tempdir().unwrap();
     let path = dir.path().join("arcula.db");
     let store = arcula_core::Store::open(&path).unwrap();
     store.create_account("alice", None).unwrap();
     let session = store.create_session("alice", 3600).unwrap();
-    // The temp dir must outlive the router, so leak it for the test process.
-    std::mem::forget(dir);
-    (arcula_server::router_at(store, false, path), session)
+    (dir, arcula_server::router_at(store, false, path), session)
 }
 
 async fn csrf_cookie(app: axum::Router) -> String {
@@ -44,7 +42,7 @@ async fn csrf_cookie(app: axum::Router) -> String {
 
 #[tokio::test]
 async fn passkey_login_without_any_credential_is_refused() {
-    let (app, _session) = app();
+    let (_dir, app, _session) = app();
     let csrf = csrf_cookie(app.clone()).await;
     let response = app
         .oneshot(
@@ -64,7 +62,7 @@ async fn passkey_login_without_any_credential_is_refused() {
 
 #[tokio::test]
 async fn passkey_login_start_needs_the_csrf_token() {
-    let (app, _session) = app();
+    let (_dir, app, _session) = app();
     let response = app
         .oneshot(
             Request::post("/login/passkey/start")
@@ -78,7 +76,7 @@ async fn passkey_login_start_needs_the_csrf_token() {
 
 #[tokio::test]
 async fn registration_challenge_is_prepared_for_the_session() {
-    let (app, session) = app();
+    let (_dir, app, session) = app();
     let csrf = csrf_cookie(app.clone()).await;
     let cookie = format!("arcula_session={session}; arcula_csrf={csrf}");
     let response = app
@@ -118,7 +116,7 @@ async fn registration_challenge_is_prepared_for_the_session() {
 
 #[tokio::test]
 async fn account_page_offers_a_passkey() {
-    let (app, session) = app();
+    let (_dir, app, session) = app();
     let response = app
         .oneshot(
             Request::get("/account")
