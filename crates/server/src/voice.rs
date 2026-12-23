@@ -1053,7 +1053,8 @@ fn run_one(app: &App) -> Result<bool, String> {
             settings.remote_base.as_deref().unwrap_or("?"),
             settings.model.as_deref().unwrap_or("whisper-1")
         ),
-        _ => format!("whisper.cpp local ({} fils)", settings.threads),
+        // The local engine picks its own model and threads when it starts.
+        _ => "whisper.cpp local".to_string(),
     };
     let result = transcribe(&settings, &converted, language.as_deref(), prompt.as_deref());
     let _ = std::fs::remove_file(&converted);
@@ -1387,7 +1388,7 @@ pub fn tools() -> Vec<Value> {
         ),
         outil(
             "voice_settings",
-            "Lit ou règle la transcription du compte : engine (local ou remote), model, language (code langue ou auto), vocabulary (mots propres transmis au moteur comme amorce), threads (1-8), keep_audio (garder l'audio après transcription), remote_base et remote_key (moteur distant compatible OpenAI). Sans argument : lecture. Le secret du moteur n'est jamais renvoyé.",
+            "Lit ou règle la transcription du compte : engine (local ou remote), model (moteur distant seulement), language (code langue ou auto), vocabulary (mots propres transmis au moteur comme amorce), threads (sans effet, gardé pour les anciens clients), keep_audio (garder l'audio après transcription), remote_base et remote_key (moteur distant compatible OpenAI). Sans argument : lecture. Le secret du moteur n'est jamais renvoyé.",
             json!({
                 "engine": { "type": "string", "enum": ["local", "remote"] },
                 "model": { "type": "string" }, "language": { "type": "string" },

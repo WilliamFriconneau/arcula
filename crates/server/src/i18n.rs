@@ -1260,7 +1260,6 @@ pub(crate) const VOICE_VOCABULARY: Label = Label(
     "Vocabulaire personnel (mots séparés par des virgules)",
     "Personal vocabulary (words separated by commas)",
 );
-pub(crate) const VOICE_THREADS: Label = Label("Fils de calcul", "Compute threads");
 pub(crate) const VOICE_KEEP: Label =
     Label("Garder l'audio après transcription", "Keep the audio after transcription");
 pub(crate) const VOICE_SAVE: Label = Label("Enregistrer", "Save");
