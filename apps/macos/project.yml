@@ -8,6 +8,9 @@ options:
 settings:
   base:
     SWIFT_VERSION: "5.0"
+    # The Rust core is built for Apple Silicon only; newer Xcodes would
+    # otherwise ask it for an Intel half too.
+    ARCHS: arm64
     PRODUCT_NAME: Loculus Scribe
     MARKETING_VERSION: "0.2.0"
     CURRENT_PROJECT_VERSION: "0"
