@@ -1,7 +1,7 @@
 # Déverrouillage automatique par TPM (Linux)
 
 Avec le stockage chiffré SQLCipher, la base s'ouvre avec une phrase de passe.
-Sur Linux, Arcula peut sceller cette phrase dans la puce TPM 2.0 pour que le
+Sur Linux, Scribe peut sceller cette phrase dans la puce TPM 2.0 pour que le
 service se déverrouille seul au démarrage.
 
 La phrase de passe reste la clé de secours : le TPM n'en est qu'une seconde
@@ -17,31 +17,31 @@ déverrouille à la main, sans perte.
 Sans TPM, l'option est grisée dans **Mon compte > Stockage** avec la raison, et
 les commandes refusent l'enrôlement.
 
-Arcula ne touche ni au démarrage, ni au chargeur d'amorçage, ni à LUKS, ni aux
+Scribe ne touche ni au démarrage, ni au chargeur d'amorçage, ni à LUKS, ni aux
 PCR. Il écrit seulement un fichier credential et un drop-in d'unité.
 
 ## Commandes
 
 ```sh
 # État : TPM présent, enrôlement, dernière erreur de descellement.
-arcula tpm status
-arcula tpm status --json
+scribe tpm status
+scribe tpm status --json
 
 # Sceller la phrase de passe (saisie sur le terminal, jamais en argument).
-sudo arcula tpm enroll
+sudo scribe tpm enroll
 
 # Révoquer : la base reste chiffrée par la phrase de passe.
-sudo arcula tpm disable
+sudo scribe tpm disable
 
 # Après un changement de carte mère : révoquer puis sceller de nouveau.
-sudo arcula tpm reenroll
+sudo scribe tpm reenroll
 
 # Secours : ouvrir la base avec la phrase de passe et servir.
 sudo systemctl stop arcula
-sudo arcula unlock
+sudo scribe unlock
 ```
 
-`arcula tpm enroll` vérifie d'abord que la phrase ouvre bien la base, puis
+`scribe tpm enroll` vérifie d'abord que la phrase ouvre bien la base, puis
 scelle la clé avec `systemd-creds encrypt --with-key=tpm2`. La phrase ne passe
 que par des tubes : elle n'est jamais écrite en clair sur le disque, jamais
 visible dans la liste des processus et jamais dans les journaux.

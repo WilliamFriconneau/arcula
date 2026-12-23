@@ -46,11 +46,11 @@ jobs:
         if: runner.os == 'Windows'
         run: echo "OPENSSL_SRC_PERL=C:/Strawberry/perl/bin/perl.exe" >> "$GITHUB_ENV"
       - name: Build
-        run: cargo build --release --locked -p arcula-server --bin arcula
+        run: cargo build --release --locked -p arcula-server --bin scribe --bin arcula
       - name: Smoke test the binary (create a memory, start the server, ask for its health)
         run: |
           set -eu
-          exe=target/release/arcula
+          exe=target/release/scribe
           [ -f "$exe.exe" ] && exe="$exe.exe"
           "$exe" --version
           "$exe" service print || true
@@ -73,9 +73,12 @@ jobs:
           version="$(grep -m1 '^version' Cargo.toml | sed -E 's/.*"([^"]+)".*/\1/')"
           name="scribe-${version}-${{ matrix.target }}"
           mkdir "$name"
-          exe=target/release/arcula
+          exe=target/release/scribe
           [ -f "$exe.exe" ] && exe="$exe.exe"
           cp "$exe" LICENSE "$name"/
+          alias_exe=target/release/arcula
+          [ -f "$alias_exe.exe" ] && alias_exe="$alias_exe.exe"
+          cp "$alias_exe" "$name"/
           if [ "${{ matrix.target }}" = x86_64-linux ]; then cp scripts/install-linux.sh "$name"/; fi
           if [ "${{ matrix.ext }}" = zip ]; then
             7z a -tzip "$name.zip" "$name" >/dev/null

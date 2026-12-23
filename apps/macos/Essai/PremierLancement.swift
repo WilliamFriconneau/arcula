@@ -21,18 +21,17 @@ final class PremierLancement: Essai {
         capture("1-premier-lancement")
 
         // A wrong key is said, and does not open the app.
-        lien("Autre serveur ou clé…", "Another Server or Key…").click()
-        let clé = app.secureTextFields.firstMatch
-        attendre(clé)
+        let clé = try ouvrirUnAutreServeur()
+        capture("1a-un-autre-serveur", clé, seul: app.sheets.firstMatch)
         écrire(clé, "mauvaise")
         app.typeKey(.return, modifierFlags: [])
         attendre(texte(mot("n'est pas reconnue", "is not recognized")))
         capture("2-connexion-refusee")
 
         if parNavigateur {
-            bouton("Annuler", "Cancel").click()
+            cliquer(bouton("Annuler", "Cancel"))
             attendre(connecter)
-            connecter.click()
+            cliquer(connecter)
             let renoncer = bouton("Annuler", "Cancel")
             attendre(renoncer)
             capture("2a-connexion-en-cours")
@@ -41,21 +40,16 @@ final class PremierLancement: Essai {
             écrire(clé, try variable("SCRIBE_KEY"))
             app.typeKey(.return, modifierFlags: [])
         }
-        let connecté = texte(mot("Connecté à", "Connected to"))
-        if parNavigateur, !connecté.waitForExistence(timeout: 30) {
+        // The main screen takes its place at once, without a restart.
+        let choisir = bouton("Choisir un fichier…", "Choose File…")
+        if parNavigateur, !choisir.waitForExistence(timeout: 30) {
             garderÉcran("retour-du-navigateur", XCUIApplication(bundleIdentifier: "com.apple.Safari"))
         }
-        attendre(connecté)
-        capture("3-connexion-reussie")
-
-        // The main screen takes its place at once, without a restart.
-        bouton("Continuer", "Continue").click()
-        let choisir = bouton("Choisir un fichier…", "Choose File…")
         attendre(choisir)
         capture("4-ecran-principal")
 
         // The audio leaves on its own, and is followed to its note.
-        choisir.click()
+        cliquer(choisir)
         désigner(try variable("SCRIBE_AUDIO"))
         attendre(texte(mot("Envoi en cours", "Sending")))
         capture("5-envoi-en-cours")
@@ -65,11 +59,18 @@ final class PremierLancement: Essai {
         XCTAssertTrue(texte("reunion.wav").exists)
         capture("7-note-prete")
 
-        // The settings say where the app is connected.
-        app.typeKey(",", modifierFlags: .command)
+        // The settings show the same three places, then what the server says.
+        réglages("Stockage", "Storage")
+        let ailleurs = bouton("Choisir un dossier…", "Choose Folder…")
+        attendre(ailleurs)
+        XCTAssertTrue(texte(mot("Utilisé", "In Use")).exists)
+        capture("8-reglages-stockage", ailleurs)
+        réglages("Serveur", "Server")
         let quitter = bouton("Se déconnecter…", "Sign Out…")
         attendre(quitter)
-        capture("8-reglages", quitter)
+        attendre(texte(try variable("SCRIBE_LOGIN")))
+        XCTAssertTrue(app.windows.buttons[mot("Ouvrir Scribe dans le navigateur", "Open Scribe in Browser")].exists)
+        capture("8a-reglages-serveur", quitter)
 
         // The next launch opens on the main screen, with its list.
         app.terminate()
@@ -77,13 +78,13 @@ final class PremierLancement: Essai {
         attendre(texte("reunion.wav"))
 
         // Out: the first screen comes back.
-        app.typeKey(",", modifierFlags: .command)
+        réglages("Serveur", "Server")
         attendre(quitter)
-        quitter.click()
+        cliquer(quitter)
         let confirmer = bouton("Se déconnecter", "Sign Out")
         attendre(confirmer)
         capture("9-se-deconnecter", confirmer, seul: app.sheets.firstMatch)
-        confirmer.click()
+        cliquer(confirmer)
         attendre(connecter)
     }
 

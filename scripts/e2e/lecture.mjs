@@ -58,6 +58,11 @@ const RICH = [
   "<img src=x onerror=\"window.__xss=1\"> <script>window.__xss=1</script>",
   "",
   "<div onclick=\"window.__xss=1\">bloc</div>",
+  "",
+  "| Version | Statut | Responsable | Vérification | Emplacement |",
+  "| --- | --- | --- | --- | --- |",
+  "| 20260101.2 | Disponible | Développement | Contrôle automatique réussi avant publication | `exemple/dossier/configuration.toml` |",
+  "| 20260102.1 | Programmée | Documentation | Relecture | https://exemple.org/une/adresse/plutot/longue |",
 ].join("\n");
 const LONG_PARENT = "Projets d'exemple au long cours";
 const LONG_CHILD = "Outillage d'exemple (coffre, intégration continue, poste de développement, sauvegardes)";
@@ -76,8 +81,13 @@ const measure = () => {
     const links = [...trail.querySelectorAll("a")];
     const last = links[links.length - 1];
     const tops = new Set(links.map((a) => Math.round(box(a).top)));
+    // Une ligne = tous les niveaux sur la même rangée. Le padding vertical des
+    // liens (leur cible tactile) épaissit le fil sans le replier : la rangée
+    // se compte sur les hauts des liens, pas sur la hauteur du fil.
+    const lineHeight = parseFloat(cs(trail).lineHeight);
+    const rows = new Set(links.map((a) => Math.round(box(a).top / lineHeight)));
     out.trail = {
-      lines: Math.round(box(trail).height / parseFloat(cs(trail).lineHeight)),
+      lines: rows.size,
       distinctTops: tops.size,
       whiteSpace: cs(trail).whiteSpace,
       lastTextOverflow: cs(last).textOverflow,
@@ -88,6 +98,20 @@ const measure = () => {
   }
   const md = document.querySelector(".note.md");
   if (md) {
+    // A word of a table stays in one piece: a wide table scrolls in its own box.
+    const cut = [];
+    for (const cell of md.querySelectorAll("th, td")) {
+      const walker = document.createTreeWalker(cell, NodeFilter.SHOW_TEXT);
+      for (let node = walker.nextNode(); node; node = walker.nextNode()) {
+        for (const word of node.data.matchAll(/[\p{L}\p{N}.]+/gu)) {
+          const range = document.createRange();
+          range.setStart(node, word.index);
+          range.setEnd(node, word.index + word[0].length);
+          if (new Set([...range.getClientRects()].map((r) => Math.round(r.top))).size > 1) cut.push(word[0]);
+        }
+      }
+    }
+    out.tables = { count: md.querySelectorAll("table").length, cut };
     out.markdown = {
       headings: md.querySelectorAll("h1, h2").length,
       lists: md.querySelectorAll("ul, ol").length,
@@ -219,6 +243,8 @@ try {
     assert.equal(m.markdown.handlers, 0, `${label} : aucun attribut on…`);
     assert.equal(m.markdown.xss, false, `${label} : aucun script exécuté`);
     assert.equal(m.markdown.rawSyntax, false, `${label} : aucune syntaxe visible`);
+    assert.equal(m.tables.count, 1, `${label} : tableau rendu`);
+    assert.deepEqual(m.tables.cut, [], `${label} : aucun mot coupé dans un tableau`);
     assert.equal(m.trail.lines, 1, `${label} : fil d'Ariane sur une ligne ${JSON.stringify(m.trail)}`);
     assert.equal(m.trail.distinctTops, 1, `${label} : niveaux alignés`);
     assert.equal(m.trail.whiteSpace, "nowrap");

@@ -9,7 +9,7 @@ use tracing_subscriber::EnvFilter;
 mod paths;
 
 #[derive(Parser)]
-#[command(name = "arcula", version, about = "Arcula — personal memory server")]
+#[command(name = "scribe", version, about = "Scribe — personal memory server")]
 struct Cli {
     /// Database file. Defaults to the data directory of this OS.
     #[arg(long, global = true, env = "ARCULA_DB")]
@@ -62,7 +62,7 @@ enum Command {
     },
     /// Check the journal hash chain.
     Verify,
-    /// Connect this machine to an Arcula instance.
+    /// Connect this machine to a Scribe instance.
     Login {
         url: String,
         /// API key; asked on the terminal when omitted.
@@ -98,7 +98,7 @@ enum Command {
         #[arg(long)]
         json: bool,
     },
-    /// Import an Arcula export (folder) into an account.
+    /// Import a Scribe export (folder) into an account.
     Import {
         path: PathBuf,
         #[arg(long)]
@@ -837,7 +837,7 @@ async fn serve(
     let mut handles = Vec::new();
     for address in &addresses {
         let listener = tokio::net::TcpListener::bind(address).await?;
-        println!("Arcula listening on http://{address}");
+        println!("Scribe listening on http://{address}");
         let router = arcula_server::router_with_app(app.clone());
         handles.push(tokio::spawn(async move {
             axum::serve(
@@ -881,7 +881,7 @@ fn open_database(path: &Path) -> Result<Store, Box<dyn std::error::Error>> {
             match tpm::unseal_passphrase(&SystemTpm, &tpm_paths) {
                 Ok(passphrase) => Ok(Store::open_with_key(path, &passphrase)?),
                 Err(_) => Err(
-                    "Base chiffrée verrouillée. Lancez `arcula unlock` pour saisir la phrase de passe."
+                    "Base chiffrée verrouillée. Lancez `scribe unlock` pour saisir la phrase de passe."
                         .into(),
                 ),
             }

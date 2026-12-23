@@ -8,37 +8,38 @@ import XCTest
 final class SansServeur: Essai {
     func testUnAudioDevientUneNoteDuDossier() throws {
         try lancer()
-        let dossier = lien("Utiliser un dossier sur ce Mac…", "")
+        let dossier = bouton("Choisir un dossier…", "")
         attendre(dossier)
-        dossier.click()
+        cliquer(dossier)
         désigner(try variable("SCRIBE_FOLDER"))
 
         // An empty folder says what to do.
         let choisir = bouton("Choisir un fichier…", "")
         attendre(choisir)
         capture("d1-dossier-vide")
-        choisir.click()
+        cliquer(choisir)
         désigner(try variable("SCRIBE_AUDIO"))
         attendre(texte("reunion"))
         capture("d2-note-du-dossier")
 
-        app.typeKey(",", modifierFlags: .command)
-        let connecter = bouton("Se connecter…", "")
+        réglages("Serveur", "")
+        let choisirUnServeur = bouton("Choisir un serveur…", "")
+        attendre(choisirUnServeur)
+        capture("d3-reglages-sans-serveur", choisirUnServeur)
+        cliquer(choisirUnServeur)
+        let connecter = bouton("Se connecter", "")
         attendre(connecter)
-        capture("d3-reglages-dossier", connecter)
+        capture("d4-reglages-dossier", connecter)
 
         // Nothing was remembered but the folder: the list comes back from it.
         app.terminate()
         app.launch()
         attendre(texte("reunion"))
 
-        // To a server: the first screen comes back.
-        app.typeKey(",", modifierFlags: .command)
-        attendre(connecter)
-        connecter.click()
-        let continuer = bouton("Continuer", "")
-        attendre(continuer)
-        continuer.click()
-        attendre(bouton("Se connecter", ""))
+        // To a server, from the settings: the window follows, and the folder
+        // is one button away.
+        réglages("Stockage", "")
+        try entrerAvecLaClé()
+        attendre(bouton("Choisir un dossier…", ""))
     }
 }

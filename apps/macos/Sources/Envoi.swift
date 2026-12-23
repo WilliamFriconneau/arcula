@@ -105,6 +105,7 @@ final class Envoi: ObservableObject {
 
     init(session: Session) {
         self.session = session
+        session.changement = { [weak self] in self?.changerDeServeur() }
         rafraîchir()
     }
 
@@ -196,6 +197,20 @@ final class Envoi: ObservableObject {
         Task {
             _ = await surLaFile { scribe_outbox_leave(outbox) }
             rafraîchir()
+        }
+    }
+
+    /// Another server takes over: it knows nothing of what the first one took,
+    /// and gets what still waits. Queued at once, ahead of any question to it.
+    private func changerDeServeur() {
+        réveil?.cancel()
+        let outbox = Endroit.outbox
+        file.async {
+            _ = scribe_outbox_leave(outbox)
+            Task { @MainActor in
+                self.rafraîchir()
+                self.relancer()
+            }
         }
     }
 
@@ -373,7 +388,7 @@ struct ServeurView: View {
             }
         }
         .sheet(isPresented: $reconnexion) {
-            AutreMéthode(adresse: session.accès?.serveur ?? Session.adresseParDéfaut)
+            AutreMéthode(adresse: session.accès?.serveur ?? "")
         }
         .onChange(of: session.finie) { _, finie in
             if !finie { envoi.relancer() }
@@ -397,7 +412,7 @@ struct ServeurView: View {
                 } else {
                     // Which server it was may be lost with the access.
                     if session.accès == nil {
-                        Button("Autre serveur ou clé…") { reconnexion = true }
+                        Button("Un autre serveur…") { reconnexion = true }
                     }
                     Button("Se reconnecter") { reconnecter() }
                         .buttonStyle(.borderedProminent)

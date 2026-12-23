@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: AGPL-3.0-only
-//! `arcula-buffer` : tampon frontal d'Arcula (voir `arcula_server::buffer`).
+//! `arcula-buffer` : tampon frontal de Scribe (voir `arcula_server::buffer`).
 use std::path::PathBuf;
 use std::time::Duration;
 
@@ -7,12 +7,12 @@ use arcula_server::buffer::{router, Buffer, Config};
 use clap::Parser;
 
 #[derive(Parser)]
-#[command(name = "arcula-buffer", about = "Tampon frontal d'Arcula : met les ecritures en attente quand Arcula est indisponible")]
+#[command(name = "arcula-buffer", about = "Tampon frontal de Scribe : met les ecritures en attente quand Scribe est indisponible")]
 struct Args {
     /// Adresses d'ecoute, separees par des virgules.
     #[arg(long, env = "ARCULA_BUFFER_LISTEN", default_value = "127.0.0.1:8791")]
     listen: String,
-    /// Adresse d'Arcula.
+    /// Adresse de Scribe.
     #[arg(long, env = "ARCULA_BUFFER_UPSTREAM", default_value = "127.0.0.1:8792")]
     upstream: String,
     /// Dossier de la file (jamais dans un depot).
@@ -24,7 +24,7 @@ struct Args {
     /// Age maximal de la plus ancienne ecriture en attente, en heures.
     #[arg(long, env = "ARCULA_BUFFER_MAX_HOURS", default_value_t = 168)]
     max_hours: u64,
-    /// Delai de reponse d'Arcula pour une ecriture, en secondes.
+    /// Delai de reponse de Scribe pour une ecriture, en secondes.
     #[arg(long, env = "ARCULA_BUFFER_FORWARD_SECS", default_value_t = 30)]
     forward_secs: u64,
     /// Commande d'alerte (sh -c).

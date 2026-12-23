@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: AGPL-3.0-only
-// Connexion OAuth d'une application vers Arcula avec Loculus (moteur d'identité simulé, données inventées) :
+// Connexion OAuth d'une application vers Scribe avec Loculus (moteur d'identité simulé, données inventées) :
 // session vierge puis session ouverte, état et PKCE conservés, adresse de retour non déclarée refusée.
 //
 //   node oauth.mjs ../../target/debug/arcula      (SHOTS=dossier garde les captures de chaque étape)
@@ -17,7 +17,7 @@ const { chromium } = require(process.env.PLAYWRIGHT_PATH || "playwright");
 const binary = resolve(process.argv[2] || "../../target/debug/arcula");
 const port = Number(process.env.E2E_PORT || 18797);
 const mockPort = port + 1;
-// Arcula et l identité simulée sont sur deux « sites » distincts (localhost et 127.0.0.1), comme en production : la navigation de retour est inter-sites.
+// Scribe et l identité simulée sont sur deux « sites » distincts (localhost et 127.0.0.1), comme en production : la navigation de retour est inter-sites.
 const url = `http://localhost:${port}`;
 const issuer = `http://127.0.0.1:${mockPort}`;
 const shots = process.env.SHOTS;
@@ -82,7 +82,7 @@ await context.route("http://127.0.0.1:9/**", (route) => {
   const nom = "Application d'essai";
   const message = q.get("error") === "access_denied"
     ? `<h1>${nom} (simulée)</h1><p><strong>Accès refusé.</strong> Vous avez refusé : rien n'a été partagé avec ${nom}. Vous pouvez réessayer quand vous voulez.</p>`
-    : `<h1>${nom} (simulée)</h1><p><strong>Connexion à Arcula réussie.</strong> ${nom} a reçu votre autorisation.</p>`;
+    : `<h1>${nom} (simulée)</h1><p><strong>Connexion à Scribe réussie.</strong> ${nom} a reçu votre autorisation.</p>`;
   route.fulfill({ contentType: "text/html; charset=utf-8", body: `<!doctype html><meta name="viewport" content="width=device-width"><body style="font:16px system-ui;max-width:30em;margin:2em auto">${message}` });
 });
 const hashes = new Map();
@@ -133,12 +133,12 @@ try {
   await page.getByRole("button", { name: "Autoriser" }).click();
   const returnPage = await (await consentReply).text();
   assert.ok(/C’est fait, retour dans Application d(&#39;|&#x27;|&apos;|')essai/.test(returnPage), "la page de retour nomme l'application : " + returnPage.slice(returnPage.indexOf("<main"), returnPage.indexOf("<main") + 400));
-  assert.ok(returnPage.includes('http-equiv="refresh"') && returnPage.includes("<header") && returnPage.includes("retournez dans"), "retour automatique, habillage Arcula, lien de secours");
+  assert.ok(returnPage.includes('http-equiv="refresh"') && returnPage.includes("<header") && returnPage.includes("retournez dans"), "retour automatique, habillage Scribe, lien de secours");
   await back(page);
   const hopsAfterLogin = hops;
   const got = new URL(page.url());
   assert.equal(got.searchParams.get("state"), state1, "l'état revient tel quel");
-  assert.ok((await text(page)).includes("Connexion à Arcula réussie"));
+  assert.ok((await text(page)).includes("Connexion à Scribe réussie"));
   await shoot(page, "3-retour-application");
   const first = await tokenWith(got.searchParams.get("code"), "mauvais-" + verifier);
   assert.equal(first.status, 400, "un mauvais vérificateur PKCE est refusé");

@@ -1,5 +1,5 @@
-//! Tampon frontal d'Arcula : un processus distinct qui reste debout quand Arcula est figee,
-//! redemarre ou en deploiement. Tout passe tel quel quand Arcula repond. Quand elle ne repond
+//! Tampon frontal de Scribe : un processus distinct qui reste debout quand Scribe est fige,
+//! redemarre ou en deploiement. Tout passe tel quel quand Scribe repond. Quand il ne repond
 //! pas, les ecritures sont mises en attente sur disque (SQLite synchronous=FULL + fichiers
 //! fsyncs, ordre conserve) puis rejouees dans l'ordre des son retour, avec un identifiant de
 //! file que le serveur utilise pour ne jamais appliquer deux fois la meme ecriture.
@@ -29,12 +29,12 @@ const HOP: [&str; 9] = [
 
 #[derive(Clone)]
 pub struct Config {
-    /// Adresse d'Arcula, par exemple `127.0.0.1:8792`.
+    /// Adresse de Scribe, par exemple `127.0.0.1:8792`.
     pub upstream: String,
     pub dir: PathBuf,
     pub max_bytes: u64,
     pub max_age: Duration,
-    /// Delai de reponse d'Arcula pour une ecriture avant de la mettre en attente.
+    /// Delai de reponse de Scribe pour une ecriture avant de la mettre en attente.
     pub forward_timeout: Duration,
     pub replay_every: Duration,
     /// Commande lancee (sh -c) quand la file approche de ses plafonds ou qu'un rejeu echoue.
@@ -370,7 +370,7 @@ impl Buffer {
         })
     }
 
-    /// Rejoue la file dans l'ordre. S'arrete au premier echec temporaire (Arcula de nouveau
+    /// Rejoue la file dans l'ordre. S'arrete au premier echec temporaire (Scribe de nouveau
     /// indisponible) ; un refus definitif va dans la file d'echecs et le rejeu continue.
     pub async fn drain(&self) {
         while let Some(job) = self.queue.next_pending() {
@@ -390,10 +390,10 @@ impl Buffer {
                     match status {
                         200..=399 => self.queue.mark_done(&job),
                         502..=504 => {
-                            self.queue.bump(&job, Some(status), "Arcula indisponible");
+                            self.queue.bump(&job, Some(status), "Scribe indisponible");
                             return;
                         }
-                        400..=499 => self.queue.mark_failed(&job, Some(status), "refuse par Arcula au rejeu"),
+                        400..=499 => self.queue.mark_failed(&job, Some(status), "refuse par Scribe au rejeu"),
                         _ if job.attempts >= 4 => {
                             self.queue.mark_failed(&job, Some(status), "erreur serveur persistante au rejeu")
                         }
@@ -476,7 +476,7 @@ fn unavailable() -> Response {
         StatusCode::SERVICE_UNAVAILABLE,
         json!({
             "error": "arcula_indisponible",
-            "message": "Arcula est momentanément indisponible (redémarrage ou maintenance). Réessayez dans quelques secondes. Aucune donnée périmée n'est servie.",
+            "message": "Scribe est momentanément indisponible (redémarrage ou maintenance). Réessayez dans quelques secondes. Aucune donnée périmée n'est servie.",
             "retry_after": 5
         }),
         Some(5),
@@ -488,7 +488,7 @@ fn queue_full(reason: &str) -> Response {
         StatusCode::SERVICE_UNAVAILABLE,
         json!({
             "error": "file_pleine",
-            "message": format!("Arcula est indisponible et l'écriture n'a PAS été enregistrée : {reason}. Réessayez plus tard."),
+            "message": format!("Scribe est indisponible et l'écriture n'a PAS été enregistrée : {reason}. Réessayez plus tard."),
             "retry_after": 60
         }),
         Some(60),
@@ -501,7 +501,7 @@ fn queued_http(id: &str) -> Response {
         json!({
             "queued": true,
             "queue_id": id,
-            "message": "Arcula est momentanément indisponible : votre écriture est mise en attente et sera appliquée automatiquement, dans l'ordre, dès son retour. Ne la renvoyez pas."
+            "message": "Scribe est momentanément indisponible : votre écriture est mise en attente et sera appliquée automatiquement, dans l'ordre, dès son retour. Ne la renvoyez pas."
         }),
         None,
     )
@@ -509,7 +509,7 @@ fn queued_http(id: &str) -> Response {
 
 fn queued_mcp(id: &str, rpc_id: &Value) -> Response {
     let text = format!(
-        "Arcula est momentanément indisponible : l'écriture est mise en attente (identifiant {id}) et sera appliquée automatiquement, dans l'ordre, dès son retour. Ne la renvoyez pas."
+        "Scribe est momentanément indisponible : l'écriture est mise en attente (identifiant {id}) et sera appliquée automatiquement, dans l'ordre, dès son retour. Ne la renvoyez pas."
     );
     json_response(
         StatusCode::OK,
@@ -527,7 +527,7 @@ fn queued_mcp(id: &str, rpc_id: &Value) -> Response {
 }
 
 enum Kind {
-    /// Ecriture a mettre en attente si Arcula ne repond pas ; porte l'id JSON-RPC pour MCP.
+    /// Ecriture a mettre en attente si Scribe ne repond pas ; porte l'id JSON-RPC pour MCP.
     Write(Option<Value>),
     Other,
 }
@@ -659,7 +659,7 @@ async fn health(buffer: &Arc<Buffer>) -> Response {
         Err(_) => json_response(
             StatusCode::SERVICE_UNAVAILABLE,
             json!({ "status": "indisponible", "service": "arcula", "buffer": stats,
-                    "message": "Arcula ne répond pas ; les écritures sont mises en attente." }),
+                    "message": "Scribe ne répond pas ; les écritures sont mises en attente." }),
             Some(5),
         ),
     }

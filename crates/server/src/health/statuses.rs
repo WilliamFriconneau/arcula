@@ -4,7 +4,7 @@
 //!
 //! One row per period in the base "Statuts" of a space, with a stable `id` given by the sender.
 //! Three writers share it: a health key (`health_ingest`, kind `status_period`), an agent (the
-//! tools `health_status_set` and `health_status_end`) and, later, Arcula itself. They may
+//! tools `health_status_set` and `health_status_end`) and, later, Scribe itself. They may
 //! disagree, so the rule is the same for all and applies per `id`: the latest `modifie_le`
 //! wins. A write older than the stored row is ignored and the answer carries the state that was
 //! kept; at the same instant the stored row is kept, so a replay changes nothing. A period is
@@ -668,7 +668,7 @@ fn read(state: &State, auth: &KeyAuth, args: &Value, health: bool) -> Result<Val
     Ok(out)
 }
 
-/// The Composition of a day: what Arcula knows of it, in FHIR R4. Built on each read, never
+/// The Composition of a day: what Scribe knows of it, in FHIR R4. Built on each read, never
 /// stored (a Bundle document is immutable, a day is not). The statuses are contained Conditions.
 fn composition(date: &str, statuses: &[Map<String, Value>]) -> Value {
     let mut out = json!({
@@ -677,7 +677,7 @@ fn composition(date: &str, statuses: &[Map<String, Value>]) -> Value {
         "status": "preliminary",
         "type": { "coding": [{ "system": "http://loinc.org", "code": "34133-9", "display": "Summary of Episode Note" }] },
         "date": date,
-        "author": [{ "display": "Arcula" }],
+        "author": [{ "display": "Scribe" }],
         "title": format!("Journée santé {date}"),
     });
     if !statuses.is_empty() {

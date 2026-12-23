@@ -240,16 +240,16 @@ async fn metadata_and_the_unauthorized_challenge_point_at_oauth() {
     ] {
         let response = app
             .clone()
-            .oneshot(Request::get(path).header("host", "arcula.example.com").body(Body::empty()).unwrap())
+            .oneshot(Request::get(path).header("host", "scribe.example.com").body(Body::empty()).unwrap())
             .await
             .unwrap();
         assert_eq!(response.status(), StatusCode::OK);
         let (_, text) = read_body(response).await;
         let value: Value = serde_json::from_str(&text).unwrap();
-        assert_eq!(value["resource"], "https://arcula.example.com/mcp");
+        assert_eq!(value["resource"], "https://scribe.example.com/mcp");
         assert_eq!(
             value["authorization_servers"][0],
-            "https://arcula.example.com"
+            "https://scribe.example.com"
         );
     }
     let response = app

@@ -350,8 +350,8 @@ pub(crate) const JOURNAL_WRITE: Label = Label("Écrire dans le journal", "Write 
 pub(crate) const JOURNAL_TODAY: Label = Label("Aujourd'hui", "Today");
 pub(crate) const JOURNAL_SAVE: Label = Label("Enregistrer", "Save");
 pub(crate) const JOURNAL_HELP: Label = Label(
-    "Un paragraphe ou une puce = une note. <code>#espace</code> ou <code>#alias</code> envoie le bloc dans cet espace ; un autre <code>#mot</code> est une étiquette et le bloc va dans l'inbox. Le repère <code>^…</code> en fin de bloc est ajouté par Arcula : gardez-le pour que la note suive vos modifications.",
-    "A paragraph or a bullet = a note. <code>#space</code> or <code>#alias</code> routes the block to that space; any other <code>#word</code> is a label and the block goes to the inbox. The <code>^…</code> marker at the end of a block is added by Arcula: keep it so the note follows your changes.",
+    "Un paragraphe ou une puce = une note. <code>#espace</code> ou <code>#alias</code> envoie le bloc dans cet espace ; un autre <code>#mot</code> est une étiquette et le bloc va dans l'inbox. Le repère <code>^…</code> en fin de bloc est ajouté par Scribe : gardez-le pour que la note suive vos modifications.",
+    "A paragraph or a bullet = a note. <code>#space</code> or <code>#alias</code> routes the block to that space; any other <code>#word</code> is a label and the block goes to the inbox. The <code>^…</code> marker at the end of a block is added by Scribe: keep it so the note follows your changes.",
 );
 pub(crate) const JOURNAL_ROUTING: Label = Label("Où va chaque bloc", "Where each block goes");
 pub(crate) const JOURNAL_ALIAS: Label = Label("Alias", "Aliases");
@@ -506,7 +506,7 @@ pub(crate) const ONBOARDING_SUBTITLE: Label = Label(
     "Personal memory on this computer.",
 );
 pub(crate) const ONBOARDING_BEFORE: Label = Label("Avant de commencer", "Before you start");
-pub(crate) const ONBOARDING_SERVICE: Label = Label("Arcula installe un <strong>serveur</strong> : cet ordinateur doit rester allumé pour que votre mémoire et votre assistant soient disponibles.", "Arcula installs a <strong>server</strong>. Keep this computer on so your memory and assistant stay available.");
+pub(crate) const ONBOARDING_SERVICE: Label = Label("Scribe installe un <strong>serveur</strong> : cet ordinateur doit rester allumé pour que votre mémoire et votre assistant soient disponibles.", "Scribe installs a <strong>server</strong>. Keep this computer on so your memory and assistant stay available.");
 pub(crate) const ONBOARDING_LOCAL: Label = Label(
     "La base reste sur cette machine. Rien n'est envoyé ailleurs.",
     "The database stays on this machine. Nothing is sent elsewhere.",
@@ -523,8 +523,8 @@ pub(crate) const ONBOARDING_ACCEPT: Label = Label(
 );
 pub(crate) const ONBOARDING_SUBMIT: Label = Label("Créer ma mémoire", "Create my memory");
 pub(crate) const CONNECT_TUTORIAL: Label = Label(
-    "Brancher Arcula à votre IA : le tutoriel complet",
-    "Connect Arcula to your AI: the full tutorial",
+    "Brancher Scribe à votre IA : le tutoriel complet",
+    "Connect Scribe to your AI: the full tutorial",
 );
 pub(crate) const LOCULUS_ACCOUNT: Label = Label("Compte Loculus", "Loculus account");
 pub(crate) const LOCULUS_SIGN_IN: Label =
@@ -548,7 +548,7 @@ pub(crate) const ACCOUNT_LINKED: Label = Label(
     "Connecté avec votre compte Loculus",
     "Signed in with your Loculus account",
 );
-pub(crate) const ACCOUNT_LINKED_HELP: Label = Label("Vous vous connectez à Arcula avec votre compte Loculus. Votre mot de passe et vos moyens de connexion se gèrent chez Loculus, pas ici.", "You sign in to Arcula with your Loculus account. Manage your password and sign-in methods in Loculus.");
+pub(crate) const ACCOUNT_LINKED_HELP: Label = Label("Vous vous connectez à Scribe avec votre compte Loculus. Votre mot de passe et vos moyens de connexion se gèrent chez Loculus, pas ici.", "You sign in to Scribe with your Loculus account. Manage your password and sign-in methods in Loculus.");
 pub(crate) const ACCOUNT_MEMORY_ID: Label = Label("Identifiant de votre mémoire :", "Memory ID:");
 pub(crate) const ACCOUNT_IDENTITY: Label =
     Label("Identité et mot de passe", "Identity and password");
@@ -556,7 +556,7 @@ pub(crate) const ACCOUNT_ACCOUNT_ID: Label = Label("Identifiant :", "Account ID:
 pub(crate) const ACCOUNT_EMAIL: Label = Label("Adresse e-mail", "Email address");
 pub(crate) const ACCOUNT_CURRENT_PASSWORD: Label = Label("Mot de passe actuel", "Current password");
 pub(crate) const ACCOUNT_SAVE_EMAIL: Label = Label("Enregistrer l'adresse", "Save email address");
-pub(crate) const ACCOUNT_EMAIL_HELP: Label = Label("L'adresse reste une information de contact : Arcula ne l'utilise pas encore pour envoyer des codes.", "Arcula stores your email as contact information and does not send codes to it yet.");
+pub(crate) const ACCOUNT_EMAIL_HELP: Label = Label("L'adresse reste une information de contact : Scribe ne l'utilise pas encore pour envoyer des codes.", "Scribe stores your email as contact information and does not send codes to it yet.");
 pub(crate) const ACCOUNT_NEW_PASSWORD: Label = Label(
     "Nouveau mot de passe (10 caractères minimum)",
     "New password (at least 10 characters)",
@@ -578,7 +578,7 @@ pub(crate) const ACCOUNT_INTRO: Label = Label("Votre connexion et la sécurité 
 pub(crate) const ACCOUNT_ASSISTANTS: Label =
     Label("Assistants et applications", "Assistants and apps");
 pub(crate) const ACCOUNT_ASSISTANTS_HELP: Label = Label("Les clés de vos assistants et les applications autorisées se gèrent maintenant dans <a href=\"/connexions\">Connexions</a>.", "Manage assistant keys and authorised apps in <a href=\"/connexions\">Connections</a>.");
-pub(crate) const ACCOUNT_TUTORIAL: Label = Label("Pour relier Claude, ChatGPT ou un autre assistant à votre mémoire, suivez le tutoriel <a href=\"/brancher\">Brancher Arcula à votre IA</a>.", "To connect Claude, ChatGPT or another assistant to your memory, follow the <a href=\"/brancher\">Connect Arcula to your AI</a> tutorial.");
+pub(crate) const ACCOUNT_TUTORIAL: Label = Label("Pour relier Claude, ChatGPT ou un autre assistant à votre mémoire, suivez le tutoriel <a href=\"/brancher\">Brancher Scribe à votre IA</a>.", "To connect Claude, ChatGPT or another assistant to your memory, follow the <a href=\"/brancher\">Connect Scribe to your AI</a> tutorial.");
 pub(crate) const ACCOUNT_PREPARING: Label = Label("Préparation…", "Getting ready…");
 pub(crate) const ACCOUNT_CANCELLED: Label = Label("Création annulée : ", "Creation cancelled: ");
 pub(crate) const ACCOUNT_FAILED: Label = Label("Échec.", "Failed.");
@@ -654,14 +654,14 @@ pub(crate) const SERVICE_UNAVAILABLE_TITLE: Label = Label(
     "Service momentanément indisponible",
     "Service temporarily unavailable",
 );
-pub(crate) const SERVICE_UNAVAILABLE_HELP: Label = Label("Arcula n'a pas pu accéder à son stockage. Rien n'a été perdu ; réessayez dans un instant. Si cela dure, prévenez l'administrateur : l'incident est journalisé.", "Arcula could not access its storage. Your data is safe. Try again in a moment. If the problem persists, tell your administrator. The incident has been logged.");
+pub(crate) const SERVICE_UNAVAILABLE_HELP: Label = Label("Scribe n'a pas pu accéder à son stockage. Rien n'a été perdu ; réessayez dans un instant. Si cela dure, prévenez l'administrateur : l'incident est journalisé.", "Scribe could not access its storage. Your data is safe. Try again in a moment. If the problem persists, tell your administrator. The incident has been logged.");
 pub(crate) const RECOVERY_POSITION: Label = Label(
     "Caractère n°{order} (groupe {group})",
     "Character {order} (group {group})",
 );
 pub(crate) const RECOVERY_DOWNLOAD_TEXT: Label = Label(
-    "Arcula — clé de récupération\nCompte : {account}\n\n{recovery}\n\n{warning}",
-    "Arcula recovery key\nAccount: {account}\n\n{recovery}\n\n{warning}",
+    "Scribe — clé de récupération\nCompte : {account}\n\n{recovery}\n\n{warning}",
+    "Scribe recovery key\nAccount: {account}\n\n{recovery}\n\n{warning}",
 );
 pub(crate) const RECOVERY_HEADING: Label = Label("Votre clé de récupération", "Your recovery key");
 pub(crate) const RECOVERY_WARNING: Label = Label("Sans cette clé, si la machine ou sa puce change, vos données sont perdues. Personne, pas même nous, ne peut les récupérer.", "If the machine or its chip changes and you lose this key, nobody can recover your data, including us.");
@@ -685,7 +685,7 @@ pub(crate) const RECOVERY_MISMATCH: Label = Label(
 );
 pub(crate) const STORAGE_RECOVERY_HELP: Label = Label("La clé de récupération ouvre la mémoire chiffrée si la phrase de passe est perdue et si la puce TPM change. La régénérer rend l'ancienne clé définitivement inutilisable.", "The recovery key unlocks encrypted memory if you lose the passphrase and the TPM chip changes. Generating a new key permanently disables the old one.");
 pub(crate) const STORAGE_RECOVERY_ROTATE: Label = Label("Régénérer la clé", "Generate a new key");
-pub(crate) const STORAGE_RECOVERY_ROTATE_HELP: Label = Label("Entrez la phrase de passe actuelle (ou l'ancienne clé de récupération). Une nouvelle clé sera affichée une seule fois et téléchargée.", "Enter the current passphrase or the old recovery key. Arcula will show the new key once and download it.");
+pub(crate) const STORAGE_RECOVERY_ROTATE_HELP: Label = Label("Entrez la phrase de passe actuelle (ou l'ancienne clé de récupération). Une nouvelle clé sera affichée une seule fois et téléchargée.", "Enter the current passphrase or the old recovery key. Scribe will show the new key once and download it.");
 pub(crate) const STORAGE_RECOVERY_SECRET: Label =
     Label("Phrase de passe ou ancienne clé", "Passphrase or old key");
 pub(crate) const STORAGE_RECOVERY_ACK: Label = Label(
@@ -838,8 +838,8 @@ pub(crate) const ACCOUNT_RECOVERY_CODES_HELP: Label = Label(
 );
 pub(crate) const ACCOUNT_RECOVERY_BACK: Label = Label("Retour au compte", "Back to account");
 pub(crate) const ACCOUNT_RECOVERY_FILE: Label = Label(
-    "Arcula — codes de récupération\nCompte : {account}\n\n{codes}",
-    "Arcula recovery codes\nAccount: {account}\n\n{codes}",
+    "Scribe — codes de récupération\nCompte : {account}\n\n{codes}",
+    "Scribe recovery codes\nAccount: {account}\n\n{codes}",
 );
 pub(crate) const ADMIN_REQUIRED: Label = Label(
     "Cette page est réservée aux administrateurs",
@@ -865,7 +865,7 @@ pub(crate) const ACCOUNT_PASSWORD_TOO_SHORT: Label = Label(
     "The new password must be at least 10 characters long.",
 );
 pub(crate) const ONBOARDING_KEY_HEADING: Label = Label("Votre clé d'accès", "Your access key");
-pub(crate) const ONBOARDING_KEY_DOWNLOAD: Label = Label("Le fichier a été téléchargé automatiquement. Elle ne sera plus jamais affichée : gardez ce fichier dans votre gestionnaire de mots de passe.", "Arcula downloaded the file and will only display this key once. Keep the file in your password manager.");
+pub(crate) const ONBOARDING_KEY_DOWNLOAD: Label = Label("Le fichier a été téléchargé automatiquement. Elle ne sera plus jamais affichée : gardez ce fichier dans votre gestionnaire de mots de passe.", "Scribe downloaded the file and will only display this key once. Keep the file in your password manager.");
 pub(crate) const ONBOARDING_INVALID_ACCOUNT: Label = Label(
     "Nom de compte invalide : lettres minuscules, chiffres, point, tiret, 2 à 41 caractères.",
     "Enter an account name of 2 to 41 characters using lowercase letters, digits, dots or hyphens.",
@@ -940,10 +940,6 @@ pub(crate) const LOCULUS_NO_MEMORY: Label = Label(
     "You have signed in with Loculus. You do not have a Loculus Scribe memory yet.",
 );
 pub(crate) const LOCULUS_MEMORY_DESCRIPTION: Label = Label("Loculus Scribe est votre mémoire personnelle : vos applications et votre IA peuvent y lire ou y ajouter des informations, avec votre accord.", "Loculus Scribe is your personal memory. With your permission, your apps and AI can read or add information there.");
-pub(crate) const LOCULUS_MEM_BANNER: Label = Label(
-    "Loculus Scribe remplace progressivement Arcula. Les liens, les comptes et les données restent inchangés.",
-    "Loculus Scribe gradually replaces Arcula. Links, accounts and data remain unchanged.",
-);
 pub(crate) const LOCULUS_NOT_NOW: Label = Label("Pas maintenant", "Not now");
 pub(crate) const LOCULUS_NOT_CREATED: Label = Label("Rien n'a été créé", "No memory created");
 pub(crate) const LOCULUS_RETURN_LATER: Label = Label(
@@ -965,7 +961,7 @@ pub(crate) const HELP_BRANCH_TEXT: Label = Label(
     "The steps to connect Claude, ChatGPT or another assistant to your memory are in the tutorial",
 );
 pub(crate) const HELP_BRANCH_LINK: Label =
-    Label("Brancher Arcula à votre IA", "Connect Arcula to your AI");
+    Label("Brancher Scribe à votre IA", "Connect Scribe to your AI");
 pub(crate) const HELP_FOOTER: Label = Label(
     "Tout reste sur cette instance. Aucun secret n'apparaît sur cette page.",
     "Everything stays on this instance. No secret appears on this page.",
@@ -1054,12 +1050,12 @@ pub(crate) const AST_NEW_TAB: Label = Label("(nouvel onglet)", "(new tab)");
 
 // Les guides de branchement, fenêtre par fenêtre
 pub(crate) const GUIDE_AUTHORIZE: Label = Label(
-    "Quand Arcula s'ouvre, cochez les droits à donner, puis <strong>Autoriser</strong>.",
-    "When Arcula opens, tick the rights to grant, then <strong>Allow</strong>.",
+    "Quand Scribe s'ouvre, cochez les droits à donner, puis <strong>Autoriser</strong>.",
+    "When Scribe opens, tick the rights to grant, then <strong>Allow</strong>.",
 );
 pub(crate) const GUIDE_UNREACHABLE: Label = Label(
-    "{name} se connecte depuis internet et ne peut pas joindre <code>{address}</code>. Ouvrez Arcula par une adresse publique en https sur le port 443.",
-    "{name} connects from the internet and cannot reach <code>{address}</code>. Open Arcula at a public https address on port 443.",
+    "{name} se connecte depuis internet et ne peut pas joindre <code>{address}</code>. Ouvrez Scribe par une adresse publique en https sur le port 443.",
+    "{name} connects from the internet and cannot reach <code>{address}</code>. Open Scribe at a public https address on port 443.",
 );
 pub(crate) const GUIDE_SEE_GUIDE: Label = Label("Voir le guide", "See the guide");
 pub(crate) const GUIDE_COPY_ADDRESS: Label = Label("Copiez l'adresse.", "Copy the address.");
@@ -1085,8 +1081,8 @@ pub(crate) const GUIDE_CHATGPT_STEP_2: Label = Label(
     "Open ChatGPT, click <strong>+</strong>, then <strong>Add custom MCP server</strong>.",
 );
 pub(crate) const GUIDE_CHATGPT_STEP_3: Label = Label(
-    "Donnez le nom Arcula, collez l'adresse dans <strong>Server URL</strong> et choisissez <strong>OAuth</strong>.",
-    "Give it the name Arcula, paste the address in <strong>Server URL</strong> and choose <strong>OAuth</strong>.",
+    "Donnez le nom Scribe, collez l'adresse dans <strong>Server URL</strong> et choisissez <strong>OAuth</strong>.",
+    "Give it the name Scribe, paste the address in <strong>Server URL</strong> and choose <strong>OAuth</strong>.",
 );
 pub(crate) const GUIDE_CHATGPT_STEP_4: Label = Label(
     "Acceptez l'avertissement, cliquez sur <strong>Create as a plugin</strong>, puis installez-le.",
@@ -1105,12 +1101,12 @@ pub(crate) const GUIDE_MISTRAL_STEP_2: Label = Label(
     "Open the <strong>Connectors</strong> page of Mistral, click <strong>+ Add Connector</strong>, then the <strong>Custom MCP Connector</strong> tab.",
 );
 pub(crate) const GUIDE_MISTRAL_STEP_3: Label = Label(
-    "Nommez-le <code>arcula</code> (sans espace), collez l'adresse dans <strong>Server URL</strong> et cliquez sur <strong>Connect</strong>.",
-    "Name it <code>arcula</code> (no spaces), paste the address in <strong>Server URL</strong> and click <strong>Connect</strong>.",
+    "Nommez-le <code>scribe</code> (sans espace), collez l'adresse dans <strong>Server URL</strong> et cliquez sur <strong>Connect</strong>.",
+    "Name it <code>scribe</code> (no spaces), paste the address in <strong>Server URL</strong> and click <strong>Connect</strong>.",
 );
 pub(crate) const GUIDE_MISTRAL_UNREACHABLE: Label = Label(
-    "Le mode Work se connecte depuis internet et ne peut pas joindre <code>{address}</code>. Ouvrez Arcula par une adresse publique en https sur le port 443, ou passez par la ligne de commande ci-dessous.",
-    "Work mode connects from the internet and cannot reach <code>{address}</code>. Open Arcula at a public https address on port 443, or use the command line below.",
+    "Le mode Work se connecte depuis internet et ne peut pas joindre <code>{address}</code>. Ouvrez Scribe par une adresse publique en https sur le port 443, ou passez par la ligne de commande ci-dessous.",
+    "Work mode connects from the internet and cannot reach <code>{address}</code>. Open Scribe at a public https address on port 443, or use the command line below.",
 );
 pub(crate) const GUIDE_MISTRAL_CLI_STEP: Label = Label(
     "Copiez cette commande et lancez-la dans un terminal : le navigateur s'ouvre.",
@@ -1141,8 +1137,8 @@ pub(crate) const GUIDE_GEMINI_STEP_3: Label = Label(
     "Under <strong>Custom apps</strong>, choose <strong>Add a custom app</strong>, paste the address, then follow the screens.",
 );
 pub(crate) const GUIDE_GEMINI_UNREACHABLE: Label = Label(
-    "Gemini se connecte depuis internet et ne peut pas joindre <code>{address}</code>. Ouvrez Arcula par une adresse publique en https sur le port 443, ou passez par la ligne de commande ci-dessous.",
-    "Gemini connects from the internet and cannot reach <code>{address}</code>. Open Arcula at a public https address on port 443, or use the command line below.",
+    "Gemini se connecte depuis internet et ne peut pas joindre <code>{address}</code>. Ouvrez Scribe par une adresse publique en https sur le port 443, ou passez par la ligne de commande ci-dessous.",
+    "Gemini connects from the internet and cannot reach <code>{address}</code>. Open Scribe at a public https address on port 443, or use the command line below.",
 );
 pub(crate) const GUIDE_GEMINI_CLI_STEP_2: Label = Label(
     "Puis, dans Gemini CLI, authentifiez le serveur :",
@@ -1157,8 +1153,8 @@ pub(crate) const GUIDE_VSCODE_STEP_1: Label = Label(
     "Click <strong>Add to VS Code</strong>. The editor must be installed on this device.",
 );
 pub(crate) const GUIDE_VSCODE_STEP_2: Label = Label(
-    "Dans VS Code, confirmez l'installation du serveur Arcula, puis démarrez-le.",
-    "In VS Code, confirm the Arcula server installation, then start it.",
+    "Dans VS Code, confirmez l'installation du serveur Scribe, puis démarrez-le.",
+    "In VS Code, confirm the Scribe server installation, then start it.",
 );
 pub(crate) const GUIDE_OTHER_NO_PAGE: Label = Label(
     "L'application ne sait pas ouvrir cette page d'autorisation ? Donnez-lui une clé avec la même adresse.",
@@ -1270,9 +1266,24 @@ pub(crate) const VOICE_KEEP: Label =
 pub(crate) const VOICE_SAVE: Label = Label("Enregistrer", "Save");
 pub(crate) const VOICE_KEYS_HEADING: Label = Label("Clés de dictée", "Dictation keys");
 pub(crate) const VOICE_KEYS_INTRO: Label = Label(
-    "Une clé de dictée permet à un assistant de transcrire sur ce serveur : la transcription seule, aucun autre droit. La clé n'est affichée qu'une seule fois, au moment de sa création.",
-    "A dictation key lets an assistant transcribe on this server: transcription only, no other right. The key is shown only once, when it is created.",
+    "Une clé de dictée permet à une application d'envoyer votre voix à ce serveur. Vous choisissez ce qu'elle peut faire. La clé n'est affichée qu'une seule fois, au moment de sa création.",
+    "A dictation key lets an app send your voice to this server. You choose what it can do. The key is shown only once, when it is created.",
 );
+pub(crate) const VOICE_KEY_RIGHT: Label = Label("Ce que la clé peut faire", "What the key can do");
+pub(crate) const VOICE_KEY_DICTATION: Label = Label("Dictée seule", "Dictation only");
+pub(crate) const VOICE_KEY_DICTATION_HINT: Label = Label(
+    "Elle rend le texte de ce que vous dites. Rien n'est écrit dans Scribe.",
+    "It returns the text of what you say. Nothing is written in Scribe.",
+);
+pub(crate) const VOICE_KEY_DEPOSIT: Label =
+    Label("Dictée et dépôt de notes", "Dictation and note deposit");
+pub(crate) const VOICE_KEY_DEPOSIT_HINT: Label = Label(
+    "Elle peut aussi déposer un enregistrement, qui devient une note.",
+    "It can also deposit a recording, which becomes a note.",
+);
+pub(crate) const VOICE_KEY_ALLOW: Label =
+    Label("Permettre le dépôt de notes", "Allow note deposit");
+pub(crate) const VOICE_KEY_LIMIT: Label = Label("Limiter à la dictée", "Limit to dictation");
 pub(crate) const VOICE_KEY_NAME: Label = Label("Nom", "Name");
 pub(crate) const VOICE_KEY_DURATION: Label = Label("Durée", "Duration");
 pub(crate) const VOICE_KEY_UNLIMITED: Label = Label("Illimitée", "Unlimited");
@@ -1295,6 +1306,156 @@ pub(crate) const VOICE_KEY_CREATED_HEADING: Label = Label("Clé créée", "Key c
 pub(crate) const VOICE_KEY_CREATED_HERE: Label =
     Label("La voici, affichée une seule fois :", "Here it is, shown only once:");
 pub(crate) const VOICE_KEY_CREATED_COPY: Label = Label(
-    "Copiez-la maintenant dans votre assistant. Elle transcrit, elle ne fait rien d'autre.",
-    "Copy it into your assistant now. It transcribes, it does nothing else.",
+    "Copiez-la maintenant dans votre application. Elle transcrit, elle ne fait rien d'autre.",
+    "Copy it into your app now. It transcribes, it does nothing else.",
+);
+pub(crate) const VOICE_KEY_CREATED_COPY_DEPOSIT: Label = Label(
+    "Copiez-la maintenant dans votre application. Elle transcrit et peut déposer des notes.",
+    "Copy it into your app now. It transcribes and can deposit notes.",
+);
+
+// Écrans d'autorisation (connexion, consentement, retour au client) : la langue
+// suit le navigateur, et les textes disent le nom du service.
+pub(crate) const OAUTH_TITLE_AUTHORIZE: Label = Label("Autorisation", "Authorization");
+pub(crate) const OAUTH_TITLE_LOGIN: Label = Label("Connexion", "Sign in");
+pub(crate) const OAUTH_TITLE_BACK: Label =
+    Label("Retour à l'application", "Back to the application");
+pub(crate) const OAUTH_CONSENT_HEADING: Label = Label("Autoriser l'accès", "Allow access");
+pub(crate) const OAUTH_CONSENT_ASKS: Label = Label(
+    "<strong>{client}</strong> demande l'accès à votre mémoire{who}.",
+    "<strong>{client}</strong> asks for access to your memory{who}.",
+);
+pub(crate) const OAUTH_CONSENT_RETURN: Label = Label(
+    "Après votre choix, vous reviendrez dans <strong>{client}</strong>.",
+    "After your choice, you will go back to <strong>{client}</strong>.",
+);
+/// Dite seulement quand la connexion Loculus est configurée sur ce serveur.
+pub(crate) const OAUTH_LOCULUS_PITCH: Label = Label(
+    "<strong>Loculus</strong> est votre connexion unique : un seul compte pour tous vos services.",
+    "<strong>Loculus</strong> is your single sign-on: one account for all your services.",
+);
+pub(crate) const OAUTH_SCRIBE_PITCH: Label = Label(
+    "<strong>Loculus Scribe</strong> est votre mémoire personnelle : vos applications et votre IA peuvent y lire ou la compléter, seulement avec votre accord.",
+    "<strong>Loculus Scribe</strong> is your personal memory: your apps and your AI can read it or add to it, only with your consent.",
+);
+pub(crate) const OAUTH_RIGHTS_HEADING: Label = Label(
+    "Ce que {client} pourra faire",
+    "What {client} will be able to do",
+);
+pub(crate) const OAUTH_SCOPE_READ: Label = Label(
+    "Lire vos notes et vos tableaux",
+    "Read your notes and tables",
+);
+pub(crate) const OAUTH_SCOPE_WRITE: Label = Label(
+    "Écrire, modifier et ranger vos notes et vos tableaux",
+    "Write, edit and organize your notes and tables",
+);
+pub(crate) const OAUTH_SCOPE_DEPOSIT: Label = Label(
+    "Ajouter de nouvelles notes, sans pouvoir lire les vôtres",
+    "Add new notes, without being able to read yours",
+);
+pub(crate) const OAUTH_HEALTH_HEADING: Label =
+    Label("Envoi des données de bien-être", "Health data upload");
+pub(crate) const OAUTH_HEALTH_TEXT: Label = Label(
+    "L'application pourra ajouter des relevés (sommeil, activité, séances, poids, symptômes) dans l'espace choisi et savoir jusqu'à quelle date ils sont arrivés. Elle ne lit aucune valeur.",
+    "The app will add records (sleep, activity, workouts, weight, symptoms) to the chosen space and know how far they have come. It reads no value.",
+);
+pub(crate) const OAUTH_HEALTH_SPACE: Label = Label("Espace", "Space");
+pub(crate) const OAUTH_ALLOW: Label = Label("Autoriser", "Allow");
+pub(crate) const OAUTH_DENY: Label = Label("Refuser", "Deny");
+pub(crate) const OAUTH_REVOKE_HINT: Label = Label(
+    "Vous pouvez retirer cet accès à tout moment depuis la page Connexions.",
+    "You can revoke this access at any time from the Connections page.",
+);
+pub(crate) const OAUTH_LOGIN_HEADING: Label =
+    Label("Connexion à Loculus Scribe", "Sign in to Loculus Scribe");
+pub(crate) const OAUTH_LOGIN_ASKS: Label = Label(
+    "<strong>{client}</strong> demande l'accès à votre mémoire.",
+    "<strong>{client}</strong> asks for access to your memory.",
+);
+pub(crate) const OAUTH_LOGIN_ACCOUNT: Label = Label("Identifiant", "Username");
+pub(crate) const OAUTH_LOGIN_PASSWORD: Label = Label("Mot de passe", "Password");
+pub(crate) const OAUTH_LOGIN_2FA: Label = Label(
+    "Code à deux facteurs (si activé)",
+    "Two-factor code (if enabled)",
+);
+pub(crate) const OAUTH_LOGIN_SUBMIT: Label = Label("Se connecter", "Sign in");
+pub(crate) const OAUTH_ERROR_HEADING: Label =
+    Label("Autorisation impossible", "Authorization failed");
+pub(crate) const OAUTH_BACK_ACCOUNT: Label = Label("Retour au compte", "Back to account");
+pub(crate) const OAUTH_BACK_DONE: Label =
+    Label("C’est fait, retour dans {name}", "Done, going back to {name}");
+pub(crate) const OAUTH_BACK_ALLOWED: Label = Label(
+    "Vous avez autorisé <strong>{name}</strong>. Retour dans l’application…",
+    "You allowed <strong>{name}</strong>. Going back to the app…",
+);
+pub(crate) const OAUTH_BACK_REFUSED_TITLE: Label = Label("Accès refusé", "Access refused");
+pub(crate) const OAUTH_BACK_REFUSED: Label = Label(
+    "Vous avez refusé l’accès à <strong>{name}</strong>. Retour dans {name}…",
+    "You refused access to <strong>{name}</strong>. Going back to {name}…",
+);
+pub(crate) const OAUTH_BACK_MANUAL_IF: Label =
+    Label("Si rien ne se passe,", "If nothing happens,");
+pub(crate) const OAUTH_BACK_MANUAL: Label = Label(
+    "retournez dans {name}",
+    "go back to {name}",
+);
+pub(crate) const OAUTH_ERR_SESSION: Label = Label(
+    "Session expirée. Recommencez l'ajout du serveur.",
+    "Your session has expired. Start adding the server again.",
+);
+pub(crate) const OAUTH_ERR_SESSION_AGAIN: Label =
+    Label("Session expirée. Reconnectez-vous.", "Your session has expired. Sign in again.");
+pub(crate) const OAUTH_ERR_ATTEMPTS: Label = Label(
+    "Trop de tentatives. Réessayez dans une minute.",
+    "Too many attempts. Try again in a minute.",
+);
+pub(crate) const OAUTH_ERR_CREDENTIALS: Label =
+    Label("Identifiant ou mot de passe incorrect.", "Incorrect username or password.");
+pub(crate) const OAUTH_ERR_SPACE: Label = Label("Choisissez un autre espace.", "Choose another space.");
+pub(crate) const OAUTH_ERR_RIGHTS: Label =
+    Label("Choisissez au moins un droit.", "Choose at least one right.");
+pub(crate) const OAUTH_ERR_CLIENT_ID: Label =
+    Label("Paramètre client_id manquant.", "Missing client_id parameter.");
+pub(crate) const OAUTH_ERR_RESPONSE_TYPE: Label =
+    Label("response_type=code attendu.", "response_type=code expected.");
+pub(crate) const OAUTH_ERR_REDIRECT_URI: Label =
+    Label("Paramètre redirect_uri manquant.", "Missing redirect_uri parameter.");
+pub(crate) const OAUTH_ERR_CHALLENGE: Label = Label(
+    "code_challenge manquant : PKCE (S256) est obligatoire.",
+    "Missing code_challenge: PKCE (S256) is required.",
+);
+pub(crate) const OAUTH_ERR_METHOD: Label = Label(
+    "Seule la méthode PKCE S256 est acceptée.",
+    "Only the PKCE S256 method is accepted.",
+);
+pub(crate) const OAUTH_ERR_STORE: Label = Label("Base indisponible.", "Storage unavailable.");
+pub(crate) const OAUTH_ERR_UNKNOWN_CLIENT: Label = Label(
+    "Client inconnu : recommencez l'ajout du serveur.",
+    "Unknown client: start adding the server again.",
+);
+pub(crate) const OAUTH_ERR_REDIRECT_MISMATCH: Label = Label(
+    "Adresse de retour non déclarée pour ce client.",
+    "Return address not declared for this client.",
+);
+
+// Pages de clés créées après un clic dans Connexions : mêmes textes localisés
+// que la page qui les envoie.
+pub(crate) const KEYS_CREATED_PAGE_TITLE: Label = Label("Clé créée", "Key created");
+pub(crate) const KEYS_CREATED_PAGE_BACK: Label =
+    Label("Retour à mes clés", "Back to my keys");
+pub(crate) const KEYS_NEW_PAGE_TITLE: Label = Label("Nouvelle clé", "New key");
+pub(crate) const KEYS_NEW_PAGE_HINT: Label = Label(
+    "{name} — l'ancienne reste active jusqu'à sa révocation ou sa date de fin.",
+    "{name} — the old one stays active until it is revoked or expires.",
+);
+pub(crate) const KEYS_BACK_TO_CONNECTIONS: Label =
+    Label("Retour à Connexions", "Back to Connections");
+pub(crate) const KEY_KIND_API: Label = Label("clé API", "API key");
+pub(crate) const KEY_KIND_NEW: Label = Label("nouvelle clé", "new key");
+pub(crate) const SESSION_PAGE_TITLE: Label = Label("Sécurité", "Security");
+pub(crate) const SESSION_PAGE_HEADING: Label = Label("Session expirée", "Session expired");
+pub(crate) const SESSION_PAGE_HELP: Label = Label(
+    "Votre session est ancienne. <a href=\"/\">Reconnectez-vous</a>, puis réessayez.",
+    "Your session is old. <a href=\"/\">Sign in again</a>, then retry.",
 );

@@ -1,7 +1,7 @@
-# Gitleaks configuration for Arcula.
+# Gitleaks configuration for Scribe.
 # The default rules stay active; the only allowlisted value is the public
 # RFC 6238 test vector used in TOTP unit tests, not a real secret.
-title = "Arcula"
+title = "Scribe"
 
 [extend]
 useDefault = true

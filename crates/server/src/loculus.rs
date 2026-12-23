@@ -445,7 +445,7 @@ fn fresh_account_name(store: &arcula_core::Store) -> String {
 }
 
 /// Une reprise est permise sauf si elle vise le compte proprietaire sans confirmation locale
-/// (`arcula account allow-claim <compte>`, valable une fois).
+/// (`scribe account allow-claim <compte>`, valable une fois).
 ///
 /// Pour un compte qui n'est pas le proprietaire, aucun second facteur n'est demande ici : le droit `claim`
 /// n'est cree que par l'administration du service de comptes (invitation en ligne de commande), il est
@@ -713,7 +713,7 @@ pub fn create_invitation(email: Option<&str>, by: &str) -> Result<String, String
     let c = cfg().ok_or("Loculus n'est pas activé sur cette instance")?;
     let mut r = agent().post(&format!("{}/internal/invitations", c.compte_url))
         .header("X-Internal-Key", &c.compte_key)
-        .send_json(serde_json::json!({"email": email, "days": 7, "note": format!("invité depuis Arcula par {by}")}))
+        .send_json(serde_json::json!({"email": email, "days": 7, "note": format!("invité depuis Scribe par {by}")}))
         .map_err(|e| format!("service de comptes injoignable ({e})"))?;
     let v: Value = r.body_mut().read_json().map_err(|_| "réponse illisible".to_string())?;
     v["url"].as_str().map(String::from).ok_or_else(|| "réponse inattendue".into())

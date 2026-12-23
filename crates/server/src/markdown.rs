@@ -132,7 +132,7 @@ fn parse_tags(raw: &str) -> Vec<String> {
         .collect()
 }
 
-/// Read a note file written by Arcula or by hand. A file without frontmatter
+/// Read a note file written by Scribe or by hand. A file without frontmatter
 /// is accepted: its first non-empty line becomes the title.
 fn parse(text: &str) -> Parsed {
     if let Some(rest) = text.strip_prefix("---\n") {

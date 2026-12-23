@@ -89,7 +89,7 @@ async fn the_short_address_opens_the_latest_page_and_keeps_the_query() {
         assert_eq!(location.as_deref(), Some("/app"), "{bad}");
     }
 
-    // Full screen: the latest version alone, without the Arcula frame around it.
+    // Full screen: the latest version alone, without the Scribe frame around it.
     for route in ["/apps/seance/", "/apps/seance"] {
         let (status, html, location) = send(&app, route, Some(&cookie), None, None).await;
         assert_eq!(status, StatusCode::OK, "{route}");

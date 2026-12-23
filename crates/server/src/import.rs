@@ -497,12 +497,12 @@ fn read_json<T: serde::de::DeserializeOwned>(path: &Path) -> Option<T> {
 }
 
 // ---------------------------------------------------------------------------
-// Incremental one-way synchronisation (source export -> Arcula).
+// Incremental one-way synchronisation (source export -> Scribe).
 //
 // Unlike `run` / `run_replace` this never swaps or deletes anything: it only
 // appends events to the journal, by note id, for what is new or changed in the
-// export. Notes, bases and spaces that exist only in Arcula are never touched,
-// and an object last edited from Arcula itself (an actor other than
+// export. Notes, bases and spaces that exist only in Scribe are never touched,
+// and an object last edited from Scribe itself (an actor other than
 // import/sync) is reported as a conflict instead of being overwritten.
 // ---------------------------------------------------------------------------
 
@@ -647,9 +647,9 @@ pub fn sync_incremental_with(
     for alias in aliases {
         if let Some(existing) = state.aliases.get(&alias.name) {
             if existing != &alias.id {
-                // An alias already set on the Arcula side is never overwritten.
+                // An alias already set on the Scribe side is never overwritten.
                 report.conflicts.push(format!(
-                    "alias {} : Arcula le garde sur {}, la source le donne a {}",
+                    "alias {} : Scribe le garde sur {}, la source le donne a {}",
                     alias.name, existing, alias.id
                 ));
             }
@@ -746,7 +746,7 @@ pub fn sync_incremental_with(
                         report.notes_unchanged += 1;
                     } else if !imported_owned(note_owner.get(&owner_key)) {
                         report.conflicts.push(format!(
-                            "note {}/{} modifiée dans Arcula, non écrasée",
+                            "note {}/{} modifiée dans Scribe, non écrasée",
                             meta.name, id
                         ));
                     } else {
@@ -765,7 +765,7 @@ pub fn sync_incremental_with(
         }
 
         // Notes the source no longer holds as current: retired or replaced there.
-        // Only ids named in _history are considered; an Arcula-only note is
+        // Only ids named in _history are considered; a Scribe-only note is
         // never in that list and is therefore left alone.
         for (id, items) in earlier {
             let key = (account.to_string(), meta.name.clone(), id.clone());
@@ -821,7 +821,7 @@ pub fn sync_incremental_with(
                             report.notes_retracted += 1;
                         } else {
                             report.conflicts.push(format!(
-                                "note {}/{} retirée dans la source mais modifiée dans Arcula, conservée",
+                                "note {}/{} retirée dans la source mais modifiée dans Scribe, conservée",
                                 meta.name, id
                             ));
                         }
@@ -865,7 +865,7 @@ pub fn sync_incremental_with(
                         if same_shape && !source_ids.is_empty() && source_ids.len() == incoming.rows.len() {
                             // Row by row, by id: new rows are added, rows gone from the source are
                             // retired (only those that came from the synchronisation or the import).
-                            // Une ligne retirée dans Arcula (à la main, avec une raison) est définitive :
+                            // Une ligne retirée dans Scribe (à la main, avec une raison) est définitive :
                             // on compte toutes les lignes connues, quel que soit leur état, pour ne
                             // jamais la ré-ajouter depuis la source (pierre tombale respectée).
                             let have: std::collections::BTreeSet<&str> =
@@ -904,7 +904,7 @@ pub fn sync_incremental_with(
                                     ));
                                 } else {
                                     report.conflicts.push(format!(
-                                        "ligne {} de la base {}/{} écrite dans Arcula, conservée",
+                                        "ligne {} de la base {}/{} écrite dans Scribe, conservée",
                                         row.id, meta.name, id
                                     ));
                                 }
@@ -933,7 +933,7 @@ pub fn sync_incremental_with(
                         }
                         if !imported_owned(base_owner.get(&(meta.name.clone(), id.clone()))) {
                             report.conflicts.push(format!(
-                                "base {}/{} modifiée dans Arcula, non écrasée",
+                                "base {}/{} modifiée dans Scribe, non écrasée",
                                 meta.name, id
                             ));
                         } else {
@@ -991,7 +991,7 @@ pub fn sync_incremental_with(
                                 ));
                             } else {
                                 report.conflicts.push(format!(
-                                    "tableau de bord {}/{} modifié dans Arcula, non écrasé",
+                                    "tableau de bord {}/{} modifié dans Scribe, non écrasé",
                                     meta.name, id
                                 ));
                             }
@@ -1269,7 +1269,7 @@ mod sync_tests {
                 kind: EventKind::NoteUpdated,
                 at: 9000,
                 actor: "autre-acteur".into(),
-                payload: json!({ "note_id": "n2", "title": "Deux", "body": "reecrit dans Arcula", "tags": [] }),
+                payload: json!({ "note_id": "n2", "title": "Deux", "body": "reecrit dans Scribe", "tags": [] }),
             }])
             .unwrap();
         let report = sync_incremental(&mut store, tmp.path(), "w", false).unwrap();
@@ -1277,7 +1277,7 @@ mod sync_tests {
         assert_eq!(report.events_appended, 0);
         let state = account_state(&store);
         let note = state.notes.get(&("w".into(), "health".into(), "n2".into())).unwrap();
-        assert_eq!(note.body, "reecrit dans Arcula");
+        assert_eq!(note.body, "reecrit dans Scribe");
     }
 
     #[test]
@@ -1472,7 +1472,7 @@ mod sync_tests {
         base_files(&dir, "b1", &format!("{a},1,x\n{b},2,y\n"));
         let mut store = Store::in_memory().unwrap();
         sync_incremental(&mut store, tmp.path(), "w", false).unwrap();
-        // Retrait manuel, avec raison, dans Arcula.
+        // Retrait manuel, avec raison, dans Scribe.
         store
             .append_batch(vec![NewEvent {
                 account: "w".into(),

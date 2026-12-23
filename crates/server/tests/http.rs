@@ -344,7 +344,7 @@ async fn keys_are_listed_downloadable_rotated_and_revoked() {
     )
     .unwrap();
     assert!(html.contains("Télécharger à nouveau"));
-    assert!(html.contains("arcula-cle-alice-"));
+    assert!(html.contains("scribe-cle-alice-"));
 
     let reopened = arcula_core::Store::open(&path).unwrap();
     assert!(reopened.account_for_key(&old_key).unwrap().is_some());
@@ -436,7 +436,7 @@ async fn password_login_and_recovery_codes() {
     .unwrap();
     assert_eq!(html.matches("<code>").count(), 10);
     assert!(!html.contains("<pre>"), "les codes ne doivent apparaître qu'une fois");
-    assert!(html.contains("arcula-codes-recuperation"));
+    assert!(html.contains("scribe-codes-recuperation"));
 
     let good = app
         .clone()
@@ -672,6 +672,10 @@ async fn pages_offer_a_skip_link_and_a_visible_focus_ring() {
     assert!(text.contains(":where(main li > a:first-child, main td > a:first-child) { display: inline-flex; align-items: center; min-height: 44px; padding: 0; }"));
     assert!(text.contains(".daynav a { min-height: 44px; }"));
     assert!(text.contains(".daynav { flex-wrap: nowrap; justify-content: space-between; gap: .5rem; }"));
+    // Le fil d'Ariane d'une note ou d'un espace garde une cible de la taille
+    // d'un doigt : le padding épaissit la zone sans casser l'ellipse du dernier
+    // niveau (23 px mesurés avant, ~36 px après).
+    assert!(text.contains(".crumbs.trail > a { flex: 0 1 auto; min-width: 1.5rem; overflow: hidden; text-overflow: ellipsis; padding: .45rem 0; }"));
     assert!(text.contains(r#"enterkeyhint="search""#));
     // The current tab is scrolled into view when the menu is wider than the screen.
     assert!(text.contains("nav.scrollLeft += tab.left - box.left"));
@@ -1687,7 +1691,9 @@ async fn memory_key_does_not_open_the_web_account() {
             .await
             .unwrap();
         assert_eq!(page.status(), StatusCode::SEE_OTHER, "route {route}");
-        assert_eq!(page.headers().get("location").unwrap(), "/", "route {route}");
+        // Sent to the sign-in page, which keeps the address that was asked for.
+        let kept = format!("/?next={}", route.replace('/', "%2F"));
+        assert_eq!(page.headers().get("location").unwrap(), kept.as_str(), "route {route}");
     }
 }
 

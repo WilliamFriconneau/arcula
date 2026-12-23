@@ -1,6 +1,6 @@
 # Mettre en service une version
 
-Cette procédure met en service un binaire Arcula sur le serveur, avec une
+Cette procédure met en service un binaire Scribe sur le serveur, avec une
 sauvegarde vérifiée et un retour arrière automatique. Elle a servi pour la
 première fois le 20/12/2026 pour passer de 0.1.51 à 0.1.52.
 
@@ -24,13 +24,13 @@ première fois le 20/12/2026 pour passer de 0.1.51 à 0.1.52.
 
    ```sh
    # dans le dossier de travail du serveur, hors du dépôt
-   cd <dossier-de-travail>/arcula
+   cd <dossier-de-travail>/scribe
    git fetch origin
    git worktree add ../wt-release-<version> -b release/<version> <sha-de-main>
    cd ../wt-release-<version>
    cargo build --release --locked
    cargo test --release --locked
-   ./target/release/arcula --version   # doit afficher la version voulue
+   ./target/release/scribe --version   # doit afficher la version voulue
    ```
 
 ## Étapes du script de mise en service
@@ -41,7 +41,7 @@ première erreur :
 
 1. **Contrôles de départ** : le binaire construit et le binaire en service ont
    les versions attendues, le service tourne, `/healthz` répond 200 en local
-   (`http://127.0.0.1:8791`) et en public (`https://arcula.loculus.dev`).
+   (`http://127.0.0.1:8791`) et en public (`https://scribe.loculus.dev`).
 2. **Sauvegarde restic** : `systemctl start sauvegarde-arcula.service`, puis
    vérification que `~/.local/state/sauvegardes/arcula.ok` a moins de vingt
    minutes. Une sauvegarde absente ou ancienne arrête la mise en service.

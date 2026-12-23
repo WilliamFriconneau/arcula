@@ -108,9 +108,9 @@ try {
     assert.equal(await page.locator(`[data-assistant="${id}"] button`).getAttribute("aria-label"), `Connecter ${name}`, `${id} : bouton Connecter`);
   }
   assert.equal(await page.locator('#connecter-mistral a[href="https://docs.mistral.ai/vibe/code/cli/mcp-servers"]').count(), 1, "documentation Vibe CLI");
-  assert.ok((await page.locator("#connecter-mistral").textContent()).includes("vibe mcp add arcula --transport streamable-http --url"), "commande Vibe");
-  assert.ok((await page.locator("#connecter-gemini").textContent()).includes("gemini mcp add --transport http arcula"), "commande Gemini CLI");
-  assert.ok((await page.locator("#connecter-gemini").textContent()).includes("/mcp auth arcula"), "authentification Gemini CLI");
+  assert.ok((await page.locator("#connecter-mistral").textContent()).includes("vibe mcp add scribe --transport streamable-http --url"), "commande Vibe");
+  assert.ok((await page.locator("#connecter-gemini").textContent()).includes("gemini mcp add --transport http scribe"), "commande Gemini CLI");
+  assert.ok((await page.locator("#connecter-gemini").textContent()).includes("/mcp auth scribe"), "authentification Gemini CLI");
   assert.equal(await page.locator('#connecter-gemini a[href="https://github.com/google-gemini/gemini-cli/blob/main/docs/tools/mcp-server.md"]').count(), 1, "documentation Gemini CLI");
   assert.ok((await page.locator("#connecter-gemini").textContent()).includes("hypothèse non vérifiée"), "hypothèse du callback Gemini documentée");
   assert.ok((await page.locator("#connecter-gemini").textContent()).includes("premier branchement réel"), "vérification empirique du callback Gemini documentée");
