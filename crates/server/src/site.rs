@@ -883,6 +883,19 @@ const SHELL_CSS: &str = r#"
   .dtile { display: flex; flex-direction: column; gap: .5rem; min-width: 0; min-height: 11rem; padding: 1.15rem 1.25rem; background: var(--surface); border: 1px solid var(--line); border-radius: var(--radius); box-shadow: var(--shadow); color: inherit; text-decoration: none; overflow-wrap: anywhere; }
   .dtile:hover { border-color: var(--accent); }
   .dtile-head { display: flex; align-items: center; gap: .6rem; }
+  .dtile.tasks { min-height: 0; }
+  .kanban { align-items: flex-start; }
+  .kcol { flex: 1 1 15rem; min-width: 0; background: var(--surface); border: 1px solid var(--line); border-radius: var(--radius); padding: .8rem; }
+  .kcol h2 { margin: 0 0 .6rem; font-size: 1.02rem; }
+  .kcol ul { list-style: none; margin: 0; padding: 0; display: flex; flex-direction: column; gap: .6rem; }
+  .kcard { background: var(--bg); border: 1px solid var(--line); border-radius: 12px; padding: .7rem .8rem; overflow-wrap: anywhere; margin: 0; }
+  .kcard p { margin: .25rem 0; }
+  .ktitle { font-weight: 600; margin: 0; }
+  summary.ktitle { cursor: pointer; min-height: 44px; }
+  .kmeta { color: var(--muted); font-size: .85rem; }
+  .kmeta:empty { display: none; }
+  .kbadge { display: inline-block; font-size: .8rem; border: 1px solid var(--line); border-radius: 999px; padding: .1rem .55rem; margin: .2rem .3rem 0 0; }
+  .kbadge.stop { border-color: currentColor; font-weight: 600; }
   .dtile-head .ic { color: var(--accent); width: 1.35rem; height: 1.35rem; }
   .dtile-head strong { line-height: 1.3; }
   .dtile .figure { font-size: 2.1rem; line-height: 1.1; font-weight: 650; letter-spacing: -.02em; }

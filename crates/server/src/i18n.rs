@@ -985,6 +985,15 @@ pub(crate) const TABLES_ROW_MANY: Label = Label("{count} lignes", "{count} rows"
 pub(crate) const TABLES_UPDATED: Label = Label("modifiée le {date}", "updated {date}");
 
 // Tableaux de bord (/app/dashboards)
+pub(crate) const TASKS: Label = Label("Tâches", "Tasks");
+pub(crate) const TASKS_TO_DO: Label = Label("À faire", "To do");
+pub(crate) const TASKS_DOING: Label = Label("En cours", "Doing");
+pub(crate) const TASKS_TO_CHECK: Label = Label("À contrôler", "To check");
+pub(crate) const TASKS_DONE: Label = Label("Fait", "Done");
+pub(crate) const TASKS_NONE: Label = Label("Aucune tâche", "No task");
+pub(crate) const TASKS_BLOCKED: Label = Label("Bloquée", "Blocked");
+pub(crate) const TASKS_WAITING: Label = Label("Attend une autre tâche", "Waiting on another task");
+pub(crate) const TASKS_PRIORITY: Label = Label("Prioritaire", "Priority");
 pub(crate) const DASH_APPLICATION: Label = Label("application", "app");
 pub(crate) const DASH_UPDATED: Label = Label("mis à jour le {date}", "updated {date}");
 pub(crate) const DASH_UNREADABLE: Label = Label("Tableau de bord illisible", "Unreadable dashboard");

@@ -5,6 +5,7 @@ pub mod base_copy;
 pub mod bases;
 pub mod buffer;
 pub mod cards;
+mod card_board;
 pub mod civil;
 pub mod cli;
 pub mod apps;
