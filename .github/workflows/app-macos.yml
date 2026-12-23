@@ -2,28 +2,59 @@ name: App macOS
 # Builds "Loculus Scribe.app" on every change to the app or to its Rust core,
 # and hands it over as an artifact for review. Nothing is published here.
 # A branch is built once, by its pull request: macOS machines are scarce.
+# It builds on the project's own runner only. A pull request from a fork never
+# runs there: its job is skipped, and the runner itself refuses it too.
 on:
   push:
     branches: [main]
     paths: ["apps/macos/**", "crates/bridge/**", "crates/bridge-ffi/**", "crates/core/**", "crates/server/**", "Cargo.toml", "Cargo.lock", ".github/workflows/app-macos.yml"]
   pull_request:
     paths: ["apps/macos/**", "crates/bridge/**", "crates/bridge-ffi/**", "crates/core/**", "crates/server/**", "Cargo.toml", "Cargo.lock", ".github/workflows/app-macos.yml"]
+  workflow_dispatch:
 permissions:
   contents: read
+# A new push to a pull request replaces the build it makes useless.
+concurrency:
+  group: app-macos-${{ github.event.pull_request.number || github.sha }}
+  cancel-in-progress: true
 jobs:
   app:
-    runs-on: macos-latest
-    timeout-minutes: 40
+    if: github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository
+    runs-on: [self-hosted, macOS, xcode-27, scribe]
+    # The project's runner may first wait for the machine to be free.
+    timeout-minutes: 120
     steps:
       - uses: actions/checkout@34e114876b0b11c390a56381ad16ebd13914f8d5
       - name: xcodegen, ffmpeg for the deposit tests
-        run: brew install xcodegen ffmpeg
+        env:
+          HOMEBREW_NO_AUTO_UPDATE: 1
+          HOMEBREW_NO_INSTALL_CLEANUP: 1
+          HOMEBREW_NO_INSTALLED_DEPENDENTS_CHECK: 1
+        run: |
+          for tool in xcodegen ffmpeg cmake; do
+            command -v "$tool" >/dev/null || brew install "$tool"
+          done
       - name: The app's own deposit tests, against a Scribe server that runs here
         run: cargo test --locked -p bridge
       - name: Build the app
         run: sh apps/macos/build-app.sh
       - name: The signature of the app holds
         run: codesign --verify --deep --strict --verbose=2 "apps/macos/build/Build/Products/Release/Loculus Scribe.app"
+      # On the project runner, prompts and banners left by other jobs stay on
+      # screen and cover the app. Closing them grants nothing.
+      - name: Clear the screen
+        # A permission prompt comes back when only its window is closed: the
+        # service that asks is restarted too. Stop early if one is still there.
+        run: |
+          # A refusal left by an earlier trial is forgotten, for this app only.
+          tccutil reset Microphone dev.scribe.loculus-scribe 2>/dev/null || true
+          killall tccd UserNotificationCenter NotificationCenter 2>/dev/null || true
+          sleep 5
+          left=$(osascript -l JavaScript -e 'ObjC.import("CoreGraphics"); ObjC.deepUnwrap(ObjC.castRefToObject($.CGWindowListCopyWindowInfo($.kCGWindowListOptionOnScreenOnly, 0))).filter(function (w) { return w.kCGWindowOwnerName === "UserNotificationCenter" }).length')
+          if [ "$left" != 0 ]; then
+            echo "::error::a system prompt still covers the screen"
+            exit 1
+          fi
       - name: First launch to the note, in the app itself
         run: sh apps/macos/essai.sh
       - name: The screens of that trial
@@ -42,3 +73,8 @@ jobs:
           name: Loculus Scribe
           path: apps/macos/build/Build/Products/Release/Loculus Scribe.app
           retention-days: 3
+      # The project's runner keeps its folder from one job to the next, on a
+      # small disk.
+      - name: Free the disk
+        if: always()
+        run: rm -rf target apps/macos/build

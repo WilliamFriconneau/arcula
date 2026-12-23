@@ -506,6 +506,7 @@ try {
   ]);
   await base("soldes", "finances", "Soldes", [col("date", "date", true), col("compte", "text", true), col("solde_eur", "number")], [{ date: today, compte: "Compte d'essai", solde_eur: 1200 }, { date: today, compte: "Livret d'essai", solde_eur: 5000 }]);
   await base("trajectoire", "finances", "Trajectoire", [col("mois", "text", true), col("objectif"), col("trajectoire_eur", "number")], [0, 1, 2].flatMap((n) => [{ mois: later(n), objectif: "Coussin d'essai", trajectoire_eur: 1000 + 100 * n }, { mois: later(n), objectif: "Autre but d'essai", trajectoire_eur: -500 + 10 * n }]));
+  await base("reglages", "finances", "Réglages", [col("reglage", "text", true), col("valeur", "number", true)], []);
   await tool("file_put", { space: "finances", name: "banque-essai.csv", mime: "text/csv", base64: Buffer.from(`Date;Libellé;Débit;Crédit\n${today};Achat d'essai;12,50;\n${today};Rentrée d'essai;;300,00\n`).toString("base64") });
   await tool("file_put", { space: "finances", name: "rapport-essai.md", mime: "text/markdown", base64: Buffer.from("Rapport d'essai\nLe budget est tenu.").toString("base64") });
   const money = await put("finances", "finances.app.html", readFileSync(new URL("../../examples/apps/finances.app.html", import.meta.url), "utf8"), "text/html");
@@ -539,6 +540,7 @@ try {
   assert.equal(await app.locator("#paie .paycfg strong").innerText(), "29");
   // Le réglage survit au rechargement de la page (stocké dans l'espace, pas dans le navigateur).
   await page.waitForTimeout(1500);
+  assert.deepEqual(await rowsOf("reglages"), [{ reglage: "jour_de_paie", valeur: 29 }]);
   await page.goto(`${url}/app/page/finances/${money.id}`);
   await app.getByText("Solde la veille de la prochaine paie").waitFor();
   assert.equal(await app.locator("#paie .paycfg strong").innerText(), "29");
@@ -548,6 +550,15 @@ try {
   await page.goto(`${url}/app/page/finances/${money.id}`);
   await app.getByText("Solde la veille de la prochaine paie").waitFor();
   assert.equal(await app.locator("#paie .paycfg strong").innerText(), "28");
+  // Changée par un assistant, la donnée s'affiche dans la page.
+  const [setting] = (await tool("base_rows", { base: ids.reglages })).items;
+  await tool("base_update", { row: setting.id, values: { reglage: "jour_de_paie", valeur: 12 }, reason: "essai" });
+  await page.goto(`${url}/app/page/finances/${money.id}`);
+  await app.getByText("Solde la veille de la prochaine paie").waitFor();
+  assert.equal(await app.locator("#paie .paycfg strong").innerText(), "12");
+  await tool("base_update", { row: (await tool("base_rows", { base: ids.reglages })).items[0].id, values: { reglage: "jour_de_paie", valeur: 28 }, reason: "essai" });
+  await page.goto(`${url}/app/page/finances/${money.id}`);
+  await app.getByText("Solde la veille de la prochaine paie").waitFor();
   await app.getByRole("heading", { name: "rapport-essai.md" }).waitFor();
   await app.getByRole("button", { name: "Lire" }).click();
   await app.getByText("Le budget est tenu.").waitFor();

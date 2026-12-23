@@ -357,10 +357,14 @@ pub async fn upload_status(
         .into_response()
 }
 
+// The body says nothing, but it is read: a handler that answers without it
+// makes the server close the connection when it arrives late, and the
+// client's next request on that connection is lost.
 pub async fn upload_finish(
     State(app): State<App>,
     AxumPath(id): AxumPath<String>,
     headers: HeaderMap,
+    _body: Bytes,
 ) -> Response {
     let auth = match deposit_auth(&app, &headers) {
         Ok(auth) => auth,

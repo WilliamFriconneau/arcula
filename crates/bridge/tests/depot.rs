@@ -635,10 +635,130 @@ fn un_echec_d_ecriture_n_arrete_pas_les_suivants() {
     let store = app.store.read();
     let tasks = store.voice_tasks("alice").unwrap();
     drop(store);
-    assert_eq!(tasks.len(), 2, "the second audio went too");
+    let details: Vec<String> = Outbox::open(&outbox_dir)
+        .unwrap()
+        .queued()
+        .into_iter()
+        .map(|e| e.detail)
+        .collect();
+    assert_eq!(tasks.len(), 2, "the second audio went too: {details:?}");
     let attente = Outbox::open(&outbox_dir).unwrap();
     assert_eq!(attente.queued().len(), 2, "nothing is lost");
     for entry in attente.queued() {
         assert!(attente.bytes_of(&entry).is_ok());
     }
+}
+
+/// A network that takes its time: the body of a `finish` arrives after its
+/// headers, and the end of a connection the server closed reaches the app a
+/// moment after the answer. Both happen on any real network.
+fn reseau_lent(base: &str) -> String {
+    use std::io::{Read, Write};
+    use std::net::{Shutdown, TcpListener, TcpStream};
+    use std::time::Duration;
+
+    let amont = base.strip_prefix("http://").unwrap().to_string();
+    let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+    let port = listener.local_addr().unwrap().port();
+    std::thread::spawn(move || {
+        for client in listener.incoming() {
+            let mut client = client.unwrap();
+            let mut server = TcpStream::connect(&amont).unwrap();
+            let (mut back, mut to_client) = (server.try_clone().unwrap(), client.try_clone().unwrap());
+            std::thread::spawn(move || {
+                let _ = std::io::copy(&mut back, &mut to_client);
+                std::thread::sleep(Duration::from_millis(500));
+                let _ = to_client.shutdown(Shutdown::Both);
+            });
+            std::thread::spawn(move || {
+                let mut buffer = vec![0u8; 64 * 1024];
+                let mut late = false;
+                while let Ok(n @ 1..) = client.read(&mut buffer) {
+                    let mut bytes = &buffer[..n];
+                    if late {
+                        std::thread::sleep(Duration::from_millis(100));
+                        late = false;
+                    } else if bytes.starts_with(b"POST ") {
+                        let text = String::from_utf8_lossy(bytes);
+                        let line = text.lines().next().unwrap_or("");
+                        if let (true, Some(end)) = (line.contains("/finish "), text.find("\r\n\r\n")) {
+                            if server.write_all(&bytes[..end + 4]).is_err() {
+                                break;
+                            }
+                            bytes = &bytes[end + 4..];
+                            late = bytes.is_empty();
+                            std::thread::sleep(Duration::from_millis(100));
+                        }
+                    }
+                    if server.write_all(bytes).is_err() {
+                        break;
+                    }
+                }
+            });
+        }
+    });
+    format!("http://127.0.0.1:{port}")
+}
+
+#[test]
+fn un_reseau_lent_ne_coupe_pas_le_depot_suivant() {
+    let (_dir, app, base, key) = serveur_scribe();
+    let dossiers = tempfile::tempdir().unwrap();
+    let outbox_dir = dossiers.path().join("outbox");
+    let config = Config {
+        server: reseau_lent(&base),
+        key,
+        outbox: outbox_dir.clone(),
+    };
+    let audio = wav_fictif(1);
+    for nom in ["a.wav", "b.wav"] {
+        let chemin = dossiers.path().join(nom);
+        std::fs::write(&chemin, &audio).unwrap();
+        config.keep_audio(&chemin, nom, 1_800_000_000).unwrap();
+    }
+    let reste = config.flush(1_800_000_001).unwrap();
+    let details: Vec<String> = Outbox::open(&outbox_dir)
+        .unwrap()
+        .queued()
+        .into_iter()
+        .map(|e| e.detail)
+        .collect();
+    assert_eq!(reste, 0, "both went: {details:?}");
+    assert_eq!(app.store.read().voice_tasks("alice").unwrap().len(), 2);
+}
+
+/// Other clients send a body with `finish` too: the server reads it, or it
+/// closes the connection under their next request without a word.
+#[test]
+fn le_serveur_garde_la_connexion_quand_le_corps_de_finish_tarde() {
+    use std::io::{Read, Write};
+    use std::time::Duration;
+
+    let (_dir, _app, base, key) = serveur_scribe();
+    let mut connexion = std::net::TcpStream::connect(base.strip_prefix("http://").unwrap()).unwrap();
+    connexion
+        .set_read_timeout(Some(Duration::from_secs(10)))
+        .unwrap();
+    write!(
+        connexion,
+        "POST /voice/upload/inconnu/finish HTTP/1.1\r\nHost: x\r\nAuthorization: Bearer {key}\r\nContent-Type: application/json\r\nContent-Length: 2\r\n\r\n"
+    )
+    .unwrap();
+    std::thread::sleep(Duration::from_millis(200));
+    connexion.write_all(b"{}").unwrap();
+    let mut buffer = [0u8; 4096];
+    let n = connexion.read(&mut buffer).unwrap();
+    assert!(buffer[..n].starts_with(b"HTTP/1.1 404"));
+    std::thread::sleep(Duration::from_millis(200));
+    // A closed connection refuses the write or answers nothing: the assert
+    // below says which failure it is.
+    let _ = write!(
+        connexion,
+        "GET /voice/tasks HTTP/1.1\r\nHost: x\r\nAuthorization: Bearer {key}\r\n\r\n"
+    );
+    let n = connexion.read(&mut buffer).unwrap_or(0);
+    assert!(
+        buffer[..n].starts_with(b"HTTP/1.1 200"),
+        "the connection was closed under the next request"
+    );
 }
