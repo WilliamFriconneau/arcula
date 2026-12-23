@@ -558,3 +558,42 @@ async fn une_memoire_verrouillee_attend_sans_bloquer_la_file() {
     assert_eq!(statut, axum::http::StatusCode::OK);
     assert!(html.contains(PAROLE));
 }
+
+/// Annuler pendant que le moteur transcrit : la tâche reste annulée, sans note.
+#[tokio::test]
+async fn une_annulation_pendant_la_transcription_tient() {
+    let (_dir, app, router, clé) = instance();
+    let cible: Arc<Mutex<Option<String>>> = Arc::new(Mutex::new(None));
+    let (cible_moteur, app_moteur) = (cible.clone(), app.clone());
+    let moteur = axum::Router::new()
+        .route(
+            "/v1/audio/transcriptions",
+            axum::routing::post(move || {
+                let (cible, app) = (cible_moteur.clone(), app_moteur.clone());
+                async move {
+                    let id = cible.lock().unwrap().clone().unwrap();
+                    app.store.lock().unwrap().voice_task_set_status(&id, "cancelled", None, None).unwrap();
+                    Json(json!({ "text": "Bonjour", "segments": [{ "start": 0.0, "end": 1.0, "text": "Bonjour" }] }))
+                }
+            }),
+        )
+        .layer(axum::extract::DefaultBodyLimit::max(64 * 1024 * 1024));
+    let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+    let port = listener.local_addr().unwrap().port();
+    std::thread::spawn(move || {
+        let runtime = tokio::runtime::Builder::new_current_thread().enable_all().build().unwrap();
+        runtime.block_on(async move {
+            listener.set_nonblocking(true).unwrap();
+            let listener = tokio::net::TcpListener::from_std(listener).unwrap();
+            axum::serve(listener, moteur).await.unwrap();
+        });
+    });
+    moteur_du_compte(&router, &clé, port).await;
+    let tâche = deposer(&router, &clé, "Réunion").await;
+    *cible.lock().unwrap() = Some(tâche.clone());
+
+    assert!(arcula_server::voice::worker_step(&app).unwrap());
+    let (_, résultat) = appel(&router, &clé, "GET", &format!("/voice/task/{tâche}"), Value::Null).await;
+    assert_eq!(résultat["status"], "cancelled", "{résultat}");
+    assert!(résultat["note_id"].is_null(), "{résultat}");
+}
