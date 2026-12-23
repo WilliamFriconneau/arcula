@@ -27,7 +27,7 @@ fn servir(router: axum::Router) -> String {
 }
 
 /// A Scribe server with one account and its password.
-fn serveur() -> (arcula_server::App, String, String) {
+fn serveur() -> (tempfile::TempDir, arcula_server::App, String, String) {
     let dir = tempfile::tempdir().unwrap();
     let path = dir.path().join("arcula.db");
     let store = Store::open(&path).unwrap();
@@ -39,8 +39,7 @@ fn serveur() -> (arcula_server::App, String, String) {
     let base = servir(arcula_server::router_with_app(app.clone()).layer(axum::Extension(
         axum::extract::connect_info::ConnectInfo(SocketAddr::from(([127, 0, 0, 1], 0))),
     )));
-    std::mem::forget(dir);
-    (app, base, key)
+    (dir, app, base, key)
 }
 
 /// The person in their browser: they sign in, then answer the consent page.
@@ -104,7 +103,7 @@ fn connecté(base: &str) -> Access {
 
 #[test]
 fn le_navigateur_ouvre_l_acces_et_un_audio_part() {
-    let (app, base, _) = serveur();
+    let (_dir, app, base, _) = serveur();
     let access = connecté(&base);
     assert!(access.bearer.starts_with("aro_"));
     assert_eq!(access.expires_at, NOW + 3600);
@@ -124,7 +123,7 @@ fn le_navigateur_ouvre_l_acces_et_un_audio_part() {
 
 #[test]
 fn un_non_est_un_non() {
-    let (_app, base, _) = serveur();
+    let (_dir, _app, base, _) = serveur();
     let demande = connexion::start(&base, RETOUR).unwrap();
     let retour = navigateur(&demande.url, &[("decision", "deny")]);
     assert_eq!(connexion::finish(&demande, &retour, NOW), Err(Failure::Denied));
@@ -132,7 +131,7 @@ fn un_non_est_un_non() {
 
 #[test]
 fn un_acces_sans_le_droit_de_deposer_n_est_pas_garde() {
-    let (_app, base, _) = serveur();
+    let (_dir, _app, base, _) = serveur();
     let demande = connexion::start(&base, RETOUR).unwrap();
     let retour = navigateur(&demande.url, &[("decision", "allow"), ("scope_read", "yes")]);
     assert_eq!(connexion::finish(&demande, &retour, NOW), Err(Failure::NoDeposit));
@@ -140,7 +139,7 @@ fn un_acces_sans_le_droit_de_deposer_n_est_pas_garde() {
 
 #[test]
 fn la_reponse_d_une_autre_demande_est_refusee() {
-    let (_app, base, _) = serveur();
+    let (_dir, _app, base, _) = serveur();
     let une = connexion::start(&base, RETOUR).unwrap();
     let autre = connexion::start(&base, RETOUR).unwrap();
     let retour = navigateur(&une.url, &OUI);
@@ -152,7 +151,7 @@ fn la_reponse_d_une_autre_demande_est_refusee() {
 
 #[test]
 fn l_acces_se_renouvelle_avant_de_finir() {
-    let (_app, base, _) = serveur();
+    let (_dir, _app, base, _) = serveur();
     let access = connecté(&base);
     assert_eq!(connexion::renew(&access, false, NOW + 60), Ok(None));
     let neuf = connexion::renew(&access, false, NOW + 3000).unwrap().unwrap();
@@ -164,7 +163,7 @@ fn l_acces_se_renouvelle_avant_de_finir() {
 
 #[test]
 fn se_deconnecter_finit_l_acces_sur_le_serveur() {
-    let (_app, base, _) = serveur();
+    let (_dir, _app, base, _) = serveur();
     let access = connecté(&base);
     connexion::revoke(&access);
     assert_eq!(connexion::renew(&access, true, NOW), Err(Failure::Ended));
@@ -173,7 +172,7 @@ fn se_deconnecter_finit_l_acces_sur_le_serveur() {
 
 #[test]
 fn le_serveur_dit_quel_compte_c_est() {
-    let (_app, base, key) = serveur();
+    let (_dir, _app, base, key) = serveur();
     let access = connecté(&base);
     assert_eq!(connexion::account(&access).as_deref(), Ok("alice"));
     let clé = connexion::with_key(&base, &key).unwrap();
@@ -227,7 +226,7 @@ fn seul_le_mot_du_serveur_finit_un_acces() {
 
 #[test]
 fn une_cle_dit_ce_qui_ne_va_pas() {
-    let (_app, base, key) = serveur();
+    let (_dir, _app, base, key) = serveur();
     let access = connexion::with_key(&format!(" {base}/ "), &format!("{key}\n")).unwrap();
     assert_eq!(access.server, base);
     assert_eq!(access.bearer, key);
@@ -257,7 +256,7 @@ fn une_cle_dit_ce_qui_ne_va_pas() {
 
 #[test]
 fn chaque_audio_dit_ou_il_en_est() {
-    let (app, base, key) = serveur();
+    let (_dir, app, base, key) = serveur();
     let dossiers = tempfile::tempdir().unwrap();
     let config = Config { server: base, key: key.clone(), outbox: dossiers.path().join("outbox") };
     let outbox = Outbox::open(&config.outbox).unwrap();

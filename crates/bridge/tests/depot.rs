@@ -11,7 +11,7 @@ use arcula_core::Store;
 use bridge::{Config, Outbox, Scribe};
 
 /// A Scribe server on an ephemeral port, with one account and its key.
-fn serveur_scribe() -> (arcula_server::App, String, String) {
+fn serveur_scribe() -> (tempfile::TempDir, arcula_server::App, String, String) {
     let dir = tempfile::tempdir().unwrap();
     let path = dir.path().join("arcula.db");
     let store = Store::open(&path).unwrap();
@@ -35,8 +35,7 @@ fn serveur_scribe() -> (arcula_server::App, String, String) {
             axum::serve(listener, router).await.unwrap();
         });
     });
-    std::mem::forget(dir);
-    (app, format!("http://127.0.0.1:{port}"), key)
+    (dir, app, format!("http://127.0.0.1:{port}"), key)
 }
 
 /// A server that answers nonsense: a chunk size no sane server would ask.
@@ -112,7 +111,7 @@ fn un_fichier_vide_n_est_pas_un_audio() {
 
 #[test]
 fn une_panne_reseau_ne_compte_pas_comme_une_tentative() {
-    let (_app, base, key) = serveur_scribe();
+    let (_dir, _app, base, key) = serveur_scribe();
     let dossiers = tempfile::tempdir().unwrap();
     // The address is wrong on purpose: nothing answers, that is a panne.
     let hors_ligne = Config {
@@ -149,7 +148,7 @@ fn une_panne_reseau_ne_compte_pas_comme_une_tentative() {
 
 #[test]
 fn un_refus_compte_mais_rien_n_est_abandonne() {
-    let (_app, base, bonne) = serveur_scribe();
+    let (_dir, _app, base, bonne) = serveur_scribe();
     let dossiers = tempfile::tempdir().unwrap();
     let config = Config {
         server: base.clone(),
@@ -187,7 +186,7 @@ fn un_refus_compte_mais_rien_n_est_abandonne() {
 
 #[test]
 fn un_gros_audio_part_entier_en_une_seule_tache() {
-    let (app, base, key) = serveur_scribe();
+    let (_dir, app, base, key) = serveur_scribe();
     let dossiers = tempfile::tempdir().unwrap();
     let config = Config {
         server: base,
@@ -214,7 +213,7 @@ fn un_gros_audio_part_entier_en_une_seule_tache() {
 
 #[test]
 fn un_depôt_interrompu_reprend_sans_doublon() {
-    let (app, base, key) = serveur_scribe();
+    let (_dir, app, base, key) = serveur_scribe();
     let dossiers = tempfile::tempdir().unwrap();
     let config = Config {
         server: base.clone(),
@@ -285,7 +284,7 @@ fn une_taille_de_morceau_insensee_arrete_le_depôt() {
 
 #[test]
 fn un_seul_envoi_a_la_fois() {
-    let (_app, base, key) = serveur_scribe();
+    let (_dir, _app, base, key) = serveur_scribe();
     let dossiers = tempfile::tempdir().unwrap();
     let config = Config {
         server: base,
@@ -363,7 +362,7 @@ fn spawn_local(app: axum::Router) -> String {
 
 #[test]
 fn une_tache_que_le_serveur_n_a_pas_finie_est_gardee() {
-    let (app, base, key) = serveur_scribe();
+    let (_dir, app, base, key) = serveur_scribe();
     let dossiers = tempfile::tempdir().unwrap();
     let config = Config {
         server: base,
@@ -574,7 +573,7 @@ fn le_mot_du_serveur_est_dit() {
 
 #[test]
 fn le_verrou_d_un_flush_mort_ne_bloque_pas_les_suivants() {
-    let (_app, base, key) = serveur_scribe();
+    let (_dir, _app, base, key) = serveur_scribe();
     let dossiers = tempfile::tempdir().unwrap();
     let outbox_dir = dossiers.path().join("outbox");
     let config = Config {
@@ -611,7 +610,7 @@ fn le_verrou_d_un_flush_mort_ne_bloque_pas_les_suivants() {
 
 #[test]
 fn un_echec_d_ecriture_n_arrete_pas_les_suivants() {
-    let (app, base, key) = serveur_scribe();
+    let (_dir, app, base, key) = serveur_scribe();
     let dossiers = tempfile::tempdir().unwrap();
     let outbox_dir = dossiers.path().join("outbox");
     let config = Config {
