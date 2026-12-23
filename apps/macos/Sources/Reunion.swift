@@ -331,11 +331,8 @@ struct BoutonRéunion: View {
     @EnvironmentObject private var réunion: Réunion
 
     var body: some View {
-        if réunion.état == .enregistre {
-            Button("Arrêter l’enregistrement", systemImage: "stop.circle.fill") { réunion.arrêter() }
-                .labelStyle(.titleAndIcon)
-                .help("Arrêter l’enregistrement")
-        } else {
+        // While it records, the strip over the page stops it: one button only.
+        if réunion.état != .enregistre {
             Button("Enregistrer une réunion", systemImage: "record.circle") { réunion.démarrer(Vie.appels.appel) }
                 .labelStyle(.titleAndIcon)
                 .help("Enregistrer le micro et le son de l’appel")

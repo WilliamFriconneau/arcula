@@ -25,6 +25,7 @@ final class Enregistrements: Essai {
         cliquer(enregistrer())
         attendre(arrêter())
         sleep(4)
+        XCTAssertEqual(app.windows.buttons.matching(NSPredicate(format: "label == %@", mot("Arrêter l’enregistrement", "Stop Recording"))).count, 1)
         capture("m2-en-cours")
         cliquer(arrêter())
         attendre(texte(mot("Réunion du", "Meeting,")))

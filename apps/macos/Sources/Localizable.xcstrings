@@ -821,6 +821,16 @@
         }
       }
     },
+    "La note sera faite quand vous l’arrêterez.": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "The note is made when you stop."
+          }
+        }
+      }
+    },
     "La page de connexion n’a pas pu s’ouvrir. Vérifiez votre navigateur par défaut, puis réessayez.": {
       "localizations": {
         "en": {
@@ -960,6 +970,16 @@
           "stringUnit": {
             "state": "translated",
             "value": "The audio stays on this Mac and will be picked up the next time you open Scribe."
+          }
+        }
+      }
+    },
+    "L’enregistrement est en cours": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Recording in Progress"
           }
         }
       }

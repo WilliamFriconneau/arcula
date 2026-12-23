@@ -364,28 +364,41 @@ struct ChoisirUnFichier: View {
     let choisir: () -> Void
 
     var body: some View {
-        ContentUnavailableView {
-            Label {
-                // The system greys this title, as if nothing could be done.
-                Text("Enregistrez une réunion ou déposez un audio").foregroundStyle(.primary)
-            } icon: {
-                Image(systemName: "waveform")
+        if réunion.état == .enregistre {
+            // Nothing to start nor to drop: the strip above has the one button.
+            ContentUnavailableView {
+                Label {
+                    Text("L’enregistrement est en cours").foregroundStyle(.primary)
+                } icon: {
+                    Image(systemName: "waveform")
+                }
+            } description: {
+                Text("La note sera faite quand vous l’arrêterez.")
             }
-        } description: {
-            Text(suite)
-            Text(Audio.formats)
-                .font(.callout)
-        } actions: {
-            if principale, réunion.état != .enregistre {
-                BoutonRéunion()
-                    .buttonStyle(.borderedProminent)
-                    .controlSize(.large)
-            } else {
-                BoutonRéunion()
+        } else {
+            ContentUnavailableView {
+                Label {
+                    // The system greys this title, as if nothing could be done.
+                    Text("Enregistrez une réunion ou déposez un audio").foregroundStyle(.primary)
+                } icon: {
+                    Image(systemName: "waveform")
+                }
+            } description: {
+                Text(suite)
+                Text(Audio.formats)
+                    .font(.callout)
+            } actions: {
+                if principale {
+                    BoutonRéunion()
+                        .buttonStyle(.borderedProminent)
+                        .controlSize(.large)
+                } else {
+                    BoutonRéunion()
+                        .controlSize(.large)
+                }
+                Button("Choisir un fichier…", action: choisir)
                     .controlSize(.large)
             }
-            Button("Choisir un fichier…", action: choisir)
-                .controlSize(.large)
         }
     }
 }
