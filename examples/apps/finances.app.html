@@ -130,6 +130,8 @@ async function load(){
   B.ops=list.find(b=>has(b,'date','libelle','montant_eur'));
   B.proj=list.find(b=>has(b,'mois','trajectoire_eur'));
   B.obj=list.find(b=>has(b,'cible','cible_valeur'));
+  B.set=list.find(b=>has(b,'reglage','valeur'));
+  await loadPayday();
   if(B.soldes) soldes=(await all(B.soldes.id)).map(r=>r.values);
   if(B.mensuel) mensuel=(await all(B.mensuel.id)).map(r=>r.values);
   if(B.ops) ops=(await all(B.ops.id)).map(r=>({id:r.id,...r.values}));
@@ -191,19 +193,26 @@ const parseIso=s=>{const [y,m,d]=String(s).slice(0,10).split('-').map(Number);re
 const addDays=(d,n)=>new Date(d.getFullYear(),d.getMonth(),d.getDate()+n,12);
 const frDate=d=>pad(d.getDate())+'/'+pad(d.getMonth()+1);
 const fmtDate=v=>{if(v==null||v==='')return '';const d=typeof v==='number'?new Date(v<1e12?v*1000:v):new Date(v);return isNaN(d)?'':pad(d.getDate())+'/'+pad(d.getMonth()+1)+'/'+d.getFullYear()};
-const PAY_FILE=/^reglage-jour-de-paie-(\d{1,2})\.txt$/;
-let payday=28, payTimer=null, reports=[], reportText=null, reportOpen=false;
-// La page est isolée (pas de stockage local) : le réglage est gardé dans l'espace, sous forme d'un petit fichier.
+let payday=28, payRow=null, payTimer=null, payError=false, reports=[], reportText=null, reportOpen=false;
+// Jour de paie : une donnée de l'espace, dans la table « Réglages » (colonnes reglage, valeur). La page et les assistants lisent la même ligne.
+const PAY_KEY='jour_de_paie';
+async function loadPayday(){
+  if(!B.set) return;
+  payRow=(await all(B.set.id)).find(r=>r.values.reglage===PAY_KEY)||null;
+  const v=Number(payRow?.values.valeur);
+  if(Number.isInteger(v)&&v>=1&&v<=31) payday=v;
+}
 function savePayday(){
   clearTimeout(payTimer);
+  if(!B.set) return;
   payTimer=setTimeout(async()=>{
-    const day=payday;
+    const values={reglage:PAY_KEY,valeur:payday};
     try{
-      const old=((await call('files',{})).items||[]).filter(f=>PAY_FILE.test(f.name||''));
-      const body=btoa('jour_paie='+day+'\n'+new Date().toISOString());
-      await call('put_file',{name:'reglage-jour-de-paie-'+day+'.txt',mime:'text/plain',base64:body});
-      for(const f of old) await call('retire_file',{id:f.id});
-    }catch(e){}
+      // La ligne est relue avant d'écrire : elle a pu changer depuis l'ouverture de la page.
+      const row=(await all(B.set.id)).find(r=>r.values.reglage===PAY_KEY);
+      payRow=row?await call('update',{row:row.id,values}):await call('add',{base:B.set.id,values});
+      payError=false;
+    }catch(e){payError=true;render()}
   },700);
 }
 // Première date strictement après aujourd'hui qui tombe le jour de paie (dernier jour du mois si le mois est plus court).
@@ -270,7 +279,7 @@ function forecastChart(f){
   return `<svg class="fc" viewBox="0 0 ${W} ${H}" role="img" aria-label="Solde prévu et solde probable, d'aujourd'hui à la veille de la paie"><line x1="${padL}" x2="${W-padR}" y1="${padT}" y2="${padT}" stroke="var(--line)"/><line x1="${padL}" x2="${W-padR}" y1="${H-padB}" y2="${H-padB}" stroke="var(--line)"/>${zero}<path fill="none" stroke="var(--blue)" stroke-width="2.5" vector-effect="non-scaling-stroke" d="${line('prevu')}"/><circle cx="${x(0)}" cy="${y(f.points[0].prevu)}" r="4" fill="var(--blue)"/><circle cx="${x(f.days)}" cy="${y(last.prevu)}" r="4" fill="var(--blue)"/><text x="${x(f.days)+8}" y="${y(last.prevu)+4}" style="fill:var(--blue)">${esc(euro(Math.round(last.prevu)||0).replace('-','−'))}</text>${prob}${ticks}</svg>`;
 }
 function payControl(){
-  return `<div class="bar paycfg"><span class="muted">Jour de paie</span><div class="stepper"><button data-act="payminus" aria-label="Jour de paie, un jour plus tôt">−</button><strong aria-live="polite">${payday}</strong><button data-act="payplus" aria-label="Jour de paie, un jour plus tard">+</button></div></div>${payday>28?'<p class="muted">Les mois plus courts, la paie tombe le dernier jour du mois.</p>':''}`;
+  return `<div class="bar paycfg"><span class="muted">Jour de paie</span><div class="stepper"><button data-act="payminus" aria-label="Jour de paie, un jour plus tôt">−</button><strong aria-live="polite">${payday}</strong><button data-act="payplus" aria-label="Jour de paie, un jour plus tard">+</button></div></div>${payday>28?'<p class="muted">Les mois plus courts, la paie tombe le dernier jour du mois.</p>':''}${!B.set?'<p class="muted">Ce réglage n’est pas gardé : il manque dans l’espace une table « Réglages » (colonnes reglage et valeur).</p>':payError?'<p class="muted" role="alert">Le jour de paie n’a pas pu être enregistré.</p>':''}`;
 }
 function paieCard(){
   const f=forecast();
@@ -308,8 +317,6 @@ ${payControl()}</div>`;
 const readable=f=>/^text\//i.test(f.mime||'')||/\.(md|txt|csv)$/i.test(f.name||'');
 async function loadReports(){
   const r=await call('files',{});
-  const set=(r.items||[]).filter(f=>PAY_FILE.test(f.name||'')).sort((a,b)=>String(b.created_at||'').localeCompare(String(a.created_at||'')))[0];
-  if(set){const v=+set.name.match(PAY_FILE)[1];if(v>=1&&v<=31) payday=v}
   reports=(r.items||[]).filter(f=>/rapport|bilan|report/i.test(f.name||'')).sort((a,b)=>String(b.created_at||'').localeCompare(String(a.created_at||''),'fr',{numeric:true}));
 }
 function reportCard(){
@@ -492,7 +499,7 @@ function amountOf(cells){
 }
 async function listFiles(){
   const r=await call('files',{});
-  files=(r.items||[]).filter(f=>!PAY_FILE.test(f.name||'')).filter(f=>/csv|text|ofx|qif/i.test(f.mime||'')||/\.(csv|txt|ofx|qif)$/i.test(f.name||''));
+  files=(r.items||[]).filter(f=>/csv|text|ofx|qif/i.test(f.mime||'')||/\.(csv|txt|ofx|qif)$/i.test(f.name||''));
   render();
 }
 async function readFile(id){

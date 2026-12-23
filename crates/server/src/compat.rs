@@ -251,6 +251,14 @@ fn require_write_space(auth: &KeyAuth, space: &str) -> Result<(), Fail> {
     }
 }
 
+fn require_tree_right(auth: &KeyAuth, space: &str) -> Result<(), Fail> {
+    if auth.write_grant(space) {
+        Ok(())
+    } else {
+        fail("space_not_allowed", format!("espace « {space} » (écriture)"))
+    }
+}
+
 /// The reference server refuses to write into a space that does not exist: a mistyped name must not create
 /// a stray space. Spaces are created with space_create.
 fn require_known_space(state: &State, account: &str, space: &str) -> Result<(), Fail> {
@@ -1725,7 +1733,8 @@ fn run(app: &App, auth: &KeyAuth, name: &str, args: &Value) -> Result<Value, Fai
         }
         "space_create" | "space_move" => {
             let space = str_arg(args, "name")?.to_string();
-            require_space(auth, &space)?;
+            // Shaping the tree takes a genuine write grant: neither read nor deposit is enough.
+            require_tree_right(auth, &space)?;
             if !space.chars().all(|c| c.is_ascii_lowercase() || c.is_ascii_digit() || c == '-') {
                 return fail("invalid_argument", "nom : minuscules, chiffres et tirets");
             }
@@ -1745,6 +1754,13 @@ fn run(app: &App, auth: &KeyAuth, name: &str, args: &Value) -> Result<Value, Fai
             if let Some(parent) = &parent {
                 if !state.spaces.contains_key(&(account.clone(), parent.clone())) {
                     return fail("space_not_found", parent.clone());
+                }
+                // Only a new attachment is checked: a label change keeps the parent as it is.
+                if existing.and_then(|s| s.parent.as_deref()) != Some(parent.as_str()) {
+                    require_tree_right(auth, parent)?;
+                    if space_chain(&state, &account, parent).contains(&space) {
+                        return fail("invalid_argument", "parent : un espace ne peut pas aller sous lui-même ni sous un de ses sous-espaces");
+                    }
                 }
             }
             let event = NewEvent {

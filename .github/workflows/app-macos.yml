@@ -2,10 +2,8 @@ name: App macOS
 # Builds "Loculus Scribe.app" on every change to the app or to its Rust core,
 # and hands it over as an artifact for review. Nothing is published here.
 # A branch is built once, by its pull request: macOS machines are scarce.
-# Branches of this repository and pushes build on the project's own runner
-# (labels below). A pull request from a fork never does: it stays on GitHub's
-# machines, and the runner itself refuses it too. Run it by hand with
-# "github_hosted" when the project's runner is away.
+# It builds on the project's own runner only. A pull request from a fork never
+# runs there: its job is skipped, and the runner itself refuses it too.
 on:
   push:
     branches: [main]
@@ -13,11 +11,6 @@ on:
   pull_request:
     paths: ["apps/macos/**", "crates/bridge/**", "crates/bridge-ffi/**", "crates/core/**", "crates/server/**", "Cargo.toml", "Cargo.lock", ".github/workflows/app-macos.yml"]
   workflow_dispatch:
-    inputs:
-      github_hosted:
-        description: Build on a GitHub machine
-        type: boolean
-        default: false
 permissions:
   contents: read
 # A new push to a pull request replaces the build it makes useless.
@@ -26,7 +19,8 @@ concurrency:
   cancel-in-progress: true
 jobs:
   app:
-    runs-on: ${{ !inputs.github_hosted && (github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository) && fromJSON('["self-hosted","macOS","ARM64","xcode-27","scribe"]') || 'macos-latest' }}
+    if: github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository
+    runs-on: [self-hosted, macOS, xcode-27, scribe]
     # The project's runner may first wait for the machine to be free.
     timeout-minutes: 120
     steps:
@@ -49,7 +43,6 @@ jobs:
       # On the project runner, prompts and banners left by other jobs stay on
       # screen and cover the app. Closing them grants nothing.
       - name: Clear the screen
-        if: runner.environment == 'self-hosted'
         # A permission prompt comes back when only its window is closed: the
         # service that asks is restarted too. Stop early if one is still there.
         run: |
@@ -83,5 +76,5 @@ jobs:
       # The project's runner keeps its folder from one job to the next, on a
       # small disk.
       - name: Free the disk
-        if: always() && runner.environment == 'self-hosted'
+        if: always()
         run: rm -rf target apps/macos/build
