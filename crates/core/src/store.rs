@@ -2501,6 +2501,14 @@ impl Store {
     }
 
     /// Les tâches en file, la plus ancienne d'abord.
+    /// Tasks left "running" by a server that stopped go back to the queue.
+    pub fn voice_tasks_requeue_running(&self) -> Result<usize> {
+        Ok(self.conn.execute(
+            "UPDATE voice_tasks SET status = 'queued', started_at = NULL WHERE status = 'running'",
+            [],
+        )?)
+    }
+
     pub fn voice_tasks_queued(&self) -> Result<Vec<VoiceTask>> {
         let mut stmt = self.conn.prepare(
             "SELECT id, account, status, title, space, source_name, mime, size_bytes,

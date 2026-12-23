@@ -481,6 +481,9 @@ pub struct FileRecord {
     pub mime: String,
     pub size: u64,
     pub sha256: String,
+    /// Hash of the preview image given at deposit, kept with the blobs.
+    #[serde(default)]
+    pub preview: Option<String>,
     pub note: Option<String>,
     pub created_at: i64,
     pub status: FileStatus,
@@ -935,6 +938,7 @@ impl State {
                         mime: text("mime").unwrap_or_else(|| "application/octet-stream".into()),
                         size: event.payload.get("size").and_then(Value::as_u64).unwrap_or(0),
                         sha256,
+                        preview: text("preview"),
                         note: text("note"),
                         created_at: event.at,
                         status: FileStatus::Active,
