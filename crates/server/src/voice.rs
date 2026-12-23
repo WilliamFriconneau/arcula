@@ -744,9 +744,10 @@ pub async fn transcriptions(
     let Some(file) = multipart_file(&body, &boundary) else {
         return err(StatusCode::BAD_REQUEST, "bad_request", "fichier audio absent");
     };
-    let settings = VoiceSettings::default();
-    let language = multipart_field(&body, &boundary, "language");
-    let prompt = multipart_field(&body, &boundary, "prompt");
+    // La dictée suit les réglages du compte ; la requête garde le dernier mot.
+    let settings = app.store.read().voice_settings(&caller.account).unwrap_or_default();
+    let language = multipart_field(&body, &boundary, "language").or_else(|| settings.language.clone());
+    let prompt = multipart_field(&body, &boundary, "prompt").or_else(|| prompt_of(&settings));
     let tmp = std::env::temp_dir().join(format!("scribe-sync-{}", uuid::Uuid::new_v4().simple()));
     if std::fs::write(&tmp, &file).is_err() {
         return err(StatusCode::INTERNAL_SERVER_ERROR, "internal", "écriture impossible");
@@ -1075,6 +1076,9 @@ fn run_one(app: &App) -> Result<bool, String> {
             .voice_task_set_status(&task.id, "error", Some("aucune parole détectée"), None)
             .map_err(|e| e.to_string())?;
         return Ok(true);
+    }
+    if app.store.read().voice_task(&task.id).ok().flatten().map(|t| t.status) != Some("running".to_string()) {
+        return Ok(true); // annulée pendant la transcription
     }
     let body = note_body(&task, &segments, &engine_label);
     let note_id = crate::compat::new_id();
