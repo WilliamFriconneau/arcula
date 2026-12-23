@@ -85,6 +85,17 @@ final class Dossier: ObservableObject {
         }
     }
 
+    /// One audio, for a shortcut: `nil` when its note is written.
+    func déposer(_ url: URL) async -> String? {
+        let dossier = Réglages.dossier
+        let titre = url.deletingPathExtension().lastPathComponent
+        let raison = await Task.detached(priority: .userInitiated) {
+            Self.raison(scribe_folder_keep(dossier, url.path, titre), titre)
+        }.value
+        rafraîchir()
+        return raison
+    }
+
     func ouvrir(_ url: URL) {
         // No app opens this kind of file here: show where it is instead.
         if !NSWorkspace.shared.open(url) {

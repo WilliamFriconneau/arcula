@@ -26,7 +26,8 @@ struct Fichier: Decodable, Identifiable, Equatable {
     var attend: Bool { [.waiting, .sending, .refused].contains(state) }
 }
 
-/// Where it stands, in words: on its line, and said when it changes.
+/// Where it stands, in words: on its line, said when it changes, and in
+/// a shortcut that stops.
 extension Fichier {
     var explication: String {
         switch state {
@@ -129,19 +130,55 @@ final class Envoi: ObservableObject {
         Task {
             // Not the send's queue: an audio is safe even while another leaves.
             let échecs = await Task.detached(priority: .userInitiated) {
-                urls.compactMap { url -> String? in
-                    if let refus = Audio.refus(url) { return refus }
-                    let titre = url.deletingPathExtension().lastPathComponent
-                    switch scribe_keep_audio(outbox, url.path, titre) {
-                    case 0: return nil
-                    case 1: return String(localized: "« \(titre) » est vide : ce n'est pas un audio.")
-                    default: return String(localized: "« \(titre) » n'a pas pu être lu ou copié. Vérifiez le fichier et la place sur le disque.")
-                    }
-                }
+                urls.compactMap { Audio.refus($0) ?? Self.mettre($0, outbox) }
             }.value
             échec = échecs.isEmpty ? nil : échecs.joined(separator: "\n")
             rafraîchir()
             relancer()
+        }
+    }
+
+    /// One audio, for a shortcut: kept, then followed until it left or cannot.
+    /// A shortcut must end: a long send goes on after it.
+    func déposer(_ url: URL) async throws -> String {
+        rafraîchir()
+        let avant = Set(fichiers.map(\.id))
+        let outbox = Endroit.outbox
+        if let raison = await Task.detached(priority: .userInitiated, operation: { Self.mettre(url, outbox) }).value {
+            throw ÉchecRaccourci(texte: raison)
+        }
+        rafraîchir()
+        let titre = url.deletingPathExtension().lastPathComponent
+        let neuf = fichiers.first { !avant.contains($0.id) && $0.source_name == url.lastPathComponent }?.id
+        relancer()
+        let limite = Date().addingTimeInterval(20)
+        repeat {
+            try await Task.sleep(for: .milliseconds(300))
+        } while enCours && Date() < limite && fichiers.contains { $0.id == neuf && [.waiting, .sending].contains($0.state) }
+        rafraîchir()
+        let fichier = fichiers.first { $0.id == neuf }
+        if session.accès == nil || session.finie || fichier?.reason == "unauthorized" {
+            throw ÉchecRaccourci(texte: String(localized: "La connexion a expiré. « \(titre) » est gardé sur ce Mac et partira après votre reconnexion dans Loculus Scribe."))
+        }
+        switch fichier?.state {
+        case .refused, .failed:
+            throw ÉchecRaccourci(texte: "« \(titre) » : \(fichier?.explication ?? "")")
+        case .sending:
+            return String(localized: "L'envoi de « \(titre) » continue.")
+        case .waiting:
+            return String(localized: "« \(titre) » est gardé sur ce Mac : le serveur ne peut pas le prendre pour l'instant. Il partira quand Loculus Scribe sera ouvert et que le serveur répondra.")
+        default:
+            return String(localized: "« \(titre) » est envoyé. Scribe en fait une note.")
+        }
+    }
+
+    /// `nil` when the audio is safe in the outbox.
+    private nonisolated static func mettre(_ url: URL, _ outbox: String) -> String? {
+        let titre = url.deletingPathExtension().lastPathComponent
+        switch scribe_keep_audio(outbox, url.path, titre) {
+        case 0: return nil
+        case 1: return String(localized: "« \(titre) » est vide : ce n'est pas un audio.")
+        default: return String(localized: "« \(titre) » n'a pas pu être lu ou copié. Vérifiez le fichier et la place sur le disque.")
         }
     }
 

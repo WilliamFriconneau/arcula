@@ -57,8 +57,8 @@ struct ScribeApp: App {
     }
 }
 
-/// One of each for the whole app: the window, the menu bar and the closing
-/// share them.
+/// One of each for the whole app: the window, the menu bar, the closing
+/// and a shortcut share them.
 @MainActor
 enum Vie {
     static let session = Session()
@@ -71,7 +71,9 @@ enum Vie {
 @MainActor
 final class Veille: NSObject, NSApplicationDelegate {
     private static var fenêtreFermée = false
-    private static var occupée: Bool { Vie.envoi.part || Vie.dossier.enCours > 0 }
+    /// Shortcuts that wait for their answer.
+    static var raccourcis = 0
+    private static var occupée: Bool { raccourcis > 0 || Vie.envoi.part || Vie.dossier.enCours > 0 }
 
     func applicationShouldTerminateAfterLastWindowClosed(_ application: NSApplication) -> Bool {
         Self.fenêtreFermée = Self.occupée

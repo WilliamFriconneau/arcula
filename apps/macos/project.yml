@@ -41,6 +41,21 @@ targets:
         GENERATE_INFOPLIST_FILE: true
         PRODUCT_NAME: Essai
         PRODUCT_BUNDLE_IDENTIFIER: dev.scribe.loculus-scribe.essai
+  # Runs inside the app, without its window: what a shortcut asks.
+  EssaiRaccourci:
+    type: bundle.unit-test
+    platform: macOS
+    sources:
+      - EssaiRaccourci
+    dependencies:
+      - target: Loculus Scribe
+    settings:
+      base:
+        GENERATE_INFOPLIST_FILE: true
+        PRODUCT_NAME: EssaiRaccourci
+        PRODUCT_BUNDLE_IDENTIFIER: dev.scribe.loculus-scribe.essai-raccourci
+        TEST_HOST: "$(BUILT_PRODUCTS_DIR)/Loculus Scribe.app/Contents/MacOS/Loculus Scribe"
+        BUNDLE_LOADER: "$(TEST_HOST)"
 schemes:
   Loculus Scribe:
     build:
@@ -52,5 +67,6 @@ schemes:
       config: Debug
       targets:
         - Essai
+        - EssaiRaccourci
     archive:
       config: Release

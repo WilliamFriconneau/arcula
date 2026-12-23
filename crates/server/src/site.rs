@@ -6278,7 +6278,7 @@ pub async fn storage_page(State(app): State<App>, headers: HeaderMap) -> Respons
   <p>Un dossier sur ce serveur (y compris un dossier OneDrive, Google Drive ou Syncthing synchronisé) reçoit une copie .md de chaque note. Le journal reste l'unique source ; une modification à la main revient comme un événement. Les fichiers ne sont jamais supprimés par Scribe.</p>
   <form method="post" action="/storage/markdown">
     <label for="markdown-path">Chemin du dossier sur le serveur</label>
-    <input type="text" id="markdown-path" name="path" placeholder="/home/alice/Scribe" required>
+    <input type="text" id="markdown-path" name="path" placeholder="/srv/notes/Scribe" required>
     <p class="warn">Le dossier doit déjà exister. En cas de stockages multiples, n'activez qu'un seul dossier synchronisé par mémoire.</p>
     <button type="submit">Activer ce dossier</button>
   </form>
