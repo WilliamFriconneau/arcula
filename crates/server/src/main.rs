@@ -23,6 +23,9 @@ struct Cli {
 enum Command {
     /// Create the database and its schema.
     Init,
+    /// Record that a backup of the data folder just succeeded (`status` shows it as
+    /// `last_backup_at`). Call it from the backup job, after the copy is verified.
+    BackupDone,
     /// Manage accounts.
     Account {
         #[command(subcommand)]
@@ -303,6 +306,14 @@ async fn run(cli: Cli) -> Result<(), Box<dyn std::error::Error>> {
         Command::Init => {
             Store::open(&path)?;
             println!("database ready: {}", path.display());
+        }
+        Command::BackupDone => {
+            // Never create a database here: a wrong path must fail, not look backed up.
+            if !path.is_file() {
+                return Err(format!("no database at {}", path.display()).into());
+            }
+            Store::open(&path)?.set_setting("last_backup_at", &arcula_core::now().to_string())?;
+            println!("backup recorded");
         }
         Command::Account { cmd } => {
             let store = Store::open(&path)?;
