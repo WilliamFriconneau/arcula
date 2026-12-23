@@ -421,8 +421,7 @@ struct BandeauRéunion: View {
                 HStack(alignment: .firstTextBaseline, spacing: 8) {
                     Label("Aucun son de l’appel pour l’instant : seul le micro est enregistré.", systemImage: "exclamationmark.triangle.fill")
                         .symbolRenderingMode(.multicolor)
-                        .fixedSize(horizontal: false, vertical: true)
-                    Spacer()
+                        .frame(maxWidth: .infinity, alignment: .leading)
                     Button("Autoriser…") { ouvrirRéglages("Privacy_ScreenCapture") }
                         .accessibilityLabel("Autoriser l’enregistrement du son dans les Réglages Système")
                 }
