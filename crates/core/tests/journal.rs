@@ -174,3 +174,16 @@ fn the_workouts_right_is_off_on_keys_of_an_older_database() {
     assert!(!store.set_key_workouts("alice", &key_id, true).unwrap());
     let _ = std::fs::remove_dir_all(&dir);
 }
+
+#[test]
+fn a_creation_without_note_id_keeps_the_same_address_on_every_replay() {
+    let dir = tempfile::tempdir().unwrap();
+    let mut store = Store::open(dir.path().join("arcula.db")).unwrap();
+    let event = store
+        .append("alice", "inbox", EventKind::NoteCreated, "test", payload(None, "Hello", "World"))
+        .unwrap();
+    for _ in 0..2 {
+        let state = arcula_core::State::replay(&store.events().unwrap()).unwrap();
+        assert_eq!(state.note("alice", "inbox", &event.id).unwrap().title, "Hello");
+    }
+}

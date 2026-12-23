@@ -17,7 +17,7 @@ La même base, chiffrée par une phrase de passe d'au moins 10 caractères.
 
 - La phrase de passe est demandée à la mise en place, puis après chaque
   redémarrage : la mémoire est verrouillée tant qu'elle n'est pas déverrouillée
-  (`arcula unlock` en secours, ou la page `/unlock`).
+  (`scribe unlock` en secours, ou la page `/unlock`).
 - Une clé de récupération est affichée et téléchargée une seule fois. Elle
   ouvre la mémoire si la phrase de passe est perdue. Elle est vérifiée par
   quatre caractères retapés à la mise en place.

@@ -1,6 +1,6 @@
 # Scribe
 
-Mémoire personnelle, sur votre serveur. Scribe (le binaire s’appelle `arcula`) garde un journal de tout ce qui
+Mémoire personnelle, sur votre serveur. Loculus Scribe (la commande s’appelle `scribe`, l’ancienne `arcula` reste un alias) garde un journal de tout ce qui
 est écrit, expose cette mémoire à un assistant par MCP (HTTP et STDIO), et la
 montre dans une page web locale.
 
@@ -8,16 +8,16 @@ Un seul état de mémoire fait foi : le journal d'événements. Les stockages (b
 SQLite, dossier Markdown, Drive) n'en sont que des projections : ils montrent la
 même mémoire, chacun avec ses limites.
 
-Arcula est un logiciel libre sous **AGPL-3.0-only**. Voir [LICENSE](LICENSE).
+Scribe est un logiciel libre sous **AGPL-3.0-only**. Voir [LICENSE](LICENSE).
 
 ## Démarrage rapide (local)
 
 ```sh
 cargo build --release
-./target/release/arcula init
-./target/release/arcula account create alice
-./target/release/arcula key create alice --label mon-assistant
-./target/release/arcula serve            # http://127.0.0.1:8791
+./target/release/scribe init
+./target/release/scribe account create alice
+./target/release/scribe key create alice --label mon-assistant
+./target/release/scribe serve            # http://127.0.0.1:8791
 ```
 
 Brancher un assistant en HTTP :
@@ -30,7 +30,7 @@ En-tête : Authorization: Bearer <clé affichée une seule fois>
 Brancher un assistant en STDIO (même machine) :
 
 ```
-commande : arcula mcp --account alice
+commande : scribe mcp --account alice
 ```
 
 La base vit par défaut dans le dossier de données du système
@@ -38,7 +38,7 @@ La base vit par défaut dans le dossier de données du système
 sous macOS, `%PROGRAMDATA%\Arcula` sous Windows). `ARCULA_DB` force un autre
 fichier ; `ARCULA_DATA_DIR` un autre dossier.
 
-## Ce qu'Arcula sait faire
+## Ce que Scribe sait faire
 
 - un journal d'événements append-only, avec chaîne de hachage vérifiable ;
 - des comptes cloisonnés : une base mémoire par compte, une clé par assistant ;
@@ -78,6 +78,6 @@ tournent sur des bases temporaires et des simulateurs.
 
 ## Licence
 
-Arcula est distribué sous [GNU Affero General Public License v3.0
+Scribe est distribué sous [GNU Affero General Public License v3.0
 uniquement](LICENSE). Si vous faites tourner une version modifiée comme service
 réseau, vous devez en publier le code source.

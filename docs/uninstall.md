@@ -4,7 +4,7 @@
 sudo systemctl disable --now arcula
 sudo rm /etc/systemd/system/arcula.service
 sudo systemctl daemon-reload
-sudo rm /usr/local/bin/arcula
+sudo rm /usr/local/bin/scribe /usr/local/bin/arcula
 ```
 
 Les données restent dans `/var/lib/arcula`. Pour les supprimer :

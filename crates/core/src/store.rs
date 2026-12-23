@@ -656,6 +656,13 @@ impl KeyAuth {
         self.scope != KeyScope::Health && self.has_right(&["write"])
     }
 
+    /// The right to deposit: a write or deposit right, never a health-ingest key
+    /// (ingestion of wellbeing records is its own path). The voice endpoints rest
+    /// on it, as the note endpoints rest on `writes_space`.
+    pub fn has_deposit_right(&self) -> bool {
+        self.scope != KeyScope::Health && self.has_right(&["write", "deposit"])
+    }
+
     fn has_right(&self, names: &[&str]) -> bool {
         match &self.rights {
             None => true,
@@ -1445,7 +1452,7 @@ impl Store {
         Ok(())
     }
 
-    /// Compte Arcula lie a un identifiant Loculus (le `sub` du jeton d'identite).
+    /// Compte Scribe lie a un identifiant Loculus (le `sub` du jeton d'identite).
     pub fn identity_account(&self, sub: &str) -> Result<Option<String>> {
         self.conn
             .query_row("SELECT account FROM identities WHERE sub = ?1", params![sub], |row| row.get(0))
@@ -2464,7 +2471,8 @@ impl Store {
         match status {
             "running" => {
                 self.conn.execute(
-                    "UPDATE voice_tasks SET status = ?2, error = ?3, started_at = ?4 WHERE id = ?1",
+                    "UPDATE voice_tasks SET status = ?2, error = ?3, started_at = ?4
+                     WHERE id = ?1 AND status != 'cancelled'",
                     params![id, status, error, stamp],
                 )?;
             }
@@ -2472,7 +2480,7 @@ impl Store {
                 self.conn.execute(
                     "UPDATE voice_tasks SET status = ?2, error = ?3, note_id = ?4,
                             finished_at = ?5
-                     WHERE id = ?1",
+                     WHERE id = ?1 AND status != 'cancelled'",
                     params![id, status, error, note_id, stamp],
                 )?;
             }
@@ -2492,19 +2500,18 @@ impl Store {
         Ok(())
     }
 
-    /// La plus ancienne tâche en file, ou rien.
-    pub fn voice_task_next(&self) -> Result<Option<VoiceTask>> {
-        self.conn
-            .query_row(
-                "SELECT id, account, status, title, space, source_name, mime, size_bytes,
-                        chunk_size, chunks_done, engine, keep_audio, error, note_id,
-                        created_at, started_at, finished_at
-                 FROM voice_tasks WHERE status = 'queued' ORDER BY created_at LIMIT 1",
-                [],
-                voice_task_row,
-            )
-            .optional()
-            .map_err(Into::into)
+    /// Les tâches en file, la plus ancienne d'abord.
+    pub fn voice_tasks_queued(&self) -> Result<Vec<VoiceTask>> {
+        let mut stmt = self.conn.prepare(
+            "SELECT id, account, status, title, space, source_name, mime, size_bytes,
+                    chunk_size, chunks_done, engine, keep_audio, error, note_id,
+                    created_at, started_at, finished_at
+             FROM voice_tasks WHERE status = 'queued' ORDER BY created_at",
+        )?;
+        let rows = stmt
+            .query_map([], voice_task_row)?
+            .collect::<std::result::Result<Vec<_>, _>>()?;
+        Ok(rows)
     }
 
     pub fn voice_tasks(&self, account: &str) -> Result<Vec<VoiceTask>> {

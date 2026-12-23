@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: AGPL-3.0-only
-//! Tampon frontal : aucune ecriture perdue ni doublee quand Arcula est coupee, figee ou
-//! redemarree. Arcula tourne ici dans son propre runtime pour pouvoir etre vraiment tuee.
+//! Tampon frontal : aucune ecriture perdue ni doublee quand Scribe est coupe, fige ou
+//! redemarre. Scribe tourne ici dans son propre runtime pour pouvoir etre vraiment tue.
 use std::net::SocketAddr;
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
@@ -124,7 +124,7 @@ async fn rig(forward_secs: u64) -> Rig {
     tokio::spawn(async move {
         let _ = axum::serve(listener, app.into_make_service_with_connect_info::<SocketAddr>()).await;
     });
-    // Attend qu'Arcula reponde.
+    // Attend que Scribe reponde.
     for _ in 0..100 {
         if http(&format!("127.0.0.1:{arcula_port}"), "GET", "/healthz", None, &[], b"").await.status == 200 {
             break;
@@ -225,7 +225,7 @@ async fn writes_during_a_cut_are_queued_then_replayed_once_in_order() {
     }
     assert_eq!(rig.buffer.queue.stats().pending, 30);
     assert!(http(&rig.front, "GET", "/healthz", None, &[], b"").await.body.contains("\"pending\":30"));
-    // Retour d'Arcula : rejeu automatique.
+    // Retour de Scribe : rejeu automatique.
     rig.arcula = Arcula::start(&rig.path, rig.arcula_port);
     wait_drained(&rig.buffer, 30).await;
     let stats = rig.buffer.queue.stats();
@@ -261,7 +261,7 @@ async fn a_frozen_arcula_is_treated_like_a_cut() {
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
 async fn a_restart_in_the_middle_of_a_big_upload_loses_nothing() {
     let mut rig = rig(2).await;
-    // Arcula meurt apres avoir lu le debut du corps : l'ecriture n'a pas ete appliquee.
+    // Scribe meurt apres avoir lu le debut du corps : l'ecriture n'a pas ete appliquee.
     rig.arcula.kill();
     let dying = nonblocking(bind_retry(rig.arcula_port));
     let dier = tokio::spawn(async move {

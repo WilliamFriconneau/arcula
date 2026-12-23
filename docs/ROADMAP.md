@@ -9,7 +9,7 @@
 | J2 | Site : lecture, recherche, édition, todos, bases, tableaux de bord, historique | 12 |
 | J3 | Dossier Markdown dans les deux sens, reconstruction depuis le dossier | 10 |
 | J4 | Google Drive (Docs et Sheets, Doc « à retenir ») | 10 |
-| J5 | Import/export par stockage, import de l'export Arcula actuel | 8 |
+| J5 | Import/export par stockage, import de l'export Scribe actuel | 8 |
 | J6 | Onboarding et page produit | 6 |
 | J7 | Janitor et fonctions mémoire (Mem0/Hindsight) | 12 |
 | J8 | Paquets Linux (Arch, Debian) et mises à jour | 6 |
@@ -56,7 +56,7 @@ seulement sur le site. »
    (serveur ou synchronisé : Drive, OneDrive, iCloud, Dropbox, Syncthing) actif ;
    Google Docs (Gemini, NotebookLM) grisé « bientôt ». Avantages et
    inconvénients courts sur chaque carte, avertissement dès deux stockages.
-2. Import : export Arcula (49 espaces, 21 920 notes, 2 alias) depuis le site,
+2. Import : export Scribe (49 espaces, 21 920 notes, 2 alias) depuis le site,
    progression, décompte par espace comparé ; zip ou dossier en flux ; fichiers
    serveur déjà présents proposés sans téléversement.
 3. Lecture : espaces, notes, todos épinglées, instructions, recherche, bases

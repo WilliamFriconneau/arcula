@@ -17,7 +17,7 @@ compte et aux droits choisis.
 
 ## Avec une clé API (application sans page de connexion)
 
-1. Créez une clé : `arcula key create <compte> --label <assistant>`.
+1. Créez une clé : `scribe key create <compte> --label <assistant>`.
 2. Configurez l'assistant avec :
    - adresse : `https://<hôte>/mcp`
    - en-tête : `Authorization: Bearer <clé>`
@@ -29,7 +29,7 @@ Exemple de configuration MCP :
   "mcpServers": {
     "arcula": {
       "type": "http",
-      "url": "https://arcula.example.com/mcp",
+      "url": "https://scribe.example.com/mcp",
       "headers": { "Authorization": "Bearer ark_..." }
     }
   }
@@ -42,7 +42,7 @@ Exemple de configuration MCP :
 {
   "mcpServers": {
     "arcula": {
-      "command": "/usr/local/bin/arcula",
+      "command": "/usr/local/bin/scribe",
       "args": ["mcp", "--account", "alice"]
     }
   }
