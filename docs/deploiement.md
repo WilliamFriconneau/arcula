@@ -41,7 +41,7 @@ première erreur :
 
 1. **Contrôles de départ** : le binaire construit et le binaire en service ont
    les versions attendues, le service tourne, `/healthz` répond 200 en local
-   (`http://127.0.0.1:8791`) et en public (`https://arcula.loculus.dev`).
+   (`http://127.0.0.1:8791`) et en public (`https://scribe.loculus.dev`).
 2. **Sauvegarde restic** : `systemctl start sauvegarde-arcula.service`, puis
    vérification que `~/.local/state/sauvegardes/arcula.ok` a moins de vingt
    minutes. Une sauvegarde absente ou ancienne arrête la mise en service.

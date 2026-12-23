@@ -1,8 +1,9 @@
 #!/bin/sh
 # SPDX-License-Identifier: AGPL-3.0-only
 # The app's trial from first launch to the note, against a server that runs
-# here, then in a folder without one. It opens windows and types: for a CI machine or a VM, not for a desk
-# in use. Screens land in build/captures.
+# here, then in a folder without one. It opens windows, signs in with Safari
+# and types: for a CI machine or a VM, not for a desk in use. Screens land in
+# build/captures.
 set -eu
 cd "$(dirname "$0")"
 ici="$(pwd)"
@@ -11,7 +12,7 @@ banc="$(mktemp -d)"
 audio="$banc/reunion.wav"
 dossier="$banc/Mes notes"
 mkdir "$dossier"
-ffmpeg -loglevel error -f lavfi -i "sine=frequency=440:duration=3" -ar 16000 -ac 1 "$audio"
+ffmpeg -loglevel error -f lavfi -i "sine=frequency=440:duration=120" -ar 48000 -ac 2 "$audio"
 
 cd "$racine"
 cargo build --locked -p bridge --example banc
@@ -30,7 +31,9 @@ cd "$ici"
 xcodegen generate
 rm -rf build/essai.xcresult build/captures
 fin=0
-TEST_RUNNER_SCRIBE_BASE="$SCRIBE_BASE" TEST_RUNNER_SCRIBE_KEY="$SCRIBE_KEY" TEST_RUNNER_SCRIBE_AUDIO="$audio" TEST_RUNNER_SCRIBE_FOLDER="$dossier" \
+TEST_RUNNER_SCRIBE_BASE="$SCRIBE_BASE" TEST_RUNNER_SCRIBE_KEY="$SCRIBE_KEY" \
+  TEST_RUNNER_SCRIBE_LOGIN="$SCRIBE_LOGIN" TEST_RUNNER_SCRIBE_PASSWORD="$SCRIBE_PASSWORD" \
+  TEST_RUNNER_SCRIBE_AUDIO="$audio" TEST_RUNNER_SCRIBE_FOLDER="$dossier" \
   xcodebuild test -project "Loculus Scribe.xcodeproj" -scheme "Loculus Scribe" \
   -destination "platform=macOS" -derivedDataPath build -resultBundlePath build/essai.xcresult \
   CODE_SIGN_IDENTITY=- CODE_SIGN_STYLE=Manual >build/essai.log 2>&1 || fin=$?

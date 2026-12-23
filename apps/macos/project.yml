@@ -9,7 +9,7 @@ settings:
   base:
     SWIFT_VERSION: "5.0"
     PRODUCT_NAME: Loculus Scribe
-    MARKETING_VERSION: "0.1.0"
+    MARKETING_VERSION: "0.1.1"
     CURRENT_PROJECT_VERSION: "0"
 targets:
   Loculus Scribe:
@@ -26,6 +26,7 @@ targets:
         INFOPLIST_KEY_LSApplicationCategoryType: public.app-category.productivity
         MACOSX_DEPLOYMENT_TARGET: "15.0"
         OTHER_LDFLAGS: "$(PROJECT_DIR)/../../target/release/libbridge_ffi.a"
+        ASSETCATALOG_COMPILER_APPICON_NAME: AppIcon
         DEAD_CODE_STRIPPING: false
         DEFINES_MODULE: false
   Essai:

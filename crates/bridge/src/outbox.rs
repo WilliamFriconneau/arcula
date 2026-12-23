@@ -34,7 +34,8 @@ pub struct Entry {
     pub created_at: i64,
     pub bytes: u64,
     pub attempts: u32,
-    /// `queued`, `refused` (the server keeps saying no; tried again anyway).
+    /// `queued`, `refused` (the server keeps saying no; tried again anyway);
+    /// once sent: `sent`, then `ready` or `failed`.
     pub state: String,
     pub detail: String,
     /// When the server took it (Unix time), 0 while it waits.
@@ -45,6 +46,13 @@ pub struct Entry {
     pub task_id: Option<String>,
     #[serde(default)]
     pub chunk: Option<u64>,
+    /// Why the last try failed, in one word ([`crate::DepositError::code`]);
+    /// once sent, why the transcription did. Empty when nothing did.
+    #[serde(default)]
+    pub reason: String,
+    /// The note the audio became: `space/id`.
+    #[serde(default)]
+    pub note: Option<String>,
 }
 
 /// The outbox of one app install: a folder of its own.
@@ -87,6 +95,8 @@ impl Outbox {
             sent_at: 0,
             task_id: None,
             chunk: None,
+            reason: String::new(),
+            note: None,
         };
         write_whole(self.dir.join("queue").join(format!("{id}.bin.tmp")), bytes)?;
         write_whole(
@@ -168,6 +178,7 @@ impl Outbox {
         let mut done = entry.clone();
         done.state = "sent".into();
         done.detail = String::new();
+        done.reason = String::new();
         done.attempts = 0;
         done.sent_at = now;
         write_whole(
@@ -193,10 +204,12 @@ impl Outbox {
     pub fn mark_failed(
         &self,
         entry: &Entry,
+        reason: &str,
         detail: &str,
         harmless: bool,
     ) -> std::io::Result<bool> {
         let mut failed = entry.clone();
+        failed.reason = reason.to_string();
         failed.detail = detail.to_string();
         if !harmless {
             failed.attempts += 1;
@@ -215,6 +228,65 @@ impl Outbox {
             self.queue_dir().join(format!("{}.json", entry.id)),
         )?;
         Ok(failed.state != "refused")
+    }
+
+    /// Writes down what became of an audio the server took.
+    pub fn set_fate(&self, entry: &Entry) -> std::io::Result<()> {
+        write_whole(
+            self.sent_dir().join(format!("{}.json.tmp", entry.id)),
+            &serde_json::to_vec(entry).unwrap_or_default(),
+        )?;
+        rename_durably(
+            self.sent_dir().join(format!("{}.json.tmp", entry.id)),
+            self.sent_dir().join(format!("{}.json", entry.id)),
+        )
+    }
+
+    /// Takes one item off, because the person asked: a waiting one leaves
+    /// with the app's copy of its audio, a sent one is only its record. The
+    /// file the person pointed at, and the note, are never touched.
+    pub fn remove(&self, id: &str) -> std::io::Result<()> {
+        // An id is a name the outbox gave, never a way out of its folder.
+        if id.is_empty() || !id.bytes().all(|b| b.is_ascii_alphanumeric() || b == b'-') {
+            return Err(std::io::Error::new(std::io::ErrorKind::InvalidInput, "not an item"));
+        }
+        for path in [
+            self.queue_dir().join(format!("{id}.json")),
+            self.queue_dir().join(format!("{id}.bin")),
+            self.sent_dir().join(format!("{id}.json")),
+        ] {
+            match fs::remove_file(path) {
+                Err(e) if e.kind() != std::io::ErrorKind::NotFound => return Err(e),
+                _ => {}
+            }
+        }
+        Ok(())
+    }
+
+    /// The person leaves the server: what it took is its own business now,
+    /// and the tasks it opened mean nothing to the next one. What waits
+    /// stays, whole.
+    pub fn leave(&self) -> std::io::Result<()> {
+        for entry in self.sent() {
+            self.remove(&entry.id)?;
+        }
+        for mut entry in self.queued() {
+            entry.task_id = None;
+            entry.chunk = None;
+            entry.attempts = 0;
+            entry.state = "queued".into();
+            entry.reason = String::new();
+            entry.detail = String::new();
+            write_whole(
+                self.queue_dir().join(format!("{}.json.tmp", entry.id)),
+                &serde_json::to_vec(&entry).unwrap_or_default(),
+            )?;
+            rename_durably(
+                self.queue_dir().join(format!("{}.json.tmp", entry.id)),
+                self.queue_dir().join(format!("{}.json", entry.id)),
+            )?;
+        }
+        Ok(())
     }
 
     /// One flush at a time: the folder is its own lock. `Ok(None)` when

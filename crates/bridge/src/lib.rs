@@ -11,15 +11,19 @@
 //! Without a server, the same audio goes to a folder of Markdown notes
 //! instead ([`folder`]).
 
+pub mod connexion;
 pub mod folder;
 pub mod outbox;
 pub mod upload;
 
 use std::path::Path;
+use std::sync::Mutex;
+
+use serde::Serialize;
 
 pub use folder::{Folder, FolderError, Note};
 pub use outbox::{Entry, Outbox};
-pub use upload::{DepositError, Reason, Scribe};
+pub use upload::{DepositError, Fate, Reason, Scribe};
 
 /// An item the server keeps refusing this many times is marked `refused` in
 /// the outbox: shown to the person, tried again anyway on the next flush (the
@@ -30,6 +34,79 @@ pub(crate) const ATTEMPTS: u32 = 5;
 /// it. Anything else: `error`, `cancelled`, or a status the app does not
 /// know, is not a success; the audio stays and the failure is counted.
 const ACCEPTED: [&str; 3] = ["queued", "running", "done"];
+
+/// The server's words for an audio where nobody speaks: the one failure of
+/// the transcription that is not one.
+const NO_SPEECH: &str = "aucune parole détectée";
+
+/// The item on its way right now, with how much of it went: said by the send
+/// itself, for the screen, and never written down.
+static ON_ITS_WAY: Mutex<Option<(String, u64)>> = Mutex::new(None);
+
+fn on_its_way(now: Option<(String, u64)>) {
+    *ON_ITS_WAY.lock().unwrap_or_else(|e| e.into_inner()) = now;
+}
+
+/// One audio, as the screen shows it.
+#[derive(Debug, Serialize)]
+pub struct Item {
+    pub id: String,
+    pub title: String,
+    pub source_name: String,
+    pub created_at: i64,
+    /// `waiting`, `sending`, `refused`, `transcribing`, `ready` or `failed`.
+    pub state: &'static str,
+    /// Why, in one word; empty when there is nothing to say.
+    pub reason: String,
+    /// The server's own words, when it had some.
+    pub detail: String,
+    /// While it is sent: how much of it went, from 0 to 1.
+    pub progress: f64,
+    /// When the server took it (Unix time), 0 before.
+    pub sent_at: i64,
+    /// `space/id`, once the note is there.
+    pub note: Option<String>,
+}
+
+/// Everything the outbox holds, newest first.
+pub fn items(outbox: &Outbox) -> Vec<Item> {
+    let moving = ON_ITS_WAY.lock().unwrap_or_else(|e| e.into_inner()).clone();
+    let mut items: Vec<Item> = Vec::new();
+    // An item leaves the queue once its record is among the sent ones: read
+    // in this order, one that moves meanwhile is seen, twice at worst.
+    let waiting = outbox.queued();
+    let sent = outbox.sent();
+    for entry in sent.into_iter().chain(waiting) {
+        if items.iter().any(|item| item.id == entry.id) {
+            continue;
+        }
+        let went = moving.as_ref().filter(|(id, _)| *id == entry.id).map(|(_, bytes)| *bytes);
+        let state = match (entry.state.as_str(), went) {
+            ("sent", _) => "transcribing",
+            ("ready", _) => "ready",
+            ("failed", _) => "failed",
+            (_, Some(_)) => "sending",
+            _ if matches!(entry.reason.as_str(), "" | "unreachable" | "server") => "waiting",
+            _ => "refused",
+        };
+        items.push(Item {
+            state,
+            progress: went.map_or(0.0, |bytes| bytes as f64 / entry.bytes.max(1) as f64),
+            id: entry.id,
+            title: entry.title,
+            source_name: entry.source_name,
+            created_at: entry.created_at,
+            reason: entry.reason,
+            detail: entry.detail,
+            sent_at: entry.sent_at,
+            note: entry.note,
+        });
+    }
+    // Several files dropped at once share their second: the id keeps the
+    // order still from one look to the next.
+    items.sort_by(|a, b| (b.created_at, &b.id).cmp(&(a.created_at, &a.id)));
+    items
+}
 
 /// A connection to one Scribe server, and the folder where what waits lives.
 /// The key is read from the Keychain by the caller; it is never written here.
@@ -97,10 +174,11 @@ impl Config {
                 Ok(bytes) => bytes,
                 Err(e) => {
                     // An item whose bytes are gone must not hide the others.
-                    let _ = outbox.mark_failed(&entry, &format!("unreadable file: {e}"), false);
+                    let _ = outbox.mark_failed(&entry, "unreadable", &e.to_string(), false);
                     continue;
                 }
             };
+            on_its_way(Some((entry.id.clone(), 0)));
             match self.deposit_one(&scribe, &outbox, &lock, &mut entry, &bytes) {
                 // A record that cannot be written is said by the item's
                 // staying: the next flush marks it sent again.
@@ -108,11 +186,50 @@ impl Config {
                     let _ = outbox.mark_sent(&entry, now);
                 }
                 Err(e) => {
-                    let _ = outbox.mark_failed(&entry, &e.to_string(), e.harmless());
+                    let _ = outbox.mark_failed(&entry, e.code(), &e.to_string(), e.harmless());
                 }
             }
+            on_its_way(None);
         }
         Ok(outbox.queued().len())
+    }
+
+    /// Asks what became of the audios the server took, once each. Returns how
+    /// many are still being worked on: the caller asks again later. A server
+    /// that does not answer changes nothing.
+    pub fn follow(&self) -> std::io::Result<usize> {
+        let outbox = Outbox::open(&self.outbox)?;
+        let scribe = Scribe::new(&self.server, &self.key).map_err(|e| {
+            std::io::Error::new(std::io::ErrorKind::InvalidInput, e.to_string())
+        })?;
+        let mut working = 0;
+        for mut entry in outbox.sent().into_iter().filter(|e| e.state == "sent") {
+            let fate = match &entry.task_id {
+                Some(task) => scribe.fate(task),
+                None => Ok(Fate::Unknown),
+            };
+            match fate {
+                Ok(Fate::Working) | Err(_) => {
+                    working += 1;
+                    continue;
+                }
+                Ok(Fate::Ready(note)) => {
+                    entry.state = "ready".into();
+                    entry.note = Some(note);
+                }
+                Ok(Fate::Failed(words)) => {
+                    entry.state = "failed".into();
+                    entry.reason = if words == NO_SPEECH { "no_speech" } else { "engine" }.into();
+                    entry.detail = words;
+                }
+                Ok(Fate::Unknown) => {
+                    entry.state = "failed".into();
+                    entry.reason = "forgotten".into();
+                }
+            }
+            outbox.set_fate(&entry)?;
+        }
+        Ok(working)
     }
 
     /// One item: deposit it whole, resuming where it stopped when it has a
@@ -186,6 +303,7 @@ impl Config {
             let fin = (offset + pas).min(bytes.len());
             scribe.put_chunk(&task_id, offset, &bytes[offset..fin])?;
             offset = fin;
+            on_its_way(Some((entry.id.clone(), offset as u64)));
         }
         scribe.finish(&task_id)
     }
