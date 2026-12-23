@@ -241,8 +241,17 @@ impl Scribe {
     }
 
     pub fn finish(&self, task_id: &str) -> Result<(), DepositError> {
-        self.post(&format!("/voice/upload/{task_id}/finish"), &json!({}))?;
-        Ok(())
+        // No body: a server that answers without reading one may close the
+        // connection, and the next deposit would be lost on it.
+        let mut response = self
+            .agent
+            .post(&format!("{}/voice/upload/{task_id}/finish", self.base))
+            .header("Authorization", format!("Bearer {}", self.key))
+            .send_empty()
+            .map_err(error_of)?;
+        let status = response.status().as_u16();
+        let value = response.body_mut().read_json::<Value>().unwrap_or(Value::Null);
+        self.answer_of(status, value).map(|_| ())
     }
 
     /// One answer: the status decides, the server's own words are the
