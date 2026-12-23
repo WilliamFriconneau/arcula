@@ -545,3 +545,19 @@ async fn une_annulation_pendant_la_transcription_tient() {
     assert_eq!(résultat["status"], "cancelled", "{résultat}");
     assert!(résultat["note_id"].is_null(), "{résultat}");
 }
+
+/// Annuler efface l'audio reçu, sauf si le compte a choisi de le garder.
+#[tokio::test]
+async fn annuler_efface_l_audio_sauf_choix_du_compte() {
+    for garder in [false, true] {
+        let (_dir, app, router, clé) = instance();
+        let (statut, réglages) = appel(&router, &clé, "POST", "/voice/settings", json!({ "keep_audio": garder })).await;
+        assert_eq!(statut, axum::http::StatusCode::OK, "{réglages}");
+        let tâche = deposer(&router, &clé, "Réunion").await;
+        let audio = app.accounts_dir.join("alice").join("voice").join(&tâche).join("part.bin");
+        assert!(audio.exists());
+        let (statut, résultat) = appel(&router, &clé, "POST", &format!("/voice/task/{tâche}/cancel"), Value::Null).await;
+        assert_eq!(statut, axum::http::StatusCode::OK, "{résultat}");
+        assert_eq!(audio.exists(), garder, "keep_audio = {garder}");
+    }
+}

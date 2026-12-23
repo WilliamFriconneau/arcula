@@ -453,6 +453,11 @@ pub async fn task_cancel(
     if let Err(e) = app.store.lock().unwrap_or_else(|e| e.into_inner()).voice_task_set_status(&id, "cancelled", None, None) {
         return err(StatusCode::INTERNAL_SERVER_ERROR, "internal", &e.to_string());
     }
+    // Cancelling gives the audio up. A failure does not: the app has already
+    // dropped its own copy, so this one may be the last.
+    if !task.keep_audio {
+        let _ = std::fs::remove_dir_all(task_dir(&app, &task.account, &task.id));
+    }
     Json(json!({ "task_id": id, "status": "cancelled" })).into_response()
 }
 
