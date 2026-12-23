@@ -453,6 +453,11 @@ pub async fn task_cancel(
     if let Err(e) = app.store.lock().unwrap_or_else(|e| e.into_inner()).voice_task_set_status(&id, "cancelled", None, None) {
         return err(StatusCode::INTERNAL_SERVER_ERROR, "internal", &e.to_string());
     }
+    // Cancelling gives the audio up. A failure does not: the app has already
+    // dropped its own copy, so this one may be the last.
+    if !task.keep_audio {
+        let _ = std::fs::remove_dir_all(task_dir(&app, &task.account, &task.id));
+    }
     Json(json!({ "task_id": id, "status": "cancelled" })).into_response()
 }
 
@@ -1053,7 +1058,8 @@ fn run_one(app: &App) -> Result<bool, String> {
             settings.remote_base.as_deref().unwrap_or("?"),
             settings.model.as_deref().unwrap_or("whisper-1")
         ),
-        _ => format!("whisper.cpp local ({} fils)", settings.threads),
+        // The local engine picks its own model and threads when it starts.
+        _ => "whisper.cpp local".to_string(),
     };
     let result = transcribe(&settings, &converted, language.as_deref(), prompt.as_deref());
     let _ = std::fs::remove_file(&converted);
@@ -1387,7 +1393,7 @@ pub fn tools() -> Vec<Value> {
         ),
         outil(
             "voice_settings",
-            "Lit ou règle la transcription du compte : engine (local ou remote), model, language (code langue ou auto), vocabulary (mots propres transmis au moteur comme amorce), threads (1-8), keep_audio (garder l'audio après transcription), remote_base et remote_key (moteur distant compatible OpenAI). Sans argument : lecture. Le secret du moteur n'est jamais renvoyé.",
+            "Lit ou règle la transcription du compte : engine (local ou remote), model (moteur distant seulement), language (code langue ou auto), vocabulary (mots propres transmis au moteur comme amorce), threads (sans effet, gardé pour les anciens clients), keep_audio (garder l'audio après transcription), remote_base et remote_key (moteur distant compatible OpenAI). Sans argument : lecture. Le secret du moteur n'est jamais renvoyé.",
             json!({
                 "engine": { "type": "string", "enum": ["local", "remote"] },
                 "model": { "type": "string" }, "language": { "type": "string" },

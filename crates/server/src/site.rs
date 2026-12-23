@@ -7005,9 +7005,6 @@ pub async fn voice_page(State(app): State<App>, headers: HeaderMap) -> Response 
   <label>{vocabulary_label}
     <textarea name="vocabulary" rows="3">{vocab}</textarea>
   </label>
-  <label>{threads_label}
-    <input name="threads" type="number" min="1" max="16" value="{threads}">
-  </label>
   <label><input type="checkbox" name="keep_audio" value="1"{keep}> {keep_label}</label>
   <button type="submit">{save}</button>
 </form>
@@ -7045,10 +7042,6 @@ pub async fn voice_page(State(app): State<App>, headers: HeaderMap) -> Response 
         lang = escape(&lang),
         vocabulary_label = language.text(i18n::VOICE_VOCABULARY),
         vocab = escape(&vocab),
-        threads_label = language.text(i18n::VOICE_THREADS),
-        // Le champ impose 1 a 16 : une valeur enregistree hors plage ferait
-        // refuser l'envoi du formulaire par le navigateur, sans message.
-        threads = settings.threads.clamp(1, 16),
         keep_label = language.text(i18n::VOICE_KEEP),
         keep = keep,
         save = language.text(i18n::VOICE_SAVE),
