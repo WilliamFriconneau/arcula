@@ -46,6 +46,11 @@ jobs:
         run: sh apps/macos/build-app.sh
       - name: The signature of the app holds
         run: codesign --verify --deep --strict --verbose=2 "apps/macos/build/Build/Products/Release/Loculus Scribe.app"
+      # On the project runner, prompts and banners left by other jobs stay on
+      # screen and cover the app. Closing them grants nothing.
+      - name: Clear the screen
+        if: runner.environment == 'self-hosted'
+        run: killall UserNotificationCenter NotificationCenter 2>/dev/null || true
       - name: First launch to the note, in the app itself
         run: sh apps/macos/essai.sh
       - name: The screens of that trial
