@@ -744,9 +744,10 @@ pub async fn transcriptions(
     let Some(file) = multipart_file(&body, &boundary) else {
         return err(StatusCode::BAD_REQUEST, "bad_request", "fichier audio absent");
     };
-    let settings = VoiceSettings::default();
-    let language = multipart_field(&body, &boundary, "language");
-    let prompt = multipart_field(&body, &boundary, "prompt");
+    // La dictée suit les réglages du compte ; la requête garde le dernier mot.
+    let settings = app.store.read().voice_settings(&caller.account).unwrap_or_default();
+    let language = multipart_field(&body, &boundary, "language").or_else(|| settings.language.clone());
+    let prompt = multipart_field(&body, &boundary, "prompt").or_else(|| prompt_of(&settings));
     let tmp = std::env::temp_dir().join(format!("scribe-sync-{}", uuid::Uuid::new_v4().simple()));
     if std::fs::write(&tmp, &file).is_err() {
         return err(StatusCode::INTERNAL_SERVER_ERROR, "internal", "écriture impossible");

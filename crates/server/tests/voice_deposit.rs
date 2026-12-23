@@ -26,6 +26,7 @@ async fn moteur_factice() -> (u16, Arc<Mutex<Value>>) {
                 let amorce = texte.contains("Vocabulaire");
                 *capture.lock().unwrap() = json!({
                     "corps_contient_vocabulaire": amorce,
+                    "corps": texte,
                 });
                 Json(json!({
                     "text": "Bonjour la réunion de test",
@@ -270,6 +271,57 @@ async fn compatibilite_openai() {
         .await
         .unwrap();
     assert_eq!(réponse.status(), axum::http::StatusCode::UNAUTHORIZED);
+}
+
+/// La dictée `/v1` suit les réglages du compte (moteur, langue, vocabulaire),
+/// et la requête garde le dernier mot sur la langue.
+#[tokio::test]
+async fn la_dictee_suit_les_reglages_du_compte() {
+    let (port, reçu) = moteur_factice().await;
+    let (_dir, _app, router, clé) = instance();
+    let (statut, corps) = appel(
+        &router,
+        &clé,
+        "POST",
+        "/voice/settings",
+        json!({
+            "engine": "remote",
+            "remote_base": format!("http://127.0.0.1:{port}"),
+            "language": "en",
+            "vocabulary": "mots techniques",
+        }),
+    )
+    .await;
+    assert_eq!(statut, axum::http::StatusCode::OK, "{corps}");
+
+    for (demandée, attendue) in [(None, "en"), (Some("de"), "de")] {
+        let mut multipart = Vec::new();
+        if let Some(langue) = demandée {
+            multipart.extend_from_slice(
+                format!("--frontiere\r\nContent-Disposition: form-data; name=\"language\"\r\n\r\n{langue}\r\n")
+                    .as_bytes(),
+            );
+        }
+        multipart.extend_from_slice(
+            b"--frontiere\r\nContent-Disposition: form-data; name=\"file\"; filename=\"a.wav\"\r\nContent-Type: audio/wav\r\n\r\n",
+        );
+        multipart.extend_from_slice(&wav_fictif(3200));
+        multipart.extend_from_slice(b"\r\n--frontiere--\r\n");
+        *reçu.lock().unwrap() = Value::Null;
+        let requête = axum::http::Request::builder()
+            .method("POST")
+            .uri("/v1/audio/transcriptions")
+            .header("authorization", format!("Bearer {clé}"))
+            .header("content-type", "multipart/form-data; boundary=frontiere")
+            .body(axum::body::Body::from(multipart))
+            .unwrap();
+        let réponse = router.clone().oneshot(requête).await.unwrap();
+        assert_eq!(réponse.status(), axum::http::StatusCode::OK);
+        let vu = reçu.lock().unwrap().clone();
+        let envoyé = vu["corps"].as_str().expect("le moteur du compte est appelé");
+        assert!(envoyé.contains(&format!("name=\"language\"\r\n\r\n{attendue}\r\n")), "langue {attendue}");
+        assert!(envoyé.contains("mots techniques"), "vocabulaire du compte");
+    }
 }
 
 /// Le dépôt refuse un fichier de plus de 2 Go et une tâche d'un autre compte.
