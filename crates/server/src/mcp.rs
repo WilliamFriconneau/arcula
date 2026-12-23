@@ -235,10 +235,11 @@ pub const READ_ONLY: &[&str] = &[
     "keys_list", "storage_list", "import_status", "janitor_status", "janitor_review", "access",
     "start", "spaces", "list", "recall", "read", "tags", "history", "review", "anomalies",
     "dashboards", "daily_read", "base_rows", "base_list", "file_list", "file_get",
-    "dashboard_snapshot", "health_targets", "health_status", "health_symptoms", "health_statuses", "health_day", "regles_lire",
+    "dashboard_snapshot", "health_targets", "health_status", "health_symptoms", "health_statuses", "health_day", "regles_lire", "card_list", "card_read", "card_next",
 ];
 const DESTRUCTIVE: &[&str] = &[
     "retire", "memory_retract", "space_retire", "base_drop", "base_retire", "file_retire",
+    "card_retire",
 ];
 const IDEMPOTENT: &[&str] = &[
     "pin", "tags_set", "restore", "confirm", "alias_set", "alias_remove", "move", "retire",
@@ -302,6 +303,7 @@ fn tools_unannotated(auth: &KeyAuth) -> Vec<Value> {
         .chain(crate::rules::tools(auth))
         .chain(crate::files::tools())
         .chain(crate::voice::tools())
+        .chain(crate::cards::tools())
         .chain(crate::bases::tools())
         .chain(crate::dashboards::tools())
         .chain(crate::health::statuses::agent_tools())
@@ -389,6 +391,7 @@ fn call_tool(app: &App, auth: &KeyAuth, params: &Value) -> Value {
     let writes = crate::compat::is_write(name)
         || crate::daily::is_write(name)
         || crate::files::is_write(name) || crate::voice::is_write(name)
+        || crate::cards::is_write(name)
         || crate::bases::is_write(name)
         || crate::rules::is_write(name)
         || crate::health::statuses::is_write(name)
@@ -518,7 +521,7 @@ fn call_tool_inner(app: &App, auth: &KeyAuth, params: &Value) -> Value {
             let _ = meta.set_setting("janitor_last_activity", &arcula_core::now().to_string());
         }
     }
-    if crate::compat::is_write(name) || crate::daily::is_write(name) || crate::files::is_write(name) || crate::bases::is_write(name) || crate::rules::is_write(name) {
+    if crate::compat::is_write(name) || crate::daily::is_write(name) || crate::files::is_write(name) || crate::bases::is_write(name) || crate::rules::is_write(name) || crate::cards::is_write(name) {
         if let Ok(meta) = app.store.lock() {
             let _ = meta.set_setting("janitor_last_activity", &arcula_core::now().to_string());
         }
@@ -531,6 +534,7 @@ fn call_tool_inner(app: &App, auth: &KeyAuth, params: &Value) -> Value {
     }
     if let Some(outcome) = crate::files::call(app, auth, name, &args)
         .or_else(|| crate::bases::call(app, auth, name, &args))
+        .or_else(|| crate::cards::call(app, auth, name, &args))
         .or_else(|| crate::dashboards::call(app, auth, name, &args))
         .or_else(|| crate::daily::call(app, auth, name, &args))
         .or_else(|| crate::rules::call(app, auth, name, &args))

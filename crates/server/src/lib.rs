@@ -4,6 +4,7 @@ mod assistants;
 pub mod base_copy;
 pub mod bases;
 pub mod buffer;
+pub mod cards;
 pub mod civil;
 pub mod cli;
 pub mod apps;
