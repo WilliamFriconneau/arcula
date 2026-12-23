@@ -71,129 +71,13 @@ pub fn sniff(bytes: &[u8]) -> Option<Kind> {
     }
 }
 
-/// Server setting, next to the database: what else stays off the home page. One entry per
-/// line: a word or an expression, or `espace: <name>` for a space and its sub-spaces.
-/// Lines starting with `#` are comments.
-pub const PRIVACY_FILE: &str = "private-home.txt";
-
-/// Spaces for health or money stay off the home page whatever the setting says.
-const PRIVATE_SPACES: &[&str] = &["sante", "health", "medical", "financ"];
-
-/// General words used without a setting.
-const DEFAULT_WORDS: &[&str] = &["sante", "health", "medical", "financ", "budget", "facture", "invoice"];
-
-/// Lower case words without accents.
-fn words(text: &str) -> Vec<String> {
-    // Names typed on a Mac may carry their accents as separate marks.
-    let plain: String = text.chars().filter(|c| !('\u{300}'..='\u{36f}').contains(c)).collect();
-    plain.split(|c: char| !c.is_alphanumeric()).map(crate::dedup::fold).filter(|w| !w.is_empty()).collect()
-}
-
-/// Whether the words of `expression` start consecutive words of `text`.
-fn contains(text: &[String], expression: &[String]) -> bool {
-    !expression.is_empty()
-        && text.windows(expression.len()).any(|seen| seen.iter().zip(expression).all(|(w, start)| w.starts_with(start)))
-}
-
-/// What keeps a file off the home page. The space is the main barrier; words are a net.
-#[derive(Debug)]
-pub struct Privacy {
-    words: Vec<Vec<String>>,
-    spaces: Vec<Vec<String>>,
-}
-
-impl Privacy {
-    fn parse(setting: &str) -> Result<Privacy, String> {
-        let mut privacy = Privacy { words: DEFAULT_WORDS.iter().map(|w| words(w)).collect(), spaces: Vec::new() };
-        let mut entries = 0;
-        for line in setting.trim_start_matches('\u{feff}').lines().map(str::trim) {
-            if line.is_empty() || line.starts_with('#') {
-                continue;
-            }
-            let (list, entry) = match line.strip_prefix("espace:") {
-                Some(name) => (&mut privacy.spaces, name),
-                None => (&mut privacy.words, line),
-            };
-            let entry = words(entry);
-            if entry.is_empty() {
-                return Err(format!("entry without a word: {line:?}"));
-            }
-            list.push(entry);
-            entries += 1;
-        }
-        if entries == 0 {
-            return Err("no entry".into());
-        }
-        Ok(privacy)
-    }
-
-    /// The setting of this server; defaults when there is none. An error means that nothing
-    /// may be shown.
-    pub fn load(accounts_dir: &Path) -> Result<Privacy, String> {
-        let path = accounts_dir.parent().unwrap_or(accounts_dir).join(PRIVACY_FILE);
-        match std::fs::read_to_string(path) {
-            Ok(setting) => Privacy::parse(&setting),
-            Err(error) if error.kind() == std::io::ErrorKind::NotFound => {
-                Ok(Privacy { words: DEFAULT_WORDS.iter().map(|w| words(w)).collect(), spaces: Vec::new() })
-            }
-            Err(error) => Err(error.to_string()),
-        }
-    }
-
-    /// One line for the server log: what was read, never the entries themselves.
-    pub fn report(accounts_dir: &Path) -> String {
-        match Privacy::load(accounts_dir) {
-            Ok(p) => format!("home privacy: {} words, {} spaces", p.words.len(), p.spaces.len()),
-            Err(error) => format!("home privacy: {PRIVACY_FILE} unreadable, no thumbnails ({error})"),
-        }
-    }
-
-    fn space(&self, name: &str) -> bool {
-        let name = words(name);
-        PRIVATE_SPACES.iter().any(|p| contains(&name, &[p.to_string()])) || self.spaces.iter().any(|s| *s == name)
-    }
-
-    fn text(&self, text: &str) -> bool {
-        let text = words(text);
-        self.words.iter().any(|expression| contains(&text, expression))
-    }
-}
-
-/// Whether a file may appear on the home page. Health, money and guarded spaces never do,
-/// nor anything while the setting cannot be read.
-fn shown_on_home(app: &App, privacy: &Privacy, state: &State, account: &str, file: &FileRecord) -> bool {
-    if file.account != account || file.status != FileStatus::Active || state.is_retired(account, &file.space) {
-        return false;
-    }
-    // The space and its parents, with their labels.
-    let mut chain = vec![file.space.clone()];
-    let mut names = vec![file.space.clone()];
-    let mut cursor = file.space.clone();
-    loop {
-        let Some(space) = state.spaces.get(&(account.to_string(), cursor.clone())) else { break };
-        names.extend(space.label.clone());
-        match &space.parent {
-            Some(parent) if !chain.contains(parent) => {
-                // Too deep to be checked in full: keep it off.
-                if chain.len() >= 32 {
-                    return false;
-                }
-                chain.push(parent.clone());
-                names.push(parent.clone());
-                cursor = parent.clone();
-            }
-            _ => break,
-        }
-    }
-    !app.guard.covers(&chain)
-        && !names.iter().any(|n| privacy.space(n) || privacy.text(n))
-        && !std::iter::once(&file.name).chain(file.note.iter()).any(|t| privacy.text(t))
-}
-
-/// The active files of the account that may appear on the home page.
-fn home_files<'a>(app: &App, state: &'a State, account: &str) -> Vec<&'a FileRecord> {
-    let Ok(privacy) = Privacy::load(&app.accounts_dir) else { return Vec::new() };
-    state.files.values().filter(|f| shown_on_home(app, &privacy, state, account, f)).collect()
+/// The files of the account that its owner can read: what the home page may show.
+fn home_files<'a>(state: &'a State, account: &str) -> Vec<&'a FileRecord> {
+    state
+        .files
+        .values()
+        .filter(|f| f.account == account && f.status == FileStatus::Active && !state.is_retired(account, &f.space))
+        .collect()
 }
 
 /// Hash of the content a thumbnail is made from: the preview given at deposit, else the file.
@@ -264,8 +148,7 @@ fn with_db<T>(app: &App, account: &str, work: impl FnOnce(&Connection) -> rusqli
     work(&opened.get(&path)?.1).ok()
 }
 
-/// Removes what no longer belongs to a visible active file (retired, replaced, moved out of
-/// the home page).
+/// Removes what no longer belongs to an active file (retired or replaced).
 pub fn prune(app: &App, account: &str, state: &State) {
     if !account_dir(app, account).join("derive.db").exists() {
         return;
@@ -278,7 +161,7 @@ pub fn prune(app: &App, account: &str, state: &State) {
         if stored.is_empty() {
             return Ok(());
         }
-        let live: BTreeSet<&str> = home_files(app, state, account).into_iter().map(source).collect();
+        let live: BTreeSet<&str> = home_files(state, account).into_iter().map(source).collect();
         for gone in stored.iter().filter(|s| !live.contains(s.as_str())) {
             conn.execute("DELETE FROM thumbs WHERE source = ?1", [gone])?;
         }
@@ -456,7 +339,7 @@ pub fn render(bytes: &[u8]) -> Option<Vec<u8>> {
 fn visible_file(app: &App, account: &str, id: &str) -> Option<FileRecord> {
     let store = app.memory(account)?;
     let state = store.state().ok()?;
-    let file = home_files(app, &state, account).into_iter().find(|f| f.id == id)?.clone();
+    let file = home_files(&state, account).into_iter().find(|f| f.id == id)?.clone();
     Some(file)
 }
 
@@ -527,7 +410,7 @@ pub async fn thumb(AppState(app): AppState<App>, headers: HeaderMap, UrlPath(id)
 /// The "recent files" strip of the home page; empty when there is nothing to show.
 pub(crate) fn strip(app: &App, state: &State, account: &str, title: &str) -> String {
     prune(app, account, state);
-    let mut files = home_files(app, state, account);
+    let mut files = home_files(state, account);
     if files.is_empty() {
         return String::new();
     }
@@ -572,30 +455,5 @@ mod tests {
         assert!(!std::fs::read(&path).unwrap().starts_with(b"SQLite format 3"));
         assert!(open_with(&path, None).is_err());
         assert!(open_with(&path, Some("another one")).is_err());
-    }
-
-    #[test]
-    fn a_word_of_the_setting_is_found_whatever_its_case_and_accents() {
-        let privacy = Privacy::parse("# invented\nmétéore bleu\nespace: grenier\n").unwrap();
-        for text in ["Météore bleu", "METEORES-BLEUS.png", "me\u{301}te\u{301}ore_bleu", "mes finances", "Sante\u{301}"] {
-            assert!(privacy.text(text), "{text}");
-        }
-        for text in ["cellier", "bleu météore", "météore", "PS5 rendu.png"] {
-            assert!(!privacy.text(text), "{text}");
-        }
-        assert!(privacy.space("Grenier") && privacy.space("santé") && privacy.space("mes-finances"));
-        assert!(!privacy.space("cellier") && !privacy.space("grenier-nord"));
-    }
-
-    #[test]
-    fn a_setting_that_cannot_be_read_is_an_error() {
-        for bad in ["", "# only a comment", "météore\n---", "espace:"] {
-            assert!(Privacy::parse(bad).is_err(), "{bad:?}");
-        }
-        let dir = tempfile::tempdir().unwrap();
-        let accounts = dir.path().join("accounts");
-        assert!(Privacy::load(&accounts).is_ok());
-        std::fs::write(dir.path().join(PRIVACY_FILE), [0xff, 0xfe, 0x00]).unwrap();
-        assert!(Privacy::load(&accounts).is_err());
     }
 }

@@ -187,16 +187,13 @@ pub fn app_at(store: Store, public: bool, db_path: PathBuf) -> App {
         .parent()
         .map(std::path::Path::to_path_buf)
         .unwrap_or_else(crate::paths::data_dir);
-    let app = app_full(
+    app_full(
         store,
         public,
         db_path,
         Arc::new(SystemTpm),
         TpmPaths::from_env(&data),
-    );
-    // So that a deployment can check that its setting is read.
-    eprintln!("arcula: {}", derive::Privacy::report(&app.accounts_dir));
-    app
+    )
 }
 
 /// Application state with an injected TPM implementation, used by tests.

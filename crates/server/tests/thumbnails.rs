@@ -39,10 +39,9 @@ async fn fixture() -> Fixture {
     let app = arcula_server::router_at(store, false, path)
         .layer(axum::Extension(ConnectInfo(SocketAddr::from(([127, 0, 0, 1], 4242)))));
     let f = Fixture { dir, app, key, cookie, stranger };
-    for space in ["cellier", "sante", "finances", "grenier"] {
+    for space in ["cellier", "grenier"] {
         tool(&f, "space_create", json!({ "name": space })).await;
     }
-    tool(&f, "space_create", json!({ "name": "bilans", "parent": "sante" })).await;
     tool(&f, "space_create", json!({ "name": "malle", "parent": "grenier" })).await;
     f
 }
@@ -166,36 +165,22 @@ async fn images_and_pdfs_get_a_thumbnail_on_the_home_page() {
 }
 
 #[tokio::test]
-async fn health_and_money_never_show_on_the_home_page() {
+async fn the_owner_sees_the_recent_files_of_every_space() {
     let f = fixture().await;
-    std::fs::write(f.dir.path().join("private-home.txt"), "météore\nespace: grenier\n").unwrap();
     let png = picture("blue", "64x64");
-    let hidden = [
-        put(&f, "sante", "a.png", &png, json!({})).await,
-        put(&f, "bilans", "b.png", &png, json!({})).await,
-        put(&f, "finances", "c.png", &png, json!({})).await,
-        put(&f, "cellier", "Me\u{301}te\u{301}ore mars.png", &png, json!({})).await,
-        put(&f, "cellier", "d.png", &png, json!({ "note": "un MÉTÉORE inventé" })).await,
-        put(&f, "grenier", "e.png", &png, json!({})).await,
-        put(&f, "malle", "f.png", &png, json!({})).await,
+    let files = [
+        put(&f, "cellier", "a.png", &png, json!({})).await,
+        put(&f, "grenier", "b.png", &png, json!({})).await,
+        put(&f, "malle", "c.png", &png, json!({ "note": "essai inventé" })).await,
     ];
     let page = home(&f).await;
-    assert!(!page.contains("class=\"recent-files\""));
-    for id in &hidden {
-        assert!(!page.contains(id.as_str()));
-        assert_eq!(thumb(&f, id).await.0, StatusCode::NOT_FOUND);
+    for id in &files {
+        assert!(page.contains(&format!("/app/thumb/{id}?v=")));
+        assert!(is_webp(&thumb(&f, id).await.2));
+        let (status, _, body) = get(&f, &format!("/app/thumb/{id}"), Some(&f.stranger), None).await;
+        assert_eq!(status, StatusCode::NOT_FOUND);
+        assert!(!is_webp(&body));
     }
-}
-
-#[tokio::test]
-async fn an_unreadable_setting_shows_no_thumbnail() {
-    let f = fixture().await;
-    let id = put(&f, "cellier", "rendu.png", &picture("red", "64x64"), json!({})).await;
-    assert!(is_webp(&thumb(&f, &id).await.2));
-    std::fs::write(f.dir.path().join("private-home.txt"), [0xff, 0xfe]).unwrap();
-    assert!(!home(&f).await.contains("class=\"recent-files\""));
-    assert_eq!(thumb(&f, &id).await.0, StatusCode::NOT_FOUND);
-    assert_eq!(rows(&f), 0);
 }
 
 #[tokio::test]
