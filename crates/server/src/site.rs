@@ -686,7 +686,7 @@ const SHELL_CSS: &str = r#"
   .mem-main .recent-files h2 { margin: 0 0 .45rem; font-size: 1.25rem; line-height: 1.4; }
   .recent-files ul { list-style: none; margin: 0; padding: 0 0 .4rem; display: flex; gap: .6rem; overflow-x: auto; }
   .recent-files li { flex: 0 0 10rem; min-width: 0; }
-  .recent-files a { display: flex; flex-direction: column; gap: .3rem; text-decoration: none; color: inherit; }
+  .recent-files a { display: flex; flex-direction: column; align-items: stretch; gap: .3rem; text-decoration: none; color: inherit; }
   .recent-files img, .recent-files .file-kind { width: 10rem; height: 6.25rem; border-radius: .6rem; border: 1px solid color-mix(in srgb, currentColor 18%, transparent); box-sizing: border-box; }
   .recent-files img { object-fit: contain; }
   .recent-files .file-kind { display: flex; align-items: center; justify-content: center; font-weight: 600; opacity: .7; }
