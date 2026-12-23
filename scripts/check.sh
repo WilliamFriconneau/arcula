@@ -13,7 +13,7 @@ fi
 export CARGO_BUILD_JOBS="${CARGO_BUILD_JOBS:-2}"
 cargo test --locked
 cargo build --locked
-(cd scripts/e2e && npm ci --no-audit --no-fund && npx playwright install ${CI:+--with-deps} chromium)
+(cd scripts/e2e && npm ci --no-audit --no-fund && npx playwright install ${CI:+--with-deps} chromium ${CI:+webkit})
 node scripts/e2e/dashboards.mjs "${CARGO_TARGET_DIR:-target}/debug/scribe"
 node scripts/e2e/apps.mjs "${CARGO_TARGET_DIR:-target}/debug/scribe"
 node scripts/e2e/graphiques.mjs "${CARGO_TARGET_DIR:-target}/debug/scribe"
@@ -25,3 +25,5 @@ node scripts/e2e/lecture.mjs "${CARGO_TARGET_DIR:-target}/debug/scribe"
 node scripts/e2e/espaces.mjs "${CARGO_TARGET_DIR:-target}/debug/scribe"
 node scripts/e2e/recherche.mjs "${CARGO_TARGET_DIR:-target}/debug/scribe"
 node scripts/e2e/goals.mjs examples/apps/entrainement.app.html
+# WebKit (le moteur de Safari) est exigé en CI ; ailleurs, Chromium seul sauf demande contraire.
+REUNIONS_ENGINES="${REUNIONS_ENGINES:-${CI:+webkit,}chromium}" node scripts/e2e/reunions.mjs
