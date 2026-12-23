@@ -27,17 +27,12 @@ pub fn transcribe(
     let samples = samples(pcm).map_err(|e| format!("the audio cannot be read: {e}"))?;
     let seconds = samples.len() as f64 / RATE;
     if samples.iter().fold(0f32, |m, s| m.max(s.abs())) < SILENCE {
-        return Ok(Heard {
-            seconds,
-            segments: Vec::new(),
-        });
+        return Ok(Heard { seconds, segments: Vec::new() });
     }
     let model = model.to_str().ok_or("the model's path is not text")?;
     let context = WhisperContext::new_with_params(model, WhisperContextParameters::default())
         .map_err(|e| format!("the speech model cannot be read: {e}"))?;
-    let mut state = context
-        .create_state()
-        .map_err(|e| format!("whisper: {e}"))?;
+    let mut state = context.create_state().map_err(|e| format!("whisper: {e}"))?;
     let mut params = FullParams::new(SamplingStrategy::BeamSearch {
         beam_size: 5,
         patience: -1.0,
@@ -63,10 +58,7 @@ pub fn transcribe(
             text: s.to_string(),
         })
         .collect();
-    Ok(Heard {
-        seconds,
-        segments: clean(segments),
-    })
+    Ok(Heard { seconds, segments: clean(segments) })
 }
 
 fn samples(pcm: &Path) -> std::io::Result<Vec<f32>> {

@@ -16,10 +16,7 @@ fn servir(router: axum::Router) -> String {
     let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
     let port = listener.local_addr().unwrap().port();
     std::thread::spawn(move || {
-        let runtime = tokio::runtime::Builder::new_current_thread()
-            .enable_all()
-            .build()
-            .unwrap();
+        let runtime = tokio::runtime::Builder::new_current_thread().enable_all().build().unwrap();
         runtime.block_on(async move {
             listener.set_nonblocking(true).unwrap();
             let listener = tokio::net::TcpListener::from_std(listener).unwrap();
@@ -39,11 +36,9 @@ fn serveur() -> (arcula_server::App, String, String) {
     let hash = arcula_server::site::hash_password("correct-horse").unwrap();
     store.set_password("alice", &hash).unwrap();
     let app = arcula_server::app_at(store, false, path);
-    let base = servir(
-        arcula_server::router_with_app(app.clone()).layer(axum::Extension(
-            axum::extract::connect_info::ConnectInfo(SocketAddr::from(([127, 0, 0, 1], 0))),
-        )),
-    );
+    let base = servir(arcula_server::router_with_app(app.clone()).layer(axum::Extension(
+        axum::extract::connect_info::ConnectInfo(SocketAddr::from(([127, 0, 0, 1], 0))),
+    )));
     std::mem::forget(dir);
     (app, base, key)
 }
@@ -51,8 +46,9 @@ fn serveur() -> (arcula_server::App, String, String) {
 /// The person in their browser: they sign in, then answer the consent page.
 /// Returns the address the browser is sent back to.
 fn navigateur(url: &str, réponse: &[(&str, &str)]) -> String {
-    let agent =
-        ureq::Agent::new_with_config(ureq::config::Config::builder().max_redirects(0).build());
+    let agent = ureq::Agent::new_with_config(
+        ureq::config::Config::builder().max_redirects(0).build(),
+    );
     let url = url::Url::parse(url).unwrap();
     let base = url.origin().ascii_serialization();
     let demande: Vec<(String, String)> = url.query_pairs().into_owned().collect();
@@ -82,12 +78,7 @@ fn navigateur(url: &str, réponse: &[(&str, &str)]) -> String {
     let page = envoyer(
         "/authorize",
         &format!("arcula_csrf={csrf}"),
-        &[
-            ("_csrf", &csrf),
-            ("account", "alice"),
-            ("password", "correct-horse"),
-            ("code", ""),
-        ],
+        &[("_csrf", &csrf), ("account", "alice"), ("password", "correct-horse"), ("code", "")],
     );
     let session = cookie(&page, "arcula_session").unwrap();
     let csrf = cookie(&page, "arcula_csrf").unwrap();
@@ -136,24 +127,15 @@ fn un_non_est_un_non() {
     let (_app, base, _) = serveur();
     let demande = connexion::start(&base, RETOUR).unwrap();
     let retour = navigateur(&demande.url, &[("decision", "deny")]);
-    assert_eq!(
-        connexion::finish(&demande, &retour, NOW),
-        Err(Failure::Denied)
-    );
+    assert_eq!(connexion::finish(&demande, &retour, NOW), Err(Failure::Denied));
 }
 
 #[test]
 fn un_acces_sans_le_droit_de_deposer_n_est_pas_garde() {
     let (_app, base, _) = serveur();
     let demande = connexion::start(&base, RETOUR).unwrap();
-    let retour = navigateur(
-        &demande.url,
-        &[("decision", "allow"), ("scope_read", "yes")],
-    );
-    assert_eq!(
-        connexion::finish(&demande, &retour, NOW),
-        Err(Failure::NoDeposit)
-    );
+    let retour = navigateur(&demande.url, &[("decision", "allow"), ("scope_read", "yes")]);
+    assert_eq!(connexion::finish(&demande, &retour, NOW), Err(Failure::NoDeposit));
 }
 
 #[test]
@@ -162,16 +144,10 @@ fn la_reponse_d_une_autre_demande_est_refusee() {
     let une = connexion::start(&base, RETOUR).unwrap();
     let autre = connexion::start(&base, RETOUR).unwrap();
     let retour = navigateur(&une.url, &OUI);
-    assert_eq!(
-        connexion::finish(&autre, &retour, NOW),
-        Err(Failure::Mismatch)
-    );
+    assert_eq!(connexion::finish(&autre, &retour, NOW), Err(Failure::Mismatch));
     // The code is still good for the one that asked, and only once.
     assert!(connexion::finish(&une, &retour, NOW).is_ok());
-    assert_eq!(
-        connexion::finish(&une, &retour, NOW),
-        Err(Failure::Mismatch)
-    );
+    assert_eq!(connexion::finish(&une, &retour, NOW), Err(Failure::Mismatch));
 }
 
 #[test]
@@ -179,9 +155,7 @@ fn l_acces_se_renouvelle_avant_de_finir() {
     let (_app, base, _) = serveur();
     let access = connecté(&base);
     assert_eq!(connexion::renew(&access, false, NOW + 60), Ok(None));
-    let neuf = connexion::renew(&access, false, NOW + 3000)
-        .unwrap()
-        .unwrap();
+    let neuf = connexion::renew(&access, false, NOW + 3000).unwrap().unwrap();
     assert_ne!(neuf.bearer, access.bearer);
     assert_eq!(neuf.expires_at, NOW + 3000 + 3600);
     let forcé = connexion::renew(&neuf, true, NOW + 3001).unwrap().unwrap();
@@ -194,10 +168,7 @@ fn se_deconnecter_finit_l_acces_sur_le_serveur() {
     let access = connecté(&base);
     connexion::revoke(&access);
     assert_eq!(connexion::renew(&access, true, NOW), Err(Failure::Ended));
-    assert_eq!(
-        connexion::with_key(&base, &access.bearer),
-        Err(Failure::Key)
-    );
+    assert_eq!(connexion::with_key(&base, &access.bearer), Err(Failure::Key));
 }
 
 #[test]
@@ -209,19 +180,10 @@ fn le_serveur_dit_quel_compte_c_est() {
     assert_eq!(connexion::account(&clé).as_deref(), Ok("alice"));
     connexion::revoke(&access);
     assert_eq!(connexion::account(&access), Err(Failure::Key));
-    let loin = Access {
-        server: "http://127.0.0.1:1".into(),
-        ..clé.clone()
-    };
+    let loin = Access { server: "http://127.0.0.1:1".into(), ..clé.clone() };
     assert_eq!(connexion::account(&loin), Err(Failure::Unreachable));
     let site = servir(axum::Router::new().fallback(|| async { "<html>" }));
-    assert_eq!(
-        connexion::account(&Access {
-            server: site,
-            ..clé
-        }),
-        Err(Failure::NotScribe)
-    );
+    assert_eq!(connexion::account(&Access { server: site, ..clé }), Err(Failure::NotScribe));
 }
 
 #[test]
@@ -234,19 +196,10 @@ fn l_acces_suit_le_service_a_sa_nouvelle_adresse() {
         expires_at: NOW,
     };
     let neuf = connexion::moved(&ancien).unwrap();
-    assert_eq!(
-        neuf,
-        Access {
-            server: "https://scribe.loculus.dev".into(),
-            ..ancien
-        }
-    );
+    assert_eq!(neuf, Access { server: "https://scribe.loculus.dev".into(), ..ancien });
     // Once there, or anywhere else, it stays.
     assert_eq!(connexion::moved(&neuf), None);
-    let ailleurs = Access {
-        server: "https://scribe.example.net".into(),
-        ..neuf
-    };
+    let ailleurs = Access { server: "https://scribe.example.net".into(), ..neuf };
     assert_eq!(connexion::moved(&ailleurs), None);
 }
 
@@ -268,10 +221,7 @@ fn seul_le_mot_du_serveur_finit_un_acces() {
         let base = servir(axum::Router::new().fallback(move || async move {
             (axum::http::StatusCode::from_u16(statut).unwrap(), "<html>")
         }));
-        assert_eq!(
-            connexion::renew(&access(base), false, NOW),
-            Err(Failure::Server)
-        );
+        assert_eq!(connexion::renew(&access(base), false, NOW), Err(Failure::Server));
     }
 }
 
@@ -283,14 +233,8 @@ fn une_cle_dit_ce_qui_ne_va_pas() {
     assert_eq!(access.bearer, key);
     assert_eq!(connexion::renew(&access, false, NOW), Ok(None));
     assert_eq!(connexion::with_key(&base, "mauvaise"), Err(Failure::Key));
-    assert_eq!(
-        connexion::with_key("http://127.0.0.1:1", "k"),
-        Err(Failure::Unreachable)
-    );
-    assert_eq!(
-        connexion::with_key("http://scribe.example.net", "k"),
-        Err(Failure::Address)
-    );
+    assert_eq!(connexion::with_key("http://127.0.0.1:1", "k"), Err(Failure::Unreachable));
+    assert_eq!(connexion::with_key("http://scribe.example.net", "k"), Err(Failure::Address));
     assert_eq!(connexion::with_key("", "k"), Err(Failure::Address));
 
     let dictée = servir(axum::Router::new().fallback(|| async {
@@ -299,10 +243,7 @@ fn une_cle_dit_ce_qui_ne_va_pas() {
             axum::Json(json!({ "error": { "code": "dictation_only", "message": "x" } })),
         )
     }));
-    assert_eq!(
-        connexion::with_key(&dictée, "lv_x"),
-        Err(Failure::DictationOnly)
-    );
+    assert_eq!(connexion::with_key(&dictée, "lv_x"), Err(Failure::DictationOnly));
 
     // A site that is not a Scribe server, whether it says 200 or 404.
     for statut in [200u16, 404] {
@@ -310,10 +251,7 @@ fn une_cle_dit_ce_qui_ne_va_pas() {
             (axum::http::StatusCode::from_u16(statut).unwrap(), "<html>")
         }));
         assert_eq!(connexion::with_key(&site, "k"), Err(Failure::NotScribe));
-        assert_eq!(
-            connexion::start(&site, RETOUR).err(),
-            Some(Failure::NotScribe)
-        );
+        assert_eq!(connexion::start(&site, RETOUR).err(), Some(Failure::NotScribe));
     }
 }
 
@@ -321,11 +259,7 @@ fn une_cle_dit_ce_qui_ne_va_pas() {
 fn chaque_audio_dit_ou_il_en_est() {
     let (app, base, key) = serveur();
     let dossiers = tempfile::tempdir().unwrap();
-    let config = Config {
-        server: base,
-        key: key.clone(),
-        outbox: dossiers.path().join("outbox"),
-    };
+    let config = Config { server: base, key: key.clone(), outbox: dossiers.path().join("outbox") };
     let outbox = Outbox::open(&config.outbox).unwrap();
     let garder = |titre: &str, quand: i64| {
         let audio = dossiers.path().join("a.wav");
@@ -336,51 +270,27 @@ fn chaque_audio_dit_ou_il_en_est() {
     garder("Deux", NOW + 1);
     garder("Trois", NOW + 2);
     let états = || -> Vec<(String, &'static str, String)> {
-        bridge::items(&outbox)
-            .into_iter()
-            .map(|i| (i.title, i.state, i.reason))
-            .collect()
+        bridge::items(&outbox).into_iter().map(|i| (i.title, i.state, i.reason)).collect()
     };
     assert_eq!(états()[0], ("Trois".into(), "waiting", String::new()));
 
     // A wrong key is said at the first refusal, not at the fifth.
-    let mauvaise = Config {
-        server: config.server.clone(),
-        key: "x".into(),
-        outbox: config.outbox.clone(),
-    };
+    let mauvaise = Config { server: config.server.clone(), key: "x".into(), outbox: config.outbox.clone() };
     mauvaise.flush(NOW).unwrap();
     assert_eq!(états()[2], ("Une".into(), "refused", "unauthorized".into()));
 
     assert_eq!(config.flush(NOW + 3).unwrap(), 0);
     assert_eq!(états()[1], ("Deux".into(), "transcribing", String::new()));
-    assert_eq!(
-        config.follow().unwrap(),
-        3,
-        "the server still works on them"
-    );
+    assert_eq!(config.follow().unwrap(), 3, "the server still works on them");
 
     let tâche = |titre: &str| {
-        outbox
-            .sent()
-            .into_iter()
-            .find(|e| e.title == titre)
-            .unwrap()
-            .task_id
-            .unwrap()
+        outbox.sent().into_iter().find(|e| e.title == titre).unwrap().task_id.unwrap()
     };
     {
         let store = app.store.lock().unwrap();
+        store.voice_task_set_status(&tâche("Une"), "done", None, Some("n1")).unwrap();
         store
-            .voice_task_set_status(&tâche("Une"), "done", None, Some("n1"))
-            .unwrap();
-        store
-            .voice_task_set_status(
-                &tâche("Deux"),
-                "error",
-                Some("aucune parole détectée"),
-                None,
-            )
+            .voice_task_set_status(&tâche("Deux"), "error", Some("aucune parole détectée"), None)
             .unwrap();
         store
             .voice_task_set_status(&tâche("Trois"), "error", Some("moteur absent"), None)

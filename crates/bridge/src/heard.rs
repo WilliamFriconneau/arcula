@@ -54,9 +54,7 @@ fn made_up(line: &str) -> bool {
 fn sound(line: &str) -> bool {
     [('[', ']'), ('(', ')'), ('*', '*'), ('♪', '♪')]
         .iter()
-        .any(|(open, close)| {
-            line.starts_with(*open) && line.ends_with(*close) && line.matches(*close).count() <= 2
-        })
+        .any(|(open, close)| line.starts_with(*open) && line.ends_with(*close) && line.matches(*close).count() <= 2)
 }
 
 /// The segments worth writing: no silence turned into words, no line without
@@ -64,11 +62,7 @@ fn sound(line: &str) -> bool {
 pub fn clean(segments: Vec<Segment>) -> Vec<Segment> {
     let mut out: Vec<Segment> = Vec::new();
     for mut segment in segments {
-        segment.text = segment
-            .text
-            .split_whitespace()
-            .collect::<Vec<_>>()
-            .join(" ");
+        segment.text = segment.text.split_whitespace().collect::<Vec<_>>().join(" ");
         if !segment.text.chars().any(char::is_alphanumeric)
             || made_up(&segment.text)
             || sound(&segment.text)
@@ -113,30 +107,18 @@ mod tests {
 
     #[test]
     fn what_a_model_makes_up_on_a_silence_is_not_written() {
-        assert!(said(&[
-            "Sous-titrage Société Radio-Canada",
-            " . . . ",
-            "Merci d'avoir regardé cette vidéo !"
-        ])
-        .is_empty());
+        assert!(said(&["Sous-titrage Société Radio-Canada", " . . . ", "Merci d'avoir regardé cette vidéo !"]).is_empty());
         assert_eq!(
             said(&["Penser à vérifier les sous-titres du film."]),
             ["Penser à vérifier les sous-titres du film."]
         );
-        assert_eq!(
-            said(&["[Musique]", "(rires)", "*toux*", "Oui (enfin, presque)."]),
-            ["Oui (enfin, presque)."]
-        );
+        assert_eq!(said(&["[Musique]", "(rires)", "*toux*", "Oui (enfin, presque)."]), ["Oui (enfin, presque)."]);
     }
 
     #[test]
     fn a_line_said_in_a_loop_is_kept_once_and_lasts_as_long() {
         let loops = (0..4)
-            .map(|i| Segment {
-                start: f64::from(i),
-                end: f64::from(i) + 1.0,
-                text: " On y va. ".into(),
-            })
+            .map(|i| Segment { start: f64::from(i), end: f64::from(i) + 1.0, text: " On y va. ".into() })
             .collect();
         let kept = clean(loops);
         assert_eq!(kept.len(), 1);
@@ -147,10 +129,7 @@ mod tests {
     #[test]
     fn the_time_is_readable_beyond_an_hour() {
         assert_eq!(clock(247.9), "04:07");
-        assert_eq!(
-            clock(3847.0).split(':').collect::<Vec<_>>(),
-            ["1", "04", "07"]
-        );
+        assert_eq!(clock(3847.0).split(':').collect::<Vec<_>>(), ["1", "04", "07"]);
         assert_eq!(clock(-1.0), "00:00");
     }
 }

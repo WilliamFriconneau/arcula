@@ -254,10 +254,7 @@ impl Outbox {
     pub fn remove(&self, id: &str) -> std::io::Result<()> {
         // An id is a name the outbox gave, never a way out of its folder.
         if id.is_empty() || !id.bytes().all(|b| b.is_ascii_alphanumeric() || b == b'-') {
-            return Err(std::io::Error::new(
-                std::io::ErrorKind::InvalidInput,
-                "not an item",
-            ));
+            return Err(std::io::Error::new(std::io::ErrorKind::InvalidInput, "not an item"));
         }
         for path in [
             self.queue_dir().join(format!("{id}.json")),

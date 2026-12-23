@@ -19,9 +19,7 @@ const MOT_DE_PASSE: &str = "correct-horse";
 const PHRASE: &str = "Bonjour la réunion de test";
 
 fn main() {
-    let sortie = std::env::args()
-        .nth(1)
-        .expect("the file to write the address in");
+    let sortie = std::env::args().nth(1).expect("the file to write the address in");
     let dossier = tempfile::tempdir().unwrap();
     let base = dossier.path().join("arcula.db");
     let store = Store::open(&base).unwrap();
@@ -32,9 +30,10 @@ fn main() {
     let app = arcula_server::app_at(store, false, base);
     let scribe = servir(
         arcula_server::router_with_app(app.clone())
-            .layer(axum::Extension(axum::extract::connect_info::ConnectInfo(
-                SocketAddr::from(([127, 0, 0, 1], 0)),
-            )))
+            .layer(axum::Extension(axum::extract::connect_info::ConnectInfo(SocketAddr::from((
+                [127, 0, 0, 1],
+                0,
+            )))))
             .layer(axum::middleware::from_fn(
                 |request: axum::extract::Request, next: axum::middleware::Next| async {
                     if request.method() == axum::http::Method::PUT {
@@ -85,10 +84,7 @@ fn servir(router: axum::Router) -> String {
     let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
     let port = listener.local_addr().unwrap().port();
     std::thread::spawn(move || {
-        let runtime = tokio::runtime::Builder::new_current_thread()
-            .enable_all()
-            .build()
-            .unwrap();
+        let runtime = tokio::runtime::Builder::new_current_thread().enable_all().build().unwrap();
         runtime.block_on(async move {
             listener.set_nonblocking(true).unwrap();
             let listener = tokio::net::TcpListener::from_std(listener).unwrap();
