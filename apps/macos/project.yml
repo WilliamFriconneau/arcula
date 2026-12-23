@@ -11,6 +11,9 @@ settings:
     PRODUCT_NAME: Loculus Scribe
     MARKETING_VERSION: "0.1.1"
     CURRENT_PROJECT_VERSION: "0"
+    # The Rust core is built for this Mac only (Apple silicon): a newer Xcode
+    # would also link an Intel slice, for which there is no library.
+    ARCHS: arm64
 targets:
   Loculus Scribe:
     type: application

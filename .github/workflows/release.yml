@@ -31,7 +31,7 @@ jobs:
       matrix:
         include:
           - { os: ubuntu-24.04, target: x86_64-linux, ext: tar.gz }
-          - { os: macos-latest, target: aarch64-macos, ext: tar.gz }
+          - { os: [self-hosted, macOS, xcode-27, scribe], target: aarch64-macos, ext: tar.gz }
           - { os: windows-latest, target: x86_64-windows, ext: zip }
     runs-on: ${{ matrix.os }}
     timeout-minutes: 60
@@ -94,3 +94,8 @@ jobs:
           GH_TOKEN: ${{ github.token }}
         run: |
           gh release upload "$GITHUB_REF_NAME" "$ASSET" "$ASSET.sha256" --clobber --repo "$GITHUB_REPOSITORY"
+      # The project's runner keeps its folder from one job to the next, on a
+      # small disk.
+      - name: Free the disk
+        if: always() && runner.environment == 'self-hosted'
+        run: rm -rf target
