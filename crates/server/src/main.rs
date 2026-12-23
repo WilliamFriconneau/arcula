@@ -277,9 +277,15 @@ enum KeyCmd {
     },
 }
 
-fn main() -> Result<(), Box<dyn std::error::Error>> {
+fn main() -> Result<std::process::ExitCode, Box<dyn std::error::Error>> {
+    // The confined helper of the thumbnails: before any thread or any option.
+    let mut args = std::env::args_os().skip(1);
+    if args.next().is_some_and(|first| first == arcula_server::derive::SANDBOX_ARG) {
+        return Ok(arcula_server::derive::sandbox_main(args.collect()));
+    }
     let cli = Cli::parse();
-    run(cli)
+    run(cli)?;
+    Ok(std::process::ExitCode::SUCCESS)
 }
 
 #[tokio::main]

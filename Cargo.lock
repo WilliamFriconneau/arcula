@@ -133,7 +133,7 @@ dependencies = [
 
 [[package]]
 name = "arcula-core"
-version = "0.1.64"
+version = "0.1.65"
 dependencies = [
  "im",
  "rusqlite",
@@ -147,7 +147,7 @@ dependencies = [
 
 [[package]]
 name = "arcula-server"
-version = "0.1.64"
+version = "0.1.65"
 dependencies = [
  "arcula-core",
  "argon2 0.5.3",
@@ -162,10 +162,13 @@ dependencies = [
  "hmac 0.12.1",
  "http-body-util",
  "hyper-util",
+ "landlock",
+ "libc",
  "pulldown-cmark",
  "qrcode",
  "rpassword",
  "rusqlite",
+ "seccompiler",
  "serde",
  "serde_json",
  "sha1 0.10.7",
@@ -421,7 +424,7 @@ dependencies = [
 
 [[package]]
 name = "bridge"
-version = "0.1.64"
+version = "0.1.65"
 dependencies = [
  "arcula-core",
  "arcula-server",
@@ -440,7 +443,7 @@ dependencies = [
 
 [[package]]
 name = "bridge-ffi"
-version = "0.1.64"
+version = "0.1.65"
 dependencies = [
  "bridge",
  "serde_json",
@@ -1040,6 +1043,26 @@ dependencies = [
  "sec1",
  "subtle",
  "zeroize",
+]
+
+[[package]]
+name = "enumflags2"
+version = "0.7.12"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "1027f7680c853e056ebcec683615fb6fbbc07dbaa13b4d5d9442b146ded4ecef"
+dependencies = [
+ "enumflags2_derive",
+]
+
+[[package]]
+name = "enumflags2_derive"
+version = "0.7.12"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "67c78a4d8fdf9953a5c9d458f9efe940fd97a0cab0941c075a813ac594733827"
+dependencies = [
+ "proc-macro2",
+ "quote",
+ "syn 2.0.119",
 ]
 
 [[package]]
@@ -1743,6 +1766,17 @@ dependencies = [
 ]
 
 [[package]]
+name = "landlock"
+version = "0.4.8"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "03795bb5dba9d001e861618f7301289e3ad0bb146d0a8192ff5fd8b06d069087"
+dependencies = [
+ "enumflags2",
+ "libc",
+ "thiserror 2.0.21",
+]
+
+[[package]]
 name = "lazy_static"
 version = "1.5.1"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -1750,9 +1784,9 @@ checksum = "20870f649af7073d53e38067b2a84312175d56ea15217e1b15bc83506ec50afb"
 
 [[package]]
 name = "libc"
-version = "0.2.191"
+version = "0.2.192"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "65cd87c9a6d60536580b316ad985726104730a5151c99845f2490428ef91240a"
+checksum = "8cccbe505377e09edd634cc071be482879f2a2c6e8503a71693da34dba924308"
 
 [[package]]
 name = "libsqlite3-sys"
@@ -2547,6 +2581,15 @@ dependencies = [
  "hybrid-array",
  "subtle",
  "zeroize",
+]
+
+[[package]]
+name = "seccompiler"
+version = "0.5.0"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "a4ae55de56877481d112a559bbc12667635fdaf5e005712fd4e2b2fa50ffc884"
+dependencies = [
+ "libc",
 ]
 
 [[package]]

@@ -63,6 +63,7 @@ pub fn tools() -> Vec<Value> {
             json!({
                 "space": { "type": "string" }, "name": { "type": "string" }, "base64": { "type": "string" },
                 "mime": { "type": "string" }, "note": { "type": "string" },
+                "preview": { "type": "string", "description": "Optional image (PNG, JPEG or WebP, base64, 2 MB maximum) shown as the thumbnail of a file that has none of its own." },
                 "replace": { "type": "boolean" }, "as_new": { "type": "boolean" }, "if_absent": { "type": "boolean" }
             }),
             &["space", "name", "base64"],
@@ -145,23 +146,23 @@ pub fn read_blob(app: &App, account: &str, sha: &str) -> Result<Vec<u8>, Fail> {
 /// versions of each name.
 fn kept_hashes(state: &State, account: &str) -> BTreeSet<String> {
     let mut kept = BTreeSet::new();
+    let keep = |file: &FileRecord, kept: &mut BTreeSet<String>| {
+        kept.insert(file.sha256.clone());
+        kept.extend(file.preview.clone());
+    };
     let mut by_name: std::collections::BTreeMap<(&str, &str), Vec<&FileRecord>> = Default::default();
     for file in state.files.values().filter(|f| f.account == account) {
         match file.status {
-            FileStatus::Active => {
-                kept.insert(file.sha256.clone());
-            }
+            FileStatus::Active => keep(file, &mut kept),
             FileStatus::Superseded => by_name.entry((&file.space, &file.name)).or_default().push(file),
-            FileStatus::Retired => {
-                // A retired file keeps its content: nothing is erased on a retirement.
-                kept.insert(file.sha256.clone());
-            }
+            // A retired file keeps its content: nothing is erased on a retirement.
+            FileStatus::Retired => keep(file, &mut kept),
         }
     }
     for (_, mut versions) in by_name {
         versions.sort_by_key(|f| std::cmp::Reverse(f.seq));
         for file in versions.into_iter().take(KEPT_VERSIONS) {
-            kept.insert(file.sha256.clone());
+            keep(file, &mut kept);
         }
     }
     kept
@@ -177,8 +178,10 @@ fn free_dropped(dir: &std::path::Path, state: &State, account: &str, space: &str
         .collect();
     versions.sort_by_key(|f| std::cmp::Reverse(f.seq));
     for file in versions.into_iter().skip(KEPT_VERSIONS) {
-        if valid_sha(&file.sha256) && !kept.contains(&file.sha256) {
-            let _ = std::fs::remove_file(blob_path(dir, &file.sha256));
+        for sha in std::iter::once(&file.sha256).chain(file.preview.as_ref()) {
+            if valid_sha(sha) && !kept.contains(sha) {
+                let _ = std::fs::remove_file(blob_path(dir, sha));
+            }
         }
     }
 }
@@ -289,14 +292,33 @@ fn run(app: &App, auth: &KeyAuth, name: &str, args: &Value) -> Result<Value, Fai
             } else {
                 None
             };
+            let preview = match text("preview") {
+                Some(encoded) => {
+                    let image = base64::engine::general_purpose::STANDARD
+                        .decode(encoded)
+                        .map_err(|_| ("invalid_argument", "preview : base64 invalide".to_string()))?;
+                    let picture = matches!(crate::derive::sniff(&image), Some(k) if k != crate::derive::Kind::Pdf);
+                    if image.len() > crate::derive::MAX_PREVIEW || !picture {
+                        return fail("invalid_argument", "preview : image PNG, JPEG ou WebP de 2 Mo au plus");
+                    }
+                    Some((format!("{:x}", Sha256::digest(&image)), image))
+                }
+                None => None,
+            };
             let dir = blobs_dir(app, &account)?;
             write_blob(&dir, &sha, &bytes)?;
+            if let Some((preview_sha, image)) = &preview {
+                write_blob(&dir, preview_sha, image)?;
+            }
             let id = uuid::Uuid::new_v4().simple().to_string();
             let mime = text("mime").unwrap_or("application/octet-stream");
             let now = arcula_core::now();
             let mut payload = json!({
                 "id": id, "name": file_name, "mime": mime, "size": bytes.len(), "sha256": sha,
             });
+            if let Some((preview_sha, _)) = &preview {
+                payload["preview"] = json!(preview_sha);
+            }
             if let Some(note) = text("note") {
                 payload["note"] = json!(note);
             }
@@ -316,6 +338,7 @@ fn run(app: &App, auth: &KeyAuth, name: &str, args: &Value) -> Result<Value, Fai
             let fresh = store.state().map_err(internal)?;
             if replaces.is_some() {
                 free_dropped(&dir, &fresh, &account, space, file_name);
+                crate::derive::prune(app, &account, &fresh);
             }
             let file = fresh
                 .files
@@ -402,6 +425,7 @@ fn run(app: &App, auth: &KeyAuth, name: &str, args: &Value) -> Result<Value, Fai
                 }])
                 .map_err(internal)?;
             let fresh = store.state().map_err(internal)?;
+            crate::derive::prune(app, &account, &fresh);
             let file = fresh.files.get(&(account, space, id)).ok_or(("internal_error", "fichier absent".to_string()))?;
             Ok(info(file))
         }

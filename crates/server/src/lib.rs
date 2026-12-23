@@ -14,6 +14,7 @@ mod words;
 pub mod dedup;
 pub mod daily;
 pub mod db;
+pub mod derive;
 pub mod compat;
 pub mod guard;
 pub mod health;
@@ -186,13 +187,16 @@ pub fn app_at(store: Store, public: bool, db_path: PathBuf) -> App {
         .parent()
         .map(std::path::Path::to_path_buf)
         .unwrap_or_else(crate::paths::data_dir);
-    app_full(
+    let app = app_full(
         store,
         public,
         db_path,
         Arc::new(SystemTpm),
         TpmPaths::from_env(&data),
-    )
+    );
+    // So that a deployment can check that its setting is read.
+    eprintln!("arcula: {}", derive::Privacy::report(&app.accounts_dir));
+    app
 }
 
 /// Application state with an injected TPM implementation, used by tests.
@@ -305,6 +309,7 @@ pub fn router_with_app(app: App) -> Router {
         .route("/join", get(site::join_page).post(site::join_submit))
         .route("/logout", post(site::logout))
         .route("/app", get(site::app_home))
+        .route("/app/thumb/{id}", get(derive::thumb))
         .route("/app/new", get(site::new_note_page).post(site::new_note_save))
         .route("/app/validate", get(setup::setup_page).post(setup::setup_save))
         .route("/aide", get(site::help_page))
@@ -464,7 +469,7 @@ async fn ensure_csrf_cookie(State(app): State<App>, request: Request, next: Next
     let has_csrf = cookies.contains("arcula_csrf=");
     let mut response = next.run(request).await;
     // A static file is the same for everyone: no personal cookie on a response caches may keep.
-    if is_public_asset(&response) {
+    if is_public_asset(&response) || response.extensions().get::<derive::PrivateRevalidate>().is_some() {
         return response;
     }
     let response_sets_csrf = response
@@ -513,7 +518,7 @@ fn text_like(_: StatusCode, _: axum::http::Version, headers: &HeaderMap, _: &axu
 
 async fn no_store(request: axum::extract::Request, next: Next) -> Response {
     let mut response = next.run(request).await;
-    if is_public_asset(&response) {
+    if is_public_asset(&response) || response.extensions().get::<derive::PrivateRevalidate>().is_some() {
         return response;
     }
     response.headers_mut().insert(
