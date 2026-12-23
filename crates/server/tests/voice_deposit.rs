@@ -506,3 +506,26 @@ async fn une_memoire_verrouillee_attend_sans_bloquer_la_file() {
     assert_eq!(statut, axum::http::StatusCode::OK);
     assert!(html.contains(PAROLE));
 }
+
+/// Une tâche restée « en cours » à l'arrêt du serveur repart au démarrage.
+#[tokio::test]
+async fn une_tache_interrompue_repart_au_demarrage() {
+    let (_dir, app, router, clé) = instance();
+    let (port, _) = moteur_factice().await;
+    moteur_du_compte(&router, &clé, port).await;
+    let tâche = deposer(&router, &clé, "Réunion").await;
+    app.store.lock().unwrap().voice_task_set_status(&tâche, "running", None, None).unwrap();
+
+    arcula_server::voice::spawn_worker(app.clone());
+
+    let mut statut = Value::Null;
+    for _ in 0..100 {
+        let (_, résultat) = appel(&router, &clé, "GET", &format!("/voice/task/{tâche}"), Value::Null).await;
+        statut = résultat["status"].clone();
+        if statut == "done" {
+            break;
+        }
+        tokio::time::sleep(std::time::Duration::from_millis(100)).await;
+    }
+    assert_eq!(statut, "done");
+}

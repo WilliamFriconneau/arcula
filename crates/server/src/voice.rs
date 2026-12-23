@@ -973,6 +973,11 @@ fn note_body(task: &VoiceTask, segments: &[(f64, f64, String)], engine_label: &s
 /// Le travailleur : une tâche à la fois, en tâche de fond, reprise après
 /// redémarrage (les tâches `running` orphelines repartent en file).
 pub fn spawn_worker(app: App) {
+    // Avant le premier pas : ce qui est « en cours » ici vient d'un arrêt.
+    let requeued = app.store.lock().unwrap_or_else(|e| e.into_inner()).voice_tasks_requeue_running();
+    if let Err(e) = requeued {
+        eprintln!("voice: {e}");
+    }
     std::thread::Builder::new()
         .name("scribe-voix".to_string())
         .spawn(move || loop {
