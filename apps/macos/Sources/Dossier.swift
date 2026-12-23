@@ -17,6 +17,8 @@ struct NoteDuDossier: Decodable, Identifiable {
     let duration: String?
     /// Its audio is not transcribed yet.
     let waiting: Bool
+    /// A meeting the app recorded.
+    let recording: Bool
 
     var id: String { path }
     var fichier: URL { URL(fileURLWithPath: path) }
@@ -130,7 +132,6 @@ struct DossierView: View {
             }
             .toolbar {
                 ToolbarItemGroup(placement: .primaryAction) {
-                    if dossier.notes?.isEmpty == false { BoutonRéunion() }
                     if dossier.enCours > 0 {
                         ProgressView().controlSize(.small)
                     }
@@ -139,7 +140,7 @@ struct DossierView: View {
                     }
                     .help("Ouvrir le dossier dans le Finder")
                     .disabled(dossier.notes == nil)
-                    if dossier.notes?.isEmpty == false {
+                    if audios?.isEmpty == false {
                         Button("Choisir un fichier…", systemImage: "plus") { déposer() }
                             .help("Choisir un fichier audio")
                     }
@@ -161,7 +162,7 @@ struct DossierView: View {
 
     @ViewBuilder
     private var contenu: some View {
-        if let notes = dossier.notes {
+        if let notes = audios {
             if notes.isEmpty {
                 ChoisirUnFichier(suite: String(localized: "Scribe en fera une note écrite dans « \(nom) », sans rien envoyer hors de ce Mac.")) { déposer() }
             } else {
@@ -185,27 +186,12 @@ struct DossierView: View {
         }
     }
 
+    /// The meetings have their own page.
+    private var audios: [NoteDuDossier]? { dossier.notes?.filter { !$0.recording } }
+
     private func liste(_ notes: [NoteDuDossier]) -> some View {
         List(notes, selection: $dossier.choix) { note in
-            HStack(spacing: 10) {
-                VStack(alignment: .leading, spacing: 2) {
-                    Text(note.title).lineLimit(1).truncationMode(.middle)
-                    HStack(spacing: 8) {
-                        Text(note.date, format: .dateTime.day().month().year().hour().minute())
-                        if let durée = note.duration { Text(durée) }
-                        état(de: note)
-                    }
-                    .font(.callout)
-                    .foregroundStyle(.secondary)
-                }
-                Spacer(minLength: 8)
-                if modèle.ratées.contains(note.id) {
-                    Button("Réessayer") { modèle.réessayer(note.id) }
-                }
-                Button("Ouvrir la note") { dossier.ouvrir(note.fichier) }
-                    .accessibilityLabel("Ouvrir la note de \(note.title)")
-            }
-            .padding(.vertical, 2)
+            LigneNote(note: note)
         }
         .contextMenu(forSelectionType: NoteDuDossier.ID.self) { ids in
             let visées = notes.filter { ids.contains($0.id) }
@@ -224,6 +210,48 @@ struct DossierView: View {
         }
     }
 
+    private var nom: String {
+        FileManager.default.displayName(atPath: chemin)
+    }
+
+    private var échoué: Binding<Bool> {
+        Binding(get: { dossier.échec != nil }, set: { if !$0 { dossier.échec = nil } })
+    }
+
+    private func déposer() {
+        let audios = Audio.choisir()
+        if !audios.isEmpty { dossier.garder(audios) }
+    }
+}
+
+/// One note of the folder: its name, where it stands, and how to open it.
+struct LigneNote: View {
+    let note: NoteDuDossier
+    @EnvironmentObject private var dossier: Dossier
+    @EnvironmentObject private var modèle: Modèle
+
+    var body: some View {
+        HStack(spacing: 10) {
+            VStack(alignment: .leading, spacing: 2) {
+                Text(note.title).lineLimit(1).truncationMode(.middle)
+                HStack(spacing: 8) {
+                    Text(note.date, format: .dateTime.day().month().year().hour().minute())
+                    if let durée = note.duration { Text(durée) }
+                    état(de: note)
+                }
+                .font(.callout)
+                .foregroundStyle(.secondary)
+            }
+            Spacer(minLength: 8)
+            if modèle.ratées.contains(note.id) {
+                Button("Réessayer") { modèle.réessayer(note.id) }
+            }
+            Button("Ouvrir la note") { dossier.ouvrir(note.fichier) }
+                .accessibilityLabel("Ouvrir la note de \(note.title)")
+        }
+        .padding(.vertical, 2)
+    }
+
     @ViewBuilder
     private func état(de note: NoteDuDossier) -> some View {
         if note.waiting {
@@ -238,18 +266,5 @@ struct DossierView: View {
                 Text("En attente de transcription")
             }
         }
-    }
-
-    private var nom: String {
-        FileManager.default.displayName(atPath: chemin)
-    }
-
-    private var échoué: Binding<Bool> {
-        Binding(get: { dossier.échec != nil }, set: { if !$0 { dossier.échec = nil } })
-    }
-
-    private func déposer() {
-        let audios = Audio.choisir()
-        if !audios.isEmpty { dossier.garder(audios) }
     }
 }

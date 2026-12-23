@@ -8,7 +8,7 @@
 
 use base64::Engine;
 use serde::{Deserialize, Serialize};
-use serde_json::{Value, json};
+use serde_json::{json, Value};
 use sha2::{Digest, Sha256};
 
 use crate::upload::{self, DepositError, Reason, Scribe};
@@ -164,7 +164,11 @@ pub fn finish(pending: &Pending, callback: &str, now: i64) -> Result<Access, Fai
         return Err(Failure::Mismatch);
     }
     if let Some(error) = said("error") {
-        return Err(if error == "access_denied" { Failure::Denied } else { Failure::Server });
+        return Err(if error == "access_denied" {
+            Failure::Denied
+        } else {
+            Failure::Server
+        });
     }
     let code = said("code").ok_or(Failure::Mismatch)?;
     let (status, answer) = form(
@@ -260,7 +264,10 @@ pub fn revoke(access: &Access) {
 /// The same access at the service's present address; `None` when it is not
 /// one of its old ones.
 pub fn moved(access: &Access) -> Option<Access> {
-    (access.server == OLD_HOME).then(|| Access { server: HOME.into(), ..access.clone() })
+    (access.server == OLD_HOME).then(|| Access {
+        server: HOME.into(),
+        ..access.clone()
+    })
 }
 
 /// The account the access is for, as the server names it: the proof, too,
@@ -284,7 +291,10 @@ pub fn account(access: &Access) -> Result<String, Failure> {
         500.. | 429 => return Err(Failure::Server),
         _ => return Err(Failure::NotScribe),
     }
-    let answer: Value = response.body_mut().read_json().map_err(|_| Failure::NotScribe)?;
+    let answer: Value = response
+        .body_mut()
+        .read_json()
+        .map_err(|_| Failure::NotScribe)?;
     answer
         .pointer("/result/content/0/text")
         .and_then(Value::as_str)
@@ -306,7 +316,11 @@ fn read(server: &str, client_id: &str, answer: &Value, now: i64) -> Result<Acces
         bearer: text("access_token")?,
         client_id: Some(client_id.to_string()),
         refresh: Some(text("refresh_token")?),
-        expires_at: now + answer.get("expires_in").and_then(Value::as_i64).unwrap_or(0),
+        expires_at: now
+            + answer
+                .get("expires_in")
+                .and_then(Value::as_i64)
+                .unwrap_or(0),
     })
 }
 
@@ -324,7 +338,11 @@ fn failure_of(error: &DepositError) -> Failure {
 /// 244 bits from the system's own generator, in the 43 to 128 characters
 /// PKCE asks for.
 fn random() -> String {
-    format!("{}{}", uuid::Uuid::new_v4().simple(), uuid::Uuid::new_v4().simple())
+    format!(
+        "{}{}",
+        uuid::Uuid::new_v4().simple(),
+        uuid::Uuid::new_v4().simple()
+    )
 }
 
 fn form(url: &str, fields: &[(&str, &str)]) -> Result<(u16, Value), Failure> {
@@ -341,5 +359,8 @@ fn send(url: &str, mime: &str, body: &str) -> Result<(u16, Value), Failure> {
         .send(body.as_bytes())
         .map_err(|_| Failure::Unreachable)?;
     let status = response.status().as_u16();
-    Ok((status, response.body_mut().read_json().unwrap_or(Value::Null)))
+    Ok((
+        status,
+        response.body_mut().read_json().unwrap_or(Value::Null),
+    ))
 }

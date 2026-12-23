@@ -17,10 +17,9 @@ fn serveur_scribe() -> (arcula_server::App, String, String) {
     store.create_account("alice", None).unwrap();
     let key = store.create_key("alice", None).unwrap();
     let app = arcula_server::app_at(store, false, path);
-    let router = arcula_server::router_with_app(app.clone())
-        .layer(axum::Extension(axum::extract::connect_info::ConnectInfo(
-            SocketAddr::from(([127, 0, 0, 1], 0)),
-        )));
+    let router = arcula_server::router_with_app(app.clone()).layer(axum::Extension(
+        axum::extract::connect_info::ConnectInfo(SocketAddr::from(([127, 0, 0, 1], 0))),
+    ));
     let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
     let port = listener.local_addr().unwrap().port();
     std::thread::spawn(move || {
@@ -118,7 +117,11 @@ fn un_enregistrement_passe_par_la_meme_boite_que_le_depôt() {
     // Taken: the file leaves the recordings folder only once the outbox
     // holds it whole, and the entry says it is a recording.
     config
-        .take_recording(&chemin, "Enregistrement du 22 décembre 2026 à 12:31", 1_800_000_000)
+        .take_recording(
+            &chemin,
+            "Enregistrement du 22 décembre 2026 à 12:31",
+            1_800_000_000,
+        )
         .unwrap();
     assert!(!chemin.exists(), "the file is safe in the outbox now");
     let outbox = Outbox::open(&config.outbox).unwrap();
@@ -128,7 +131,8 @@ fn un_enregistrement_passe_par_la_meme_boite_que_le_depôt() {
     assert_eq!(queued[0].bytes, son.len() as u64);
     assert!(queued[0].recording, "the entry says: no original elsewhere");
     assert_eq!(
-        queued[0].title, "Enregistrement du 22 décembre 2026 à 12:31"
+        queued[0].title,
+        "Enregistrement du 22 décembre 2026 à 12:31"
     );
 
     // The screen says it too, the same way it says anything else.
@@ -151,7 +155,11 @@ fn un_enregistrement_arrive_au_serveur_comme_un_depôt() {
     let son = caf(3);
     let chemin = enregistrement(&enregistrements, NOM, &son);
     config
-        .take_recording(&chemin, "Enregistrement du 22 décembre 2026 à 12:31", 1_800_000_000)
+        .take_recording(
+            &chemin,
+            "Enregistrement du 22 décembre 2026 à 12:31",
+            1_800_000_000,
+        )
         .unwrap();
 
     // Sent like a deposit: one task on the server, whole, nothing cut.
@@ -181,9 +189,17 @@ fn le_serveur_coupe_pendant_l_enregistrement_ne_perd_rien() {
     let son = caf(3);
     let chemin = enregistrement(&enregistrements, NOM, &son);
     config_hors_ligne
-        .take_recording(&chemin, "Enregistrement du 22 décembre 2026 à 12:31", 1_800_000_000)
+        .take_recording(
+            &chemin,
+            "Enregistrement du 22 décembre 2026 à 12:31",
+            1_800_000_000,
+        )
         .unwrap();
-    assert_eq!(config_hors_ligne.flush(1_800_000_010).unwrap(), 1, "it waits");
+    assert_eq!(
+        config_hors_ligne.flush(1_800_000_010).unwrap(),
+        1,
+        "it waits"
+    );
 
     // The server comes back: the same flush empties the outbox.
     let config = Config {
@@ -211,14 +227,22 @@ fn la_boite_ne_prend_pas_deux_fois_le_même_nom() {
     };
     let chemin = enregistrement(&enregistrements, NOM, &caf(3));
     config
-        .take_recording(&chemin, "Enregistrement du 22 décembre 2026 à 12:31", 1_800_000_000)
+        .take_recording(
+            &chemin,
+            "Enregistrement du 22 décembre 2026 à 12:31",
+            1_800_000_000,
+        )
         .unwrap();
 
     // A leftover that outlived its taking: the outbox already holds this
     // name. It just goes, and no second entry appears.
     let chemin = enregistrement(&enregistrements, NOM, &caf(3));
     let pris = config
-        .take_recording(&chemin, "Enregistrement du 22 décembre 2026 à 12:31", 1_800_000_100)
+        .take_recording(
+            &chemin,
+            "Enregistrement du 22 décembre 2026 à 12:31",
+            1_800_000_100,
+        )
         .unwrap();
     assert!(!pris, "the outbox held it already");
     assert!(!chemin.exists());
@@ -261,13 +285,18 @@ fn en_mode_dossier_l_enregistrement_devient_une_note_une_seule_fois() {
     let son = caf(3);
     let chemin = enregistrement(&enregistrements, NOM, &son);
     dossier
-        .take_recording(&chemin, "Enregistrement du 22 décembre 2026 à 12:31", 1_800_000_000)
+        .take_recording(
+            &chemin,
+            "Enregistrement du 22 décembre 2026 à 12:31",
+            1_800_000_000,
+        )
         .unwrap();
     assert!(!chemin.exists(), "the file left once its note was whole");
     let notes = dossier.notes().unwrap();
     assert_eq!(notes.len(), 1);
     assert_eq!(notes[0].title, "Enregistrement du 22 décembre 2026 à 12:31");
     assert!(notes[0].audio.as_ref().unwrap().exists());
+    assert!(notes[0].recording, "the note itself says it is a meeting");
     assert!(
         enregistrements.join("pris").join(NOM).exists(),
         "a marker says it was taken"
@@ -277,7 +306,11 @@ fn en_mode_dossier_l_enregistrement_devient_une_note_une_seule_fois() {
     // goes, and the note is not written twice.
     let chemin = enregistrement(&enregistrements, NOM, &son);
     let pris = dossier
-        .take_recording(&chemin, "Enregistrement du 22 décembre 2026 à 12:31", 1_800_000_100)
+        .take_recording(
+            &chemin,
+            "Enregistrement du 22 décembre 2026 à 12:31",
+            1_800_000_100,
+        )
         .unwrap();
     assert!(!pris);
     assert!(!chemin.exists());

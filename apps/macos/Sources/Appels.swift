@@ -5,7 +5,6 @@
 
 import SwiftUI
 import AppKit
-import ServiceManagement
 import UserNotifications
 
 @MainActor
@@ -32,6 +31,13 @@ final class Appels: NSObject, ObservableObject {
             UNNotificationCategory(
                 identifier: Avis.catégorie,
                 actions: [UNNotificationAction(identifier: Avis.enregistrer, title: String(localized: "Enregistrer"))],
+                intentIdentifiers: []
+            ),
+            UNNotificationCategory(
+                identifier: Avis.catégorieAuto,
+                actions: [UNNotificationAction(
+                    identifier: Avis.annuler, title: String(localized: "Annuler l’enregistrement"), options: [.destructive]
+                )],
                 intentIdentifiers: []
             ),
         ])
@@ -67,8 +73,8 @@ final class Appels: NSObject, ObservableObject {
         if réunion.état != .repos {
             réunion.rattacher(app)
         } else if Préférences.automatique {
-            réunion.démarrer(app)
-            Avis.dire(String(localized: "Réunion \(app.nom) en cours d’enregistrement"))
+            // Its one notification comes once the recording really runs.
+            réunion.démarrer(app, seule: true)
         } else if Préférences.proposer {
             proposé = app
             Avis.proposer(app)
@@ -106,6 +112,8 @@ extension Appels: UNUserNotificationCenterDelegate {
             if geste == Avis.enregistrer {
                 // The call may be over since.
                 if let appel { réunion.démarrer(appel) }
+            } else if geste == Avis.annuler {
+                réunion.annuler()
             } else if geste == UNNotificationDefaultActionIdentifier {
                 NSApp.activate()
             }
@@ -124,6 +132,8 @@ extension Appels: UNUserNotificationCenterDelegate {
 enum Avis {
     nonisolated static let catégorie = "appel"
     nonisolated static let enregistrer = "enregistrer"
+    nonisolated static let catégorieAuto = "appel-enregistre"
+    nonisolated static let annuler = "annuler"
 
     static func proposer(_ app: AppDAppel) {
         envoyer(
@@ -132,8 +142,11 @@ enum Avis {
         )
     }
 
-    static func dire(_ titre: String) {
-        envoyer(titre, String(localized: "Prévenez les personnes présentes."), "")
+    static func enregistré(_ app: AppDAppel) {
+        envoyer(
+            String(localized: "Réunion \(app.nom) en cours d’enregistrement"),
+            String(localized: "Prévenez les personnes présentes."), catégorieAuto
+        )
     }
 
     static func retirer() {
@@ -202,6 +215,9 @@ struct MenuDeLaBarre: View {
         if réunion.état == .enregistre {
             if let app = réunion.app { Text("Réunion \(app.nom)") }
             Button("Arrêter l’enregistrement") { réunion.arrêter() }
+            if réunion.seule {
+                Button("Annuler l’enregistrement") { réunion.annuler() }
+            }
         } else {
             if let app = appels.appel { Text("Appel \(app.nom) en cours") }
             Button("Enregistrer une réunion") { réunion.démarrer(appels.appel) }
@@ -215,81 +231,5 @@ struct MenuDeLaBarre: View {
         SettingsLink { Text("Réglages…") }
         Divider()
         Button("Quitter Loculus Scribe") { NSApp.terminate(nil) }
-    }
-}
-
-/// The settings' page for the meetings.
-struct PageRéunions: View {
-    @EnvironmentObject private var modèle: Modèle
-    @AppStorage(Préférences.clefProposer) private var proposer = true
-    @AppStorage(Préférences.clefAutomatique) private var automatique = false
-    @AppStorage(Préférences.clefGarder) private var garder = false
-    @AppStorage(Préférences.clefBarre) private var barre = true
-    @AppStorage(Réglages.modeDossierSeul) private var dossierSeul = false
-    @State private var ignorées = Préférences.ignorées
-    @State private var ouverture = SMAppService.mainApp.status == .enabled
-
-    var body: some View {
-        Form {
-            Section {
-                Toggle("Proposer d’enregistrer quand un appel commence", isOn: $proposer)
-                Toggle("Enregistrer les appels automatiquement", isOn: $automatique)
-                LabeledContent("Apps surveillées") {
-                    Menu(surveillées) {
-                        ForEach(AppDAppel.toutes) { app in
-                            Toggle(app.nom, isOn: surveillée(app))
-                        }
-                    }
-                    .fixedSize()
-                }
-            } footer: {
-                Text("Scribe regarde quelle app utilise le micro, sans rien écouter. L’enregistrement s’arrête à la fin de l’appel, ou après 3 minutes de silence.")
-            }
-            Section {
-                Toggle("Afficher Scribe dans la barre des menus", isOn: $barre)
-                Toggle("Ouvrir Scribe à l’ouverture de session", isOn: $ouverture)
-                    .onChange(of: ouverture) { régler(ouverture) }
-            } footer: {
-                Text("Avec l’icône, Scribe reste ouvert quand vous fermez sa fenêtre et remarque vos appels.")
-            }
-            if dossierSeul {
-                Section {
-                    Toggle("Garder l’audio après la transcription", isOn: $garder)
-                    LabeledContent("Transcription sur ce Mac") { ÉtatDuModèle() }
-                } footer: {
-                    if modèle.état != .prêt {
-                        Text("Pour transcrire sur ce Mac, Scribe télécharge une fois son modèle de reconnaissance de la parole : \(Modèle.taille), depuis Hugging Face. Vos audios restent sur ce Mac.")
-                    }
-                }
-            } else {
-                Section {
-                } footer: {
-                    Text("La durée de conservation de l’audio se choisit dans les réglages de votre serveur.")
-                }
-            }
-        }
-    }
-
-    private var surveillées: String {
-        let n = AppDAppel.toutes.count - ignorées.count
-        return n == AppDAppel.toutes.count
-            ? String(localized: "Toutes") : String(localized: "\(n) sur \(AppDAppel.toutes.count)")
-    }
-
-    private func surveillée(_ app: AppDAppel) -> Binding<Bool> {
-        Binding {
-            !ignorées.contains(app.nom)
-        } set: { oui in
-            if oui { ignorées.remove(app.nom) } else { ignorées.insert(app.nom) }
-            Préférences.ignorées = ignorées
-        }
-    }
-
-    /// What the system answers is what shows, not what was asked.
-    private func régler(_ oui: Bool) {
-        let service = SMAppService.mainApp
-        guard oui != (service.status == .enabled) else { return }
-        if oui { try? service.register() } else { try? service.unregister() }
-        ouverture = service.status == .enabled
     }
 }

@@ -36,6 +36,7 @@ struct ScribeApp: App {
             Trousseau.effacer()
             Réglages.recommencer()
             UserDefaults.standard.removeObject(forKey: Page.choisie)
+            UserDefaults.standard.removeObject(forKey: Volet.choisi)
             try? FileManager.default.removeItem(atPath: Endroit.outbox)
             try? FileManager.default.removeItem(at: Endroit.enregistrements)
             Préférences.recommencer()
@@ -62,7 +63,7 @@ struct ScribeApp: App {
                 .environmentObject(modèle)
         }
         .windowResizability(.contentMinSize)
-        .defaultSize(width: 580, height: 600)
+        .defaultSize(width: 720, height: 600)
         .commands {
             CommandGroup(replacing: .newItem) {
                 CommandesFichier(session: session, envoi: envoi, dossier: dossier, réunion: réunion)
@@ -253,10 +254,8 @@ struct RootView: View {
         Group {
             if !faits {
                 Accueil()
-            } else if dossierSeul {
-                DossierView()
             } else {
-                ServeurView()
+                Principale()
             }
         }
         // The microphone was refused: the way to change the answer, in words.
@@ -274,7 +273,7 @@ struct RootView: View {
             Text(réunion.échec?.détail ?? "")
         }
         // The first screen shows its three places at once.
-        .frame(minWidth: 520, maxWidth: .infinity, minHeight: faits ? 420 : 580, maxHeight: .infinity)
+        .frame(minWidth: faits ? 680 : 520, maxWidth: .infinity, minHeight: faits ? 420 : 580, maxHeight: .infinity)
         #if DEBUG
         .onAppear {
             // The trial looks at both appearances on one machine.
@@ -355,47 +354,31 @@ struct CommandesFichier: View {
     }
 }
 
-/// The empty screen of both modes: a meeting to record, or an audio to drop.
+/// The empty screen of both modes: an audio to drop.
 struct ChoisirUnFichier: View {
-    @EnvironmentObject private var réunion: Réunion
     let suite: String
     /// One main action at a time: not when something else comes first.
     var principale = true
     let choisir: () -> Void
 
     var body: some View {
-        if réunion.état == .enregistre {
-            // Nothing to start nor to drop: the strip above has the one button.
-            ContentUnavailableView {
-                Label {
-                    Text("L’enregistrement est en cours").foregroundStyle(.primary)
-                } icon: {
-                    Image(systemName: "waveform")
-                }
-            } description: {
-                Text("La note sera faite quand vous l’arrêterez.")
+        ContentUnavailableView {
+            Label {
+                // The system greys this title, as if nothing could be done.
+                Text("Déposez un audio").foregroundStyle(.primary)
+            } icon: {
+                Image(systemName: "waveform")
             }
-        } else {
-            ContentUnavailableView {
-                Label {
-                    // The system greys this title, as if nothing could be done.
-                    Text("Enregistrez une réunion ou déposez un audio").foregroundStyle(.primary)
-                } icon: {
-                    Image(systemName: "waveform")
-                }
-            } description: {
-                Text(suite)
-                Text(Audio.formats)
-                    .font(.callout)
-            } actions: {
-                if principale {
-                    BoutonRéunion()
-                        .buttonStyle(.borderedProminent)
-                        .controlSize(.large)
-                } else {
-                    BoutonRéunion()
-                        .controlSize(.large)
-                }
+        } description: {
+            Text(suite)
+            Text(Audio.formats)
+                .font(.callout)
+        } actions: {
+            if principale {
+                Button("Choisir un fichier…", action: choisir)
+                    .buttonStyle(.borderedProminent)
+                    .controlSize(.large)
+            } else {
                 Button("Choisir un fichier…", action: choisir)
                     .controlSize(.large)
             }

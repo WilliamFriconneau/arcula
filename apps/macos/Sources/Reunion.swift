@@ -39,6 +39,8 @@ final class Réunion: ObservableObject {
     @Published private(set) var état = État.repos
     @Published private(set) var app: AppDAppel?
     @Published private(set) var début = Date()
+    /// Started by itself: it can be called off, and leaves nothing.
+    @Published private(set) var seule = false
     /// Recordings being turned into one audio: another meeting can start.
     @Published private(set) var enPréparation = 0
     /// The call's side gives nothing: said while it can still be mended.
@@ -77,7 +79,7 @@ final class Réunion: ObservableObject {
 
     // MARK: Start
 
-    func démarrer(_ app: AppDAppel? = nil) {
+    func démarrer(_ app: AppDAppel? = nil, seule: Bool = false) {
         guard état == .repos else { return }
         état = .ouverture
         Task {
@@ -88,6 +90,8 @@ final class Réunion: ObservableObject {
             }
             do {
                 try ouvrir(app)
+                self.seule = seule
+                if seule, let app { Avis.enregistré(app) }
             } catch {
                 état = .repos
                 échec = error as? Refus == .place
@@ -222,6 +226,17 @@ final class Réunion: ObservableObject {
         finie?(app)
     }
 
+    /// Called off: the recording stops and what it took is erased. No note.
+    func annuler() {
+        guard seule, let prise else { return }
+        fermer(prise)
+        try? FileManager.default.removeItem(at: prise.dossier)
+        Annonce.dire(String(localized: "Enregistrement annulé"))
+        let app = app
+        self.app = nil
+        finie?(app)
+    }
+
     /// The app quits: what is on the disk is whole, the next launch makes the
     /// note.
     func suspendre() {
@@ -237,6 +252,7 @@ final class Réunion: ObservableObject {
         prise.autres.finir()
         self.prise = nil
         sansAppel = false
+        seule = false
         état = .repos
     }
 
@@ -394,6 +410,9 @@ struct BandeauRéunion: View {
                         niveau("Moi", réunion.niveauMoi)
                         niveau("Les autres", réunion.niveauAutres)
                     }
+                }
+                if réunion.seule {
+                    Button("Annuler l’enregistrement") { réunion.annuler() }
                 }
                 Button("Arrêter", systemImage: "stop.fill") { réunion.arrêter() }
                     .accessibilityLabel("Arrêter l’enregistrement")

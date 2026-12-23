@@ -5,7 +5,7 @@
 
 use std::time::Duration;
 
-use serde_json::{Value, json};
+use serde_json::{json, Value};
 
 /// The biggest chunk one PUT takes, whatever the server says: a server that
 /// answers something wild does not pin the app's memory down.
@@ -85,7 +85,10 @@ pub(crate) fn address(typed: &str) -> Result<String, DepositError> {
     } else {
         format!("https://{base}")
     };
-    let refused = |message: String| DepositError { reason: Reason::Refused(0), message };
+    let refused = |message: String| DepositError {
+        reason: Reason::Refused(0),
+        message,
+    };
     if let Some(rest) = base.strip_prefix("http://") {
         let host = rest.split('/').next().unwrap_or("");
         let hostname = match host.strip_prefix('[') {
@@ -98,7 +101,9 @@ pub(crate) fn address(typed: &str) -> Result<String, DepositError> {
             )));
         }
     } else if !base.starts_with("https://") {
-        return Err(refused(format!("the address {base} must start with https://")));
+        return Err(refused(format!(
+            "the address {base} must start with https://"
+        )));
     }
     Ok(base)
 }
@@ -157,7 +162,10 @@ impl Scribe {
         let task = match self.get(&format!("/voice/task/{task_id}")) {
             Ok(task) => task,
             // Forgotten, or another account's: not this one's audio.
-            Err(DepositError { reason: Reason::Refused(403 | 404), .. }) => return Ok(Fate::Unknown),
+            Err(DepositError {
+                reason: Reason::Refused(403 | 404),
+                ..
+            }) => return Ok(Fate::Unknown),
             Err(e) => return Err(e),
         };
         let text = |name: &str| task.get(name).and_then(Value::as_str).unwrap_or("");
@@ -211,14 +219,15 @@ impl Scribe {
     /// Where an interrupted deposit stands: `None` when the server knows
     /// nothing of the task any more, else `(status, next_offset)`.
     pub fn status(&self, task_id: &str) -> Result<Option<(String, usize)>, DepositError> {
-        match self
-            .get(&format!("/voice/upload/{task_id}"))
-            .map(|v| {
-                (
-                    v.get("status").and_then(Value::as_str).unwrap_or("").to_string(),
-                    v.get("next_offset").and_then(Value::as_i64).unwrap_or(0) as usize,
-                )
-            }) {
+        match self.get(&format!("/voice/upload/{task_id}")).map(|v| {
+            (
+                v.get("status")
+                    .and_then(Value::as_str)
+                    .unwrap_or("")
+                    .to_string(),
+                v.get("next_offset").and_then(Value::as_i64).unwrap_or(0) as usize,
+            )
+        }) {
             Ok(pair) => Ok(Some(pair)),
             Err(e) => match e.reason {
                 Reason::Refused(404) => Ok(None),
@@ -227,7 +236,12 @@ impl Scribe {
         }
     }
 
-    pub fn put_chunk(&self, task_id: &str, offset: usize, bytes: &[u8]) -> Result<(), DepositError> {
+    pub fn put_chunk(
+        &self,
+        task_id: &str,
+        offset: usize,
+        bytes: &[u8],
+    ) -> Result<(), DepositError> {
         let mut response = self
             .agent
             .put(&format!("{}/voice/upload/{task_id}/{offset}", self.base))
@@ -236,7 +250,10 @@ impl Scribe {
             .send(bytes)
             .map_err(error_of)?;
         let status = response.status().as_u16();
-        let value = response.body_mut().read_json::<Value>().unwrap_or(Value::Null);
+        let value = response
+            .body_mut()
+            .read_json::<Value>()
+            .unwrap_or(Value::Null);
         self.answer_of(status, value).map(|_| ())
     }
 
@@ -251,10 +268,16 @@ impl Scribe {
     /// status alone still says what happened.
     fn answer_of(&self, status: u16, value: Value) -> Result<Value, DepositError> {
         if status >= 500 {
-            return Err(DepositError { reason: Reason::Server(status), message: message_of(&value, status) });
+            return Err(DepositError {
+                reason: Reason::Server(status),
+                message: message_of(&value, status),
+            });
         }
         if status >= 400 {
-            return Err(DepositError { reason: Reason::Refused(status), message: message_of(&value, status) });
+            return Err(DepositError {
+                reason: Reason::Refused(status),
+                message: message_of(&value, status),
+            });
         }
         Ok(value)
     }
@@ -268,7 +291,10 @@ impl Scribe {
             .send(serde_json::to_string(body).unwrap_or_default().as_bytes())
             .map_err(error_of)?;
         let status = response.status().as_u16();
-        let value = response.body_mut().read_json::<Value>().unwrap_or(Value::Null);
+        let value = response
+            .body_mut()
+            .read_json::<Value>()
+            .unwrap_or(Value::Null);
         self.answer_of(status, value)
     }
 
@@ -280,7 +306,10 @@ impl Scribe {
             .call()
             .map_err(error_of)?;
         let status = response.status().as_u16();
-        let value = response.body_mut().read_json::<Value>().unwrap_or(Value::Null);
+        let value = response
+            .body_mut()
+            .read_json::<Value>()
+            .unwrap_or(Value::Null);
         self.answer_of(status, value)
     }
 }
@@ -289,7 +318,10 @@ impl Scribe {
 /// the answer itself (`http_status_as_error(false)`), so what lands here is
 /// a connection that never opened or an answer that came too late.
 fn error_of(error: ureq::Error) -> DepositError {
-    DepositError { reason: Reason::Network, message: error.to_string() }
+    DepositError {
+        reason: Reason::Network,
+        message: error.to_string(),
+    }
 }
 
 fn message_of(value: &Value, status: u16) -> String {
@@ -310,15 +342,30 @@ mod tests {
 
     #[test]
     fn only_the_wire_and_the_server_are_harmless() {
-        let network = DepositError { reason: Reason::Network, message: "x".into() };
-        let server = DepositError { reason: Reason::Server(500), message: "x".into() };
+        let network = DepositError {
+            reason: Reason::Network,
+            message: "x".into(),
+        };
+        let server = DepositError {
+            reason: Reason::Server(500),
+            message: "x".into(),
+        };
         assert!(network.harmless());
         assert!(server.harmless());
         // A refusal counts against the item; so does a disk that refuses,
         // and so does a task the server is not going to treat.
-        let refused = DepositError { reason: Reason::Refused(401), message: "x".into() };
-        let local = DepositError { reason: Reason::Local, message: "x".into() };
-        let dead = DepositError { reason: Reason::Dead, message: "x".into() };
+        let refused = DepositError {
+            reason: Reason::Refused(401),
+            message: "x".into(),
+        };
+        let local = DepositError {
+            reason: Reason::Local,
+            message: "x".into(),
+        };
+        let dead = DepositError {
+            reason: Reason::Dead,
+            message: "x".into(),
+        };
         assert!(!refused.harmless());
         assert!(!local.harmless());
         assert!(!dead.harmless());

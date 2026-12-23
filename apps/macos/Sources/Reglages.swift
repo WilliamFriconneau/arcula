@@ -7,7 +7,7 @@ import AppKit
 
 /// The settings' two pages.
 enum Page: String {
-    case stockage, serveur, réunions
+    case stockage, serveur
 
     static let choisie = "page-des-réglages"
 }
@@ -19,11 +19,10 @@ struct RéglagesView: View {
     var body: some View {
         TabView(selection: $page) {
             Tab("Stockage", systemImage: "externaldrive", value: Page.stockage) {
-                Form { Lieux() }
-                    .modifier(PageDeRéglages())
-            }
-            Tab("Réunions", systemImage: "person.2.wave.2", value: Page.réunions) {
-                PageRéunions()
+                Form {
+                    Lieux()
+                    TranscriptionIci()
+                }
                     .modifier(PageDeRéglages())
             }
             Tab("Serveur", systemImage: "server.rack", value: Page.serveur) {
@@ -34,6 +33,26 @@ struct RéglagesView: View {
         .frame(width: 600)
         .background(ResteÀLÉcran())
         .onAppear { envoi.rafraîchir() }
+    }
+}
+
+/// Without a server, the audio and the model that reads it.
+private struct TranscriptionIci: View {
+    @EnvironmentObject private var modèle: Modèle
+    @AppStorage(Préférences.clefGarder) private var garder = false
+    @AppStorage(Réglages.modeDossierSeul) private var dossierSeul = false
+
+    var body: some View {
+        if dossierSeul {
+            Section {
+                Toggle("Garder l’audio après la transcription", isOn: $garder)
+                LabeledContent("Transcription sur ce Mac") { ÉtatDuModèle() }
+            } footer: {
+                if modèle.état != .prêt {
+                    Text("Pour transcrire sur ce Mac, Scribe télécharge une fois son modèle de reconnaissance de la parole : \(Modèle.taille), depuis Hugging Face. Vos audios restent sur ce Mac.")
+                }
+            }
+        }
     }
 }
 

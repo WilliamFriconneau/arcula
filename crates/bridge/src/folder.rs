@@ -80,6 +80,8 @@ pub struct Note {
     pub duration: Option<String>,
     /// The audio is there and its words are not written yet.
     pub waiting: bool,
+    /// A meeting the app recorded, not an audio the person brought.
+    pub recording: bool,
 }
 
 /// The person's folder.
@@ -164,7 +166,8 @@ impl Folder {
             fs::remove_file(audio)?;
             return Ok(false);
         }
-        self.keep_audio(audio, title, at)?;
+        let note = self.keep_audio(audio, title, at)?;
+        mark_recording(&note.path)?;
         fs::create_dir_all(dir.join(MARKER_DIR))?;
         fs::write(&marker, b"")?;
         fs::remove_file(audio)?;
@@ -185,7 +188,9 @@ impl Folder {
         let known = read_note(note)
             .filter(|_| note.starts_with(&self.root))
             .ok_or(FolderError::Missing)?;
-        let audio = known.audio.filter(|_| !keep_audio && !heard.segments.is_empty());
+        let audio = known
+            .audio
+            .filter(|_| !keep_audio && !heard.segments.is_empty());
         let mut text = fs::read_to_string(note).map_err(FolderError::Unreadable)?;
         text = with_key(&text, "duration", &quote(&clock(heard.seconds)));
         text = with_key(&text, "transcription", "done");
@@ -299,6 +304,7 @@ impl Place {
             audio: Some(self.audio.clone()),
             duration: None,
             waiting: true,
+            recording: false,
         }
     }
 }
@@ -400,6 +406,17 @@ fn with_key(text: &str, key: &str, value: &str) -> String {
     out
 }
 
+/// Says in the note itself that it is a meeting: the folder is the only index.
+fn mark_recording(note: &Path) -> Result<(), FolderError> {
+    let text = fs::read_to_string(note).map_err(FolderError::Unreadable)?;
+    let mut waiting = Waiting::beside(note)?;
+    waiting
+        .file
+        .write_all(with_key(&text, "recording", "true").as_bytes())?;
+    waiting.becomes(note)?;
+    Ok(())
+}
+
 /// A JSON string is a YAML string.
 fn quote(value: &str) -> String {
     serde_json::to_string(value).unwrap_or_else(|_| "\"\"".into())
@@ -423,7 +440,7 @@ fn read_note(path: &Path) -> Option<Note> {
         return None;
     }
     let (mut title, mut date, mut audio) = (None, None, None);
-    let (mut duration, mut waiting) = (None, false);
+    let (mut duration, mut waiting, mut recording) = (None, false, false);
     for line in lines.take_while(|l| l.trim_end() != "---") {
         match line.split_once(':') {
             Some(("title", value)) => title = Some(unquote(value)),
@@ -431,6 +448,7 @@ fn read_note(path: &Path) -> Option<Note> {
             Some(("audio", value)) => audio = Some(unquote(value)),
             Some(("duration", value)) => duration = Some(unquote(value)),
             Some(("transcription", value)) => waiting = unquote(value) == "waiting",
+            Some(("recording", value)) => recording = unquote(value) == "true",
             _ => {}
         }
     }
@@ -453,6 +471,7 @@ fn read_note(path: &Path) -> Option<Note> {
         waiting: waiting && beside.is_some(),
         audio: beside,
         duration: duration.filter(|d| !d.is_empty()),
+        recording,
     })
 }
 
@@ -587,14 +606,23 @@ mod tests {
         let (src, dir) = (tempfile::tempdir().unwrap(), tempfile::tempdir().unwrap());
         let folder = Folder::open(dir.path()).unwrap();
         let note = folder
-            .keep_audio_at(&audio(src.path(), "a.m4a", b"sound"), "Point", at("2026-12-22T14:05:09+01:00"))
+            .keep_audio_at(
+                &audio(src.path(), "a.m4a", b"sound"),
+                "Point",
+                at("2026-12-22T14:05:09+01:00"),
+            )
             .unwrap();
         assert!(note.waiting && folder.notes().unwrap()[0].waiting);
         // The person wrote in it while it was read.
         let mine = fs::read_to_string(&note.path).unwrap() + "\nMa remarque : rappeler Léa.\n";
         fs::write(&note.path, mine).unwrap();
         folder
-            .write_text(&note.path, &heard(&[(0.4, "Bonjour."), (2461.0, "Au revoir.")]), false, "Rien.")
+            .write_text(
+                &note.path,
+                &heard(&[(0.4, "Bonjour."), (2461.0, "Au revoir.")]),
+                false,
+                "Rien.",
+            )
             .unwrap();
         assert_eq!(
             fs::read_to_string(&note.path).unwrap(),
@@ -622,11 +650,16 @@ mod tests {
         let (src, dir) = (tempfile::tempdir().unwrap(), tempfile::tempdir().unwrap());
         let folder = Folder::open(dir.path()).unwrap();
         let when = at("2026-12-22T14:05:09+01:00");
-        for (name, lines, keep) in [("kept", &[(0.0, "Oui.")][..], true), ("silent", &[][..], false)] {
+        for (name, lines, keep) in [
+            ("kept", &[(0.0, "Oui.")][..], true),
+            ("silent", &[][..], false),
+        ] {
             let note = folder
                 .keep_audio_at(&audio(src.path(), "a.m4a", b"sound"), name, when)
                 .unwrap();
-            folder.write_text(&note.path, &heard(lines), keep, "Aucune parole.").unwrap();
+            folder
+                .write_text(&note.path, &heard(lines), keep, "Aucune parole.")
+                .unwrap();
             assert!(note.audio.unwrap().is_file(), "{name}");
             let text = fs::read_to_string(&note.path).unwrap();
             assert!(text.contains("[Audio](<"), "{name}");
@@ -639,11 +672,17 @@ mod tests {
     fn words_never_go_outside_the_folder_nor_into_a_foreign_file() {
         let (src, dir) = (tempfile::tempdir().unwrap(), tempfile::tempdir().unwrap());
         let folder = Folder::open(dir.path()).unwrap();
-        let foreign = audio(src.path(), "autre.md", b"---\ntitle: a\ndate: 2026-12-22T14:05:09+01:00\naudio: a.m4a\n---\n");
+        let foreign = audio(
+            src.path(),
+            "autre.md",
+            b"---\ntitle: a\ndate: 2026-12-22T14:05:09+01:00\naudio: a.m4a\n---\n",
+        );
         let mine = audio(dir.path(), "mine.md", b"# mine\n");
         for note in [&foreign, &mine] {
             let before = fs::read(note).unwrap();
-            assert!(folder.write_text(note, &heard(&[(0.0, "Oui.")]), false, "").is_err());
+            assert!(folder
+                .write_text(note, &heard(&[(0.0, "Oui.")]), false, "")
+                .is_err());
             assert_eq!(fs::read(note).unwrap(), before);
         }
     }

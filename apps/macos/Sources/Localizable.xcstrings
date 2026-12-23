@@ -641,16 +641,6 @@
         }
       }
     },
-    "Enregistrez une réunion ou déposez un audio": {
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Record a Meeting or Drop an Audio File"
-          }
-        }
-      }
-    },
     "Envoi": {
       "localizations": {
         "en": {
@@ -1910,6 +1900,96 @@
           "stringUnit": {
             "state": "translated",
             "value": "Play Audio"
+          }
+        }
+      }
+    },
+    "Fichiers audio": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Audio Files"
+          }
+        }
+      }
+    },
+    "Réunions passées": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Past Meetings"
+          }
+        }
+      }
+    },
+    "Options": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Options"
+          }
+        }
+      }
+    },
+    "Micro et son de l’appel": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Microphone and call audio"
+          }
+        }
+      }
+    },
+    "Aucune réunion enregistrée.": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "No recorded meeting yet."
+          }
+        }
+      }
+    },
+    "Tout afficher (%lld)": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Show All (%lld)"
+          }
+        }
+      }
+    },
+    "Déposez un audio": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Drop an Audio File"
+          }
+        }
+      }
+    },
+    "Annuler l’enregistrement": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Cancel Recording"
+          }
+        }
+      }
+    },
+    "Enregistrement annulé": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Recording canceled"
           }
         }
       }

@@ -11,6 +11,11 @@ final class Enregistrements: Essai {
     private func enregistrer() -> XCUIElement { bouton("Enregistrer une réunion", "Record Meeting") }
     private func arrêter() -> XCUIElement { bouton("Arrêter l’enregistrement", "Stop Recording") }
 
+    /// The page of the meetings, kept from one launch to the next.
+    private func réunions() {
+        cliquer(app.windows.outlines.staticTexts[mot("Réunions", "Meetings")].firstMatch)
+    }
+
     func testRéunionFrançaisClair() throws { try réunion() }
     func testRéunionAnglaisSombre() throws { try réunion(anglais: true, sombre: true) }
 
@@ -18,6 +23,7 @@ final class Enregistrements: Essai {
     private func réunion(anglais: Bool = false, sombre: Bool = false) throws {
         try lancer(anglais: anglais, sombre: sombre)
         try entrerAvecLaClé()
+        réunions()
         factice()
         relancer()
         attendre(enregistrer())
@@ -47,15 +53,15 @@ final class Enregistrements: Essai {
         attendre(texte(mot("Réunion Zoom du", "Zoom meeting,")), 40)
         XCTAssertFalse(arrêter().exists)
 
-        réglages("Réunions", "Meetings")
-        let page = app.windows.staticTexts[mot("Apps surveillées", "Watched apps")].firstMatch
-        attendre(page)
-        capture("m7-reglages-reunions", page)
+        // All that is chosen about meetings sits on their page.
+        attendre(app.windows.staticTexts[mot("Apps surveillées", "Watched apps")].firstMatch)
+        capture("m7-page-reunions")
     }
 
     func testDepuisLaBarreDesMenus() throws {
         try lancer()
         try entrerAvecLaClé()
+        réunions()
         factice()
         relancer()
         attendre(enregistrer())
@@ -83,6 +89,7 @@ final class Enregistrements: Essai {
     func testEnregistrerToutSeulPuisIgnorer() throws {
         try lancer()
         try entrerAvecLaClé()
+        réunions()
         factice()
         // Only once the person asked for it.
         relancer(["-enregistrer-tout-seul", "YES"])
@@ -108,10 +115,41 @@ final class Enregistrements: Essai {
         tient(nil)
     }
 
+    func testAnnulerNeGardeRienFrançaisClair() throws { try annuler() }
+    func testAnnulerNeGardeRienFrançaisSombre() throws { try annuler(sombre: true) }
+    func testAnnulerNeGardeRienAnglaisClair() throws { try annuler(anglais: true) }
+    func testAnnulerNeGardeRienAnglaisSombre() throws { try annuler(anglais: true, sombre: true) }
+
+    /// A call recorded by itself is called off: no file, no note.
+    private func annuler(anglais: Bool = false, sombre: Bool = false) throws {
+        try lancer(anglais: anglais, sombre: sombre)
+        try entrerAvecLaClé()
+        réunions()
+        factice()
+        relancer(["-enregistrer-tout-seul", "YES"])
+        let aucune = app.windows.staticTexts[mot("Aucune réunion enregistrée.", "No recorded meeting yet.")].firstMatch
+        attendre(aucune)
+        tient(Self.zoom)
+        let annuler = bouton("Annuler l’enregistrement", "Cancel Recording")
+        attendre(annuler)
+        sleep(3)
+        capture("m18-enregistre-seul")
+        cliquer(annuler)
+        attendre(enregistrer())
+        attendreQue("aucun dossier d’enregistrement ne reste") { prises().isEmpty }
+        // The call goes on: not taken again, and nothing came of it.
+        sleep(6)
+        XCTAssertFalse(arrêter().exists)
+        XCTAssertTrue(aucune.exists)
+        capture("m19-annule")
+        tient(nil)
+    }
+
     /// The Mac stopped in the middle: the next launch makes the note.
     func testUneRéunionCoupéeRevient() throws {
         try lancer()
         try entrerAvecLaClé()
+        réunions()
         relancer(["-reunion-coupee"])
         attendre(texte("Réunion du"))
         capture("m10-reunion-reprise")
@@ -122,6 +160,7 @@ final class Enregistrements: Essai {
     func testLAppTuéePendantLaRéunion() throws {
         try lancer()
         try entrerAvecLaClé()
+        réunions()
         factice()
         // Not a quit: the app has no moment to put anything away.
         relancer(["-tuee-en-reunion"])
@@ -152,6 +191,7 @@ final class Enregistrements: Essai {
     func testLEnregistrementEnCoursResteEtRienNeSAccumule() throws {
         try lancer()
         try entrerAvecLaClé()
+        réunions()
         factice()
         relancer(["-reunion-coupee"])
         cliquer(enregistrer())
@@ -173,6 +213,7 @@ final class Enregistrements: Essai {
     private func refusé(anglais: Bool = false, sombre: Bool = false) throws {
         try lancer(anglais: anglais, sombre: sombre)
         try entrerAvecLaClé()
+        réunions()
         factice("refus")
         relancer()
         cliquer(enregistrer())
@@ -189,6 +230,7 @@ final class Enregistrements: Essai {
     private func sonRefusé(anglais: Bool = false, sombre: Bool = false) throws {
         try lancer(anglais: anglais, sombre: sombre)
         try entrerAvecLaClé()
+        réunions()
         factice("son-refuse")
         relancer()
         attendre(enregistrer())
@@ -210,6 +252,7 @@ final class Enregistrements: Essai {
     private func disquePlein(anglais: Bool = false, sombre: Bool = false) throws {
         try lancer(anglais: anglais, sombre: sombre)
         try entrerAvecLaClé()
+        réunions()
         factice("disque-plein")
         relancer()
         cliquer(enregistrer())
@@ -239,6 +282,7 @@ final class Enregistrements: Essai {
         cliquer(dossier)
         désigner(try variable("SCRIBE_FOLDER_REUNIONS"))
         attendre(bouton("Choisir un fichier…", "Choose File…"))
+        réunions()
 
         // No model yet: the meeting is kept, and what is missing is said.
         factice(voix: try variable("SCRIBE_VOICE"))
@@ -249,7 +293,7 @@ final class Enregistrements: Essai {
         cliquer(arrêter())
         attendre(texte(mot("En attente de transcription", "Waiting for transcription")))
         capture("m12-sans-modele")
-        réglages("Réunions", "Meetings")
+        réglages("Stockage", "Storage")
         let page = app.windows.staticTexts[mot("Transcription sur ce Mac", "Transcription on this Mac")].firstMatch
         attendre(page)
         capture("m13-reglages-sur-ce-mac", page)

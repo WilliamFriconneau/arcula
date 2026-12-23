@@ -86,7 +86,10 @@ pub fn items(outbox: &Outbox) -> Vec<Item> {
         if items.iter().any(|item| item.id == entry.id) {
             continue;
         }
-        let went = moving.as_ref().filter(|(id, _)| *id == entry.id).map(|(_, bytes)| *bytes);
+        let went = moving
+            .as_ref()
+            .filter(|(id, _)| *id == entry.id)
+            .map(|(_, bytes)| *bytes);
         let state = match (entry.state.as_str(), went) {
             ("sent", _) => "transcribing",
             ("ready", _) => "ready",
@@ -153,7 +156,10 @@ impl Config {
             .unwrap_or_else(|| "audio.wav".into());
         let mime = mime_of(&source_name);
         let title = if title.trim().is_empty() {
-            source_name.rsplit_once('.').map_or(source_name.as_str(), |(s, _)| s).to_string()
+            source_name
+                .rsplit_once('.')
+                .map_or(source_name.as_str(), |(s, _)| s)
+                .to_string()
         } else {
             title.trim().to_string()
         };
@@ -184,7 +190,9 @@ impl Config {
         }
         let mime = mime_of(&name);
         let title = if title.trim().is_empty() {
-            name.rsplit_once('.').map_or(name.as_str(), |(s, _)| s).to_string()
+            name.rsplit_once('.')
+                .map_or(name.as_str(), |(s, _)| s)
+                .to_string()
         } else {
             title.trim().to_string()
         };
@@ -216,9 +224,8 @@ impl Config {
             Some(lock) => lock,
             None => return Ok(outbox.queued().len()),
         };
-        let scribe = Scribe::new(&self.server, &self.key).map_err(|e| {
-            std::io::Error::new(std::io::ErrorKind::InvalidInput, e.to_string())
-        })?;
+        let scribe = Scribe::new(&self.server, &self.key)
+            .map_err(|e| std::io::Error::new(std::io::ErrorKind::InvalidInput, e.to_string()))?;
         for mut entry in outbox.queued() {
             lock.refresh();
             let bytes = match outbox.bytes_of(&entry) {
@@ -250,9 +257,8 @@ impl Config {
     /// that does not answer changes nothing.
     pub fn follow(&self) -> std::io::Result<usize> {
         let outbox = Outbox::open(&self.outbox)?;
-        let scribe = Scribe::new(&self.server, &self.key).map_err(|e| {
-            std::io::Error::new(std::io::ErrorKind::InvalidInput, e.to_string())
-        })?;
+        let scribe = Scribe::new(&self.server, &self.key)
+            .map_err(|e| std::io::Error::new(std::io::ErrorKind::InvalidInput, e.to_string()))?;
         let mut working = 0;
         for mut entry in outbox.sent().into_iter().filter(|e| e.state == "sent") {
             let fate = match &entry.task_id {
@@ -270,7 +276,12 @@ impl Config {
                 }
                 Ok(Fate::Failed(words)) => {
                     entry.state = "failed".into();
-                    entry.reason = if words == NO_SPEECH { "no_speech" } else { "engine" }.into();
+                    entry.reason = if words == NO_SPEECH {
+                        "no_speech"
+                    } else {
+                        "engine"
+                    }
+                    .into();
                     entry.detail = words;
                 }
                 Ok(Fate::Unknown) => {
@@ -368,16 +379,22 @@ fn start_task(
     entry: &mut Entry,
     bytes: &[u8],
 ) -> Result<(String, usize), DepositError> {
-    let (task_id, chunk_size) =
-        scribe.start(&entry.title, &entry.source_name, &entry.mime, bytes.len() as u64)?;
+    let (task_id, chunk_size) = scribe.start(
+        &entry.title,
+        &entry.source_name,
+        &entry.mime,
+        bytes.len() as u64,
+    )?;
     // The task id must reach the disk before anything heavy is pushed: a
     // crash resumes, it does not duplicate. A disk that refuses is the
     // machine's own trouble, not the network's: it counts, and the server
     // keeps an empty task that nothing here depends on.
-    outbox.set_task(entry, &task_id, chunk_size).map_err(|e| DepositError {
-        reason: Reason::Local,
-        message: format!("the task could not be remembered: {e}"),
-    })?;
+    outbox
+        .set_task(entry, &task_id, chunk_size)
+        .map_err(|e| DepositError {
+            reason: Reason::Local,
+            message: format!("the task could not be remembered: {e}"),
+        })?;
     entry.task_id = Some(task_id.clone());
     entry.chunk = Some(chunk_size as u64);
     Ok((task_id, chunk_size))

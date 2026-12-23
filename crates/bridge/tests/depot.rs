@@ -4,8 +4,8 @@
 //! real TCP. Every rule of the core has its proof here.
 
 use std::net::SocketAddr;
-use std::sync::Arc;
 use std::sync::atomic::{AtomicUsize, Ordering};
+use std::sync::Arc;
 
 use arcula_core::Store;
 use bridge::{Config, Outbox, Scribe};
@@ -18,10 +18,9 @@ fn serveur_scribe() -> (arcula_server::App, String, String) {
     store.create_account("alice", None).unwrap();
     let key = store.create_key("alice", None).unwrap();
     let app = arcula_server::app_at(store, false, path);
-    let router = arcula_server::router_with_app(app.clone())
-        .layer(axum::Extension(axum::extract::connect_info::ConnectInfo(
-            SocketAddr::from(([127, 0, 0, 1], 0)),
-        )));
+    let router = arcula_server::router_with_app(app.clone()).layer(axum::Extension(
+        axum::extract::connect_info::ConnectInfo(SocketAddr::from(([127, 0, 0, 1], 0))),
+    ));
     let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
     let port = listener.local_addr().unwrap().port();
     std::thread::spawn(move || {
@@ -133,7 +132,10 @@ fn une_panne_reseau_ne_compte_pas_comme_une_tentative() {
     let attente = Outbox::open(&hors_ligne.outbox).unwrap();
     let queued = attente.queued();
     assert_eq!(queued.len(), 1);
-    assert_eq!(queued[0].attempts, 0, "a network failure is not the item's fault");
+    assert_eq!(
+        queued[0].attempts, 0,
+        "a network failure is not the item's fault"
+    );
     assert_eq!(queued[0].state, "queued");
     // Back online: the same outbox empties into the real server.
     let config = Config {
@@ -159,7 +161,9 @@ fn un_refus_compte_mais_rien_n_est_abandonne() {
     let audio = wav_fictif(1);
     let chemin = dossiers.path().join("dictee.wav");
     std::fs::write(&chemin, &audio).unwrap();
-    config.keep_audio(&chemin, "Dictee de test", 1_800_000_000).unwrap();
+    config
+        .keep_audio(&chemin, "Dictee de test", 1_800_000_000)
+        .unwrap();
     // The key is wrong: five refusals mark the item `refused`...
     for _ in 0..5 {
         assert_eq!(config.flush(1_800_000_001).unwrap(), 1);
@@ -198,7 +202,9 @@ fn un_gros_audio_part_entier_en_une_seule_tache() {
     let gros = vec![7u8; 25 * 1024 * 1024 + 1024];
     let chemin = dossiers.path().join("congres.wav");
     std::fs::write(&chemin, &gros).unwrap();
-    config.keep_audio(&chemin, "Congrès", 1_800_000_000).unwrap();
+    config
+        .keep_audio(&chemin, "Congrès", 1_800_000_000)
+        .unwrap();
     assert_eq!(config.flush(1_800_000_001).unwrap(), 0);
     let store = app.store.read();
     let tasks = store.voice_tasks("alice").unwrap();
@@ -232,7 +238,12 @@ fn un_depôt_interrompu_reprend_sans_doublon() {
     // the outbox holds the task id, then the machine went down.
     let scribe = Scribe::new(&base, &key).unwrap();
     let (task, pas) = scribe
-        .start("Réunion longue", "reunion.wav", "audio/wav", audio.len() as u64)
+        .start(
+            "Réunion longue",
+            "reunion.wav",
+            "audio/wav",
+            audio.len() as u64,
+        )
         .unwrap();
     assert!(pas < audio.len(), "the test must interrupt mid-audio");
     scribe.put_chunk(&task, 0, &audio[..pas]).unwrap();
@@ -247,7 +258,10 @@ fn un_depôt_interrompu_reprend_sans_doublon() {
     assert_eq!(tasks.len(), 1, "the resume must not open a second task");
     assert_eq!(tasks[0].id, task);
     let received = octets_du_serveur(&app, &task);
-    assert_eq!(received, audio, "the resumed deposit carries the whole audio");
+    assert_eq!(
+        received, audio,
+        "the resumed deposit carries the whole audio"
+    );
     // A task the server forgot starts over, still without a duplicate kept.
     let entry2 = config.keep_audio(&chemin, "Autre", 1_800_000_020).unwrap();
     outbox.set_task(&entry2, "forgotten", pas).unwrap();
@@ -275,7 +289,10 @@ fn une_taille_de_morceau_insensee_arrete_le_depôt() {
     let attente = Outbox::open(&config.outbox).unwrap();
     let queued = attente.queued();
     assert_eq!(queued.len(), 1);
-    assert_eq!(queued[0].attempts, 0, "a server's own failure is not the item's fault");
+    assert_eq!(
+        queued[0].attempts, 0,
+        "a server's own failure is not the item's fault"
+    );
     assert!(
         queued[0].detail.contains("chunks"),
         "the reason is said: {}",
@@ -408,7 +425,11 @@ fn une_tache_que_le_serveur_n_a_pas_finie_est_gardee() {
     assert_eq!(queued[0].task_id, None, "a dead task is forgotten");
     // The engine is fixed. The dead task stays dead on the server, so the
     // next flush opens a new one and the whole audio goes.
-    assert_eq!(config.flush(1_800_000_020).unwrap(), 0, "the audio leaves again");
+    assert_eq!(
+        config.flush(1_800_000_020).unwrap(),
+        0,
+        "the audio leaves again"
+    );
     let attente = Outbox::open(&config.outbox).unwrap();
     assert!(attente.queued().is_empty());
     assert_eq!(attente.sent().len(), 1);
@@ -478,7 +499,10 @@ fn un_envoi_coupe_garde_sa_tache() {
     }
     let queued = Outbox::open(&config.outbox).unwrap().queued();
     assert_eq!(queued[0].task_id.as_deref(), Some("t1"));
-    assert_eq!(queued[0].attempts, 0, "the server's own failure is not the item's fault");
+    assert_eq!(
+        queued[0].attempts, 0,
+        "the server's own failure is not the item's fault"
+    );
     assert_eq!(ouvertes.load(Ordering::SeqCst), 1, "one audio, one task");
 }
 

@@ -314,10 +314,10 @@ struct ServeurView: View {
 
     var body: some View {
         Group {
-            if envoi.fichiers.isEmpty {
+            if audios.isEmpty {
                 ChoisirUnFichier(suite: String(localized: "Scribe en fera une note écrite, que vous pourrez ouvrir ici dès qu’elle est prête."), principale: !session.finie) { choisir() }
             } else {
-                List(envoi.fichiers, selection: $envoi.choix) { fichier in
+                List(audios, selection: $envoi.choix) { fichier in
                     LigneFichier(fichier: fichier, supprimer: { retirer([fichier]) })
                 }
                 .contextMenu(forSelectionType: Fichier.ID.self) { ids in
@@ -337,9 +337,8 @@ struct ServeurView: View {
             }
         }
         .toolbar {
-            if !envoi.fichiers.isEmpty {
+            if !audios.isEmpty {
                 ToolbarItemGroup(placement: .primaryAction) {
-                    BoutonRéunion()
                     Button("Choisir un fichier…", systemImage: "plus") { choisir() }
                         .help("Choisir un fichier audio")
                 }
@@ -375,6 +374,9 @@ struct ServeurView: View {
         }
         .onAppear { envoi.relancer() }
     }
+
+    /// The meetings have their own page.
+    private var audios: [Fichier] { envoi.fichiers.filter { $0.recording != true } }
 
     /// The access ended: the only thing to do, above what waits.
     private var expirée: some View {
