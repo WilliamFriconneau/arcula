@@ -23,7 +23,7 @@ l'historique : jamais deux vérités.
 Un seul cœur de service sert les trois entrées :
 
 - `/mcp` en HTTP (Streamable HTTP, clé API `Authorization: Bearer`) ;
-- `arcula mcp` en STDIO (même état, même base, pas de second serveur) ;
+- `scribe mcp` en STDIO (même état, même base, pas de second serveur) ;
 - le site local (onboarding, lecture, recherche) — jalons suivants.
 
 ## Code

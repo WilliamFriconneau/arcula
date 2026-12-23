@@ -25,7 +25,7 @@ final class PremierLancement: Essai {
         capture("1a-un-autre-serveur", clé, seul: app.sheets.firstMatch)
         écrire(clé, "mauvaise")
         app.typeKey(.return, modifierFlags: [])
-        attendre(texte(mot("n'est pas reconnue", "is not recognized")))
+        attendre(texte(mot("n’est pas reconnue", "is not recognized")))
         capture("2-connexion-refusee")
 
         if parNavigateur {
@@ -95,7 +95,7 @@ final class PremierLancement: Essai {
         let accepter = système.buttons.matching(NSPredicate(format: "title IN %@ OR label IN %@", ["Continuer", "Continue"], ["Continuer", "Continue"])).firstMatch
         if !accepter.waitForExistence(timeout: 30) {
             garderÉcran("systeme-demande", système)
-            XCTFail("le système n'a pas demandé l'accord")
+            XCTFail("le système n’a pas demandé l’accord")
         }
         accepter.click()
 
@@ -104,7 +104,7 @@ final class PremierLancement: Essai {
         let motDePasse = page.secureTextFields.firstMatch
         if !motDePasse.waitForExistence(timeout: 60) {
             garderÉcran("safari-connexion", safari)
-            XCTFail("la page de connexion ne s'est pas ouverte")
+            XCTFail("la page de connexion ne s’est pas ouverte")
         }
         // The field is known before the page is drawn.
         sleep(2)
@@ -124,7 +124,7 @@ final class PremierLancement: Essai {
         let autoriser = page.buttons.matching(NSPredicate(format: "label IN %@ OR title IN %@", ["Autoriser", "Allow"], ["Autoriser", "Allow"])).firstMatch
         if !autoriser.waitForExistence(timeout: 30) {
             garderÉcran("safari-autorisation", safari)
-            XCTFail("la page d'autorisation ne s'est pas ouverte")
+            XCTFail("la page d’autorisation ne s’est pas ouverte")
         }
         garderÉcran("safari-autorisation-ouverte", safari)
         autoriser.click()

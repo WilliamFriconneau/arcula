@@ -19,7 +19,7 @@ pub const ERROR_SPECS: &[ErrorSpec] = &[
         guide: &[
             "Ouvrez /account sur votre instance Scribe.",
             "Créez une clé d'administration (case réservée aux administrateurs).",
-            "Reconnectez l'assistant avec cette clé : arcula login <adresse> --key <clé>.",
+            "Reconnectez l'assistant avec cette clé : scribe login <adresse> --key <clé>.",
         ],
     },
     ErrorSpec {
@@ -198,12 +198,12 @@ pub const HELP_GUIDES: &[HelpGuide] = &[
         steps: &[
             "Ouvrez la page Compte et créez une clé pour cet appareil.",
             "Choisissez ce que la clé peut voir (toute la mémoire ou certains espaces) et faire (lire et écrire, ou lecture seule).",
-            "Sur l'appareil, lancez : arcula login <adresse> --key <clé>.",
+            "Sur l'appareil, lancez : scribe login <adresse> --key <clé>.",
         ],
         steps_en: &[
             "Open the Account page and create a key for this device.",
             "Choose what the key may see (the whole memory or some spaces) and do (read and write, or read only).",
-            "On the device, run: arcula login <address> --key <key>.",
+            "On the device, run: scribe login <address> --key <key>.",
         ],
     },
     HelpGuide {

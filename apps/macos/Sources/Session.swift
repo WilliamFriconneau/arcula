@@ -49,29 +49,29 @@ enum Panne: Equatable {
         let nom = serveur.replacing(#/^https?:///#, with: "")
         switch self {
         case .trousseau:
-            return String(localized: "Le trousseau du Mac n'a pas pu garder la connexion. Déverrouillez-le, puis réessayez.")
+            return String(localized: "Le trousseau du Mac n’a pas pu garder la connexion. Déverrouillez-le, puis réessayez.")
         case .navigateur:
-            return String(localized: "La page de connexion n'a pas pu s'ouvrir. Vérifiez votre navigateur par défaut, puis réessayez.")
+            return String(localized: "La page de connexion n’a pas pu s’ouvrir. Vérifiez votre navigateur par défaut, puis réessayez.")
         case .code(let code):
             switch code {
             case "address":
-                return String(localized: "Cette adresse n'est pas valable : elle doit commencer par https://.")
+                return String(localized: "Cette adresse n’est pas valable : elle doit commencer par https://.")
             case "unreachable":
                 return String(localized: "\(nom) ne répond pas. Vérifiez votre connexion à Internet, puis réessayez.")
             case "not_scribe":
-                return String(localized: "\(nom) répond, mais ce n'est pas un serveur Scribe. Vérifiez l'adresse.")
+                return String(localized: "\(nom) répond, mais ce n’est pas un serveur Scribe. Vérifiez l’adresse.")
             case "denied":
-                return String(localized: "L'accès a été refusé dans le navigateur. Réessayez et choisissez « Autoriser ».")
+                return String(localized: "L’accès a été refusé dans le navigateur. Réessayez et choisissez « Autoriser ».")
             case "no_deposit":
-                return String(localized: "Il manque le droit d'ajouter des notes. Réessayez et laissez cette case cochée.")
+                return String(localized: "Il manque le droit d’ajouter des notes. Réessayez et laissez cette case cochée.")
             case "key":
-                return String(localized: "Cette clé n'est pas reconnue. Copiez-la de nouveau, ou créez-en une autre.")
+                return String(localized: "Cette clé n’est pas reconnue. Copiez-la de nouveau, ou créez-en une autre.")
             case "dictation_only":
                 return String(localized: "Cette clé ne permet que la dictée. Donnez-lui aussi le droit de déposer des notes, ou créez-en une autre.")
             case "server":
                 return String(localized: "\(nom) a un problème. Réessayez dans quelques minutes.")
             default:
-                return String(localized: "La connexion n'a pas abouti. Réessayez.")
+                return String(localized: "La connexion n’a pas abouti. Réessayez.")
             }
         }
     }

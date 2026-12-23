@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 //! Pages applicatives : un fichier `*.app.html` rangé dans un espace, affiché dans un
 //! cadre isolé. La page n'a ni cookie ni réseau : elle demande ses données à la page
-//! Arcula qui l'entoure, qui ne les sert que pour l'espace du fichier, avec les droits du
+//! Scribe qui l'entoure, qui ne les sert que pour l'espace du fichier, avec les droits du
 //! compte connecté et les mêmes règles d'écriture que les assistants.
 
 use arcula_core::{Base, FileStatus, KeyAuth, RowStatus};
@@ -32,7 +32,7 @@ pub const ISOLATED_CSP: &str = "sandbox allow-scripts allow-forms; default-src '
      script-src 'unsafe-inline'; style-src 'unsafe-inline'; img-src data:; font-src data:; \
      webrtc 'block'; form-action 'none'; base-uri 'none'; frame-ancestors 'self'";
 
-/// Le dépôt de fichiers, écrit par Arcula, peut en plus faire télécharger un fichier.
+/// Le dépôt de fichiers, écrit par Scribe, peut en plus faire télécharger un fichier.
 #[derive(Clone, Copy)]
 pub struct Downloads;
 
@@ -345,7 +345,7 @@ pub fn app_route(routes: &str, slug: &str) -> Option<(String, String)> {
 }
 
 /// `/apps/{name}/` : the configured application page of the signed-in account,
-/// full screen without the Arcula frame, with the same sign-in as `/app`; keeps the query string.
+/// full screen without the Scribe frame, with the same sign-in as `/app`; keeps the query string.
 pub async fn short_page(
     State(app): State<App>,
     headers: HeaderMap,
@@ -377,7 +377,7 @@ pub async fn short_page(
         }
     };
     let Some((found, html)) = find(&app, &account, &id) else { return not_found() };
-    // Plein écran : la page seule, sans le cadre d'Arcula, pour un usage comme une application.
+    // Plein écran : la page seule, sans le cadre de Scribe, pour un usage comme une application.
     let background = theme_color(&html).map(|c| format!("background:{c};")).unwrap_or_default();
     let body = frame(&found, &csrf_token(&headers), query);
     let title = escape(&found.title);

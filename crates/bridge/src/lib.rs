@@ -13,7 +13,10 @@
 
 pub mod connexion;
 pub mod folder;
+pub mod heard;
 pub mod outbox;
+#[cfg(feature = "speech")]
+pub mod speech;
 pub mod upload;
 
 use std::path::Path;
@@ -22,6 +25,7 @@ use std::sync::Mutex;
 use serde::Serialize;
 
 pub use folder::{Folder, FolderError, Note};
+pub use heard::{Heard, Segment};
 pub use outbox::{Entry, Outbox};
 pub use upload::{DepositError, Fate, Reason, Scribe};
 
@@ -66,6 +70,8 @@ pub struct Item {
     pub sent_at: i64,
     /// `space/id`, once the note is there.
     pub note: Option<String>,
+    /// The app's own recording: no original elsewhere.
+    pub recording: bool,
 }
 
 /// Everything the outbox holds, newest first.
@@ -100,6 +106,7 @@ pub fn items(outbox: &Outbox) -> Vec<Item> {
             detail: entry.detail,
             sent_at: entry.sent_at,
             note: entry.note,
+            recording: entry.recording,
         });
     }
     // Several files dropped at once share their second: the id keeps the
@@ -151,7 +158,51 @@ impl Config {
             title.trim().to_string()
         };
         let outbox = Outbox::open(&self.outbox)?;
-        outbox.keep(&title, &source_name, &mime, &bytes, now)
+        outbox.keep(&title, &source_name, &mime, &bytes, now, false)
+    }
+
+    /// A recording the app just finished: it goes through the same outbox as
+    /// a deposit, and the file leaves the recordings folder only once the
+    /// outbox holds it whole. A recording the outbox already has (its file
+    /// name) is not taken twice: the leftover is just removed. The entry is
+    /// marked as a recording: it has no original elsewhere.
+    pub fn take_recording(&self, path: &Path, title: &str, now: i64) -> std::io::Result<bool> {
+        let name = path
+            .file_name()
+            .map(|n| n.to_string_lossy().to_string())
+            .unwrap_or_default();
+        if self.outbox_holds(&name)? {
+            std::fs::remove_file(path)?;
+            return Ok(false);
+        }
+        let bytes = std::fs::read(path)?;
+        if bytes.is_empty() {
+            return Err(std::io::Error::new(
+                std::io::ErrorKind::InvalidInput,
+                "the file is empty",
+            ));
+        }
+        let mime = mime_of(&name);
+        let title = if title.trim().is_empty() {
+            name.rsplit_once('.').map_or(name.as_str(), |(s, _)| s).to_string()
+        } else {
+            title.trim().to_string()
+        };
+        let outbox = Outbox::open(&self.outbox)?;
+        outbox.keep(&title, &name, &mime, &bytes, now, true)?;
+        std::fs::remove_file(path)?;
+        Ok(true)
+    }
+
+    /// The outbox already holds this recording: its name is on an entry that
+    /// waits or one that went.
+    fn outbox_holds(&self, name: &str) -> std::io::Result<bool> {
+        let outbox = Outbox::open(&self.outbox)?;
+        Ok(outbox
+            .queued()
+            .iter()
+            .chain(outbox.sent().iter())
+            .any(|entry| entry.source_name == name))
     }
 
     /// Tries to send everything that waits, once, without waiting around.
