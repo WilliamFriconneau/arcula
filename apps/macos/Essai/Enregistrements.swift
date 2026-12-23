@@ -133,6 +133,40 @@ final class Enregistrements: Essai {
         attendre(app.windows.buttons["ouvrir-la-note"].firstMatch, 90)
     }
 
+    /// The folders of the meetings not yet handed over.
+    private func prises() -> [URL] {
+        let chez = String(cString: getpwuid(getuid()).pointee.pw_dir)
+        let ici = URL(fileURLWithPath: chez).appendingPathComponent("Library/Application Support/Loculus Scribe/enregistrements")
+        let tout = (try? FileManager.default.contentsOfDirectory(at: ici, includingPropertiesForKeys: nil)) ?? []
+        return tout.filter { !$0.lastPathComponent.hasPrefix(".") }
+    }
+
+    private func attendreQue(_ quoi: String, _ condition: () -> Bool, _ ligne: UInt = #line) {
+        let limite = Date().addingTimeInterval(90)
+        while !condition(), Date() < limite { usleep(500_000) }
+        XCTAssertTrue(condition(), quoi, line: ligne)
+    }
+
+    /// A leftover is made into a note while another meeting is recorded: the
+    /// one being recorded stays, and nothing is left once both are handed over.
+    func testLEnregistrementEnCoursResteEtRienNeSAccumule() throws {
+        try lancer()
+        try entrerAvecLaClé()
+        factice()
+        relancer(["-reunion-coupee"])
+        cliquer(enregistrer())
+        attendre(arrêter())
+        attendreQue("le reste d’un plantage est rangé pendant l’enregistrement") {
+            !prises().contains { $0.lastPathComponent.hasSuffix("-0000abcd") }
+        }
+        XCTAssertEqual(prises().count, 1, "le dossier de la réunion en cours")
+        let dossier = try XCTUnwrap(prises().first)
+        XCTAssertTrue(FileManager.default.fileExists(atPath: dossier.appendingPathComponent("moi-0.caf").path))
+        sleep(3)
+        cliquer(arrêter())
+        attendreQue("aucun dossier d’enregistrement ne reste") { prises().isEmpty }
+    }
+
     func testLeMicroRefuséSeDitFrançais() throws { try refusé() }
     func testLeMicroRefuséSeDitAnglais() throws { try refusé(anglais: true, sombre: true) }
 
