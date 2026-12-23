@@ -2,12 +2,22 @@ name: App macOS
 # Builds "Loculus Scribe.app" on every change to the app or to its Rust core,
 # and hands it over as an artifact for review. Nothing is published here.
 # A branch is built once, by its pull request: macOS machines are scarce.
+# Branches of this repository and pushes build on the project's own runner
+# (labels below). A pull request from a fork never does: it stays on GitHub's
+# machines, and the runner itself refuses it too. Run it by hand with
+# "github_hosted" when the project's runner is away.
 on:
   push:
     branches: [main]
     paths: ["apps/macos/**", "crates/bridge/**", "crates/bridge-ffi/**", "crates/core/**", "crates/server/**", "Cargo.toml", "Cargo.lock", ".github/workflows/app-macos.yml"]
   pull_request:
     paths: ["apps/macos/**", "crates/bridge/**", "crates/bridge-ffi/**", "crates/core/**", "crates/server/**", "Cargo.toml", "Cargo.lock", ".github/workflows/app-macos.yml"]
+  workflow_dispatch:
+    inputs:
+      github_hosted:
+        description: Build on a GitHub machine
+        type: boolean
+        default: false
 permissions:
   contents: read
 # A new push to a pull request replaces the build it makes useless.
@@ -16,12 +26,20 @@ concurrency:
   cancel-in-progress: true
 jobs:
   app:
-    runs-on: macos-latest
-    timeout-minutes: 75
+    runs-on: ${{ !inputs.github_hosted && (github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository) && fromJSON('["self-hosted","macOS","ARM64","xcode-27","scribe"]') || 'macos-latest' }}
+    # The project's runner may first wait for the machine to be free.
+    timeout-minutes: 120
     steps:
       - uses: actions/checkout@34e114876b0b11c390a56381ad16ebd13914f8d5
       - name: xcodegen, ffmpeg for the deposit tests
-        run: brew install xcodegen ffmpeg cmake
+        env:
+          HOMEBREW_NO_AUTO_UPDATE: 1
+          HOMEBREW_NO_INSTALL_CLEANUP: 1
+          HOMEBREW_NO_INSTALLED_DEPENDENTS_CHECK: 1
+        run: |
+          for tool in xcodegen ffmpeg cmake; do
+            command -v "$tool" >/dev/null || brew install "$tool"
+          done
       - name: The app's own deposit tests, against a Scribe server that runs here
         run: cargo test --locked -p bridge
       - name: Build the app
@@ -42,3 +60,8 @@ jobs:
           name: Loculus Scribe
           path: apps/macos/build/Build/Products/Release/Loculus Scribe.app
           retention-days: 3
+      # The project's runner keeps its folder from one job to the next, on a
+      # small disk.
+      - name: Free the disk
+        if: always() && runner.environment == 'self-hosted'
+        run: rm -rf target apps/macos/build
