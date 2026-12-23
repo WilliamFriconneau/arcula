@@ -42,7 +42,7 @@ final class États: Essai {
         cliquer(annuler)
 
         // Everything was set, and the access is gone.
-        relancer(["-comme-neuve", "-acces-perdu"])
+        relancer(["-comme-neuve", "YES", "-acces-perdu", "YES"])
         attendre(bouton("Se reconnecter", "Sign In Again"))
         attendre(bouton("Un autre serveur…", "Another Server…"))
         capture("e3-connexion-expiree")
@@ -52,13 +52,13 @@ final class États: Essai {
         capture("e4-dossier-introuvable")
 
         // The service at its own address, as anyone gets it.
-        relancer(["-comme-neuve"], service: true)
+        relancer(["-comme-neuve", "YES"], service: true)
         attendre(texte("scribe.loculus.dev"))
         XCTAssertFalse(texte("Arcula").exists || texte("arcula").exists)
         capture("e5-premier-lancement-du-service")
 
         // Signed in before the service moved: still in, at the new address.
-        relancer(["-comme-neuve", "-acces-ancien"], service: true)
+        relancer(["-comme-neuve", "YES", "-acces-ancien", "YES"], service: true)
         attendre(bouton("Choisir un fichier…", "Choose File…"))
         réglages("Stockage", "Storage")
         attendre(bouton("Choisir un dossier…", "Choose Folder…"))

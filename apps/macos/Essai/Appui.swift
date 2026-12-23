@@ -31,7 +31,7 @@ class Essai: XCTestCase {
         ]
         // The next launches of the same trial keep what this one leaves.
         let habituels = app.launchArguments
-        app.launchArguments.append("-comme-neuve")
+        app.launchArguments.append(contentsOf: ["-comme-neuve", "YES"])
         app.launch()
         app.launchArguments = habituels
     }

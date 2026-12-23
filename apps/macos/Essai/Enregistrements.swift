@@ -150,7 +150,7 @@ final class Enregistrements: Essai {
         try lancer()
         try entrerAvecLaClé()
         réunions()
-        relancer(["-reunion-coupee"])
+        relancer(["-reunion-coupee", "YES"])
         attendre(texte("Réunion du"))
         capture("m10-reunion-reprise")
         attendre(app.windows.buttons["ouvrir-la-note"].firstMatch, 90)
@@ -163,7 +163,7 @@ final class Enregistrements: Essai {
         réunions()
         factice()
         // Not a quit: the app has no moment to put anything away.
-        relancer(["-tuee-en-reunion"])
+        relancer(["-tuee-en-reunion", "YES"])
         cliquer(enregistrer())
         attendre(arrêter())
         XCTAssertTrue(app.wait(for: .notRunning, timeout: 30))
@@ -193,7 +193,7 @@ final class Enregistrements: Essai {
         try entrerAvecLaClé()
         réunions()
         factice()
-        relancer(["-reunion-coupee"])
+        relancer(["-reunion-coupee", "YES"])
         cliquer(enregistrer())
         attendre(arrêter())
         attendreQue("le reste d’un plantage est rangé pendant l’enregistrement") {
