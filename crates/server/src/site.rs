@@ -682,6 +682,15 @@ const SHELL_CSS: &str = r#"
   ul.notes .nt { display: block; flex: 1 1 auto; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
   ul.notes .excerpt { overflow: hidden; display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; overflow-wrap: anywhere; }
   ul.notes li:has(> a:hover) { background: var(--soft); }
+  .recent-files { margin-top: .75rem; min-width: 0; }
+  .mem-main .recent-files h2 { margin: 0 0 .45rem; font-size: 1.25rem; line-height: 1.4; }
+  .recent-files ul { list-style: none; margin: 0; padding: 0 0 .4rem; display: flex; gap: .6rem; overflow-x: auto; }
+  .recent-files li { flex: 0 0 10rem; min-width: 0; }
+  .recent-files a { display: flex; flex-direction: column; gap: .3rem; text-decoration: none; color: inherit; }
+  .recent-files img, .recent-files .file-kind { width: 10rem; height: 6.25rem; border-radius: .6rem; border: 1px solid color-mix(in srgb, currentColor 18%, transparent); box-sizing: border-box; }
+  .recent-files img { object-fit: contain; }
+  .recent-files .file-kind { display: flex; align-items: center; justify-content: center; font-weight: 600; opacity: .7; }
+  .recent-files .file-name { font-size: .8125rem; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
   .note-feed { margin-top: .5rem; }
   .mem-main .note-feed h2 { margin: 0; font-size: 1.25rem; line-height: 1.4; }
   .note-feed .note-date-hint { margin: 0; color: var(--journal-on-variant); font-size: .8125rem; }
@@ -2404,6 +2413,7 @@ pub async fn app_home(
     let stats = crate::stats::compute(&state, &account, None);
     let title = language.text(i18n::MY_MEMORY);
     let mut content = format!(r#"<div class="note-home-head"><h1>{title}</h1></div>"#);
+    content.push_str(&crate::derive::strip(&app, &state, &account, language.text(i18n::RECENT_FILES)));
     if everything.is_empty() && tree.total() == 0 {
         content.push_str(&format!(
             "<div class=\"empty\"><strong>{}</strong><p>{}</p><p><a class=\"btn\" href=\"/brancher\">{}</a></p></div>",
@@ -4248,6 +4258,7 @@ pub async fn storage_convert(
     if let Ok(mut keys) = app.unlock_keys.lock() {
         keys.remove(&account);
     }
+    crate::derive::drop_db(&dir);
     if let Ok(mut store) = app.store.lock() {
         let _ = store.set_setting("storage", "sqlite");
     }

@@ -181,6 +181,7 @@ pub(crate) const MEMORY_EMPTY_HELP: Label = Label(
 );
 pub(crate) const CONNECT_ASSISTANT: Label = Label("Brancher un assistant", "Connect an assistant");
 pub(crate) const UNTITLED_NOTE: Label = Label("Note sans titre", "Untitled note");
+pub(crate) const RECENT_FILES: Label = Label("Fichiers récents", "Recent files");
 pub(crate) const NOTES_FEED: Label = Label("Fil des notes", "Notes feed");
 pub(crate) const OLDER_NOTES: Label = Label("Afficher les notes précédentes", "Show older notes");
 pub(crate) const NO_OLDER_NOTES: Label = Label("Aucune autre note.", "No more notes.");
