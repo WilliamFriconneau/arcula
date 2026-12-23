@@ -32,17 +32,65 @@ struct RéglagesView: View {
             }
         }
         .frame(width: 600)
+        .background(ResteÀLÉcran())
         .onAppear { envoi.rafraîchir() }
     }
 }
 
-/// As tall as what it holds, never a scroll for a few lines.
+/// As tall as what it holds, never a scroll for a few lines; on a small screen,
+/// no taller than the screen leaves, and then it scrolls.
 private struct PageDeRéglages: ViewModifier {
     func body(content: Content) -> some View {
-        content
-            .formStyle(.grouped)
-            .fixedSize(horizontal: false, vertical: true)
+        // The title bar and the tabs take their own height above the page.
+        let libre = NSScreen.main?.visibleFrame.height ?? 800
+        PasPlusHautQue(limite: libre - 100) {
+            content.formStyle(.grouped)
+        }
+        .fixedSize(horizontal: false, vertical: true)
     }
+}
+
+private struct PasPlusHautQue: Layout {
+    let limite: CGFloat
+
+    func sizeThatFits(proposal: ProposedViewSize, subviews: Subviews, cache: inout ()) -> CGSize {
+        let voulue = subviews[0].sizeThatFits(ProposedViewSize(width: proposal.width, height: nil))
+        return CGSize(width: voulue.width, height: min(voulue.height, limite))
+    }
+
+    func placeSubviews(in bounds: CGRect, proposal: ProposedViewSize, subviews: Subviews, cache: inout ()) {
+        subviews[0].place(at: bounds.origin, proposal: ProposedViewSize(bounds.size))
+    }
+}
+
+/// The window grows downwards from one page to a taller one: it goes up when
+/// it would end under the Dock.
+private struct ResteÀLÉcran: NSViewRepresentable {
+    final class Vue: NSView {
+        override func viewDidMoveToWindow() {
+            super.viewDidMoveToWindow()
+            NotificationCenter.default.removeObserver(self)
+            guard let window else { return }
+            NotificationCenter.default.addObserver(
+                self, selector: #selector(remonter), name: NSWindow.didResizeNotification, object: window)
+            remonter()
+        }
+
+        @objc private func remonter() {
+            // After the resize in hand, not inside it.
+            DispatchQueue.main.async { [weak self] in
+                guard let window = self?.window, let libre = window.screen?.visibleFrame else { return }
+                var cadre = window.frame
+                guard cadre.minY < libre.minY else { return }
+                // Too tall for both: the title bar stays in reach.
+                cadre.origin.y = min(libre.minY, libre.maxY - cadre.height)
+                window.setFrame(cadre, display: true)
+            }
+        }
+    }
+
+    func makeNSView(context: Context) -> Vue { Vue() }
+    func updateNSView(_ view: Vue, context: Context) {}
 }
 
 /// The server at hand: who, in what state, what waits, and the way out.

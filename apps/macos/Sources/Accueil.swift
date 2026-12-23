@@ -234,8 +234,11 @@ struct AutreMéthode: View {
             Form {
                 Section {
                     TextField("Adresse du serveur", text: $adresse, prompt: Text(verbatim: "https://scribe.example.net"))
+                        .textFieldStyle(.roundedBorder)
                         .focused($champ, equals: .adresse)
+                    // Bordered: an empty field must show where to type.
                     SecureField("Clé (facultative)", text: $clé)
+                        .textFieldStyle(.roundedBorder)
                         .focused($champ, equals: .clé)
                     if let échec { MotifPanne(texte: échec.texte(saisie), côté: .leading) }
                 } header: {
