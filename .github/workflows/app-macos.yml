@@ -22,6 +22,8 @@ jobs:
         run: cargo test --locked -p bridge
       - name: Build the app
         run: sh apps/macos/build-app.sh
+      - name: The signature of the app holds
+        run: codesign --verify --deep --strict --verbose=2 "apps/macos/build/Build/Products/Release/Loculus Scribe.app"
       - name: First launch to the note, in the app itself
         run: sh apps/macos/essai.sh
       - name: The screens of that trial
@@ -32,6 +34,8 @@ jobs:
           path: apps/macos/build/captures
           if-no-files-found: ignore
           retention-days: 3
+      - name: The signature still holds after the trial
+        run: codesign --verify --deep --strict "apps/macos/build/Build/Products/Release/Loculus Scribe.app"
       - name: Hand the app over
         uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
         with:
