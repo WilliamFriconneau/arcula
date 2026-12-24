@@ -251,6 +251,12 @@ enum ServiceCmd {
 
 #[derive(Subcommand)]
 enum KeyCmd {
+    /// Revoke one key: it stops working at once. There is no way back.
+    Revoke {
+        account: String,
+        /// Label of the key, or its identifier when several keys share the label.
+        key: String,
+    },
     /// Create a key and print it once.
     Create {
         account: String,
@@ -402,6 +408,10 @@ async fn run(cli: Cli) -> Result<(), Box<dyn std::error::Error>> {
     Command::Key { cmd } => {
             let mut store = Store::open(&path)?;
             match cmd {
+                KeyCmd::Revoke { account, key } => {
+                    let id = arcula_server::key_spaces::revoke(&mut store, &account, &key)?;
+                    println!("{key} ({id}) : clé révoquée");
+                }
                 KeyCmd::Spaces { account, key, add, remove } => {
                     use arcula_server::key_spaces::Change;
                     let change = match (add.as_deref(), remove.as_deref()) {
