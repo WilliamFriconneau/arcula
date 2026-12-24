@@ -265,3 +265,21 @@ fn the_helper_process_reads_its_folder_only_and_has_no_network() {
     assert!(Command::new("bash").args(["-c", &script]).status().unwrap().success(), "control");
     assert!(!confined(&["/usr/bin/bash", "-c", &script]).status.success());
 }
+
+/// Layout rules of the home page: names stay under their card, tabs are never
+/// squeezed under the search box, thumbnails fill their frame.
+#[tokio::test]
+async fn the_home_layout_keeps_names_and_tabs_apart() {
+    let f = fixture().await;
+    put(&f, "cellier", "a.png", &picture("blue", "64x64"), json!({})).await;
+    let page = home(&f).await;
+    for rule in [
+        ".recent-files a { display: flex; flex-direction: column; align-items: stretch;",
+        "height: 100%; flex: 1 0 auto; min-width: 0; }",
+        ".find { flex: 0 1 17rem; min-width: 0;",
+        ".recent-files img { object-fit: cover; }",
+        ".recent-files ul::-webkit-scrollbar { display: none; }",
+    ] {
+        assert!(page.contains(rule), "missing rule: {rule}");
+    }
+}
