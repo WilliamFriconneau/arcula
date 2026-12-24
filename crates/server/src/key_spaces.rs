@@ -1,5 +1,5 @@
-//! `key spaces`: change the space grants of an existing key, from the command line.
-//! The token, the scope and the expiry stay as they are.
+//! `key spaces` and `key revoke`: act on an existing key from the command line.
+//! `key spaces` leaves the token, the scope and the expiry as they are.
 
 use arcula_core::{EventKind, Store};
 use std::path::Path;
@@ -93,6 +93,38 @@ pub fn change(
     Ok(Some(next))
 }
 
+/// Revokes one key and returns its identifier. `key` is its label, or its identifier when several
+/// keys share the label. Like the site, never the last active `admin` key of the account.
+pub fn revoke(store: &mut Store, account: &str, key: &str) -> Result<String, String> {
+    let keys = store.list_keys(account).map_err(|e| e.to_string())?;
+    let found: Vec<_> = keys
+        .iter()
+        .filter(|info| info.revoked_at.is_none() && (info.name == key || info.key_id == key))
+        .collect();
+    let info = match found.as_slice() {
+        [info] => *info,
+        [] => return Err(format!("aucune clé à révoquer « {key} »")),
+        several => {
+            let ids: Vec<&str> = several.iter().map(|info| info.key_id.as_str()).collect();
+            return Err(format!("plusieurs clés « {key} », donner l'identifiant : {}", ids.join(", ")));
+        }
+    };
+    if info.scope == "admin" && store.active_admin_keys(account).map_err(|e| e.to_string())? <= 1 {
+        let now = arcula_core::now();
+        // An expired admin key is not the active one: it can always go.
+        if info.expires_at.map_or(true, |end| end > now) {
+            return Err("dernière clé d'administration active : créez-en une autre d'abord".into());
+        }
+    }
+    if !store.revoke_key_id(account, &info.key_id).map_err(|e| e.to_string())? {
+        return Err(format!("clé « {key} » non révoquée"));
+    }
+    store
+        .append(account, "account", EventKind::KeyRevoked, "cli", serde_json::json!({ "key_id": info.key_id }))
+        .map_err(|e| format!("clé révoquée mais non journalisée : {e}"))?;
+    Ok(info.key_id.clone())
+}
+
 fn one_grant(asked: &str) -> Result<String, String> {
     match arcula_core::normalize_space_grants(asked)? {
         Some(grant) if !grant.contains(',') => Ok(grant),
@@ -113,4 +145,34 @@ fn known_spaces(instance: &Store, db_path: &Path, account: &str) -> Result<Vec<S
     }
     .map_err(|e| e.to_string())?;
     Ok(crate::ui::TreeData::build(&state, account).all())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn revoke_one_key_but_never_the_last_admin() {
+        let dir = tempfile::tempdir().unwrap();
+        let mut store = Store::open(dir.path().join("a.db")).unwrap();
+        store.create_account("a", None).unwrap();
+        let (first, _) = store.create_key_full("a", "admin", "admin", None, None).unwrap();
+        store.create_key_full("a", "agent", "memory", None, None).unwrap();
+        store.create_key_full("a", "double", "memory", None, None).unwrap();
+        store.create_key_full("a", "double", "memory", None, None).unwrap();
+
+        assert!(revoke(&mut store, "a", "absente").is_err());
+        assert!(revoke(&mut store, "b", "agent").is_err());
+        assert!(revoke(&mut store, "a", "double").unwrap_err().contains("identifiant"));
+        assert!(revoke(&mut store, "a", "admin").unwrap_err().contains("administration"));
+        assert_eq!(store.active_key_count("a").unwrap(), 4);
+
+        let id = revoke(&mut store, "a", "agent").unwrap();
+        assert!(revoke(&mut store, "a", &id).is_err());
+        assert_eq!(store.active_key_count("a").unwrap(), 3);
+
+        store.create_key_full("a", "admin-2", "admin", None, None).unwrap();
+        revoke(&mut store, "a", "admin").unwrap();
+        assert!(!store.revoke_key(&first).unwrap());
+    }
 }
