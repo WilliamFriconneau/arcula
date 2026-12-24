@@ -2072,7 +2072,7 @@ fn space_levels(tree: &crate::ui::TreeData, spaces: impl IntoIterator<Item = Str
         .collect()
 }
 
-fn note_title(note: &arcula_core::Note) -> String {
+pub(crate) fn note_title(note: &arcula_core::Note) -> String {
     display_title(&note.title, &note.body)
 }
 
@@ -2138,7 +2138,7 @@ pub(crate) fn body_without_title<'a>(title: &str, body: &'a str) -> std::borrow:
 }
 
 /// One-line preview of a note under its title, without the title repeated.
-fn note_excerpt(note: &arcula_core::Note) -> String {
+pub(crate) fn note_excerpt(note: &arcula_core::Note) -> String {
     excerpt(&body_without_title(&note.title, &note.body))
 }
 
@@ -5063,7 +5063,7 @@ fn french_date(at: i64) -> String {
 }
 
 /// La même date, dans la langue de la page : « 15 janv. 2026 » ou « 15 Jan 2026 ».
-fn page_date(at: i64, language: Language) -> String {
+pub(crate) fn page_date(at: i64, language: Language) -> String {
     match language {
         Language::French => french_date(at),
         Language::English => {
