@@ -356,6 +356,7 @@ fn labels(language: Language) -> String {
         ("topLevel", i18n::CM_TOP_LEVEL),
         ("inferred", i18n::CM_INFERRED),
         ("inferredNote", i18n::CM_INFERRED_NOTE),
+        ("wholeFile", i18n::CM_WHOLE_FILE),
         ("nobody", i18n::CM_NOBODY),
         ("nothing", i18n::CM_NOTHING),
         ("onMap", i18n::CM_ON_MAP),

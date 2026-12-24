@@ -214,7 +214,7 @@ function card() {
       ...relationList(T.callees, callees, T.nothing))
   } else {
     const used = fileLinks(file, false), using = fileLinks(file, true)
-    uses = true
+    uses = data.edges.some(([a, , b, , , c]) => c === "INFERRED" && a !== b && (a === file || b === file))
     out.append(el("h2", {}, basename(file)), el("p", {class:"cm-muted"}, file))
     if (data.errors[file]) out.append(el("p", {class:"cm-muted"}, counted(1, "syntaxOne", "syntax")))
     const list = data.blocks[file]
@@ -232,8 +232,10 @@ function card() {
 /* Map --------------------------------------------------------------------- */
 
 // Split a name in lines that fit a width, at separators first.
+const scaleOfText = () => parseFloat(getComputedStyle(document.documentElement).fontSize) / 16
+
 function wrap(text, width, max) {
-  const room = Math.max(1, Math.floor(width / 6.8))
+  const room = Math.max(1, Math.floor(width / (6.8 * scaleOfText())))
   if (text.length <= room + 3) return [text]
   // Never cut a word: a name is split between its parts, and may spill a little.
   const lines = [""]
@@ -244,12 +246,19 @@ function wrap(text, width, max) {
   return lines.length <= max && lines.every(l => l.length <= room + 3) ? lines : null
 }
 
+// The frame a name takes, centred on x, starting at the top y.
+function frameOf(x, y, lines) {
+  const k = scaleOfText()
+  const width = Math.max(...lines.map(l => l.length)) * 6.8 * k + 10
+  return {x:x - width / 2, y, width, height:(lines.length * 14 + 2) * k}
+}
+
 function label(x, y, lines, cls) {
+  const k = scaleOfText(), box = frameOf(x, y, lines)
   const group = svg("g", {class:"cm-label " + cls})
-  const width = Math.max(...lines.map(l => l.length)) * 6.8 + 10
-  group.append(svg("rect", {x:x - width / 2, y:y - 8, width, height:lines.length * 14 + 2, rx:7}))
+  group.append(svg("rect", {...box, rx:7}))
   lines.forEach((line, i) => {
-    const node = svg("text", {x, y:y + 4 + i * 14, "text-anchor":"middle"})
+    const node = svg("text", {x, y:y + (12 + i * 14) * k, "text-anchor":"middle"})
     node.textContent = line
     group.append(node)
   })
@@ -258,7 +267,9 @@ function label(x, y, lines, cls) {
 
 function createMap(holder, mini) {
   const surface = svg("svg", {class:"cm-svg", role:"group", "aria-label":T.map})
-  holder.append(surface)
+  const area = el("div", {class:"cm-draw"})
+  area.append(surface)
+  holder.append(area)
   let zoom = 1, panX = 0, panY = 0, frame = 0
   const overrides = new Map()
   const reveal = file => {
@@ -266,6 +277,7 @@ function createMap(holder, mini) {
   }
   if (state.file) reveal(state.file)
   let aim = !mini && state.file ? 2 : 0
+  let follow = aim > 0
   // A collapsed folder keeps a readable share of the map beside an opened one.
   const widen = (view, least) => {
     view.weight = Math.max(view.weight, least)
@@ -274,7 +286,7 @@ function createMap(holder, mini) {
 
   function draw() {
     frame = 0
-    const width = holder.clientWidth, height = holder.clientHeight
+    const width = area.clientWidth, height = area.clientHeight
     if (!width || !height) return
     surface.setAttribute("viewBox", `0 0 ${width} ${height}`)
     const level = mini ? 3 : levelForZoom(zoom * .8)
@@ -292,9 +304,7 @@ function createMap(holder, mini) {
       } else places.set(view.item.id, {view, x:x + w / 2, y:y + h / 2, w, h})
     }
     const pad = 4
-    // The room under the drawing belongs to the zoom buttons.
-    const floor = mini ? pad : 52
-    tileBranches(shown.roots, pad * zoom + panX, pad * zoom + panY, (width - 2 * pad) * zoom, (height - pad - floor) * zoom, place)
+    tileBranches(shown.roots, pad * zoom + panX, pad * zoom + panY, (width - 2 * pad) * zoom, (height - 2 * pad) * zoom, place)
 
     const selected = state.file && shown.endpoint(state.file, state.symbol)?.item.id
     // Opening the map on a selection: come close enough to read the names around it.
@@ -308,14 +318,17 @@ function createMap(holder, mini) {
         zoom = factor
         return draw()
       }
-    } else {
-      aim = 0
-      if (zoom > 1) {
-        panX += width / 2 - found.x
-        panY += height / 2 - found.y
+    } else aim = 1
+    if (follow && zoom > 1 && places.has(selected)) {
+      const {x, y} = places.get(selected)
+      if (Math.abs(width / 2 - x) > 1 || Math.abs(height / 2 - y) > 1) {
+        panX += width / 2 - x
+        panY += height / 2 - y
+        aim = 0
         return draw()
       }
     }
+    aim = 0
     const layers = {boxes:svg("g"), links:svg("g", {class:"cm-wires"}), nodes:svg("g"), labels:svg("g")}
     const openable = (node, view) => {
       node.setAttribute("tabindex", "0")
@@ -324,7 +337,7 @@ function createMap(holder, mini) {
         const it = view.item
         if (it.kind === "symbol") go(it.file, it.symbol, true)
         else if (it.kind === "file" && !view.open) go(it.file, "", true)
-        else { overrides.set(it.id, !view.open); schedule() }
+        else { follow = false; overrides.set(it.id, !view.open); schedule() }
       }
       node.addEventListener("click", () => { if (!moved) act() })
       node.addEventListener("keydown", event => {
@@ -338,41 +351,90 @@ function createMap(holder, mini) {
     const near = new Set([selected])
     const links = displayLinks([...shown.pairs.values()], mini ? "focus" : autoLinks(Object.keys(data.files).length), shown.visible.get(selected))
     const extra = selected ? displayLinks([...shown.pairs.values()], "focus", shown.visible.get(selected)) : []
-    for (const link of new Set([...links, ...extra])) {
-      const a = places.get(link.source.item.id), b = places.get(link.target.item.id)
-      if (!a || !b) continue
-      const lit = link.source.item.id === selected || link.target.item.id === selected
-      if (lit) { near.add(link.source.item.id); near.add(link.target.item.id) }
-      const bend = .12
-      layers.links.append(svg("path", {
-        class:(link.confirmed ? "" : "cm-guess ") + (lit ? "cm-lit" : selected ? "cm-dim" : ""),
-        d:`M${a.x} ${a.y} Q${(a.x + b.x) / 2 - (b.y - a.y) * bend} ${(a.y + b.y) / 2 + (b.x - a.x) * bend} ${b.x} ${b.y}`}))
+    const wires = [...new Set([...links, ...extra])]
+      .filter(link => places.has(link.source.item.id) && places.has(link.target.item.id))
+    for (const link of wires) {
+      const from = link.source.item.id, to = link.target.item.id
+      if (from === selected || to === selected) { near.add(from); near.add(to) }
     }
-    for (const {view, x, y, w, h} of places.values()) {
-      if (x + w / 2 < 0 || y + h / 2 < 0 || x - w / 2 > width || y - h / 2 > height) continue
+    // Where the other ends of a node's links are: its name goes on the free side.
+    const pull = new Map()
+    for (const link of wires) {
+      const a = places.get(link.source.item.id), b = places.get(link.target.item.id)
+      pull.set(link.source.item.id, (pull.get(link.source.item.id) || 0) + Math.sign(b.y - a.y))
+      pull.set(link.target.item.id, (pull.get(link.target.item.id) || 0) + Math.sign(a.y - b.y))
+    }
+    const k = scaleOfText()
+    const taken = []
+    const overlaps = box => taken.some(o =>
+      box.x < o.x + o.width && o.x < box.x + box.width && box.y < o.y + o.height && o.y < box.y + box.height)
+    // A name stays inside its own frame and inside the drawing, and covers no other name.
+    // One that does not fit is not drawn, rather than spilling over its neighbours.
+    const nameBox = (item, lines, top) => {
+      const f = frameOf(0, 0, lines)
+      const lo = Math.max(item.y, 0) + 1, hi = Math.min(item.y + item.h, height) - f.height - 1
+      const left = Math.max(item.x, 0), right = Math.min(item.x + item.w, width)
+      if (f.width > item.w + 2 || lo > hi || right - left < f.width) return null
+      const x = Math.min(Math.max(item.x + item.w / 2, left + f.width / 2), right - f.width / 2)
+      const box = {x:x - f.width / 2, y:Math.min(Math.max(top, lo), hi), width:f.width, height:f.height}
+      return overlaps(box) ? null : box
+    }
+    // Folder names: on the strip the layout keeps at the top of their frame.
+    for (const {view, x, y, w} of titles) {
+      const name = view.item.name === "Root files" ? T.root : view.item.name
+      const lines = wrap(name, w, 1)
+      if (!lines) continue
+      const strip = {x:x - w / 2, y:y - 11, w, h:22}
+      const at = nameBox(strip, lines, strip.y + 4)
+      if (!at) continue
+      taken.push(at)
+      const node = label(at.x + at.width / 2, at.y, lines, "cm-title")
+      if (!mini) openable(node, view)
+      layers.labels.append(node)
+    }
+    // The chosen file first, then its neighbours, then the largest.
+    const rank = p => (p.view.item.id === selected ? 2 : near.has(p.view.item.id) ? 1 : 0)
+    const drawn = new Map()
+    for (const {view, x, y, w, h} of [...places.values()].sort((a, b) => rank(b) - rank(a) || b.w * b.h - a.w * a.h)) {
       const it = view.item
+      if (mini && !near.has(it.id)) continue
+      const item = {x:x - w / 2, y:y - h / 2, w, h}
       const radius = Math.max(3, Math.min(it.kind === "symbol" ? 6 : 14, w / 5, h / 6))
       const name = it.name === "Root files" ? T.root : it.name
+      const lines = wrap(name, mini ? 110 * k : w - 6, 3)
+      if (!lines) continue
+      const tall = (lines.length * 14 + 2) * k
+      const cy = Math.min(Math.max(y - 8, item.y + radius + 1), item.y + h - radius - 1)
+      const at = [cy + radius + 2, cy - radius - 2 - tall]
+        .map(top => nameBox(item, lines, top)).find(Boolean)
+      if (!at) continue
+      taken.push(at)
+      drawn.set(it.id, {x, y:cy})
       const node = svg("g", {class:"cm-node cm-" + it.kind + (it.id === selected ? " cm-selected" : "") +
         (selected && !near.has(it.id) ? " cm-dim" : "")})
       const hint = svg("title")
       hint.textContent = it.file ? it.file + (it.symbol ? " · " + bare(it.symbol) : "") : name + " · " + counted(it.count, "file", "files")
       node.append(hint, svg("rect", {class:"cm-hit", x:x - w / 2, y:y - h / 2, width:w, height:h}),
-        it.file ? svg("circle", {cx:x, cy:y - 8, r:radius})
-                : svg("rect", {class:"cm-folderdot", x:x - radius * 1.5, y:y - 8 - radius, width:radius * 3, height:radius * 2, rx:4}))
+        it.file ? svg("circle", {cx:x, cy, r:radius})
+                : svg("rect", {class:"cm-folderdot", x:x - radius * 1.5, y:cy - radius, width:radius * 3, height:radius * 2, rx:4}))
       if (!mini) openable(node, view)
       layers.nodes.append(node)
-      const wanted = !mini || near.has(it.id)
-      const lines = wanted && wrap(name, mini ? 110 : w - 6, 3)
-      if (lines && (mini || h > 24 + lines.length * 14)) layers.labels.append(label(x, y + radius + 2, lines, it.id === selected ? "cm-selected" : ""))
+      layers.labels.append(label(at.x + at.width / 2, at.y, lines, it.id === selected ? "cm-selected" : ""))
     }
-    for (const {view, x, y, w} of titles) {
-      const name = view.item.name === "Root files" ? T.root : view.item.name
-      const lines = wrap(name, w, 1)
-      if (!lines) continue
-      const node = label(x, y, lines, "cm-title")
-      if (!mini) openable(node, view)
-      layers.labels.append(node)
+    for (const link of wires) {
+      const a = drawn.get(link.source.item.id), b = drawn.get(link.target.item.id)
+      if (!a || !b) continue
+      const lit = link.source.item.id === selected || link.target.item.id === selected
+      const bend = .12
+      layers.links.append(svg("path", {
+        class:(link.confirmed ? "" : "cm-guess ") + (lit ? "cm-lit" : selected ? "cm-dim" : ""),
+        d:`M${a.x} ${a.y} Q${(a.x + b.x) / 2 - (b.y - a.y) * bend} ${(a.y + b.y) / 2 + (b.x - a.x) * bend} ${b.x} ${b.y}`}))
+    }
+    // The links of a function that the map only shows as its file: say it.
+    if (!mini) {
+      const end = selected && state.symbol && shown.endpoint(state.file, state.symbol).item
+      scope.hidden = !end || end.kind === "symbol"
+      scope.textContent = scope.hidden ? "" : fill(T.wholeFile, {name:basename(state.file)})
     }
     surface.replaceChildren(layers.boxes, layers.links, layers.nodes, layers.labels)
   }
@@ -380,7 +442,8 @@ function createMap(holder, mini) {
 
   let moved = false
   if (!mini) {
-    const scale = (factor, x = holder.clientWidth / 2, y = holder.clientHeight / 2) => {
+    const scale = (factor, x = area.clientWidth / 2, y = area.clientHeight / 2) => {
+      follow = false
       const next = Math.min(12, Math.max(1, zoom * factor))
       panX = x - (x - panX) * next / zoom
       panY = y - (y - panY) * next / zoom
@@ -410,6 +473,7 @@ function createMap(holder, mini) {
       if (!moved && Math.hypot(now[0] - before[0], now[1] - before[1]) < 5) return
       if (!moved) surface.setPointerCapture?.(event.pointerId)
       moved = true
+      follow = false
       pointers.set(event.pointerId, now)
       if (pointers.size === 1) {
         panX += now[0] - before[0]
@@ -428,22 +492,23 @@ function createMap(holder, mini) {
     const button = (text, name, onclick) => el("button", {type:"button", class:"secondary small", "aria-label":name, title:name, onclick}, text)
     holder.append(el("div", {class:"cm-zoom"},
       button("+", T.zoomIn, () => scale(1.4)), button("−", T.zoomOut, () => scale(1 / 1.4)),
-      button(T.fit, T.fit, () => { zoom = 1; panX = panY = 0; overrides.clear(); schedule() })))
+      button(T.fit, T.fit, () => { zoom = 1; panX = panY = 0; follow = false; overrides.clear(); schedule() })))
   }
   const observer = new ResizeObserver(schedule)
-  observer.observe(holder)
+  observer.observe(area)
   return {draw:schedule, reveal, stop:() => observer.disconnect()}
 }
 
 /* Page -------------------------------------------------------------------- */
 
-let left, list, search, center, right, legend
+let left, list, search, center, right, legend, scope
 
 function render() {
   mapView?.stop()
   mapView = null
   const phone = narrow.matches
   const chosen = !!state.file
+  scope.hidden = true
   app.className = "cm-app" + (chosen ? " cm-chosen" : "") + (state.map ? " cm-onmap" : "")
   renderList(list)
   center.replaceChildren()
@@ -457,7 +522,7 @@ function render() {
   if (showMap) {
     const holder = el("div", {class:"cm-map"})
     if (phone || chosen) center.append(back(chosen ? bare(state.symbol) || basename(state.file) : T.results))
-    center.append(holder, legend)
+    center.append(holder, legend, scope)
     mapView = createMap(holder, false)
     mapView.draw()
     if (!phone) {
@@ -502,6 +567,7 @@ function start(snapshot) {
   center = el("div", {class:"cm-center"})
   right = el("div", {class:"cm-right"})
   legend = el("p", {class:"cm-legend"}, el("span", {class:"cm-solid"}, T.read), el("span", {class:"cm-dashed"}, T.inferred))
+  scope = el("p", {class:"cm-note"})
   const unreadable = Object.keys(data.errors).length
   app.replaceChildren(left, center, right)
   if (unreadable) app.before(el("div", {class:"cm-notice"}, el("span", {}, counted(unreadable, "syntaxOne", "syntax"))))
