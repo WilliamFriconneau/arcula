@@ -13,7 +13,7 @@ use std::sync::OnceLock;
 type Row = Map<String, Value>;
 
 /// Strongest first. `ARCULA_HEALTH_PRIORITY` (comma separated) replaces it.
-const DEFAULT_ORDER: &[&str] = &["apple-sante", "open-wearables", "kalios"];
+const DEFAULT_ORDER: &[&str] = &["apple-sante", "google-health", "open-wearables", "kalios"];
 
 /// Joins the sources of a composed day. A source name cannot hold this sign.
 const JOIN: &str = "+";
@@ -521,6 +521,9 @@ mod tests {
         let rows =
             ["kalios", "open-wearables", "apple-sante", "zzz", "aaa"].map(|name| day(name, json!({ "pas": 5 })));
         assert_eq!(compose(&rows)["source"], "apple-sante");
+        let google = day("google-health", json!({ "pas": 5 }));
+        assert_eq!(compose(&[rows[1].clone(), google.clone()])["source"], "google-health");
+        assert_eq!(compose(&[google, rows[2].clone()])["source"], "apple-sante");
         assert_eq!(compose(&rows[..2])["source"], "open-wearables");
         assert_eq!(compose(&rows[3..])["source"], "aaa");
         let rules = Rules::parse(" open-wearables , apple-sante ", "");

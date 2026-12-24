@@ -882,6 +882,15 @@ async fn serve(
             let _ = tokio::task::spawn_blocking(move || janitor.janitor_tick()).await;
         }
     });
+    let sources = app.clone();
+    tokio::spawn(async move {
+        let mut interval = tokio::time::interval(std::time::Duration::from_secs(60));
+        loop {
+            interval.tick().await;
+            let app = sources.clone();
+            let _ = tokio::task::spawn_blocking(move || arcula_server::google_health::tick(&app)).await;
+        }
+    });
     let mut handles = Vec::new();
     for address in &addresses {
         let listener = tokio::net::TcpListener::bind(address).await?;

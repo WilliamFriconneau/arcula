@@ -29,7 +29,7 @@ A replay changes nothing; a changed record supersedes its row. Unknown keys go t
 
 Each source keeps its own rows. The priority is computed when a day is read (`health_day`): it chooses among the sources and never adds two of them. No copy is stored.
 
-Order: `apple-sante`, `open-wearables`, `kalios`, then the others alphabetically. The setting `ARCULA_HEALTH_PRIORITY` (comma separated) replaces it. Below, « complete » means at least 80 % of the largest value of the day; `ARCULA_HEALTH_COMPLETE` (0 to 1) changes that share. 80 % is a starting value, not a measured one.
+Order: `apple-sante`, `google-health`, `open-wearables`, `kalios`, then the others alphabetically. The setting `ARCULA_HEALTH_PRIORITY` (comma separated) replaces it. Below, « complete » means at least 80 % of the largest value of the day; `ARCULA_HEALTH_COMPLETE` (0 to 1) changes that share. 80 % is a starting value, not a measured one.
 
 | Group | Source kept |
 |---|---|
