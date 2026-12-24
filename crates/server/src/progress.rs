@@ -514,6 +514,9 @@ fn card(title: &str, hint: &str, body: &str) -> String {
 
 /// The four cards. A reading that may be out of date speaks in the past, without colour.
 fn cards(words: Words, report: &Report, now: i64, stale: Option<i64>) -> String {
+    // A card headed with the day of an old reading counts its days up to that day: 15 to 22
+    // December is a week, not nine days up to today.
+    let now = stale.unwrap_or(now);
     let before = |line: String| match stale {
         Some(at) => format!(
             "<p class=\"st old\">{} {}{}{}</p>",
@@ -696,7 +699,7 @@ main:has(.pg){max-width:64rem}
 .pg-card .big{font-size:1.5rem;font-weight:700;margin:0;overflow-wrap:anywhere}
 .pg-card .st{font-weight:650;margin:.25rem 0}.pg-card .st.old{border:1px dashed var(--line);border-radius:8px;padding:.2rem .5rem}
 .pg-foot{color:var(--muted);font-size:.9rem}
-.pg-empty form:has(select:invalid) button{background:transparent;color:var(--ink);border:1px solid var(--line);cursor:default}
+.pg-empty form:has(select:invalid) button{background:transparent;color:var(--ink);border:1px solid var(--muted);cursor:default}
 @media (prefers-color-scheme:dark){.verdict.ok,.pg-card li .tag.ok{background:#1c4a35;color:#c9f2da}.verdict.ko,.pg-card li .tag.ko{background:#5c2431;color:#ffd9df}}
 @media (max-width:700px){.pg-grid{grid-template-columns:1fr}.pg-head .pg-repo{display:none}.pg-repo.foot{display:block;margin:1.1rem 0 .2rem}}
 </style>";
@@ -1031,6 +1034,21 @@ mod tests {
         assert_eq!(days_since(now, now), 0);
         assert_eq!(days_since(now + 3_600, now), 0);
         assert_eq!(lowercase_first("Aucun contrôle"), "aucun contrôle");
+    }
+
+    #[test]
+    fn a_card_dated_by_its_reading_counts_up_to_that_day() {
+        let now = 1_800_000_000;
+        let words = Words(Language::French);
+        let report = Report {
+            work: vec![Item { title: "Un travail".into(), at: now - 10 * DAY, url: String::new() }],
+            ..Report::default()
+        };
+        // Read two days ago: the header says that day, and the work then counts eight days, not ten.
+        let page = cards(words, &report, now, Some(now - 2 * DAY));
+        assert!(page.contains("(8\u{a0}jours)"), "{page}");
+        assert!(!page.contains("(10\u{a0}jours)"), "{page}");
+        assert!(cards(words, &report, now, None).contains("(10\u{a0}jours)"));
     }
 
     #[test]
