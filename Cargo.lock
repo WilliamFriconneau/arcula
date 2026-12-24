@@ -133,7 +133,7 @@ dependencies = [
 
 [[package]]
 name = "arcula-core"
-version = "0.1.71"
+version = "0.1.72"
 dependencies = [
  "im",
  "rusqlite",
@@ -147,7 +147,7 @@ dependencies = [
 
 [[package]]
 name = "arcula-server"
-version = "0.1.71"
+version = "0.1.72"
 dependencies = [
  "arcula-core",
  "argon2 0.5.3",
@@ -162,6 +162,7 @@ dependencies = [
  "hmac 0.12.1",
  "http-body-util",
  "hyper-util",
+ "jiff 0.2.46",
  "landlock",
  "libc",
  "pulldown-cmark",
@@ -424,7 +425,7 @@ dependencies = [
 
 [[package]]
 name = "bridge"
-version = "0.1.71"
+version = "0.1.72"
 dependencies = [
  "arcula-core",
  "arcula-server",
@@ -443,7 +444,7 @@ dependencies = [
 
 [[package]]
 name = "bridge-ffi"
-version = "0.1.71"
+version = "0.1.72"
 dependencies = [
  "bridge",
  "serde_json",

@@ -26,6 +26,7 @@ serde_json = { workspace = true }
 clap = { workspace = true }
 chrono = { workspace = true }
 csv = "1"
+jiff = "0.2"
 ureq = { version = "3", features = ["json"] }
 rpassword = "7"
 fs2 = "0.4"

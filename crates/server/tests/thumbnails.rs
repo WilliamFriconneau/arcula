@@ -139,9 +139,9 @@ async fn images_and_pdfs_get_a_thumbnail_on_the_home_page() {
     put(&f, "cellier", "liste.txt", b"trois bocaux", json!({})).await;
 
     let page = home(&f).await;
-    assert!(page.contains("class=\"recent-files\""), "strip missing");
+    assert!(page.contains("class=\"day-objects\""), "cards of the day missing");
     assert!(page.contains(&format!("/app/thumb/{image}?v=")) && page.contains(&format!("/app/thumb/{doc}?v=")));
-    assert!(page.contains("liste.txt") && page.contains(">TXT<"));
+    assert!(page.contains("liste.txt") && page.contains(">TXT<") && page.contains(">PDF<"));
 
     for id in [&image, &doc] {
         let (status, headers, body) = thumb(&f, id).await;
@@ -266,7 +266,7 @@ fn the_helper_process_reads_its_folder_only_and_has_no_network() {
     assert!(!confined(&["/usr/bin/bash", "-c", &script]).status.success());
 }
 
-/// Layout rules of the home page: names stay under their card, tabs are never
+/// Layout rules of the home page: names stay inside their card, tabs are never
 /// squeezed under the search box, thumbnails fill their frame.
 #[tokio::test]
 async fn the_home_layout_keeps_names_and_tabs_apart() {
@@ -274,12 +274,34 @@ async fn the_home_layout_keeps_names_and_tabs_apart() {
     put(&f, "cellier", "a.png", &picture("blue", "64x64"), json!({})).await;
     let page = home(&f).await;
     for rule in [
-        ".recent-files a { display: flex; flex-direction: column; align-items: stretch;",
-        "height: 100%; flex: 1 0 auto; min-width: 0; }",
+        ".note-feed .obj-name, .note-feed .obj-meta { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }",
         ".find { flex: 0 1 17rem; min-width: 0;",
-        ".recent-files img { object-fit: cover; }",
-        ".recent-files ul::-webkit-scrollbar { display: none; }",
+        ".note-feed img.obj-visual { object-fit: cover; }",
     ] {
         assert!(page.contains(rule), "missing rule: {rule}");
     }
+}
+
+#[tokio::test]
+async fn files_tables_and_notes_are_grouped_under_today() {
+    let f = fixture().await;
+    put(&f, "cellier", "piece.stl", b"solid invented", json!({})).await;
+    let table = tool(&f, "base_create", json!({ "space": "cellier", "name": "bocaux", "columns": [{ "name": "contenu", "kind": "text" }] })).await;
+    assert!(table.get("error").is_none(), "{table}");
+    tool(&f, "remember", json!({ "space": "cellier", "text": "Trois bocaux inventés." })).await;
+
+    let page = home(&f).await;
+    assert!(page.contains("data-zone=\"Europe/Paris\""));
+    assert_eq!(page.matches("<div class=\"day\"").count(), 1, "one day");
+    let day = page.split_once("<div class=\"day\"").unwrap().1;
+    for marker in ["Aujourd’hui", "class=\"day-objects\"", "class=\"bento note-edition\"", "Trois bocaux inventés"] {
+        assert!(day.contains(marker), "{marker}");
+    }
+    assert!(day.contains(">3D<") && day.contains(">Tableau<") && day.contains("/app/base/cellier/"));
+    assert!(!page.contains("Rien encore aujourd’hui"));
+
+    // A filter keeps the cards of its own part of the memory only.
+    let (_, _, body) = get(&f, "/app?vue=agents", Some(&f.cookie), None).await;
+    let filtered = String::from_utf8(body).unwrap();
+    assert!(!filtered.contains("piece.stl"));
 }
