@@ -169,7 +169,7 @@ pub fn tools() -> Vec<Value> {
         ),
         tool(
             "space_retire",
-            "Retire (hide, not erase) a space with no active notes (except todos), tables or sub-spaces left.",
+            "Retire (hide, not erase) a space with no active notes (except todos), tables, unfinished tasks or sub-spaces left.",
             json!({ "space": { "type": "string" } }),
             &["space"],
         ),
@@ -1796,6 +1796,13 @@ fn run(app: &App, auth: &KeyAuth, name: &str, args: &Value) -> Result<Value, Fai
                 .filter(|info| info.account == account && info.parent.as_deref() == Some(space.as_str()))
                 .filter(|info| !state.is_retired(&account, &info.space))
                 .count();
+            let cards = store.card_open_count(&account, &space).map_err(internal)?;
+            if cards > 0 {
+                return fail(
+                    "space_not_empty",
+                    format!("l'espace a {cards} tâches non finies : les finir ou les retirer d'abord"),
+                );
+            }
             if notes + bases + children > 0 {
                 return fail(
                     "space_not_empty",

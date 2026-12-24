@@ -51,6 +51,7 @@ fn registry_matches_both_surfaces() {
         .chain(arcula_server::bases::tools().iter())
         .chain(arcula_server::dashboards::tools().iter())
         .chain(arcula_server::voice::tools().iter())
+        .chain(arcula_server::cards::tools().iter())
         .chain(statuses.iter())
         .chain(arcula_server::daily::tools(&auth).iter())
         .chain(arcula_server::rules::tools(&auth).iter())

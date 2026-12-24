@@ -644,13 +644,23 @@ pub(crate) fn home(
         ));
     }
     let title = language.text(crate::i18n::DASHBOARDS);
-    if tiles.is_empty() {
-        return format!(
-            "<h1>{title}</h1><p class=\"empty\">{}</p>",
-            language.text(crate::i18n::DASH_EMPTY)
-        );
+    // Les tableaux « Tâches » des coffres, d'office, en tête.
+    let tasks = app
+        .memory(account)
+        .and_then(|store| {
+            let state = store.state().ok()?;
+            Some(crate::card_board::tiles(&store, &state, account, language))
+        })
+        .unwrap_or_default();
+    let empty = if tiles.is_empty() {
+        format!("<p class=\"empty\">{}</p>", language.text(crate::i18n::DASH_EMPTY))
+    } else {
+        String::new()
+    };
+    if tiles.is_empty() && tasks.is_empty() {
+        return format!("<h1>{title}</h1>{empty}");
     }
-    format!("<h1>{title}</h1><div class=\"dhome\">{tiles}</div>")
+    format!("<h1>{title}</h1><div class=\"dhome\">{tasks}{tiles}</div>{empty}")
 }
 
 #[allow(clippy::too_many_arguments)]
@@ -734,6 +744,10 @@ pub async fn dashboard_page(
     let Some(account) = current_account(&app, &headers) else {
         return Redirect::to("/").into_response();
     };
+    if id == crate::card_board::BOARD_ID {
+        let Some(store) = app.memory(&account) else { return unavailable() };
+        return crate::card_board::page(&store, &account, &space, &headers).unwrap_or_else(|| not_found(&headers));
+    }
     let broken = app
         .memory(&account)
         .and_then(|store| store.state().ok())

@@ -175,6 +175,8 @@ pub struct Card {
     pub due: Option<String>,
     pub blocked_reason: Option<String>,
     pub result: Option<String>,
+    pub delivered_version: Option<String>,
+    pub delivered_proof: Option<String>,
     pub created_at: i64,
     pub updated_at: i64,
     /// Prise encore valable à l'heure demandée.
@@ -208,6 +210,8 @@ pub enum Claim {
     Held(CardHolder),
     Done,
     Blocked(String),
+    /// Des cartes dont elle dépend ne sont pas finies.
+    Waiting(Vec<String>),
 }
 
 /// Qui écrit sur une carte.
@@ -237,7 +241,8 @@ pub enum Moved {
 }
 
 const CARD_COLUMNS: &str = "c.id, c.space, c.title, c.body, c.state, c.rank, c.priority, c.assignee,
-     c.due, c.blocked_reason, c.result, c.created_at, c.updated_at, k.agent, k.expires_at";
+     c.due, c.blocked_reason, c.result, c.created_at, c.updated_at, k.agent, k.expires_at,
+     c.delivered_version, c.delivered_proof";
 
 fn card_row(row: &Row<'_>) -> rusqlite::Result<Card> {
     let state: String = row.get(4)?;
@@ -261,6 +266,8 @@ fn card_row(row: &Row<'_>) -> rusqlite::Result<Card> {
         created_at: row.get(11)?,
         updated_at: row.get(12)?,
         holder,
+        delivered_version: row.get(15)?,
+        delivered_proof: row.get(16)?,
     })
 }
 
@@ -292,6 +299,40 @@ fn record(
     Ok(())
 }
 
+const WAITING_ON: &str = "SELECT o.id FROM card_deps d JOIN cards o ON o.id = d.depends_on
+     WHERE d.account = ?1 AND d.card_id = ?2 AND o.state <> 'fait' AND o.retired_reason IS NULL
+     ORDER BY o.created_at, o.id";
+
+/// Pourquoi cet agent ne peut pas écrire sur la carte, ou `None`. La personne passe toujours.
+fn refusal(tx: &Transaction<'_>, id: &str, writer: Writer<'_>, now: i64) -> Result<Option<Moved>> {
+    let Writer::Agent { token, .. } = writer else {
+        return Ok(None);
+    };
+    let claim: Option<(CardHolder, String)> = tx
+        .query_row(
+            "SELECT agent, expires_at, token_hash FROM card_claims
+             WHERE card_id = ?1 AND expires_at > ?2",
+            params![id, now],
+            |row| Ok((CardHolder { agent: row.get(0)?, expires_at: row.get(1)? }, row.get(2)?)),
+        )
+        .optional()?;
+    Ok(match (claim, token) {
+        (Some((_, hash)), Some(token)) if hash == hash_key(token) => None,
+        (_, Some(_)) => Some(Moved::Lost),
+        (Some((holder, _)), None) => Some(Moved::Held(holder)),
+        (None, None) => None,
+    })
+}
+
+/// Une dépendance donnée à la création.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum Dependency {
+    /// Une carte déjà là.
+    Card(String),
+    /// Une carte de la même création, placée avant.
+    Earlier(usize),
+}
+
 /// État et raison de blocage d'une carte du compte, non retirée.
 fn live_card(tx: &Transaction<'_>, account: &str, id: &str) -> Result<(String, Option<String>)> {
     tx.query_row(
@@ -312,24 +353,96 @@ impl Store {
     }
 
     pub fn card_add(&self, account: &str, new: &NewCard<'_>, actor: &str, now: i64) -> Result<String> {
-        let space = required(new.space, "space", TITLE_MAX)?;
-        let title = required(new.title, "title", TITLE_MAX)?;
-        if new.body.len() > BODY_MAX {
-            return Err(Error::Invalid(format!("body is too long (max {BODY_MAX} bytes)")));
-        }
-        let id = uuid::Uuid::new_v4().simple().to_string();
+        let mut ids = self.card_add_many(account, &[(new.clone(), Vec::new())], actor, now)?;
+        Ok(ids.remove(0))
+    }
+
+    /// Crée plusieurs cartes d'un coup, toutes ou aucune. Une carte ne dépend que de cartes déjà
+    /// là ou placées avant elle dans la liste : aucun cycle possible.
+    pub fn card_add_many(
+        &self,
+        account: &str,
+        cards: &[(NewCard<'_>, Vec<Dependency>)],
+        actor: &str,
+        now: i64,
+    ) -> Result<Vec<String>> {
         let tx = self.card_tx()?;
-        tx.execute(
-            "INSERT INTO cards
-             (id, account, space, title, body, rank, priority, due, created_at, updated_at)
-             VALUES (?1, ?2, ?3, ?4, ?5,
-                 (SELECT COALESCE(MAX(rank), 0) + 1 FROM cards WHERE account = ?2 AND space = ?3),
-                 ?6, ?7, ?8, ?8)",
-            params![id, account, space, title, new.body, new.priority, new.due, now],
-        )?;
-        record(&tx, account, &id, now, actor, "created", json!({ "space": space, "title": title }))?;
+        let mut ids: Vec<String> = Vec::with_capacity(cards.len());
+        for (new, deps) in cards {
+            let space = required(new.space, "space", TITLE_MAX)?;
+            let title = required(new.title, "title", TITLE_MAX)?;
+            if new.body.len() > BODY_MAX {
+                return Err(Error::Invalid(format!("body is too long (max {BODY_MAX} bytes)")));
+            }
+            let id = uuid::Uuid::new_v4().simple().to_string();
+            tx.execute(
+                "INSERT INTO cards
+                 (id, account, space, title, body, rank, priority, due, created_at, updated_at)
+                 VALUES (?1, ?2, ?3, ?4, ?5,
+                     (SELECT COALESCE(MAX(rank), 0) + 1 FROM cards WHERE account = ?2 AND space = ?3),
+                     ?6, ?7, ?8, ?8)",
+                params![id, account, space, title, new.body, new.priority, new.due, now],
+            )?;
+            for dep in deps {
+                let on = match dep {
+                    Dependency::Earlier(index) => ids
+                        .get(*index)
+                        .cloned()
+                        .ok_or_else(|| Error::Invalid("a card depends on an earlier one only".into()))?,
+                    Dependency::Card(other) => {
+                        live_card(&tx, account, other)?;
+                        other.clone()
+                    }
+                };
+                tx.execute(
+                    "INSERT OR IGNORE INTO card_deps (account, card_id, depends_on) VALUES (?1, ?2, ?3)",
+                    params![account, id, on],
+                )?;
+            }
+            record(&tx, account, &id, now, actor, "created", json!({ "space": space, "title": title }))?;
+            ids.push(id);
+        }
         tx.commit()?;
-        Ok(id)
+        Ok(ids)
+    }
+
+    /// Les cartes dont celle-ci dépend et qui ne sont pas finies. Une carte retirée ne retient rien.
+    pub fn card_waiting_on(&self, account: &str, id: &str) -> Result<Vec<String>> {
+        let mut statement = self.conn().prepare(WAITING_ON)?;
+        let rows = statement
+            .query_map(params![account, id], |row| row.get(0))?
+            .collect::<rusqlite::Result<Vec<String>>>()?;
+        Ok(rows)
+    }
+
+    /// Les cartes prêtes à être prises par cet agent : à faire ou abandonnées en cours, libres,
+    /// non bloquées, dépendances finies. D'abord celles qu'il tenait avant, puis par priorité.
+    pub fn card_ready(&self, account: &str, agent: &str, now: i64) -> Result<Vec<Card>> {
+        let mut statement = self.conn().prepare(&format!(
+            "SELECT {CARD_COLUMNS} FROM cards c
+             LEFT JOIN card_claims k ON k.card_id = c.id AND k.expires_at > ?2
+             WHERE c.account = ?1 AND c.retired_reason IS NULL AND k.card_id IS NULL
+               AND c.state IN ('a_faire', 'en_cours') AND c.blocked_reason IS NULL
+               AND NOT EXISTS (SELECT 1 FROM card_deps d JOIN cards o ON o.id = d.depends_on
+                   WHERE d.card_id = c.id AND o.state <> 'fait' AND o.retired_reason IS NULL)
+             ORDER BY EXISTS (SELECT 1 FROM card_claims p WHERE p.card_id = c.id AND p.agent = ?3) DESC,
+                 c.priority DESC, c.created_at, c.rank, c.id"
+        ))?;
+        let rows = statement
+            .query_map(params![account, now, agent], card_row)?
+            .collect::<rusqlite::Result<Vec<_>>>()?;
+        Ok(rows)
+    }
+
+    /// Le nombre de cartes non finies d'un espace : elles empêchent de le retirer.
+    pub fn card_open_count(&self, account: &str, space: &str) -> Result<usize> {
+        let count: i64 = self.conn().query_row(
+            "SELECT COUNT(*) FROM cards
+             WHERE account = ?1 AND space = ?2 AND retired_reason IS NULL AND state <> 'fait'",
+            params![account, space],
+            |row| row.get(0),
+        )?;
+        Ok(count as usize)
     }
 
     pub fn card(&self, account: &str, id: &str, now: i64) -> Result<Option<Card>> {
@@ -373,6 +486,13 @@ impl Store {
         }
         if let Some(reason) = blocked {
             return Ok(Claim::Blocked(reason));
+        }
+        let waiting = tx
+            .prepare(WAITING_ON)?
+            .query_map(params![account, id], |row| row.get(0))?
+            .collect::<rusqlite::Result<Vec<String>>>()?;
+        if !waiting.is_empty() {
+            return Ok(Claim::Waiting(waiting));
         }
         let previous: Option<CardHolder> = tx
             .query_row(
@@ -476,23 +596,8 @@ impl Store {
         let actor = required(writer.name(), "actor", TITLE_MAX)?;
         let tx = self.card_tx()?;
         let (from, _) = live_card(&tx, account, id)?;
-        if let Writer::Agent { token, .. } = writer {
-            let claim: Option<(CardHolder, String)> = tx
-                .query_row(
-                    "SELECT agent, expires_at, token_hash FROM card_claims
-                     WHERE card_id = ?1 AND expires_at > ?2",
-                    params![id, now],
-                    |row| {
-                        Ok((CardHolder { agent: row.get(0)?, expires_at: row.get(1)? }, row.get(2)?))
-                    },
-                )
-                .optional()?;
-            match (claim, token) {
-                (Some((_, hash)), Some(token)) if hash == hash_key(token) => {}
-                (_, Some(_)) => return Ok(Moved::Lost),
-                (Some((holder, _)), None) => return Ok(Moved::Held(holder)),
-                (None, None) => {}
-            }
+        if let Some(refused) = refusal(&tx, id, writer, now)? {
+            return Ok(refused);
         }
         if from == to.as_str() {
             return Ok(Moved::Done);
@@ -505,6 +610,103 @@ impl Store {
             tx.execute("DELETE FROM card_claims WHERE card_id = ?1", params![id])?;
         }
         record(&tx, account, id, now, actor, "moved", json!({ "from": from, "to": to.as_str() }))?;
+        tx.commit()?;
+        Ok(Moved::Done)
+    }
+
+    /// Bloque avec une raison, ou débloque avec `None`.
+    pub fn card_block(
+        &self,
+        account: &str,
+        id: &str,
+        reason: Option<&str>,
+        writer: Writer<'_>,
+        now: i64,
+    ) -> Result<Moved> {
+        let reason = reason.map(|text| required(text, "reason", COMMENT_MAX)).transpose()?;
+        let action = if reason.is_some() { "blocked" } else { "unblocked" };
+        self.card_change(account, id, writer, now, action, json!({ "reason": reason }), |tx| {
+            tx.execute("UPDATE cards SET blocked_reason = ?2 WHERE id = ?1", params![id, reason])
+        })
+    }
+
+    pub fn card_assign(
+        &self,
+        account: &str,
+        id: &str,
+        assignee: Option<&str>,
+        writer: Writer<'_>,
+        now: i64,
+    ) -> Result<Moved> {
+        let assignee = assignee.map(|text| required(text, "assignee", TITLE_MAX)).transpose()?;
+        self.card_change(account, id, writer, now, "assigned", json!({ "to": assignee }), |tx| {
+            tx.execute("UPDATE cards SET assignee = ?2 WHERE id = ?1", params![id, assignee])
+        })
+    }
+
+    /// Note le résultat d'une carte, et pour une livraison sa version et sa preuve.
+    #[allow(clippy::too_many_arguments)]
+    pub fn card_result(
+        &self,
+        account: &str,
+        id: &str,
+        result: Option<&str>,
+        version: Option<&str>,
+        proof: Option<&str>,
+        writer: Writer<'_>,
+        now: i64,
+    ) -> Result<Moved> {
+        for text in [result, version, proof].into_iter().flatten() {
+            required(text, "result", COMMENT_MAX)?;
+        }
+        let detail = json!({ "result": result, "version": version, "proof": proof });
+        self.card_change(account, id, writer, now, "result", detail, |tx| {
+            tx.execute(
+                "UPDATE cards SET result = COALESCE(?2, result),
+                    delivered_version = COALESCE(?3, delivered_version),
+                    delivered_proof = COALESCE(?4, delivered_proof)
+                 WHERE id = ?1",
+                params![id, result, version, proof],
+            )
+        })
+    }
+
+    /// Retire une carte avec sa raison : elle disparaît des listes, son historique reste.
+    pub fn card_retire(
+        &self,
+        account: &str,
+        id: &str,
+        reason: &str,
+        writer: Writer<'_>,
+        now: i64,
+    ) -> Result<Moved> {
+        let reason = required(reason, "reason", COMMENT_MAX)?;
+        self.card_change(account, id, writer, now, "retired", json!({ "reason": reason }), |tx| {
+            tx.execute("DELETE FROM card_claims WHERE card_id = ?1", params![id])?;
+            tx.execute("UPDATE cards SET retired_reason = ?2 WHERE id = ?1", params![id, reason])
+        })
+    }
+
+    #[allow(clippy::too_many_arguments)]
+    fn card_change(
+        &self,
+        account: &str,
+        id: &str,
+        writer: Writer<'_>,
+        now: i64,
+        action: &str,
+        detail: Value,
+        change: impl FnOnce(&Transaction<'_>) -> rusqlite::Result<usize>,
+    ) -> Result<Moved> {
+        let actor = required(writer.name(), "actor", TITLE_MAX)?;
+        let tx = self.card_tx()?;
+        live_card(&tx, account, id)?;
+        if let Some(refused) = refusal(&tx, id, writer, now)? {
+            return Ok(refused);
+        }
+        change(&tx)?;
+        tx.execute("UPDATE cards SET updated_at = ?2 WHERE id = ?1", params![id, now])?;
+        record(&tx, account, id, now, actor, action, detail)?;
         tx.commit()?;
         Ok(Moved::Done)
     }
