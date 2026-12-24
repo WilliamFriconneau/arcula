@@ -464,7 +464,10 @@ fn render(tree: &TreeData, space: &str, view: &View, mut all: Vec<Item>, switch:
             }
         ));
     }
-    out.push_str(&format!("<span class=\"xp-total\">{}</span></p>", count_label(all.len(), language)));
+    if !all.is_empty() {
+        out.push_str(&format!("<span class=\"xp-total\">{}</span>", count_label(all.len(), language)));
+    }
+    out.push_str("</p>");
 
     if all.is_empty() {
         let label = if needle.is_empty() { i18n::XP_EMPTY } else { i18n::XP_NO_MATCH };
@@ -631,6 +634,13 @@ const CSS: &str = r#"
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn an_empty_folder_does_not_count_like_a_sort() {
+        // The count sits on the sort line: with nothing in the folder, it would read as one more order.
+        assert_eq!(count_label(0, Language::French), "vide");
+        assert!(!count_label(3, Language::French).is_empty());
+    }
 
     #[test]
     fn a_plain_opening_of_a_folder_is_a_landing() {
