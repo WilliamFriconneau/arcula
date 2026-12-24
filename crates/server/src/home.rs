@@ -131,7 +131,7 @@ fn file_kind(extension: &str, language: Language) -> (&'static str, String) {
 }
 
 /// The first rows of a table, drawn small.
-fn table_visual(base: &Base) -> String {
+pub(crate) fn table_visual(base: &Base) -> String {
     let cells = |values: Vec<String>, class: &str| {
         let cells: String = values
             .iter()

@@ -228,6 +228,17 @@ pub fn listing(app: &App, account: &str) -> Vec<(String, String)> {
         .collect()
 }
 
+/// (id, space, readable title, last write) of the active dashboards, without computing them.
+pub(crate) fn titles(state: &State, account: &str) -> Vec<(String, String, String, i64)> {
+    entries(state, account)
+        .into_iter()
+        .map(|entry| {
+            let title = web_title(&Value::Null, &entry);
+            (entry.id.to_owned(), entry.space.to_owned(), title, entry.updated_at)
+        })
+        .collect()
+}
+
 /// A dashboard computed for the web page.
 pub struct WebDashboard {
     pub space: String,

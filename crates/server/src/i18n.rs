@@ -130,6 +130,34 @@ pub(crate) const TABLE_SAVE_FAILED: Label = Label(
     "Rien n'a été enregistré. Vérifiez les valeurs, puis réessayez.",
     "Nothing was saved. Check the values and try again.",
 );
+pub(crate) const EXPLORER: Label = Label("Explorateur", "Explorer");
+pub(crate) const XP_VAULTS: Label = Label("Coffres", "Vaults");
+pub(crate) const XP_FOLDER: Label = Label("Dossier", "Folder");
+pub(crate) const XP_TASK: Label = Label("Tâche", "Task");
+pub(crate) const XP_DASHBOARD: Label = Label("Tableau de bord", "Dashboard");
+pub(crate) const XP_PAGE: Label = Label("Page", "Page");
+pub(crate) const XP_NOTE: Label = Label("Note", "Note");
+pub(crate) const XP_EMPTY: Label = Label("Ce dossier est vide", "This folder is empty");
+pub(crate) const XP_NO_MATCH: Label = Label("Aucun nom ne correspond dans ce dossier.", "No name matches in this folder.");
+pub(crate) const XP_SEARCH: Label = Label("Chercher dans ce dossier", "Search this folder");
+pub(crate) const XP_ADD_FILE: Label = Label("Ajouter un fichier", "Add a file");
+pub(crate) const XP_GRID: Label = Label("Grille", "Grid");
+pub(crate) const XP_LIST: Label = Label("Liste", "List");
+pub(crate) const XP_SORT: Label = Label("Trier par", "Sort by");
+pub(crate) const XP_NAME: Label = Label("Nom", "Name");
+pub(crate) const XP_TYPE: Label = Label("Type", "Type");
+pub(crate) const XP_CHANGED: Label = Label("Modifié", "Modified");
+pub(crate) const XP_SIZE: Label = Label("Taille", "Size");
+pub(crate) const XP_PLACE: Label = Label("Emplacement", "Location");
+pub(crate) const XP_OPEN: Label = Label("Ouvrir", "Open");
+pub(crate) const XP_CLOSE: Label = Label("Fermer l’aperçu", "Close preview");
+pub(crate) const XP_UP: Label = Label("Dossier parent", "Parent folder");
+pub(crate) const XP_PREVIEW: Label = Label("Aperçu", "Preview");
+pub(crate) const XP_ITEM: Label = Label("{count} élément", "{count} item");
+pub(crate) const XP_ITEMS: Label = Label("{count} éléments", "{count} items");
+pub(crate) const XP_NOTHING: Label = Label("vide", "empty");
+pub(crate) const XP_PREVIOUS: Label = Label("Précédents", "Previous");
+pub(crate) const XP_NEXT: Label = Label("Suivants", "Next");
 pub(crate) const FILES: Label = Label("Fichiers", "Files");
 pub(crate) const FILES_INTRO: Label = Label(
     "Un dépôt par espace. Vos assistants voient les fichiers déposés.",
