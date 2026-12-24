@@ -356,8 +356,10 @@ impl Words {
     }
 }
 
+/// Whole calendar days between two instants, in the timezone the dates are shown in: two items
+/// of the same day always count the same, whatever their hour.
 fn days_since(at: i64, now: i64) -> i64 {
-    (now - at).max(0) / DAY
+    (crate::civil::paris_today(now) - crate::civil::paris_today(at)).max(0)
 }
 
 struct Verdict {
@@ -386,12 +388,12 @@ fn verdict(words: Words, report: &Report, now: i64) -> Verdict {
             line: match words.0 {
                 Language::French => {
                     let stop = if since.ends_with('.') { "" } else { "." };
-                    format!("Le contrôle « {} » est rouge depuis le {since}{stop}{also}", red.name)
+                    format!("Le contrôle «\u{a0}{}\u{a0}» est rouge depuis le {since}{stop}{also}", red.name)
                 }
                 Language::English => format!("The “{}” check has been red since {since}.{also}", red.name),
             },
             todo: match words.0 {
-                Language::French => format!("À faire : corriger « {} » avant de publier la prochaine version.", red.name),
+                Language::French => format!("À faire : corriger «\u{a0}{}\u{a0}» avant de publier la prochaine version.", red.name),
                 Language::English => format!("To do: fix “{}” before publishing the next version.", red.name),
             },
             button: Some((words.t("Voir l’erreur sur GitHub", "See the error on GitHub").into(), red.url.clone())),
@@ -416,8 +418,8 @@ fn verdict(words: Words, report: &Report, now: i64) -> Verdict {
                 (Language::English, n) => format!("All good, {n} items stalled"),
             },
             line: match words.0 {
-                Language::French if idle.len() > 1 => format!("{checks} Le plus ancien, « {} », n’a pas bougé depuis {days}.", first.title),
-                Language::French => format!("{checks} « {} » n’a pas bougé depuis {days}.", first.title),
+                Language::French if idle.len() > 1 => format!("{checks} Le plus ancien, «\u{a0}{}\u{a0}», n’a pas bougé depuis {days}.", first.title),
+                Language::French => format!("{checks} «\u{a0}{}\u{a0}» n’a pas bougé depuis {days}.", first.title),
                 Language::English if idle.len() > 1 => format!("{checks} The oldest, “{}”, has not moved for {days}.", first.title),
                 Language::English => format!("{checks} “{}” has not moved for {days}.", first.title),
             },
@@ -463,6 +465,15 @@ fn out_link(url: &str, label: &str, class: &str) -> String {
     format!("<a class=\"{class}\" href=\"{}\" rel=\"noreferrer\" target=\"_blank\">{label}</a>", escape(url))
 }
 
+/// The same line with its first letter in lowercase, for a colon right before it.
+fn lowercase_first(line: &str) -> String {
+    let mut chars = line.chars();
+    match chars.next() {
+        Some(first) => first.to_lowercase().chain(chars).collect(),
+        None => String::new(),
+    }
+}
+
 fn row(title: &str, detail: &str, tag: Option<(&str, &str)>, url: &str) -> String {
     let title = if url.is_empty() {
         escape(title)
@@ -481,10 +492,11 @@ fn card(title: &str, hint: &str, body: &str) -> String {
 fn cards(words: Words, report: &Report, now: i64, stale: Option<i64>) -> String {
     let before = |line: String| match stale {
         Some(at) => format!(
-            "<p class=\"st old\">{} {}{}{line}</p>",
+            "<p class=\"st old\">{} {}{}{}</p>",
             words.t("Au", "On"),
             words.day(at),
-            words.t("\u{a0}: ", ": ")
+            words.t("\u{a0}: ", ": "),
+            lowercase_first(&line)
         ),
         None => format!("<p class=\"st\">{line}</p>"),
     };
@@ -561,15 +573,18 @@ fn cards(words: Words, report: &Report, now: i64, stale: Option<i64>) -> String 
         }
     };
     let version = card(
-        words.t("Dernière version publiée", "Latest published version"),
-        words.t("Ce que reçoivent les utilisateurs", "What users get"),
+        words.t("Dernière version publiée sur GitHub", "Latest version published on GitHub"),
+        words.t(
+            "D’après GitHub : ce n’est pas forcément la version en service.",
+            "From GitHub: not necessarily the version in service.",
+        ),
         &version,
     );
 
     let idle = report.work.iter().filter(|i| days_since(i.at, now) > IDLE_DAYS).count();
     let summary = match report.work.len() {
         0 => words.t("Aucun travail ouvert", "No open work").to_string(),
-        n => format!("{n} {}, {idle} {}", words.t("en cours", "open"), words.t("à relancer", "to follow up")),
+        n => format!("{n} {}, {idle} {}", words.t("en cours", "open"), words.t("à relancer", "stalled")),
     };
     let rows: String = report
         .work
@@ -579,7 +594,7 @@ fn cards(words: Words, report: &Report, now: i64, stale: Option<i64>) -> String 
             let (detail, tag) = if quiet > IDLE_DAYS {
                 (
                     format!("{} {} ({})", words.t("rien depuis le", "nothing since"), words.day(i.at), words.days(quiet)),
-                    if old { words.t("Attendait", "Was waiting") } else { words.t("À relancer", "Follow up") },
+                    if old { words.t("Attendait", "Was stalled") } else { words.t("À relancer", "Stalled") },
                 )
             } else {
                 (
@@ -632,7 +647,7 @@ main:has(.pg){max-width:64rem}
 @media (max-width:420px){.pg .cm-switch a{padding:0 .7rem}}
 .pg .cm-switch a[aria-current]{background:var(--md-secondary-container);color:var(--md-on-primary-container);font-weight:650}
 .pg-repo{margin:.4rem 0;color:var(--muted);overflow-wrap:anywhere}
-.pg-repo.foot{display:none}
+.pg-repo.foot{display:none;margin:1rem 0 .2rem}
 .verdict{border:1px solid var(--line);border-radius:var(--radius);padding:1.1rem 1.25rem;margin:1rem 0;background:var(--surface)}
 .verdict.ok{background:#cdeedd;color:#0b3a26;border-color:transparent}
 .verdict.ko{background:#ffd9df;color:#5c1125;border-color:transparent}
@@ -642,7 +657,7 @@ main:has(.pg){max-width:64rem}
 .verdict .read{display:flex;flex-wrap:wrap;gap:.75rem;align-items:center;margin-top:.75rem}
 .verdict .read form{margin:0}.verdict .read .btn,.verdict .read button{margin:0}
 .verdict.ok button.secondary,.verdict.ko button.secondary{color:inherit;border-color:currentColor}
-.pg-grid{display:grid;grid-template-columns:1fr 1fr;gap:1rem}
+.pg-grid{display:grid;grid-template-columns:1fr 1fr;gap:1rem;align-items:start}
 .pg-card{border:1px solid var(--line);border-radius:var(--radius);padding:1rem 1.15rem;background:var(--surface);min-width:0}
 .pg-card h2{margin:0;font-size:1.05rem}
 .pg-card .hint{margin:0 0 .5rem;color:var(--muted);font-size:.9rem}
@@ -658,7 +673,7 @@ main:has(.pg){max-width:64rem}
 .pg-foot{color:var(--muted);font-size:.9rem}
 .pg-empty form:has(select:invalid) button{opacity:.45;cursor:default}
 @media (prefers-color-scheme:dark){.verdict.ok,.pg-card li .tag.ok{background:#1c4a35;color:#c9f2da}.verdict.ko,.pg-card li .tag.ko{background:#5c2431;color:#ffd9df}}
-@media (max-width:700px){.pg-grid{grid-template-columns:1fr}.pg-head .pg-repo{display:none}.pg-repo.foot{display:block}}
+@media (max-width:700px){.pg-grid{grid-template-columns:1fr}.pg-head .pg-repo{display:none}.pg-repo.foot{display:block;margin:1.1rem 0 .2rem}}
 </style>";
 
 fn box_of(v: &Verdict, read: &str) -> String {
@@ -926,6 +941,18 @@ mod tests {
         assert_eq!(verdict(words, &idle, now).title, "Ça va, un travail à relancer");
 
         assert_eq!(read_with(host(true, "success", now, now), "someone/thing").unwrap_err(), "gone");
+    }
+
+    #[test]
+    fn two_items_of_the_same_day_count_the_same() {
+        // Paris: 24 December 2026 at 22 h 30, against two items read on 10 December, 23 h 30 and 08 h.
+        let at = |text: &str| chrono::DateTime::parse_from_rfc3339(text).unwrap().timestamp();
+        let now = at("2026-12-24T21:30:00Z");
+        assert_eq!(days_since(at("2026-12-10T22:30:00Z"), now), 14);
+        assert_eq!(days_since(at("2026-12-10T07:00:00Z"), now), 14);
+        assert_eq!(days_since(now, now), 0);
+        assert_eq!(days_since(now + 3_600, now), 0);
+        assert_eq!(lowercase_first("Aucun contrôle"), "aucun contrôle");
     }
 
     #[test]
