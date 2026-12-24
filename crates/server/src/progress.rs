@@ -11,7 +11,7 @@ use std::path::{Path, PathBuf};
 use std::sync::Mutex;
 use std::time::{Duration, Instant};
 
-use axum::extract::{Form, Path as UrlPath, State as AxumState};
+use axum::extract::{Form, Path as UrlPath, Query, State as AxumState};
 use axum::http::{HeaderMap, StatusCode};
 use axum::response::{IntoResponse, Redirect, Response};
 use serde::{Deserialize, Serialize};
@@ -465,6 +465,33 @@ fn out_link(url: &str, label: &str, class: &str) -> String {
     format!("<a class=\"{class}\" href=\"{}\" rel=\"noreferrer\" target=\"_blank\">{label}</a>", escape(url))
 }
 
+/// French quotations joined by a no-break space, so that a mark never lands alone on a line:
+/// titles read from the repository come with plain spaces.
+fn quoted_spaces(text: &str) -> String {
+    text.replace("« ", "«\u{a0}").replace(" »", "\u{a0}»")
+}
+
+/// A summary followed by its list, or alone when there is nothing to list.
+fn listed(summary: String, rows: &str) -> String {
+    if rows.is_empty() { summary } else { format!("{summary}<ul>{rows}</ul>") }
+}
+
+/// A to-do with only its first phrase in bold, so that three bold lines do not shout in large text.
+fn todo_of(todo: &str) -> String {
+    if todo.is_empty() {
+        return String::new();
+    }
+    let text = quoted_spaces(&escape(todo));
+    match text.split_once(": ") {
+        // French puts a space before the colon, English does not: the gap the label carries says which.
+        Some((label, rest)) => {
+            let gap = if label.ends_with(" ") { "\u{a0}" } else { "" };
+            format!("<p class=\"todo\"><b>{}{gap}:</b> {rest}</p>", label.trim_end())
+        }
+        None => format!("<p class=\"todo\">{text}</p>"),
+    }
+}
+
 /// The same line with its first letter in lowercase, for a colon right before it.
 fn lowercase_first(line: &str) -> String {
     let mut chars = line.chars();
@@ -475,13 +502,10 @@ fn lowercase_first(line: &str) -> String {
 }
 
 fn row(title: &str, detail: &str, tag: Option<(&str, &str)>, url: &str) -> String {
-    let title = if url.is_empty() {
-        escape(title)
-    } else {
-        out_link(url, &escape(title), "")
-    };
+    let title = quoted_spaces(&escape(title));
+    let title = if url.is_empty() { title } else { out_link(url, &title, "") };
     let tag = tag.map(|(class, label)| format!("<span class=\"tag {class}\">{label}</span>")).unwrap_or_default();
-    format!("<li><div><b>{title}</b><span>{detail}</span></div>{tag}</li>")
+    format!("<li><div><b>{title}</b><span>{}</span></div>{tag}</li>", quoted_spaces(detail))
 }
 
 fn card(title: &str, hint: &str, body: &str) -> String {
@@ -532,7 +556,7 @@ fn cards(words: Words, report: &Report, now: i64, stale: Option<i64>) -> String 
     let checks = card(
         words.t("Contrôles", "Checks"),
         words.t("Vérifications faites à chaque changement", "Checks run on every change"),
-        &format!("{}<ul>{rows}</ul>", before(summary)),
+        &listed(before(summary), &rows),
     );
 
     let version = match &report.version {
@@ -608,7 +632,7 @@ fn cards(words: Words, report: &Report, now: i64, stale: Option<i64>) -> String 
     let work = card(
         words.t("Travaux en cours", "Work in progress"),
         words.t("Propositions de changement ouvertes", "Open change proposals"),
-        &format!("{}<ul>{rows}</ul>", before(summary)),
+        &listed(before(summary), &rows),
     );
 
     let rows: String = report.changes.iter().map(|i| row(&i.title, &words.day(i.at), None, &i.url)).collect();
@@ -618,7 +642,7 @@ fn cards(words: Words, report: &Report, now: i64, stale: Option<i64>) -> String 
         _ => words.t("Les plus récents, avec leurs titres d’origine", "The newest, with their original titles"),
     };
     let body = if report.changes.is_empty() {
-        format!("<p>{}</p>", words.t("Rien de nouveau depuis la dernière version.", "Nothing new since the latest version."))
+        format!("<p>{}</p>", words.t("Aucun changement enregistré.", "No change recorded yet."))
     } else {
         let shown = report.changes.len() as u64;
         let others = report.version.as_ref().filter(|v| v.waiting > shown).map(|v| {
@@ -656,6 +680,7 @@ main:has(.pg){max-width:64rem}
 .verdict p{margin:.35rem 0;overflow-wrap:anywhere}
 .verdict .read{display:flex;flex-wrap:wrap;gap:.75rem;align-items:center;margin-top:.75rem}
 .verdict .read form{margin:0}.verdict .read .btn,.verdict .read button{margin:0}
+.verdict .read .soon{color:inherit;opacity:.85;margin:.35rem 0 0;flex-basis:100%}
 .verdict.ok button.secondary,.verdict.ko button.secondary{color:inherit;border-color:currentColor}
 .pg-grid{display:grid;grid-template-columns:1fr 1fr;gap:1rem;align-items:start}
 .pg-card{border:1px solid var(--line);border-radius:var(--radius);padding:1rem 1.15rem;background:var(--surface);min-width:0}
@@ -671,7 +696,7 @@ main:has(.pg){max-width:64rem}
 .pg-card .big{font-size:1.5rem;font-weight:700;margin:0;overflow-wrap:anywhere}
 .pg-card .st{font-weight:650;margin:.25rem 0}.pg-card .st.old{border:1px dashed var(--line);border-radius:8px;padding:.2rem .5rem}
 .pg-foot{color:var(--muted);font-size:.9rem}
-.pg-empty form:has(select:invalid) button{opacity:.45;cursor:default}
+.pg-empty form:has(select:invalid) button{background:transparent;color:var(--ink);border:1px solid var(--line);cursor:default}
 @media (prefers-color-scheme:dark){.verdict.ok,.pg-card li .tag.ok{background:#1c4a35;color:#c9f2da}.verdict.ko,.pg-card li .tag.ko{background:#5c2431;color:#ffd9df}}
 @media (max-width:700px){.pg-grid{grid-template-columns:1fr}.pg-head .pg-repo{display:none}.pg-repo.foot{display:block;margin:1.1rem 0 .2rem}}
 </style>";
@@ -680,9 +705,9 @@ fn box_of(v: &Verdict, read: &str) -> String {
     format!(
         "<div class=\"verdict {}\" role=\"status\"><h2>{}</h2><p>{}</p>{}{read}</div>",
         v.class,
-        escape(&v.title),
-        escape(&v.line),
-        if v.todo.is_empty() { String::new() } else { format!("<p><b>{}</b></p>", escape(&v.todo)) },
+        quoted_spaces(&escape(&v.title)),
+        quoted_spaces(&escape(&v.line)),
+        todo_of(&v.todo),
     )
 }
 
@@ -702,7 +727,16 @@ fn choose(words: Words, folder: &str, csrf: &str, offered: &[String], button: &s
 }
 
 /// The part of the page under the head, for a linked repository.
-fn state(words: Words, folder: &str, csrf: &str, offered: &[String], kept: &Kept, busy: bool, now: i64) -> String {
+fn state(
+    words: Words,
+    folder: &str,
+    csrf: &str,
+    offered: &[String],
+    kept: &Kept,
+    busy: bool,
+    too_soon: bool,
+    now: i64,
+) -> String {
     if busy {
         let title = words.t("Lecture de GitHub en cours", "Reading GitHub");
         return format!(
@@ -755,8 +789,19 @@ fn state(words: Words, folder: &str, csrf: &str, offered: &[String], kept: &Kept
         (Some(last), None) => {
             let v = verdict(words, &last.report, now);
             let button = v.button.as_ref().map(|(label, url)| out_link(url, label, "btn")).unwrap_or_default();
+            let note = if too_soon {
+                format!(
+                    "<p class=\"soon\">{}</p>",
+                    words.t(
+                        "Trop tôt pour relire : GitHub accepte une lecture par minute. La lecture affichée a moins d’une minute.",
+                        "Too soon to read again: GitHub allows one reading a minute. The reading shown is less than a minute old.",
+                    )
+                )
+            } else {
+                String::new()
+            };
             let read = format!(
-                "<div class=\"read\">{button}<span>{} {}</span>{}</div>",
+                "<div class=\"read\">{button}<span>{} {}</span>{}{note}</div>",
                 words.t("Lu sur GitHub le", "Read from GitHub on"),
                 words.moment(last.at),
                 again(folder, csrf, words.t("Relire maintenant", "Read again now")),
@@ -771,6 +816,7 @@ pub(crate) async fn page(
     AxumState(app): AxumState<App>,
     headers: HeaderMap,
     UrlPath(space): UrlPath<String>,
+    Query(asked): Query<Relu>,
 ) -> Response {
     let (account, tree) = match reader(&app, &headers, &space) {
         Ok(found) => found,
@@ -815,7 +861,7 @@ pub(crate) async fn page(
                 start(data.clone(), repository.clone());
             }
             let busy = now - kept.checked >= FRESH || reading(&data, repository);
-            out.push_str(&state(words, &folder, &csrf, &offered, &kept, busy, now));
+            out.push_str(&state(words, &folder, &csrf, &offered, &kept, busy, asked.relu.is_some(), now));
             out.push_str(&format!(
                 "<p class=\"pg-repo foot\">{heading}</p><form class=\"pg-unlink\" method=\"post\" action=\"{folder}/suivi/relier\"><input type=\"hidden\" name=\"csrf\" value=\"{csrf}\"><input type=\"hidden\" name=\"name\" value=\"\"><button class=\"secondary small\" type=\"submit\">{}</button></form>",
                 words.t("Délier le dépôt", "Unlink the repository")
@@ -834,8 +880,16 @@ pub(crate) struct Asked {
     name: String,
 }
 
-fn back(space: &str) -> Response {
-    Redirect::to(&format!("/app/explorer/{}/suivi", enc(space))).into_response()
+fn back(space: &str, too_soon: bool) -> Response {
+    let note = if too_soon { "?relu=trop" } else { "" };
+    Redirect::to(&format!("/app/explorer/{}/suivi{note}", enc(space))).into_response()
+}
+
+/// What the page knows from its address: `relu=trop` after a click for which GitHub was not asked.
+#[derive(Deserialize)]
+pub(crate) struct Relu {
+    #[serde(default)]
+    relu: Option<String>,
 }
 
 /// Link a folder to one of the server's repositories, or unlink it (empty name).
@@ -860,7 +914,7 @@ pub(crate) async fn link(
     if saved != Some(true) {
         return unavailable();
     }
-    back(&space)
+    back(&space, false)
 }
 
 /// Read the repository again, unless it was just read.
@@ -877,14 +931,17 @@ pub(crate) async fn refresh(
     if !csrf_ok(&headers, &asked.csrf) {
         return StatusCode::FORBIDDEN.into_response();
     }
+    let mut too_soon = false;
     if let Some(data) = data_of(&app) {
         if let Some(repository) = followed(&app, &data, &account, &space) {
             if arcula_core::now() - load(&data, &repository).checked >= PAUSE {
                 start(data, repository);
+            } else {
+                too_soon = true;
             }
         }
     }
-    back(&space)
+    back(&space, too_soon)
 }
 
 #[cfg(test)]
@@ -944,6 +1001,27 @@ mod tests {
     }
 
     #[test]
+    fn a_card_never_promises_a_version_it_does_not_have() {
+        let now = 1_800_000_000;
+        let empty = Report::default();
+        let page = cards(Words(Language::French), &empty, now, None);
+        assert!(page.contains("Aucun changement enregistré") && !page.contains("depuis la dernière version"));
+        assert!(!page.contains("<ul></ul>"), "une liste vide sous un résumé");
+        assert!(cards(Words(Language::English), &empty, now, None).contains("No change recorded yet"));
+    }
+
+    #[test]
+    fn a_title_from_the_repository_keeps_its_quotation_marks_together() {
+        assert_eq!(
+            quoted_spaces("Finances : carte « Solde la veille »"),
+            "Finances : carte «\u{a0}Solde la veille\u{a0}»"
+        );
+        let todo = todo_of("À faire : corriger « Tests » avant de publier.");
+        assert!(todo.contains("<b>À faire\u{a0}:</b> corriger"), "{todo}");
+        assert!(todo.contains("«\u{a0}Tests\u{a0}»"), "{todo}");
+    }
+
+    #[test]
     fn two_items_of_the_same_day_count_the_same() {
         // Paris: 24 December 2026 at 22 h 30, against two items read on 10 December, 23 h 30 and 08 h.
         let at = |text: &str| chrono::DateTime::parse_from_rfc3339(text).unwrap().timestamp();
@@ -964,7 +1042,7 @@ mod tests {
         assert!(old.contains("Était rouge") && old.contains("st old"));
         assert!(!old.contains("tag ok") && !old.contains("tag ko"));
         let failed = Kept { read: Some(Reading { at: now - DAY, report }), checked: now, failure: Some("network".into()) };
-        let page = state(words, "/f", "c", &[], &failed, false, now);
+        let page = state(words, "/f", "c", &[], &failed, false, false, now);
         assert!(page.contains("État actuel inconnu") && !page.contains("verdict ko"));
     }
 }
