@@ -49,7 +49,8 @@ main:has(.cm) { max-width: 90rem; padding-top: 1.25rem; padding-inline: 1rem; }
 .cm-mini .cm-svg { touch-action: auto; }
 .cm-draw { position: relative; flex: 1; min-height: 0; overflow: hidden; }
 .cm-zoom { display: flex; flex: none; flex-wrap: wrap; justify-content: flex-end; gap: .3rem; padding: .4rem .5rem; border-top: 1px solid var(--line); }
-.cm-mini + button { margin-top: .75rem; }
+.cm-mini + button, .cm-partial + button { margin-top: .75rem; }
+.cm-partial { margin: .5rem 0 0; }
 .cm-empty select { padding-left: .75rem; -webkit-appearance: none; appearance: none; padding-right: 2.6rem; background-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='none' stroke='%238e8e93' stroke-width='2.2' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpath d='m6 9 6 6 6-6'/%3E%3C/svg%3E"); background-repeat: no-repeat; background-position: right 14px center; background-size: 1.1rem; text-overflow: ellipsis; }
 .cm input[type=search]::-webkit-search-cancel-button { filter: grayscale(1); }
 .cm .cm-zoom button { min-width: 40px; min-height: 40px; margin: 0; background: var(--bg); }

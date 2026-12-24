@@ -247,11 +247,34 @@ function wrap(text, width, max) {
   return lines.length <= max && lines.every(l => l.length <= room + 3) ? lines : null
 }
 
-// The ways to write a name in a width: whole, on up to `max` lines, then shortened.
-function* spellings(name, width, max) {
+// A whole name in a narrow place: a long part is cut with a hyphen, at least three
+// letters on each side. Better a broken name than a shortened one.
+function broken(name, width, max) {
+  const room = Math.floor(width / (6.8 * scaleOfText()))
+  if (room < 6) return null
+  const lines = [""]
+  for (let part of name.split(/(?<=[_\-+ /])|(?<=[a-z])(?=[A-Z])|(?=\.)/)) {
+    while (part) {
+      const free = room - lines.at(-1).length
+      if (part.length <= free) { lines[lines.length - 1] += part; break }
+      if (lines.at(-1) && (part.length <= room || free < 4)) { lines.push(""); continue }
+      const take = Math.min(free - 1, part.length - 3)
+      if (take < 3) return null
+      lines[lines.length - 1] += part.slice(0, take) + "-"
+      lines.push("")
+      part = part.slice(take)
+    }
+  }
+  return lines.length <= max ? lines : null
+}
+
+// The ways to write a name in a width: whole, on up to `max` lines, then shortened,
+// keeping at least `least` characters: fewer no longer say which name it is.
+const LEAST = 8
+function* spellings(name, width, max, least = LEAST) {
   const whole = wrap(name, width, max)
   if (whole) yield whole
-  for (let n = name.length - 1; n >= 2; n--) yield [name.slice(0, n) + "…"]
+  for (let n = name.length - 1; n >= least; n--) yield [name.slice(0, n) + "…"]
 }
 
 // The frame a name takes, centred on x, starting at the top y.
@@ -273,7 +296,7 @@ function label(x, y, lines, cls) {
   return group
 }
 
-function createMap(holder, mini) {
+function createMap(holder, mini, partial) {
   const surface = svg("svg", {class:"cm-svg", role:"group", "aria-label":T.map})
   const area = el("div", {class:"cm-draw"})
   area.append(surface)
@@ -413,7 +436,7 @@ function createMap(holder, mini) {
     // The chosen file first, then its neighbours, then the largest.
     const rank = p => (p.view.item.id === selected ? 2 : near.has(p.view.item.id) ? 1 : 0)
     const drawn = new Map()
-    let unnamed = 0
+    let unnamed = 0, omitted = 0
     for (const {view, x, y, w, h} of [...places.values()].sort((a, b) => rank(b) - rank(a) || b.w * b.h - a.w * a.h)) {
       const it = view.item
       if (mini && !near.has(it.id)) continue
@@ -426,12 +449,21 @@ function createMap(holder, mini) {
       const tops = lines => [cy + radius + 2, cy - radius - 2 - (lines.length * 14 + 2) * k]
       const seen = x > 0 && x < width && cy > 0 && cy < height
       const home = boxes.find(box => box.view.item === it.parent) || {x:0, y:0, w:width, h:height}
-      const whole = wrap(name, 110 * k, 2)
+      // Whole on one or two lines, then narrower on up to three, before any shortening.
+      const whole = [wrap(name, 110 * k, 2), wrap(name, 64 * k, 3)].filter(Boolean)
+      const page = {x:0, y:0, w:width, h:height}
       const found = (!mini && fit([wrap(name, w - 6, 3)].filter(Boolean), item, tops))
-        || (seen && whole && fit([whole], home, tops, x))
+        || (seen && fit(whole, home, tops, x))
+        || (!mini && fit([broken(name, w - 6, 3)].filter(Boolean), item, tops))
+        || (seen && fit([broken(name, Math.min(64 * k, home.w - 10), 3)].filter(Boolean), home, tops, x))
         || (!mini && fit(spellings(name, w - 6, 3), item, tops))
         || (seen && fit(spellings(name, 110 * k, 1), home, tops, x))
-        || (mini && seen && fit(spellings(name, 110 * k, 1), {x:0, y:0, w:width, h:height}, tops, x))
+        || (mini && seen && fit(spellings(name, 110 * k, 1), page, tops, x))
+        // Last resort, rather than a dot without a name.
+        || (!mini && seen && fit(spellings(name, w - 6, 3, 2), item, tops))
+        || (!mini && seen && fit(spellings(name, 110 * k, 1, 2), home, tops, x))
+      // The small map of a card draws only what it can name, and says what it leaves out.
+      if (mini && !found) { omitted++; if (seen) unnamed++; continue }
       drawn.set(it.id, {x, y:cy})
       const node = svg("g", {class:"cm-node cm-" + it.kind + (it.id === selected ? " cm-selected" : "") +
         (selected && !near.has(it.id) ? " cm-dim" : "")})
@@ -443,7 +475,7 @@ function createMap(holder, mini) {
       if (!mini) openable(node, view)
       layers.nodes.append(node)
       if (!found) {
-        if (x > 0 && x < width && cy > 0 && cy < height) unnamed++
+        if (seen) unnamed++
         continue
       }
       const {at, lines} = found
@@ -461,6 +493,10 @@ function createMap(holder, mini) {
     }
     // Too crowded to name everything: keep more folders closed, and draw again.
     if (unnamed && room > .04) { room *= .7; return draw() }
+    if (mini && partial) {
+      partial.hidden = !omitted
+      partial.textContent = omitted ? counted(omitted, "partialOne", "partialMany") : ""
+    }
     // The dashed key only when a dashed link is on the drawing.
     if (!mini) legend.querySelector(".cm-dashed").hidden = !wires.some(link => !link.confirmed)
     // The links of a function that the map only shows as its file: say it.
@@ -569,12 +605,13 @@ function render() {
         el("button", {type:"button", class:"secondary", onclick:() => go(state.file, state.symbol, true)}, T.seeMap))
     } else {
       const holder = el("div", {class:"cm-mini"})
+      const partial = el("p", {class:"cm-note cm-partial", hidden:""})
       const panel = card()
-      panel.append(el("h3", {}, T.onMap), holder,
+      panel.append(el("h3", {}, T.onMap), holder, partial,
         el("button", {type:"button", class:"secondary small", onclick:() => go(state.file, state.symbol, true)}, T.seeMap))
       center.append(panel)
       right.append(source(state.file, state.symbol))
-      mapView = createMap(holder, true)
+      mapView = createMap(holder, true, partial)
       mapView.draw()
     }
   } else if (phone) {

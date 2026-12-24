@@ -353,6 +353,8 @@ fn labels(language: Language) -> String {
         ("nothing", i18n::CM_NOTHING),
         ("onMap", i18n::CM_ON_MAP),
         ("seeMap", i18n::CM_SEE_MAP),
+        ("partialOne", i18n::CM_PARTIAL_ONE),
+        ("partialMany", i18n::CM_PARTIAL_MANY),
         ("results", i18n::CM_RESULTS),
         ("noResult", i18n::CM_NO_RESULT),
         ("more", i18n::CM_MORE),
