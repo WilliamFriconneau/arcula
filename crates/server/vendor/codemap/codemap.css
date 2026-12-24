@@ -9,9 +9,6 @@ main:has(.cm) { max-width: 90rem; padding-top: 1.25rem; padding-inline: 1rem; }
 .cm ol.cm-path { display: flex; flex-wrap: wrap; gap: .25rem; min-width: 0; margin: 0; }
 .cm-path li + li::before { content: "›"; margin-right: .25rem; color: var(--muted); }
 .cm-path a { color: var(--ink); font-weight: 650; text-decoration: none; }
-.cm-switch { display: inline-flex; border: 1px solid var(--line); border-radius: 999px; overflow: hidden; }
-.cm-switch a { display: inline-flex; align-items: center; min-height: 42px; padding: 0 1rem; color: var(--ink); text-decoration: none; }
-.cm-switch a[aria-current] { background: var(--md-secondary-container); color: var(--md-on-primary-container); font-weight: 650; }
 .cm-rev { margin: 0 0 0 auto; font-size: .8rem; color: var(--muted); }
 .cm-head form { margin: 0; }
 .cm-head button { margin: 0; }

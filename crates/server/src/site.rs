@@ -552,9 +552,10 @@ const SHELL_CSS: &str = r#"
   .brand .logo { width: 1.8rem; height: 1.8rem; image-rendering: pixelated; }
   /* Le choix entre les vues d un projet : des pastilles entieres qui passent a la ligne
      plutot que des mots coupes, sur toutes les pages qui l affichent. */
-  .cm-switch { flex-wrap: wrap; max-width: 100%; }
-  .cm-switch a { white-space: nowrap; flex: none; }
-  @media (max-width: 420px) { .cm-switch a { padding: 0 .55rem; } }
+  .cm-switch { display: inline-flex; flex-wrap: wrap; max-width: 100%; border: 1px solid var(--line); border-radius: 999px; overflow: hidden; }
+  .cm-switch a { display: inline-flex; align-items: center; min-height: 42px; padding: 0 .8rem; font-size: .95rem; color: var(--ink); text-decoration: none; white-space: nowrap; flex: none; }
+  .cm-switch a[aria-current] { background: var(--md-secondary-container); color: var(--md-on-primary-container); }
+  @media (max-width: 420px) { .cm-switch a { padding: 0 .5rem; font-size: .9rem; } }
   nav.tabs { display: flex; align-items: stretch; gap: .25rem; height: 100%; flex: 1 0 auto; min-width: 0; }
   nav.tabs a { position: relative; display: inline-flex; align-items: center; gap: .45rem; padding: 0 .7rem; text-decoration: none; font-weight: 550; font-size: .94rem; color: var(--muted); white-space: nowrap; }
   nav.tabs a .ic { width: 1.05rem; height: 1.05rem; }

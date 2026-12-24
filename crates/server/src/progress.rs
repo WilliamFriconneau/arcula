@@ -673,11 +673,7 @@ const CSS: &str = "<style>
 main:has(.pg){max-width:64rem}
 .pg-head{display:flex;flex-wrap:wrap;gap:.75rem;align-items:center;justify-content:space-between}
 .pg-head h1{margin:0;font-size:1.4rem}
-.pg .cm-switch{display:inline-flex;flex-wrap:wrap;max-width:100%;border:1px solid var(--line);border-radius:999px;overflow:hidden}
-.pg .cm-switch a{display:inline-flex;align-items:center;min-height:42px;padding:0 1rem;text-decoration:none;color:var(--ink);white-space:nowrap}
 .pg-unlink{margin:1rem 0 0}
-@media (max-width:420px){.pg .cm-switch a{padding:0 .55rem;font-size:.95rem}}
-.pg .cm-switch a[aria-current]{background:var(--md-secondary-container);color:var(--md-on-primary-container);font-weight:650}
 .pg-repo{margin:.4rem 0;color:var(--muted);overflow-wrap:anywhere}
 .pg-repo.foot{display:none;margin:1rem 0 .2rem}
 .verdict{border:1px solid var(--line);border-radius:var(--radius);padding:1.1rem 1.25rem;margin:1rem 0;background:var(--surface)}
