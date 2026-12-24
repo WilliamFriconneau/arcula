@@ -550,6 +550,11 @@ const SHELL_CSS: &str = r#"
   .top .bar { display: flex; align-items: center; gap: 1.25rem; max-width: 76rem; margin: 0 auto; padding: 0 1.25rem; height: 3.5rem; }
   .brand { display: inline-flex; align-items: center; gap: .5rem; font-weight: 650; font-size: 1.05rem; letter-spacing: -.01em; text-decoration: none; color: var(--ink); flex: none; }
   .brand .logo { width: 1.8rem; height: 1.8rem; image-rendering: pixelated; }
+  /* Le choix entre les vues d un projet : des pastilles entieres qui passent a la ligne
+     plutot que des mots coupes, sur toutes les pages qui l affichent. */
+  .cm-switch { flex-wrap: wrap; max-width: 100%; }
+  .cm-switch a { white-space: nowrap; flex: none; }
+  @media (max-width: 420px) { .cm-switch a { padding: 0 .55rem; } }
   nav.tabs { display: flex; align-items: stretch; gap: .25rem; height: 100%; flex: 1 0 auto; min-width: 0; }
   nav.tabs a { position: relative; display: inline-flex; align-items: center; gap: .45rem; padding: 0 .7rem; text-decoration: none; font-weight: 550; font-size: .94rem; color: var(--muted); white-space: nowrap; }
   nav.tabs a .ic { width: 1.05rem; height: 1.05rem; }
