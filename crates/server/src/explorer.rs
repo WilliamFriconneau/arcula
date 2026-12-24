@@ -334,8 +334,11 @@ pub(crate) async fn folder(
         }
     }
     order(&mut all, view.sort());
-    let switch = crate::codemap::offered(&app, &account)
-        .then(|| crate::codemap::switch(language, &format!("/app/explorer/{}", enc(&space)), false));
+    let (map, progress) = (crate::codemap::offered(&app, &account), crate::progress::offered(&app));
+    let switch = (map || progress).then(|| {
+        let folder = format!("/app/explorer/{}", enc(&space));
+        crate::codemap::switch(language, &folder, crate::codemap::Tab::Files, map, progress)
+    });
     let body = render(&tree, &space, &view, all, switch.as_deref().unwrap_or(""), language);
     memory_page(language, tree.label(&space), &body)
 }

@@ -32,6 +32,7 @@ pub mod key_spaces;
 pub mod janitor;
 pub mod loculus;
 pub mod codemap;
+pub mod progress;
 pub mod repo;
 pub mod explorer;
 pub mod files;
@@ -387,6 +388,9 @@ pub fn router_with_app(app: App) -> Router {
         .route("/app/explorer/{space}/carte/donnees", get(codemap::data))
         .route("/app/explorer/{space}/carte/relier", post(codemap::link))
         .route("/codemap/{version}/{*file}", get(codemap::file))
+        .route("/app/explorer/{space}/suivi", get(progress::page))
+        .route("/app/explorer/{space}/suivi/relier", post(progress::link))
+        .route("/app/explorer/{space}/suivi/relire", post(progress::refresh))
         .route("/app/files", get(apps::files_list))
         .route("/app/files/{space}", get(apps::files_page))
         .route("/app/files/{space}/depot", get(apps::files_content))

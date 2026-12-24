@@ -278,7 +278,7 @@ fn read(data: &Path, account: &str, name: &str) -> Option<Snapshot> {
 }
 
 /// The folder where this instance keeps the copies.
-fn data_of(app: &App) -> Option<PathBuf> {
+pub(crate) fn data_of(app: &App) -> Option<PathBuf> {
     app.db_path.parent().filter(|p| !p.as_os_str().is_empty()).map(Path::to_path_buf)
 }
 
@@ -299,7 +299,7 @@ pub(crate) fn offered(app: &App, account: &str) -> bool {
 }
 
 /// The session's account, only when the folder is one of its own.
-fn reader(app: &App, headers: &HeaderMap, space: &str) -> Result<(String, TreeData), Response> {
+pub(crate) fn reader(app: &App, headers: &HeaderMap, space: &str) -> Result<(String, TreeData), Response> {
     let Some(account) = current_account(app, headers) else {
         return Err(Redirect::to("/").into_response());
     };
@@ -409,7 +409,7 @@ pub(crate) async fn page(
     let mut out = format!(
         "<link rel=\"stylesheet\" href=\"{}codemap.css\"><div class=\"cm\"><div class=\"cm-head\"><ol class=\"cm-path\">{path}</ol>{}",
         base(),
-        switch(language, &folder, true),
+        switch(language, &folder, Tab::Map, true, crate::progress::offered(&app)),
     );
     if let Some(copy) = &copy {
         let unlink = language.text(i18n::CM_UNLINK);
@@ -478,15 +478,26 @@ pub(crate) async fn page(
     response
 }
 
-/// The choice between the files of a folder and its code map.
-pub(crate) fn switch(language: Language, folder: &str, map: bool) -> String {
-    let current = |on: bool| if on { " aria-current=\"page\"" } else { "" };
+/// The views of a folder.
+#[derive(Clone, Copy, PartialEq)]
+pub(crate) enum Tab {
+    Progress,
+    Files,
+    Map,
+}
+
+/// The choice between the views of a folder: its progress, its files, its code map.
+pub(crate) fn switch(language: Language, folder: &str, tab: Tab, map: bool, progress: bool) -> String {
+    let entry = |shown: bool, at: Tab, path: &str, label: &str| {
+        let current = if tab == at { " aria-current=\"page\"" } else { "" };
+        if shown { format!("<a href=\"{folder}{path}\"{current}>{label}</a>") } else { String::new() }
+    };
+    let followed = if matches!(language, Language::French) { "Suivi" } else { "Progress" };
     format!(
-        "<nav class=\"cm-switch\"><a href=\"{folder}\"{}>{}</a><a href=\"{folder}/carte\"{}>{}</a></nav>",
-        current(!map),
-        language.text(i18n::FILES),
-        current(map),
-        language.text(i18n::CODE_MAP),
+        "<nav class=\"cm-switch\">{}{}{}</nav>",
+        entry(progress, Tab::Progress, "/suivi", followed),
+        entry(true, Tab::Files, "", language.text(i18n::FILES)),
+        entry(map, Tab::Map, "/carte", language.text(i18n::CODE_MAP)),
     )
 }
 

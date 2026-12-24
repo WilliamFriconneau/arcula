@@ -1,0 +1,900 @@
+// SPDX-License-Identifier: AGPL-3.0-only
+//! Where a project stands, read from its public repository: a verdict and what to do.
+//!
+//! The server reads GitHub (only `GET`, without any key, so only public repositories) and
+//! keeps the last reading in `<data>/code/.progress`, apart from the notes and their search.
+//! The repositories offered are the ones listed by the owner of the server in
+//! `<data>/code/repositories`, one `owner/name` a line. A project is linked per account.
+
+use std::collections::HashSet;
+use std::path::{Path, PathBuf};
+use std::sync::Mutex;
+use std::time::{Duration, Instant};
+
+use axum::extract::{Form, Path as UrlPath, State as AxumState};
+use axum::http::{HeaderMap, StatusCode};
+use axum::response::{IntoResponse, Redirect, Response};
+use serde::{Deserialize, Serialize};
+use serde_json::Value;
+
+use crate::codemap::{data_of, reader, switch, Tab};
+use crate::i18n::Language;
+use crate::site::{csrf_ok, csrf_token, escape, memory_page, page_date, unavailable};
+use crate::ui::enc;
+use crate::App;
+
+const API: &str = "https://api.github.com";
+/// A reading older than this is made again when the page opens.
+const FRESH: i64 = 15 * 60;
+/// "Read again" waits this long after a reading: the host allows few anonymous requests.
+const PAUSE: i64 = 60;
+/// The longest a reading may take, all requests together.
+const DEADLINE: Duration = Duration::from_secs(20);
+/// Open work untouched for longer than this is to be followed up.
+const IDLE_DAYS: i64 = 7;
+const DAY: i64 = 86_400;
+
+#[derive(Serialize, Deserialize, Clone, Debug, PartialEq)]
+pub struct Check {
+    pub name: String,
+    /// `ok`, `red` or `running`.
+    pub state: String,
+    /// When it turned red, else when it last ran.
+    pub at: i64,
+    pub url: String,
+}
+
+#[derive(Serialize, Deserialize, Clone, Debug)]
+pub struct Item {
+    pub title: String,
+    pub at: i64,
+    pub url: String,
+}
+
+#[derive(Serialize, Deserialize, Clone, Debug)]
+pub struct Version {
+    pub name: String,
+    pub at: i64,
+    pub url: String,
+    /// Usual number of days between versions, known from three versions on.
+    pub usual_days: Option<i64>,
+    /// Changes not yet published.
+    pub waiting: u64,
+}
+
+#[derive(Serialize, Deserialize, Clone, Debug, Default)]
+pub struct Report {
+    pub checks: Vec<Check>,
+    pub version: Option<Version>,
+    pub work: Vec<Item>,
+    pub changes: Vec<Item>,
+}
+
+#[derive(Serialize, Deserialize, Clone, Debug)]
+pub struct Reading {
+    pub at: i64,
+    pub report: Report,
+}
+
+/// What is kept for one repository: the last good reading and the last attempt.
+#[derive(Serialize, Deserialize, Clone, Debug, Default)]
+pub struct Kept {
+    pub read: Option<Reading>,
+    pub checked: i64,
+    /// Why the last attempt failed: `network`, `quota` or `gone`.
+    pub failure: Option<String>,
+}
+
+/// The repositories the owner of the server has chosen.
+pub fn repositories(data: &Path) -> Vec<String> {
+    let Ok(text) = std::fs::read_to_string(data.join("code").join("repositories")) else { return Vec::new() };
+    text.lines()
+        .map(str::trim)
+        .filter(|line| !line.starts_with('#') && crate::repo::name_of(line).is_some())
+        .map(str::to_string)
+        .collect()
+}
+
+fn file_of(data: &Path, repository: &str) -> PathBuf {
+    data.join("code").join(".progress").join(format!("{}.json", repository.replace('/', "+")))
+}
+
+fn load(data: &Path, repository: &str) -> Kept {
+    std::fs::read(file_of(data, repository))
+        .ok()
+        .and_then(|body| serde_json::from_slice(&body).ok())
+        .unwrap_or_default()
+}
+
+fn save(data: &Path, repository: &str, kept: &Kept) -> std::io::Result<()> {
+    let file = file_of(data, repository);
+    std::fs::create_dir_all(file.parent().unwrap_or(data))?;
+    let part = file.with_extension(format!("{}.part", uuid::Uuid::new_v4().simple()));
+    std::fs::write(&part, serde_json::to_vec(kept)?)?;
+    std::fs::rename(part, file)
+}
+
+fn time(value: &Value) -> i64 {
+    value.as_str().and_then(|s| chrono::DateTime::parse_from_rfc3339(s).ok()).map_or(0, |t| t.timestamp())
+}
+
+fn text(value: &Value) -> String {
+    value.as_str().unwrap_or("").chars().take(300).collect()
+}
+
+/// Only addresses of the host become links.
+fn link_of(value: &Value) -> String {
+    let url = text(value);
+    if url.starts_with("https://github.com/") { url } else { String::new() }
+}
+
+fn list(value: &Value) -> &[Value] {
+    value.as_array().map_or(&[], Vec::as_slice)
+}
+
+/// The state of each workflow, from its runs on the main branch, newest first.
+fn checks_of(runs: &[Value], statuses: &[Value]) -> Vec<Check> {
+    let mut names: Vec<String> = Vec::new();
+    for run in runs {
+        let name = text(&run["name"]);
+        if !name.is_empty() && !names.contains(&name) {
+            names.push(name);
+        }
+    }
+    let mut checks: Vec<Check> = Vec::new();
+    for name in names {
+        let mine: Vec<&Value> = runs.iter().filter(|r| text(&r["name"]) == name).collect();
+        let red = |r: &Value| matches!(r["conclusion"].as_str(), Some("failure" | "timed_out" | "startup_failure"));
+        let green = |r: &Value| r["conclusion"].as_str() == Some("success");
+        // A cancelled or skipped run says nothing: the last one that does decides.
+        let said: Vec<&&Value> = mine.iter().filter(|r| red(r) || green(r)).collect();
+        let (state, run) = match said.first() {
+            Some(last) if red(last) => {
+                let first = said.iter().take_while(|r| red(r)).last().unwrap_or(last);
+                checks.push(Check { name, state: "red".into(), at: time(&first["created_at"]), url: link_of(&last["html_url"]) });
+                continue;
+            }
+            Some(last) => ("ok", **last),
+            None if mine.iter().any(|r| r["status"].as_str() != Some("completed")) => ("running", mine[0]),
+            None => continue,
+        };
+        checks.push(Check { name, state: state.into(), at: time(&run["created_at"]), url: link_of(&run["html_url"]) });
+    }
+    for status in statuses {
+        let state = match status["state"].as_str() {
+            Some("success") => "ok",
+            Some("failure" | "error") => "red",
+            _ => "running",
+        };
+        checks.push(Check {
+            name: text(&status["context"]),
+            state: state.into(),
+            at: time(&status["updated_at"]),
+            url: link_of(&status["target_url"]),
+        });
+    }
+    checks.sort_by_key(|c| c.state != "red");
+    checks
+}
+
+/// Median number of days between the versions, newest first.
+fn usual_days(dates: &[i64]) -> Option<i64> {
+    if dates.len() < 3 {
+        return None;
+    }
+    let mut gaps: Vec<i64> = dates.windows(2).map(|w| (w[0] - w[1]) / DAY).collect();
+    gaps.sort();
+    Some(gaps[gaps.len() / 2].max(1))
+}
+
+/// Read one repository; `get` answers the path of one request with its JSON.
+fn read_with(get: impl Fn(&str) -> Result<Value, String>, repository: &str) -> Result<Report, String> {
+    let root = format!("/repos/{repository}");
+    let about = get(&root)?;
+    if about["private"].as_bool() != Some(false) {
+        return Err("gone".into());
+    }
+    let branch = enc(about["default_branch"].as_str().ok_or("network")?);
+    let releases = get(&format!("{root}/releases?per_page=20"))?;
+    let published: Vec<&Value> = list(&releases)
+        .iter()
+        .filter(|r| r["draft"].as_bool() != Some(true) && r["prerelease"].as_bool() != Some(true))
+        .collect();
+    let version = match published.first() {
+        None => None,
+        Some(last) => {
+            let tag = enc(last["tag_name"].as_str().ok_or("network")?);
+            let ahead = get(&format!("{root}/compare/{tag}...{branch}?per_page=1"))?;
+            let name = text(&last["name"]);
+            let dates: Vec<i64> = published.iter().map(|r| time(&r["published_at"])).collect();
+            Some(Version {
+                name: if name.is_empty() { text(&last["tag_name"]) } else { name },
+                at: dates[0],
+                url: link_of(&last["html_url"]),
+                usual_days: usual_days(&dates),
+                waiting: ahead["ahead_by"].as_u64().ok_or("network")?,
+            })
+        }
+    };
+    let pulls = get(&format!("{root}/pulls?state=open&sort=updated&direction=desc&per_page=20"))?;
+    let work = list(&pulls)
+        .iter()
+        .map(|p| Item { title: text(&p["title"]), at: time(&p["updated_at"]), url: link_of(&p["html_url"]) })
+        .collect();
+    let waiting = version.as_ref().map_or(4, |v| v.waiting.min(4));
+    let changes = if waiting == 0 {
+        Vec::new()
+    } else {
+        list(&get(&format!("{root}/commits?sha={branch}&per_page={waiting}"))?)
+            .iter()
+            .map(|c| Item {
+                title: text(&c["commit"]["message"]).lines().next().unwrap_or("").to_string(),
+                at: time(&c["commit"]["committer"]["date"]),
+                url: link_of(&c["html_url"]),
+            })
+            .collect()
+    };
+    let runs = get(&format!("{root}/actions/runs?branch={branch}&per_page=60&exclude_pull_requests=true"))?;
+    let statuses = get(&format!("{root}/commits/{branch}/status"))?;
+    let checks = checks_of(list(&runs["workflow_runs"]), list(&statuses["statuses"]));
+    Ok(Report { checks, version, work, changes })
+}
+
+fn read_host(repository: &str) -> Result<Report, String> {
+    let started = Instant::now();
+    let get = |path: &str| -> Result<Value, String> {
+        let left = DEADLINE.saturating_sub(started.elapsed());
+        if left.is_zero() {
+            return Err("network".into());
+        }
+        let agent: ureq::Agent = ureq::Agent::config_builder()
+            .timeout_global(Some(left.min(Duration::from_secs(8))))
+            .build()
+            .into();
+        let answer = agent
+            .get(format!("{API}{path}"))
+            .header("user-agent", "scribe")
+            .header("accept", "application/vnd.github+json")
+            .call();
+        match answer {
+            Ok(mut response) => response.body_mut().read_json().map_err(|_| "network".to_string()),
+            Err(ureq::Error::StatusCode(403 | 429)) => Err("quota".into()),
+            Err(ureq::Error::StatusCode(404)) => Err("gone".into()),
+            Err(_) => Err("network".into()),
+        }
+    };
+    read_with(get, repository)
+}
+
+/// The repositories being read now.
+static READING: Mutex<Option<HashSet<PathBuf>>> = Mutex::new(None);
+
+fn reading(data: &Path, repository: &str) -> bool {
+    READING.lock().is_ok_and(|set| set.as_ref().is_some_and(|s| s.contains(&file_of(data, repository))))
+}
+
+/// Read in the background, once at a time for one repository.
+fn start(data: PathBuf, repository: String) {
+    let key = file_of(&data, &repository);
+    let Ok(mut set) = READING.lock() else { return };
+    if !set.get_or_insert_with(HashSet::new).insert(key.clone()) {
+        return;
+    }
+    drop(set);
+    tokio::task::spawn_blocking(move || {
+        let found = read_host(&repository);
+        let mut kept = load(&data, &repository);
+        kept.checked = arcula_core::now();
+        match found {
+            Ok(report) => {
+                kept.read = Some(Reading { at: kept.checked, report });
+                kept.failure = None;
+            }
+            Err(why) => kept.failure = Some(why),
+        }
+        if save(&data, &repository, &kept).is_err() {
+            eprintln!("progress: the reading could not be kept");
+        }
+        if let Ok(mut set) = READING.lock() {
+            set.get_or_insert_with(HashSet::new).remove(&key);
+        }
+    });
+}
+
+fn setting_key(account: &str, space: &str) -> String {
+    format!("follow:{account}:{space}")
+}
+
+/// The repository a folder follows, when the server still offers it.
+fn followed(app: &App, data: &Path, account: &str, space: &str) -> Option<String> {
+    let name = app.store.lock().ok()?.setting(&setting_key(account, space)).ok()??;
+    repositories(data).contains(&name).then_some(name)
+}
+
+/// Whether the explorer offers the page: the server has chosen repositories.
+pub(crate) fn offered(app: &App) -> bool {
+    data_of(app).is_some_and(|data| !repositories(&data).is_empty())
+}
+
+#[derive(Clone, Copy)]
+struct Words(Language);
+
+impl Words {
+    fn t(self, french: &'static str, english: &'static str) -> &'static str {
+        match self.0 {
+            Language::French => french,
+            Language::English => english,
+        }
+    }
+
+    fn day(self, at: i64) -> String {
+        page_date(at, self.0).replace(' ', "\u{a0}")
+    }
+
+    fn moment(self, at: i64) -> String {
+        let clock = crate::civil::paris_clock(at);
+        match self.0 {
+            Language::French => format!("{} à {}", self.day(at), clock.replace(':', "\u{a0}h\u{a0}")),
+            Language::English => format!("{} at {clock}", self.day(at)),
+        }
+    }
+
+    fn days(self, n: i64) -> String {
+        format!("{n}\u{a0}{}", if n < 2 { self.t("jour", "day") } else { self.t("jours", "days") })
+    }
+}
+
+fn days_since(at: i64, now: i64) -> i64 {
+    (now - at).max(0) / DAY
+}
+
+struct Verdict {
+    class: &'static str,
+    title: String,
+    line: String,
+    todo: String,
+    /// The button that goes to what is wrong.
+    button: Option<(String, String)>,
+}
+
+/// What the reading says, and what to do about it. A broken check comes first.
+fn verdict(words: Words, report: &Report, now: i64) -> Verdict {
+    let idle: Vec<&Item> = report.work.iter().filter(|i| days_since(i.at, now) > IDLE_DAYS).collect();
+    let see = words.t("Voir sur GitHub", "See on GitHub");
+    if let Some(red) = report.checks.iter().find(|c| c.state == "red") {
+        let since = words.day(red.at);
+        let also = match idle.len() {
+            0 => "",
+            1 => words.t(" Un travail est aussi à l’arrêt.", " One item is also stalled."),
+            _ => words.t(" Des travaux sont aussi à l’arrêt.", " Some items are also stalled."),
+        };
+        return Verdict {
+            class: "ko",
+            title: words.t("À corriger", "Needs a fix").into(),
+            line: match words.0 {
+                Language::French => format!("Le contrôle « {} » est rouge depuis le {since}.{also}", red.name),
+                Language::English => format!("The “{}” check has been red since {since}.{also}", red.name),
+            },
+            todo: match words.0 {
+                Language::French => format!("À faire : corriger « {} » avant de publier la prochaine version.", red.name),
+                Language::English => format!("To do: fix “{}” before publishing the next version.", red.name),
+            },
+            button: Some((words.t("Voir l’erreur sur GitHub", "See the error on GitHub").into(), red.url.clone())),
+        };
+    }
+    let running = report.checks.iter().any(|c| c.state == "running");
+    let checks = if report.checks.is_empty() {
+        words.t("Aucun contrôle : rien ne dit si le code marche.", "No check: nothing says whether the code works.")
+    } else if running {
+        words.t("Des contrôles sont en cours.", "Some checks are running.")
+    } else {
+        words.t("Les contrôles sont verts.", "The checks are green.")
+    };
+    if let Some(first) = idle.last() {
+        let days = words.days(days_since(first.at, now));
+        return Verdict {
+            class: "",
+            title: words.t("Ça va, un travail à relancer", "All good, one item stalled").into(),
+            line: match words.0 {
+                Language::French => format!("{checks} « {} » n’a pas bougé depuis {days}.", first.title),
+                Language::English => format!("{checks} “{}” has not moved for {days}.", first.title),
+            },
+            todo: words.t("À faire : le reprendre ou le fermer sur GitHub.", "To do: resume it or close it on GitHub.").into(),
+            button: Some((see.into(), first.url.clone())),
+        };
+    }
+    if report.checks.is_empty() {
+        return Verdict {
+            class: "unk",
+            title: words.t("Impossible de juger", "Cannot tell").into(),
+            line: checks.into(),
+            todo: words.t("À faire : ajouter un contrôle sur GitHub.", "To do: add a check on GitHub.").into(),
+            button: None,
+        };
+    }
+    Verdict {
+        class: "ok",
+        title: words.t("Ça va", "All good").into(),
+        line: if running {
+            words.t("Des contrôles sont en cours, rien n’est rouge.", "Some checks are running, none is red.").into()
+        } else {
+            words.t("Les contrôles sont verts et les travaux avancent.", "The checks are green and work is moving.").into()
+        },
+        todo: if running {
+            words.t("Rien à faire, relisez dans quelques minutes.", "Nothing to do, read again in a few minutes.").into()
+        } else {
+            words.t("Rien à faire.", "Nothing to do.").into()
+        },
+        button: None,
+    }
+}
+
+fn out_link(url: &str, label: &str, class: &str) -> String {
+    if url.is_empty() {
+        return String::new();
+    }
+    format!("<a class=\"{class}\" href=\"{}\" rel=\"noreferrer\" target=\"_blank\">{label}</a>", escape(url))
+}
+
+fn row(title: &str, detail: &str, tag: Option<(&str, &str)>, url: &str) -> String {
+    let title = if url.is_empty() {
+        escape(title)
+    } else {
+        out_link(url, &escape(title), "")
+    };
+    let tag = tag.map(|(class, label)| format!("<span class=\"tag {class}\">{label}</span>")).unwrap_or_default();
+    format!("<li><div><b>{title}</b><span>{detail}</span></div>{tag}</li>")
+}
+
+fn card(title: &str, hint: &str, body: &str) -> String {
+    format!("<section class=\"pg-card\"><h2>{title}</h2><p class=\"hint\">{hint}</p>{body}</section>")
+}
+
+/// The four cards. A reading that may be out of date speaks in the past, without colour.
+fn cards(words: Words, report: &Report, now: i64, stale: Option<i64>) -> String {
+    let before = |line: String| match stale {
+        Some(at) => format!(
+            "<p class=\"st old\">{} {}{}{line}</p>",
+            words.t("Au", "On"),
+            words.day(at),
+            words.t("\u{a0}: ", ": ")
+        ),
+        None => format!("<p class=\"st\">{line}</p>"),
+    };
+    let old = stale.is_some();
+
+    let red = report.checks.iter().filter(|c| c.state == "red").count();
+    let summary = if report.checks.is_empty() {
+        words.t("aucun contrôle", "no check").to_string()
+    } else if red == 0 {
+        words.t("aucun contrôle rouge", "no red check").to_string()
+    } else {
+        format!("{red} {} {}", words.t("rouge sur", "red out of"), report.checks.len())
+    };
+    let rows: String = report
+        .checks
+        .iter()
+        .map(|c| {
+            let (class, tag) = match (c.state.as_str(), old) {
+                ("red", false) => ("ko", words.t("Rouge", "Red")),
+                ("red", true) => ("", words.t("Était rouge", "Was red")),
+                ("ok", false) => ("ok", words.t("Vert", "Green")),
+                ("ok", true) => ("", words.t("Était vert", "Was green")),
+                _ => ("", words.t("En cours", "Running")),
+            };
+            let detail = if c.state == "red" {
+                format!("{} {}", words.t("rouge depuis le", "red since"), words.day(c.at))
+            } else {
+                format!("{} {}", words.t("lancé le", "run on"), words.day(c.at))
+            };
+            row(&c.name, &detail, Some((class, tag)), &c.url)
+        })
+        .collect();
+    let checks = card(
+        words.t("Contrôles", "Checks"),
+        words.t("Vérifications faites à chaque changement", "Checks run on every change"),
+        &format!("{}<ul>{rows}</ul>", before(summary)),
+    );
+
+    let version = match &report.version {
+        None => format!(
+            "<p>{}</p>",
+            words.t("Aucune version publiée. Normal pour un projet neuf.", "No published version. Normal for a new project.")
+        ),
+        Some(v) => {
+            let pace = match v.usual_days {
+                None => words.t("Pas encore assez de versions pour juger le rythme.", "Not enough versions yet to judge the pace.").into(),
+                Some(usual) if days_since(v.at, now) > usual * 2 => format!(
+                    "{} {}.",
+                    words.t("Plus lent que d’habitude : une version tous les", "Slower than usual: one version every"),
+                    words.days(usual)
+                ),
+                Some(usual) => format!(
+                    "{} {}.",
+                    words.t("Au rythme habituel : une version tous les", "At the usual pace: one version every"),
+                    words.days(usual)
+                ),
+            };
+            let waiting = match v.waiting {
+                0 => words.t("Tout est publié.", "Everything is published.").to_string(),
+                1 => words.t("1 changement pas encore publié.", "1 change not yet published.").to_string(),
+                n => format!("{n} {}", words.t("changements pas encore publiés.", "changes not yet published.")),
+            };
+            format!(
+                "<p class=\"big\">{}</p><p class=\"muted\">{} {}</p>{}<p>{waiting}</p><p>{}</p>",
+                escape(&v.name),
+                words.t("publiée le", "published on"),
+                words.day(v.at),
+                if old { String::new() } else { format!("<p>{pace}</p>") },
+                out_link(&v.url, words.t("Voir sur GitHub ↗", "See on GitHub ↗"), "")
+            )
+        }
+    };
+    let version = card(
+        words.t("Dernière version publiée", "Latest published version"),
+        words.t("Ce que reçoivent les utilisateurs", "What users get"),
+        &version,
+    );
+
+    let idle = report.work.iter().filter(|i| days_since(i.at, now) > IDLE_DAYS).count();
+    let summary = match report.work.len() {
+        0 => words.t("aucun travail ouvert", "no open work").to_string(),
+        n => format!("{n} {}, {idle} {}", words.t("en cours", "open"), words.t("à relancer", "to follow up")),
+    };
+    let rows: String = report
+        .work
+        .iter()
+        .map(|i| {
+            let quiet = days_since(i.at, now);
+            let (detail, tag) = if quiet > IDLE_DAYS {
+                (
+                    format!("{} {} ({})", words.t("rien depuis le", "nothing since"), words.day(i.at), words.days(quiet)),
+                    if old { words.t("Attendait", "Was waiting") } else { words.t("À relancer", "Follow up") },
+                )
+            } else {
+                (
+                    format!("{} {}", words.t("dernière activité le", "last activity on"), words.day(i.at)),
+                    if old { words.t("Avançait", "Was moving") } else { words.t("Avance", "Moving") },
+                )
+            };
+            row(&i.title, &detail, Some(("", tag)), &i.url)
+        })
+        .collect();
+    let work = card(
+        words.t("Travaux en cours", "Work in progress"),
+        words.t("Propositions de changement ouvertes", "Open change proposals"),
+        &format!("{}<ul>{rows}</ul>", before(summary)),
+    );
+
+    let rows: String = report.changes.iter().map(|i| row(&i.title, &words.day(i.at), None, &i.url)).collect();
+    let waiting = report.version.as_ref().map(|v| v.waiting);
+    let hint = match waiting {
+        Some(n) if n > 0 => words.t("Les plus récents pas encore publiés, avec leurs titres d’origine", "The newest not yet published, with their original titles"),
+        _ => words.t("Les plus récents, avec leurs titres d’origine", "The newest, with their original titles"),
+    };
+    let body = if report.changes.is_empty() {
+        format!("<p>{}</p>", words.t("Rien de nouveau depuis la dernière version.", "Nothing new since the latest version."))
+    } else {
+        format!("<ul>{rows}</ul>")
+    };
+    let changes = card(words.t("Derniers changements", "Latest changes"), hint, &body);
+    format!("<div class=\"pg-grid\">{checks}{version}{work}{changes}</div>")
+}
+
+const CSS: &str = "<style>
+main:has(.pg){max-width:64rem}
+.pg-head{display:flex;flex-wrap:wrap;gap:.75rem;align-items:center;justify-content:space-between}
+.pg-head h1{margin:0;font-size:1.4rem}
+.pg .cm-switch{display:inline-flex;border:1px solid var(--line);border-radius:999px;overflow:hidden}
+.pg .cm-switch a{display:inline-flex;align-items:center;min-height:42px;padding:0 1rem;text-decoration:none;color:var(--ink)}
+.pg .cm-switch a[aria-current]{background:var(--md-secondary-container);color:var(--md-on-primary-container);font-weight:650}
+.pg-repo{margin:.4rem 0;color:var(--muted);overflow-wrap:anywhere}
+.pg-repo.foot{display:none}
+.verdict{border:1px solid var(--line);border-radius:var(--radius);padding:1.1rem 1.25rem;margin:1rem 0;background:var(--surface)}
+.verdict.ok{background:#cdeedd;color:#0b3a26;border-color:transparent}
+.verdict.ko{background:#ffd9df;color:#5c1125;border-color:transparent}
+.verdict.unk{border-style:dashed}
+.verdict h2{margin:0;font-size:1.35rem}
+.verdict p{margin:.35rem 0;overflow-wrap:anywhere}
+.verdict .read{display:flex;flex-wrap:wrap;gap:.75rem;align-items:center;margin-top:.75rem}
+.verdict .read form{margin:0}.verdict .read .btn,.verdict .read button{margin:0}
+.verdict.ok button.secondary,.verdict.ko button.secondary{color:inherit;border-color:currentColor}
+.pg-grid{display:grid;grid-template-columns:1fr 1fr;gap:1rem}
+.pg-card{border:1px solid var(--line);border-radius:var(--radius);padding:1rem 1.15rem;background:var(--surface);min-width:0}
+.pg-card h2{margin:0;font-size:1.05rem}
+.pg-card .hint{margin:0 0 .5rem;color:var(--muted);font-size:.9rem}
+.pg-card ul{list-style:none;margin:0;padding:0}
+.pg-card li{display:flex;gap:.75rem;justify-content:space-between;align-items:center;padding:.55rem 0;border-top:1px solid var(--line)}
+.pg-card li div{min-width:0;overflow-wrap:anywhere}.pg-card li b{display:block;font-weight:600}
+.pg-card li span{color:var(--muted);font-size:.9rem}
+.pg-card li .tag{flex:none;border:1px solid var(--line);border-radius:999px;padding:0 .6rem}
+.pg-card li .tag.ok{background:#cdeedd;color:#0b3a26;border-color:transparent}
+.pg-card li .tag.ko{background:#ffd9df;color:#5c1125;border-color:transparent}
+.pg-card .big{font-size:1.5rem;font-weight:700;margin:0;overflow-wrap:anywhere}
+.pg-card .st{font-weight:650;margin:.25rem 0}.pg-card .st.old{border:1px dashed var(--line);border-radius:8px;padding:.2rem .5rem}
+.pg-foot{color:var(--muted);font-size:.9rem}
+.pg-empty form:has(select:invalid) button{opacity:.45;cursor:default}
+@media (prefers-color-scheme:dark){.verdict.ok,.pg-card li .tag.ok{background:#1c4a35;color:#c9f2da}.verdict.ko,.pg-card li .tag.ko{background:#5c2431;color:#ffd9df}}
+@media (max-width:700px){.pg-grid{grid-template-columns:1fr}.pg-head .pg-repo{display:none}.pg-repo.foot{display:block}}
+</style>";
+
+fn box_of(v: &Verdict, read: &str) -> String {
+    format!(
+        "<div class=\"verdict {}\" role=\"status\"><h2>{}</h2><p>{}</p>{}{read}</div>",
+        v.class,
+        escape(&v.title),
+        escape(&v.line),
+        if v.todo.is_empty() { String::new() } else { format!("<p><b>{}</b></p>", escape(&v.todo)) },
+    )
+}
+
+fn again(folder: &str, csrf: &str, label: &str) -> String {
+    format!(
+        "<form method=\"post\" action=\"{folder}/suivi/relire\"><input type=\"hidden\" name=\"csrf\" value=\"{csrf}\"><button class=\"secondary small\" type=\"submit\">{label}</button></form>"
+    )
+}
+
+fn choose(words: Words, folder: &str, csrf: &str, offered: &[String], button: &str) -> String {
+    let options: String = offered.iter().map(|n| format!("<option value=\"{n}\">{n}</option>", n = escape(n))).collect();
+    format!(
+        "<form method=\"post\" action=\"{folder}/suivi/relier\"><input type=\"hidden\" name=\"csrf\" value=\"{csrf}\"><label for=\"pg-name\">{}</label><select id=\"pg-name\" name=\"name\" required><option value=\"\">{}</option>{options}</select><button type=\"submit\">{button}</button></form>",
+        words.t("Dépôt", "Repository"),
+        words.t("Choisir un dépôt", "Choose a repository"),
+    )
+}
+
+/// The part of the page under the head, for a linked repository.
+fn state(words: Words, folder: &str, csrf: &str, offered: &[String], kept: &Kept, busy: bool, now: i64) -> String {
+    if busy {
+        let title = words.t("Lecture de GitHub en cours", "Reading GitHub");
+        return format!(
+            "<meta http-equiv=\"refresh\" content=\"2\"><div class=\"verdict unk\" role=\"status\"><h2>{title}</h2><p>{}</p></div>",
+            words.t("Le verdict s’affiche quand la lecture est finie.", "The verdict shows once the reading is done.")
+        );
+    }
+    let why = match kept.failure.as_deref() {
+        Some("quota") => words.t("GitHub refuse pour le moment : trop de lectures.", "GitHub refuses for now: too many readings."),
+        Some("gone") => words.t("Ce dépôt n’est plus lisible : privé ou supprimé.", "This repository can no longer be read: private or deleted."),
+        _ => words.t("GitHub ne répond pas.", "GitHub does not answer."),
+    };
+    let later = words.t("À faire : réessayer plus tard. Si cela dure, demandez à la personne qui gère le serveur de vérifier sa connexion.", "To do: try again later. If it lasts, ask whoever runs the server to check its connection.");
+    let retry = words.t("Réessayer", "Try again");
+    match (&kept.read, &kept.failure) {
+        (None, _) => {
+            let v = Verdict {
+                class: "unk",
+                title: words.t("Rien n’a encore été lu", "Nothing has been read yet").into(),
+                line: why.into(),
+                todo: later.into(),
+                button: None,
+            };
+            let read = format!("<div class=\"read\">{}</div>", again(folder, csrf, retry));
+            format!(
+                "{}<details class=\"pg-empty\"><summary>{}</summary>{}</details>",
+                box_of(&v, &read),
+                words.t("Choisir un autre dépôt", "Choose another repository"),
+                choose(words, folder, csrf, offered, words.t("Relier le dépôt", "Link the repository"))
+            )
+        }
+        (Some(last), Some(_)) => {
+            let v = Verdict {
+                class: "unk",
+                title: words.t("État actuel inconnu", "Current state unknown").into(),
+                line: format!("{why} {}", words.t("Ce qui suit date de la dernière lecture et a pu changer depuis.", "What follows dates from the last reading and may have changed since.")),
+                todo: later.into(),
+                button: None,
+            };
+            let read = format!(
+                "<div class=\"read\">{}<span>{} {}<br>{} {}</span></div>",
+                again(folder, csrf, retry),
+                words.t("Dernière lecture réussie :", "Last successful reading:"),
+                words.moment(last.at),
+                words.t("Dernier essai :", "Last attempt:"),
+                words.moment(kept.checked),
+            );
+            format!("{}{}", box_of(&v, &read), cards(words, &last.report, now, Some(last.at)))
+        }
+        (Some(last), None) => {
+            let v = verdict(words, &last.report, now);
+            let button = v.button.as_ref().map(|(label, url)| out_link(url, label, "btn")).unwrap_or_default();
+            let read = format!(
+                "<div class=\"read\">{button}<span>{} {}</span>{}</div>",
+                words.t("Lu sur GitHub le", "Read from GitHub on"),
+                words.moment(last.at),
+                again(folder, csrf, words.t("Relire maintenant", "Read again now")),
+            );
+            format!("{}{}", box_of(&v, &read), cards(words, &last.report, now, None))
+        }
+    }
+}
+
+/// The page of the progress of one folder.
+pub(crate) async fn page(
+    AxumState(app): AxumState<App>,
+    headers: HeaderMap,
+    UrlPath(space): UrlPath<String>,
+) -> Response {
+    let (account, tree) = match reader(&app, &headers, &space) {
+        Ok(found) => found,
+        Err(answer) => return answer,
+    };
+    let words = Words(Language::negotiate(&headers));
+    let Some(data) = data_of(&app) else { return unavailable() };
+    let offered = repositories(&data);
+    let csrf = escape(&csrf_token(&headers));
+    let folder = format!("/app/explorer/{}", enc(&space));
+    let repository = followed(&app, &data, &account, &space);
+    let label = escape(tree.label(&space));
+    let heading = repository
+        .as_ref()
+        .map(|r| format!("{} {}", words.t("Dépôt", "Repository"), escape(r)))
+        .unwrap_or_default();
+    let nav = switch(words.0, &folder, Tab::Progress, crate::codemap::offered(&app, &account), true);
+    let mut out = format!("{CSS}<div class=\"pg\"><div class=\"pg-head\"><div><h1>{label}</h1><p class=\"pg-repo\">{heading}</p></div>{nav}</div>");
+    let apart = words.t(
+        "Lecture seule : Scribe ne modifie ni le dépôt ni vos tâches, et ne recopie rien dans vos notes ni leur recherche.",
+        "Read only: Scribe changes neither the repository nor your tasks, and copies nothing into your notes or their search.",
+    );
+    match &repository {
+        None => {
+            out.push_str(&format!(
+                "<div class=\"pg-empty\"><h2>{}</h2><p>{}</p>",
+                words.t("Aucun dépôt relié à ce projet", "No repository linked to this project"),
+                words.t("Reliez un dépôt de code pour voir où en est le projet, sans rien saisir.", "Link a code repository to see where the project stands, without typing anything."),
+            ));
+            if !offered.is_empty() {
+                out.push_str(&choose(words, &folder, &csrf, &offered, words.t("Relier le dépôt", "Link the repository")));
+            }
+            out.push_str(&format!(
+                "<p class=\"pg-foot\">{}</p></div>",
+                words.t("La liste ne contient que les dépôts choisis pour ce serveur. Il en manque un ? Demandez à la personne qui le gère de l’ajouter.", "The list only holds the repositories chosen for this server. One is missing? Ask whoever runs it to add it.")
+            ));
+        }
+        Some(repository) => {
+            let kept = load(&data, repository);
+            let now = arcula_core::now();
+            if now - kept.checked >= FRESH {
+                start(data.clone(), repository.clone());
+            }
+            let busy = now - kept.checked >= FRESH || reading(&data, repository);
+            out.push_str(&state(words, &folder, &csrf, &offered, &kept, busy, now));
+            out.push_str(&format!(
+                "<p class=\"pg-repo foot\">{heading}</p><form method=\"post\" action=\"{folder}/suivi/relier\"><input type=\"hidden\" name=\"csrf\" value=\"{csrf}\"><input type=\"hidden\" name=\"name\" value=\"\"><button class=\"secondary small\" type=\"submit\">{}</button></form>",
+                words.t("Délier le dépôt", "Unlink the repository")
+            ));
+        }
+    }
+    out.push_str(&format!("<p class=\"pg-foot\">{apart}</p></div>"));
+    memory_page(words.0, tree.label(&space), &out)
+}
+
+#[derive(Deserialize)]
+pub(crate) struct Asked {
+    #[serde(default)]
+    csrf: String,
+    #[serde(default)]
+    name: String,
+}
+
+fn back(space: &str) -> Response {
+    Redirect::to(&format!("/app/explorer/{}/suivi", enc(space))).into_response()
+}
+
+/// Link a folder to one of the server's repositories, or unlink it (empty name).
+pub(crate) async fn link(
+    AxumState(app): AxumState<App>,
+    headers: HeaderMap,
+    UrlPath(space): UrlPath<String>,
+    Form(asked): Form<Asked>,
+) -> Response {
+    let (account, _) = match reader(&app, &headers, &space) {
+        Ok(found) => found,
+        Err(answer) => return answer,
+    };
+    if !csrf_ok(&headers, &asked.csrf) {
+        return StatusCode::FORBIDDEN.into_response();
+    }
+    let offered = data_of(&app).map(|d| repositories(&d)).unwrap_or_default();
+    if !asked.name.is_empty() && !offered.contains(&asked.name) {
+        return StatusCode::NOT_FOUND.into_response();
+    }
+    let saved = app.store.lock().ok().map(|store| store.set_setting(&setting_key(&account, &space), &asked.name).is_ok());
+    if saved != Some(true) {
+        return unavailable();
+    }
+    back(&space)
+}
+
+/// Read the repository again, unless it was just read.
+pub(crate) async fn refresh(
+    AxumState(app): AxumState<App>,
+    headers: HeaderMap,
+    UrlPath(space): UrlPath<String>,
+    Form(asked): Form<Asked>,
+) -> Response {
+    let (account, _) = match reader(&app, &headers, &space) {
+        Ok(found) => found,
+        Err(answer) => return answer,
+    };
+    if !csrf_ok(&headers, &asked.csrf) {
+        return StatusCode::FORBIDDEN.into_response();
+    }
+    if let Some(data) = data_of(&app) {
+        if let Some(repository) = followed(&app, &data, &account, &space) {
+            if arcula_core::now() - load(&data, &repository).checked >= PAUSE {
+                start(data, repository);
+            }
+        }
+    }
+    back(&space)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use serde_json::json;
+
+    fn iso(at: i64) -> String {
+        chrono::DateTime::from_timestamp(at, 0).unwrap().to_rfc3339()
+    }
+
+    fn host(private: bool, last_run: &'static str, pull_at: i64, now: i64) -> impl Fn(&str) -> Result<Value, String> {
+        move |path: &str| {
+            Ok(if path == "/repos/someone/thing" {
+                json!({"private": private, "default_branch": "main"})
+            } else if path.contains("/releases") {
+                json!([{"tag_name": "v3", "name": "", "published_at": iso(now - DAY), "html_url": "https://github.com/someone/thing/releases/v3"},
+                       {"tag_name": "v2", "published_at": iso(now - 3 * DAY)},
+                       {"tag_name": "v1", "published_at": iso(now - 5 * DAY)}])
+            } else if path.contains("/compare/v3...main") {
+                json!({"ahead_by": 1})
+            } else if path.contains("/pulls") {
+                json!([{"title": "A proposal", "updated_at": iso(pull_at), "html_url": "javascript:alert(1)"}])
+            } else if path.contains("/commits?") {
+                assert!(path.ends_with("per_page=1"), "{path}");
+                json!([{"commit": {"message": "A change\n\nlong story", "committer": {"date": iso(now)}}}])
+            } else if path.contains("/actions/runs") {
+                json!({"workflow_runs": [
+                    {"name": "Tests", "status": "completed", "conclusion": "cancelled", "created_at": iso(now)},
+                    {"name": "Tests", "status": "completed", "conclusion": last_run, "created_at": iso(now - DAY)},
+                    {"name": "Tests", "status": "completed", "conclusion": last_run, "created_at": iso(now - 2 * DAY)}]})
+            } else {
+                json!({"statuses": []})
+            })
+        }
+    }
+
+    #[test]
+    fn the_reading_and_its_verdict() {
+        let now = 1_800_000_000;
+        let words = Words(Language::French);
+        let fine = read_with(host(false, "success", now, now), "someone/thing").unwrap();
+        let version = fine.version.as_ref().unwrap();
+        assert_eq!((version.name.as_str(), version.usual_days, version.waiting), ("v3", Some(2), 1));
+        assert_eq!(fine.changes[0].title, "A change");
+        assert_eq!(fine.work[0].url, "");
+        assert_eq!(verdict(words, &fine, now).title, "Ça va");
+
+        let broken = read_with(host(false, "failure", now - 9 * DAY, now), "someone/thing").unwrap();
+        assert_eq!((broken.checks[0].state.as_str(), broken.checks[0].at), ("red", now - 2 * DAY));
+        assert_eq!(verdict(words, &broken, now).title, "À corriger");
+
+        let idle = read_with(host(false, "success", now - 9 * DAY, now), "someone/thing").unwrap();
+        assert_eq!(verdict(words, &idle, now).title, "Ça va, un travail à relancer");
+
+        assert_eq!(read_with(host(true, "success", now, now), "someone/thing").unwrap_err(), "gone");
+    }
+
+    #[test]
+    fn an_old_reading_has_no_colour() {
+        let now = 1_800_000_000;
+        let words = Words(Language::French);
+        let report = read_with(host(false, "failure", now, now), "someone/thing").unwrap();
+        let old = cards(words, &report, now, Some(now - DAY));
+        assert!(old.contains("Était rouge") && old.contains("st old"));
+        assert!(!old.contains("tag ok") && !old.contains("tag ko"));
+        let failed = Kept { read: Some(Reading { at: now - DAY, report }), checked: now, failure: Some("network".into()) };
+        let page = state(words, "/f", "c", &[], &failed, false, now);
+        assert!(page.contains("État actuel inconnu") && !page.contains("verdict ko"));
+    }
+}
