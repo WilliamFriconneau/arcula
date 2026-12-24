@@ -57,4 +57,32 @@ async fn each_vault_has_its_task_board_with_the_cards_of_its_folders() {
     }
     assert!(!board.contains("À contrôler"), "{board}");
     assert_eq!(get("/app/dashboard/inconnu/taches").await.0, StatusCode::NOT_FOUND);
+
+    // Le tableau « Tâches » compte comme un tableau : plus de page « vide » à côté.
+    let (_, home) = get("/app/dashboards").await;
+    assert!(!home.contains("Aucun tableau de bord"), "{home}");
+
+    // Déplacement à la main : formulaire, sans JavaScript.
+    let card = board.split("name=\"card\" value=\"").nth(1).unwrap().split('"').next().unwrap().to_string();
+    let post = |route: &str, body: String| {
+        let request = Request::post(route)
+            .header("cookie", &cookie)
+            .header("content-type", "application/x-www-form-urlencoded")
+            .body(Body::from(body))
+            .unwrap();
+        let app = app.clone();
+        async move { send(&app, request).await.0 }
+    };
+    let move_to = "/app/dashboard/chalet/taches/deplacer";
+    assert_eq!(post(move_to, format!("csrf=x&card={card}&to=fait")).await, StatusCode::FORBIDDEN);
+    assert_eq!(post(move_to, format!("csrf=c&card={card}&to=ailleurs")).await, StatusCode::NOT_FOUND);
+    tool("space_create", json!({"name": "cave", "label": "Cave"})).await;
+    let elsewhere = "/app/dashboard/cave/taches/deplacer";
+    assert_eq!(post(elsewhere, format!("csrf=c&card={card}&to=fait")).await, StatusCode::NOT_FOUND);
+    assert!(get("/app/dashboard/chalet/taches").await.1.contains("data-state=\"a_faire\"><form"));
+    for to in ["en_cours", "fait", "a_faire", "en_cours"] {
+        assert_eq!(post(move_to, format!("csrf=c&card={card}&to={to}")).await, StatusCode::SEE_OTHER);
+        let (_, board) = get("/app/dashboard/chalet/taches").await;
+        assert!(board.contains(&format!("id=\"c-{card}\" data-state=\"{to}\"")), "{to}: {board}");
+    }
 }

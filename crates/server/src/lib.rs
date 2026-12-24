@@ -365,6 +365,7 @@ pub fn router_with_app(app: App) -> Router {
         .route("/dash/vendor/{file}", get(vendor::vendor_file))
         .route("/app/dashboard/{space}/{id}", get(dash_web::dashboard_page))
         .route("/app/dashboard/{space}/{id}/saisie", post(dash_web::dashboard_entry))
+        .route("/app/dashboard/{space}/{id}/deplacer", post(card_board::move_card))
         .route("/apps/{name}", get(apps::short_page))
         .route("/apps/{name}/", get(apps::short_page))
         .route("/app/page/{space}/{id}", get(apps::page))
