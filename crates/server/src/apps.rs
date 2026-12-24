@@ -99,10 +99,14 @@ fn isolated(html: String) -> Response {
     response
 }
 
-fn live_base(app: &App, account: &str, space: &str, id: &str) -> Option<Base> {
-    let state = app.memory(account)?.state().ok()?;
+fn live_base(app: &App, account: &str, space: &str, id: &str, language: Language) -> Option<Base> {
+    let store = app.memory(account)?;
+    let state = store.state().ok()?;
     let found = state.live_bases(account).find(|b| b.space == space && b.id == id && !state.is_retired(account, space)).cloned();
-    found
+    found.or_else(|| {
+        let tasks = crate::card_table::tables(&store, &state, account, |_| true, language).ok()?;
+        tasks.into_iter().find(|b| b.space == space && b.id == id)
+    })
 }
 
 fn no_base(language: Language) -> Response {
@@ -116,17 +120,22 @@ fn no_base(language: Language) -> Response {
 pub async fn table_page(State(app): State<App>, headers: HeaderMap, Path((space, id)): Path<(String, String)>) -> Response {
     let language = Language::negotiate(&headers);
     let Some(account) = current_account(&app, &headers) else { return Redirect::to("/").into_response() };
-    let Some(base) = live_base(&app, &account, &space, &id) else { return no_base(language) };
+    let Some(base) = live_base(&app, &account, &space, &id, language) else { return no_base(language) };
     let url = format!("/app/base/{}/{}", escape(&base.space), escape(&base.id));
     let export_label = language.text(i18n::TABLE_EXPORT_CSV);
     let export = format!(" <a href=\"{url}/export.csv\" download>{export_label}</a>");
-    host(language, &base.name, ("/app/bases", language.text(i18n::TABLES)), &export, &format!("{url}/grille"), &format!("{url}/api"), &csrf_token(&headers))
+    let board = if base.is_view {
+        format!(" <a href=\"/app/dashboard/{}/taches\">{}</a>", escape(&base.space), language.text(i18n::TASKS_BOARD_LINK))
+    } else {
+        String::new()
+    };
+    host(language, &base.name, ("/app/bases", language.text(i18n::TABLES)), &format!("{board}{export}"), &format!("{url}/grille"), &format!("{url}/api"), &csrf_token(&headers))
 }
 
 pub async fn table_content(State(app): State<App>, headers: HeaderMap, Path((space, id)): Path<(String, String)>) -> Response {
     let language = Language::negotiate(&headers);
     let Some(account) = current_account(&app, &headers) else { return no_base(language) };
-    let Some(base) = live_base(&app, &account, &space, &id) else { return no_base(language) };
+    let Some(base) = live_base(&app, &account, &space, &id, language) else { return no_base(language) };
     let columns: Vec<Value> = base.columns.iter().map(|c| json!({ "name": c.name, "label": crate::words::label(&c.name), "kind": c.kind, "required": c.required })).collect();
     // « < » échappé : un nom de colonne ne peut pas fermer la balise script.
     let meta = json!({ "columns": columns, "readonly": base.is_view }).to_string().replace('<', "\\u003c");
@@ -147,7 +156,7 @@ pub async fn table_api(State(app): State<App>, headers: HeaderMap, Path((space, 
         eprintln!("apps: refus table_api /app/{space}/{id} : session inconnue");
         return refuse(StatusCode::FORBIDDEN, language.text(i18n::TABLE_SESSION_EXPIRED))
     };
-    let Some(base) = live_base(&app, &account, &space, &id) else { return refuse(StatusCode::NOT_FOUND, language.text(i18n::TABLE_NOT_FOUND)) };
+    let Some(base) = live_base(&app, &account, &space, &id, language) else { return refuse(StatusCode::NOT_FOUND, language.text(i18n::TABLE_NOT_FOUND)) };
     let op = request["op"].as_str().unwrap_or("").to_string();
     let mut args = request["args"].take();
     if !args.is_object() || !["rows", "add", "update", "retire", "files", "file"].contains(&op.as_str()) {
@@ -155,6 +164,14 @@ pub async fn table_api(State(app): State<App>, headers: HeaderMap, Path((space, 
     }
     // La grille n'agit que sur sa base.
     args["base"] = json!(base.id);
+    // Une table calculée se lit d'un coup et ne s'écrit pas.
+    if base.is_view {
+        if op != "rows" {
+            return refuse(StatusCode::BAD_REQUEST, language.text(i18n::TABLE_UNKNOWN_OPERATION));
+        }
+        let items: Vec<_> = base.active_rows().collect();
+        return Json(json!({ "items": items, "next_cursor": null })).into_response();
+    }
     if (op == "update" || op == "retire") && !base.active_rows().any(|row| args["row"] == json!(row.id)) {
         return refuse(StatusCode::BAD_REQUEST, language.text(i18n::TABLE_ROW_CHANGED));
     }
@@ -171,13 +188,13 @@ fn csv_field(text: &str) -> String {
 pub async fn table_export(State(app): State<App>, headers: HeaderMap, Path((space, id)): Path<(String, String)>) -> Response {
     let language = Language::negotiate(&headers);
     let Some(account) = current_account(&app, &headers) else { return Redirect::to("/").into_response() };
-    let Some(base) = live_base(&app, &account, &space, &id) else { return no_base(language) };
+    let Some(base) = live_base(&app, &account, &space, &id, language) else { return no_base(language) };
     let line = |cells: Vec<String>| cells.iter().map(|c| csv_field(c)).collect::<Vec<_>>().join(";") + "\r\n";
     let mut csv = String::from("\u{feff}") + &line(base.columns.iter().map(|c| c.name.clone()).collect());
     for row in base.active_rows() {
         csv += &line(base.columns.iter().map(|c| row.values.get(&c.name).map_or_else(String::new, arcula_core::cell_text)).collect());
     }
-    let name: String = base.name.chars().map(|c| if c.is_ascii_alphanumeric() { c } else { '-' }).collect();
+    let name: String = base.name.chars().map(|c| if c == 'â' { 'a' } else if c.is_ascii_alphanumeric() { c } else { '-' }).collect();
     ([(header::CONTENT_TYPE, "text/csv; charset=utf-8".to_string()), (header::CACHE_CONTROL, "no-store".to_string()), (header::CONTENT_DISPOSITION, format!("attachment; filename=\"{name}.csv\""))], csv).into_response()
 }
 
