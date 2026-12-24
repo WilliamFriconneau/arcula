@@ -21,6 +21,8 @@ use crate::App;
 pub struct DashQuery {
     ok: Option<String>,
     reprendre: Option<usize>,
+    /// Carte du tableau « Tâches » qui vient d’être déplacée.
+    carte: Option<String>,
 }
 
 fn not_found(headers: &HeaderMap) -> Response {
@@ -652,12 +654,13 @@ pub(crate) fn home(
             Some(crate::card_board::tiles(&store, &state, account, language))
         })
         .unwrap_or_default();
-    let empty = if tiles.is_empty() {
+    // Un tableau « Tâches » est un tableau de bord : pas de « aucun tableau » à côté de lui.
+    let empty = if tiles.is_empty() && tasks.is_empty() {
         format!("<p class=\"empty\">{}</p>", language.text(crate::i18n::DASH_EMPTY))
     } else {
         String::new()
     };
-    if tiles.is_empty() && tasks.is_empty() {
+    if !empty.is_empty() {
         return format!("<h1>{title}</h1>{empty}");
     }
     format!("<h1>{title}</h1><div class=\"dhome\">{tasks}{tiles}</div>{empty}")
@@ -746,7 +749,7 @@ pub async fn dashboard_page(
     };
     if id == crate::card_board::BOARD_ID {
         let Some(store) = app.memory(&account) else { return unavailable() };
-        return crate::card_board::page(&store, &account, &space, &headers).unwrap_or_else(|| not_found(&headers));
+        return crate::card_board::page(&store, &account, &space, &headers, query.carte.as_deref()).unwrap_or_else(|| not_found(&headers));
     }
     let broken = app
         .memory(&account)

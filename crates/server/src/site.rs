@@ -890,10 +890,30 @@ const SHELL_CSS: &str = r#"
   .kcol { flex: 1 1 15rem; min-width: 0; background: var(--surface); border: 1px solid var(--line); border-radius: var(--radius); padding: .8rem; }
   .kcol h2 { margin: 0 0 .6rem; font-size: 1.02rem; }
   .kcol ul { list-style: none; margin: 0; padding: 0; display: flex; flex-direction: column; gap: .6rem; }
-  .kcard { background: var(--bg); border: 1px solid var(--line); border-radius: 12px; padding: .7rem .8rem; overflow-wrap: anywhere; margin: 0; }
+  .kcard { background: var(--bg); border: 1px solid var(--line); border-radius: 12px; padding: .3rem .25rem; overflow-wrap: anywhere; margin: 0; }
+  .kcard form { display: flex; align-items: flex-start; gap: .2rem; margin: 0; }
   .kcard p { margin: .25rem 0; }
-  .ktitle { font-weight: 600; margin: 0; }
-  summary.ktitle { cursor: pointer; min-height: 44px; }
+  .kbody { flex: 1; min-width: 0; }
+  .kcard .kbody .ktitle { display: flex; align-items: center; gap: .5rem; min-height: 44px; margin: 0; font-weight: 600; line-height: 1.3; }
+  summary.ktitle { cursor: pointer; list-style: none; }
+  summary.ktitle::-webkit-details-marker { display: none; }
+  summary.ktitle::after { content: ""; width: .45rem; height: .45rem; margin: 0 .2rem; border-right: 2px solid var(--muted); border-bottom: 2px solid var(--muted); transform: rotate(45deg); flex: none; }
+  details[open] > summary.ktitle::after { transform: rotate(-135deg); }
+  .kbody > .kbadge, .kbody > .kmeta { margin-bottom: .35rem; }
+  .kcard button.kcheck, .kmove > summary { display: flex; align-items: center; justify-content: center; width: 44px; height: 44px; min-height: 44px; margin: 0; padding: 0; flex: none; background: transparent; border: 0; border-radius: 10px; color: var(--muted); cursor: pointer; }
+  .kcheck i { width: 1.3rem; height: 1.3rem; border-radius: 999px; border: 2px solid var(--line-strong); }
+  .kcheck[aria-pressed=true] i { background: var(--ok); border-color: var(--ok); }
+  .kmove { position: relative; flex: none; }
+  .kmove > summary { list-style: none; touch-action: none; -webkit-touch-callout: none; user-select: none; -webkit-user-select: none; cursor: grab; }
+  .kmove > summary::-webkit-details-marker { display: none; }
+  .kmenu { position: absolute; right: 0; top: 100%; z-index: 5; min-width: 11rem; padding: .35rem; background: var(--bg); border: 1px solid var(--line-strong); border-radius: 12px; box-shadow: 0 8px 24px rgba(0,0,0,.22); }
+  .kmenu p { margin: .2rem .6rem .3rem; font-size: .8rem; color: var(--muted); }
+  .kcard .kmenu button { display: flex; width: 100%; justify-content: flex-start; min-height: 44px; margin: 0; padding: 0 .6rem; background: transparent; color: var(--ink); border: 0; border-radius: 9px; font-weight: 500; }
+  .kcard .kmenu button:hover { background: var(--soft); }
+  .kcard.drag { position: relative; z-index: 10; pointer-events: none; box-shadow: 0 10px 28px rgba(0,0,0,.28); }
+  .kanban.dragging { user-select: none; -webkit-user-select: none; cursor: grabbing; }
+  .kcol.over { border-color: var(--accent); box-shadow: 0 0 0 2px var(--accent); }
+  .ksaid { color: var(--muted); font-size: .88rem; }
   .kmeta { color: var(--muted); font-size: .85rem; }
   .kmeta:empty { display: none; }
   .kbadge { display: inline-block; font-size: .8rem; border: 1px solid var(--line); border-radius: 999px; padding: .1rem .55rem; margin: .2rem .3rem 0 0; }
