@@ -545,8 +545,8 @@ pub(crate) const ONBOARDING_SUBTITLE: Label = Label(
 pub(crate) const ONBOARDING_BEFORE: Label = Label("Avant de commencer", "Before you start");
 pub(crate) const ONBOARDING_SERVICE: Label = Label("Scribe installe un <strong>serveur</strong> : cet ordinateur doit rester allumé pour que votre mémoire et votre assistant soient disponibles.", "Scribe installs a <strong>server</strong>. Keep this computer on so your memory and assistant stay available.");
 pub(crate) const ONBOARDING_LOCAL: Label = Label(
-    "La base reste sur cette machine. Rien n'est envoyé ailleurs.",
-    "The database stays on this machine. Nothing is sent elsewhere.",
+    "La base reste sur cette machine. Si vous branchez un assistant en ligne, ce qu'il lit part chez son fournisseur.",
+    "The database stays on this machine. If you connect an online assistant, whatever it reads is sent to its provider.",
 );
 pub(crate) const ONBOARDING_DISK: Label = Label("<strong>Stockage :</strong> à l’étape suivante, vous choisissez une base en clair (SQLite) ou chiffrée (SQLCipher). La base chiffrée demande de déverrouiller la mémoire après chaque redémarrage.", "<strong>Storage:</strong> in the next step, you choose an unencrypted (SQLite) or encrypted (SQLCipher) database. An encrypted database requires you to unlock your memory after each restart.");
 pub(crate) const ONBOARDING_MEMORY: Label = Label("Votre mémoire", "Your memory");
