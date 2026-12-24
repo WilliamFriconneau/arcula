@@ -2,17 +2,46 @@
   var board = document.querySelector(".kanban");
   if (!board) { return; }
   var drag = null, swallow = false, frame = 0;
+  // Au téléphone, une colonne à la fois ; on peut déposer une carte sur un onglet.
+  var zones = ".kcol, .kpick button";
+  function show(state) {
+    if (!board.querySelector('.kcol[data-state="' + state + '"]')) { return; }
+    board.querySelectorAll(".kcol").forEach(function (col) { col.classList.toggle("on", col.dataset.state === state); });
+    board.querySelectorAll(".kpick button").forEach(function (tab) { tab.setAttribute("aria-pressed", tab.dataset.state === state); });
+  }
+  function clear(over) {
+    board.querySelectorAll(zones).forEach(function (zone) { zone.classList.toggle("over", zone === over); });
+  }
+  board.classList.add("tabbed");
+  board.querySelector(".kpick").addEventListener("click", function (event) {
+    var tab = event.target.closest("button");
+    if (tab) { menus(); show(tab.dataset.state); }
+  });
+  // La pastille « fait » laisse sur la colonne ouverte, pour cocher la suivante.
+  var stay = null;
+  try { stay = sessionStorage.getItem("kanban-column"); sessionStorage.removeItem("kanban-column"); } catch (error) {}
+  board.addEventListener("submit", function (event) {
+    if (!event.submitter || !event.submitter.classList.contains("kcheck")) { return; }
+    try { sessionStorage.setItem("kanban-column", event.target.closest(".kcol").dataset.state); } catch (error) {}
+  });
+  if (stay && location.hash.indexOf("#c-") === 0) { show(stay); }
+  var add = document.querySelector(".kadd");
+  if (add) {
+    add.addEventListener("toggle", function () { if (add.open) { add.querySelector("input[name=title]").focus(); } });
+    add.addEventListener("keydown", function (event) {
+      if (event.key === "Escape") { add.open = false; add.querySelector("summary").focus(); }
+    });
+  }
   function menus(except) {
     board.querySelectorAll(".kmove[open]").forEach(function (menu) { if (menu !== except) { menu.removeAttribute("open"); } });
   }
   function column(x, y) {
     var under = document.elementFromPoint(x, y);
-    return under && under.closest ? under.closest(".kcol") : null;
+    return under && under.closest ? under.closest(zones) : null;
   }
   function paint() {
     drag.card.style.transform = "translate(" + (drag.x - drag.x0 + window.scrollX - drag.sx) + "px," + (drag.y - drag.y0 + window.scrollY - drag.sy) + "px)";
-    var over = column(drag.x, drag.y);
-    board.querySelectorAll(".kcol").forEach(function (col) { col.classList.toggle("over", col === over); });
+    clear(column(drag.x, drag.y));
   }
   // Près d'un bord, la page défile : au téléphone les colonnes sont l'une sous l'autre.
   function edge() {
@@ -26,7 +55,7 @@
     drag.card.classList.remove("drag");
     drag.card.style.transform = "";
     board.classList.remove("dragging");
-    board.querySelectorAll(".kcol").forEach(function (col) { col.classList.remove("over"); });
+    clear(null);
     if (frame) { window.cancelAnimationFrame(frame); frame = 0; }
     drag = null;
   }
@@ -82,9 +111,7 @@
     var menu = board.querySelector(".kmove[open]");
     if (menu) { menu.removeAttribute("open"); menu.querySelector("summary").focus(); }
   });
-  window.addEventListener("pageshow", function () {
-    board.querySelectorAll(".kcol").forEach(function (col) { col.classList.remove("over"); });
-  });
+  window.addEventListener("pageshow", function () { clear(null); });
   // Après un déplacement, le clavier repart de la carte déplacée.
   // Au chargement fini : plus tôt, l'ancre de l'adresse reprendrait le focus.
   var moved = location.hash.indexOf("#c-") === 0 && document.getElementById(location.hash.slice(1));

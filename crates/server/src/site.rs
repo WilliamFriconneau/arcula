@@ -899,6 +899,17 @@ const SHELL_CSS: &str = r#"
   .dtile-head { display: flex; align-items: center; gap: .6rem; }
   .dtile.tasks { min-height: 0; }
   .kanban { align-items: flex-start; }
+  .khead { position: relative; display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: .5rem 1rem; }
+  .khead h1 { margin: 0; min-width: 0; overflow-wrap: anywhere; }
+  .kadd { margin-left: auto; }
+  .kadd > summary { display: flex; align-items: center; justify-content: center; list-style: none; width: max-content; min-height: 44px; margin: 0; }
+  .kadd > summary::-webkit-details-marker { display: none; }
+  .kadd form { position: absolute; z-index: 5; top: 100%; left: 0; right: 0; box-shadow: 0 8px 24px rgb(0 0 0 / .18); display: flex; flex-wrap: wrap; align-items: flex-end; gap: .6rem; margin: .75rem 0 0; padding: .8rem; background: var(--surface); border: 1px solid var(--line); border-radius: var(--radius); }
+  .kadd label { flex: 3 1 14rem; min-width: 0; margin: 0; }
+  .kadd label + label { flex: 1 1 10rem; }
+  .kadd input, .kadd select { display: block; margin-top: .3rem; }
+  .kadd form button { margin: 0; }
+  .kpick { display: none; }
   .kcol { flex: 1 1 15rem; min-width: 0; background: var(--surface); border: 1px solid var(--line); border-radius: var(--radius); padding: .8rem; }
   .kcol h2 { margin: 0 0 .6rem; font-size: 1.02rem; }
   .kcol ul { list-style: none; margin: 0; padding: 0; display: flex; flex-direction: column; gap: .6rem; }
@@ -928,6 +939,15 @@ const SHELL_CSS: &str = r#"
   .ksaid { color: var(--muted); font-size: .88rem; }
   .kmeta { color: var(--muted); font-size: .85rem; }
   .kmeta:empty { display: none; }
+  @media (max-width: 47.99rem) {
+    .kanban.tabbed .kpick { display: grid; grid-auto-flow: column; grid-auto-columns: minmax(0, 1fr); gap: .25rem; flex: 1 1 100%; padding: .25rem; background: var(--soft); border-radius: 12px; }
+    .kpick button { display: block; min-height: 44px; margin: 0; padding: .2rem; font-size: .85rem; font-weight: 500; line-height: 1.25; color: var(--ink); background: transparent; border: 0; border-radius: 9px; }
+    .kpick button[aria-pressed=true] { background: var(--bg); font-weight: 700; }
+    .kpick button.over { box-shadow: 0 0 0 2px var(--accent); }
+    .kanban.tabbed .kcol { display: none; flex-basis: 100%; padding: 0; background: transparent; border: 0; box-shadow: none; }
+    .kanban.tabbed .kcol.on { display: block; }
+    .kanban.tabbed .kcol h2 { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); white-space: nowrap; }
+  }
   .kbadge { display: inline-block; font-size: .8rem; border: 1px solid var(--line); border-radius: 999px; padding: .1rem .55rem; margin: .2rem .3rem 0 0; }
   .kbadge.stop { border-color: currentColor; font-weight: 600; }
   .dtile-head .ic { color: var(--accent); width: 1.35rem; height: 1.35rem; }
