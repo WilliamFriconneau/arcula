@@ -39,7 +39,9 @@ runuser -u "$USER_NAME" -- env ARCULA_DATA_DIR="$DATA" "$PREFIX/bin/scribe" serv
   > /etc/systemd/system/arcula.service
 
 systemctl daemon-reload
-systemctl enable --now arcula.service
+systemctl enable arcula.service
+# Relance même un service déjà actif : c’est ce qui applique une mise à jour.
+systemctl restart arcula.service
 
 say ""
 say "Scribe est installé."

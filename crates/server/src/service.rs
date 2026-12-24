@@ -29,8 +29,9 @@ pub fn render(bin: &Path, data: &Path, listen: &str) -> String {
     }
 
     if cfg!(target_os = "windows") {
+        // Scribe n'est pas un service Windows : une tâche à l'ouverture de session.
         return format!(
-            "sc.exe create Arcula binPath= \"{bin} serve --bind {listen}\" start= auto\r\nsc.exe start Arcula\r\n"
+            "$a = New-ScheduledTaskAction -Execute '{bin}' -Argument 'serve --bind {listen}'\r\n$t = New-ScheduledTaskTrigger -AtLogOn -User $env:USERNAME\r\n$s = New-ScheduledTaskSettingsSet -ExecutionTimeLimit 0 -AllowStartIfOnBatteries -DontStopIfGoingOnBatteries\r\nRegister-ScheduledTask -TaskName Scribe -Action $a -Trigger $t -Settings $s\r\nStart-ScheduledTask -TaskName Scribe\r\n"
         );
     }
 

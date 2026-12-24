@@ -30,7 +30,8 @@ jobs:
       fail-fast: false
       matrix:
         include:
-          - { os: ubuntu-24.04, target: x86_64-linux, ext: tar.gz }
+          # 22.04 : le programme démarre aussi sur Debian 12 et Ubuntu 22.04.
+          - { os: ubuntu-22.04, target: x86_64-linux, ext: tar.gz }
           - { os: [self-hosted, macOS, xcode-27, scribe], target: aarch64-macos, ext: tar.gz }
           - { os: windows-latest, target: x86_64-windows, ext: zip }
     runs-on: ${{ matrix.os }}

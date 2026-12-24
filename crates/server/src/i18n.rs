@@ -545,10 +545,10 @@ pub(crate) const ONBOARDING_SUBTITLE: Label = Label(
 pub(crate) const ONBOARDING_BEFORE: Label = Label("Avant de commencer", "Before you start");
 pub(crate) const ONBOARDING_SERVICE: Label = Label("Scribe installe un <strong>serveur</strong> : cet ordinateur doit rester allumé pour que votre mémoire et votre assistant soient disponibles.", "Scribe installs a <strong>server</strong>. Keep this computer on so your memory and assistant stay available.");
 pub(crate) const ONBOARDING_LOCAL: Label = Label(
-    "La base reste sur cette machine. Rien n'est envoyé ailleurs.",
-    "The database stays on this machine. Nothing is sent elsewhere.",
+    "La base reste sur cette machine. Si vous branchez un assistant en ligne, ce qu'il lit part chez son fournisseur.",
+    "The database stays on this machine. If you connect an online assistant, whatever it reads is sent to its provider.",
 );
-pub(crate) const ONBOARDING_DISK: Label = Label("<strong>Stockage :</strong> SQLite, en clair sur le disque. Le stockage chiffré (SQLCipher) arrivera dans une prochaine version ; il demandera de déverrouiller la mémoire après chaque redémarrage.", "<strong>Storage:</strong> SQLite, unencrypted on disk. A future release will support encrypted storage (SQLCipher), which will require you to unlock your memory after each restart.");
+pub(crate) const ONBOARDING_DISK: Label = Label("<strong>Stockage :</strong> à l’étape suivante, vous choisissez une base en clair (SQLite) ou chiffrée (SQLCipher). La base chiffrée demande de déverrouiller la mémoire après chaque redémarrage.", "<strong>Storage:</strong> in the next step, you choose an unencrypted (SQLite) or encrypted (SQLCipher) database. An encrypted database requires you to unlock your memory after each restart.");
 pub(crate) const ONBOARDING_MEMORY: Label = Label("Votre mémoire", "Your memory");
 pub(crate) const ONBOARDING_ACCOUNT: Label =
     Label("Nom du compte (sans espaces)", "Account name (no spaces)");
@@ -902,7 +902,7 @@ pub(crate) const ACCOUNT_PASSWORD_TOO_SHORT: Label = Label(
     "The new password must be at least 10 characters long.",
 );
 pub(crate) const ONBOARDING_KEY_HEADING: Label = Label("Votre clé d'accès", "Your access key");
-pub(crate) const ONBOARDING_KEY_DOWNLOAD: Label = Label("Le fichier a été téléchargé automatiquement. Elle ne sera plus jamais affichée : gardez ce fichier dans votre gestionnaire de mots de passe.", "Scribe downloaded the file and will only display this key once. Keep the file in your password manager.");
+pub(crate) const ONBOARDING_KEY_DOWNLOAD: Label = Label("Le fichier a été téléchargé automatiquement. Cette clé ne sera plus jamais affichée : gardez ce fichier dans votre gestionnaire de mots de passe.", "Scribe downloaded the file and will only display this key once. Keep the file in your password manager.");
 pub(crate) const ONBOARDING_INVALID_ACCOUNT: Label = Label(
     "Nom de compte invalide : lettres minuscules, chiffres, point, tiret, 2 à 41 caractères.",
     "Enter an account name of 2 to 41 characters using lowercase letters, digits, dots or hyphens.",
@@ -923,8 +923,8 @@ pub(crate) const ONBOARDING_PROTECTED: Label = Label("Installation protégée", 
 pub(crate) const ONBOARDING_READY: Label = Label("C'est prêt.", "Setup complete.");
 pub(crate) const ONBOARDING_OPEN_MEMORY: Label = Label("Ouvrir ma mémoire", "Open my memory");
 pub(crate) const ONBOARDING_OWNER: Label = Label(
-    "Votre compte <strong>{account}</strong> est le propriétaire de cette instance.",
-    "Your account <strong>{account}</strong> owns this instance.",
+    "Votre compte <strong>{account}</strong> est le propriétaire de ce Scribe.",
+    "Your account <strong>{account}</strong> owns this Scribe.",
 );
 pub(crate) const ONBOARDING_WELCOME: Label = Label("Bienvenue", "Welcome");
 pub(crate) const LOCULUS_SIGN_IN_TITLE: Label = Label("Connexion Loculus", "Loculus sign-in");
@@ -1533,4 +1533,36 @@ pub(crate) const SESSION_PAGE_HEADING: Label = Label("Session expirée", "Sessio
 pub(crate) const SESSION_PAGE_HELP: Label = Label(
     "Votre session est ancienne. <a href=\"/\">Reconnectez-vous</a>, puis réessayez.",
     "Your session is old. <a href=\"/\">Sign in again</a>, then retry.",
+);
+pub(crate) const USAGE_HEADING: Label = Label(
+    "Comment allez-vous l’utiliser ?",
+    "How will you use it?",
+);
+pub(crate) const USAGE_HERE: Label = Label(
+    "Sur cet ordinateur seulement",
+    "On this computer only",
+);
+pub(crate) const USAGE_HERE_TEXT: Label = Label(
+    "Rien à régler sur le réseau : seul cet ordinateur peut se connecter. Branchez un assistant installé ici (Claude Code, Codex, VS Code) depuis <a href=\"/connexions\">Connexions</a>.",
+    "No network setup: only this computer can connect. Connect an assistant installed here (Claude Code, Codex, VS Code) from <a href=\"/connexions\">Connections</a>.",
+);
+pub(crate) const USAGE_DEVICES: Label = Label(
+    "Depuis mes autres appareils",
+    "From my other devices",
+);
+pub(crate) const USAGE_DEVICES_TEXT: Label = Label(
+    "Installez Tailscale (un réseau privé gratuit pour un usage personnel) sur cet ordinateur et sur l’autre appareil. Les assistants en ligne comme Claude ou ChatGPT sur le web ne passent pas par là. <a href=\"https://github.com/WilliamFriconneau/scribe/blob/main/docs/tailscale.md\">Les étapes</a>.",
+    "Install Tailscale (a private network) on this computer and on the other device. Online assistants such as Claude or ChatGPT on the web cannot use it. <a href=\"https://github.com/WilliamFriconneau/scribe/blob/main/docs/tailscale.md\">Steps (in French)</a>.",
+);
+pub(crate) const USAGE_ONLINE: Label = Label(
+    "Avec un assistant en ligne",
+    "With an online assistant",
+);
+pub(crate) const USAGE_ONLINE_TEXT: Label = Label(
+    "Il faut un nom de domaine, une box qui transmet les connexions à cet ordinateur et le HTTPS. Ce que l’assistant lit dans votre mémoire est envoyé à son fournisseur. <a href=\"https://github.com/WilliamFriconneau/scribe/blob/main/docs/domaine.md\">Les étapes</a>.",
+    "You need a domain name, a router that forwards connections to this computer, and HTTPS. Whatever the assistant reads from your memory is sent to its provider. <a href=\"https://github.com/WilliamFriconneau/scribe/blob/main/docs/domaine.md\">Steps (in French)</a>.",
+);
+pub(crate) const USAGE_AWAKE: Label = Label(
+    "Empêchez la mise en veille automatique de cet ordinateur, sinon la mémoire ne répond plus.",
+    "Turn off automatic sleep on this computer, or your memory stops answering.",
 );

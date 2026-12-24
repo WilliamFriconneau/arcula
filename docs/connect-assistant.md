@@ -38,6 +38,11 @@ Exemple de configuration MCP :
 
 ## En STDIO (assistant sur la même machine)
 
+STDIO convient quand tu lances Scribe sous ton propre utilisateur (macOS, Windows,
+ou à la main). **Avec le service Linux**, la mémoire appartient à l'utilisateur
+`arcula` : branche plutôt l'assistant en HTTP sur `http://127.0.0.1:8791/mcp`,
+par exemple `claude mcp add --transport http scribe http://127.0.0.1:8791/mcp`.
+
 ```json
 {
   "mcpServers": {
@@ -51,6 +56,12 @@ Exemple de configuration MCP :
 
 Le mode STDIO lit et écrit le même journal que le serveur HTTP : il n'y a pas de
 seconde base.
+
+## Ce qui sort de ta machine
+
+Scribe garde la mémoire sur ta machine. Mais un assistant qui tourne chez un
+fournisseur (Claude, ChatGPT, Gemini, Mistral, et aussi les outils en ligne de
+commande qui les appellent) lui envoie ce qu'il lit dans ta mémoire.
 
 ## Outils exposés
 

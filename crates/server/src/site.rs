@@ -295,8 +295,8 @@ fn key_block(account: &str, key: &str, address: &str, kind: &str, language: Lang
         r#"<div class="card">
   <h2>{onboarding_key_heading}</h2>
   <p>{onboarding_key_download}</p>
-  <pre data-copy>{key}</pre>
-  <p><button type="button" id="download-again">{download_again}</button></p>
+  <pre data-copy class="wrap">{key}</pre>
+  <p><button type="button" class="secondary" id="download-again">{download_again}</button></p>
   <p><a href="/account">{my_account}</a></p>
 </div>
 <script>
@@ -375,7 +375,7 @@ const SHELL_CSS: &str = r#"
   .secret-field { -webkit-text-security: disc; text-security: disc; }
   .secret-field.shown { -webkit-text-security: none; text-security: none; }
   html { background: var(--bg); }
-  body { margin: 0; font: 16px/1.6 "Geist", system-ui, -apple-system, "Segoe UI", sans-serif; color: var(--ink); -webkit-font-smoothing: antialiased; }
+  body { margin: 0; font: 100%/1.6 "Geist", system-ui, -apple-system, "Segoe UI", sans-serif; color: var(--ink); -webkit-font-smoothing: antialiased; }
   body::before { content: ""; position: fixed; inset: 0; z-index: -1; pointer-events: none; background: radial-gradient(56rem 34rem at 12% -8%, var(--halo-1), transparent 62%), radial-gradient(48rem 30rem at 88% -10%, var(--halo-2), transparent 62%); }
   main { max-width: 46rem; margin: 0 auto; padding: 2.5rem 1.25rem 5rem; }
   main:has(.mem), main:has(.settings) { max-width: 76rem; }
@@ -408,6 +408,7 @@ const SHELL_CSS: &str = r#"
   code { background: var(--soft); border-radius: 6px; padding: .1em .35em; overflow-wrap: anywhere; }
   pre { background: var(--soft); padding: .9rem 1rem; border-radius: 12px; overflow-x: auto; }
   pre code { background: none; padding: 0; }
+  pre.wrap { white-space: pre-wrap; overflow-wrap: anywhere; }
   .sr { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); white-space: nowrap; }
   .logo-ai { width: 1.5rem; height: 1.5rem; flex: none; fill: currentColor; }
   .logo-ai.claude { fill: #d97757; }
@@ -1319,6 +1320,13 @@ pub async fn onboarding(
 {key_html}
 
 <div class="card">
+  <h2>{usage}</h2>
+  <details class="again"><summary>{here}</summary><p>{here_text}</p></details>
+  <details class="again"><summary>{devices}</summary><p>{devices_text} {awake}</p></details>
+  <details class="again"><summary>{online}</summary><p>{online_text} {awake}</p></details>
+</div>
+
+<div class="card">
   <h2>{connect}</h2>
   <p>{tutorial}</p>
 </div>
@@ -1328,6 +1336,14 @@ pub async fn onboarding(
         owner = language.format(i18n::ONBOARDING_OWNER, &[("account", &escape(&account))]),
         connect = language.text(i18n::CONNECT_ASSISTANT),
         tutorial = language.text(i18n::ACCOUNT_TUTORIAL),
+        usage = language.text(i18n::USAGE_HEADING),
+        here = language.text(i18n::USAGE_HERE),
+        here_text = language.text(i18n::USAGE_HERE_TEXT),
+        devices = language.text(i18n::USAGE_DEVICES),
+        devices_text = language.text(i18n::USAGE_DEVICES_TEXT),
+        online = language.text(i18n::USAGE_ONLINE),
+        online_text = language.text(i18n::USAGE_ONLINE_TEXT),
+        awake = language.text(i18n::USAGE_AWAKE),
         open_memory = language.text(i18n::ONBOARDING_OPEN_MEMORY)
     );
 
