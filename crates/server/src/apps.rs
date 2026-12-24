@@ -5,7 +5,7 @@
 //! compte connecté et les mêmes règles d'écriture que les assistants.
 
 use base64::Engine as _;
-use arcula_core::{Base, FileStatus, KeyAuth, RowStatus};
+use arcula_core::{Base, FileRecord, FileStatus, KeyAuth, RowStatus};
 use axum::extract::{Path, RawQuery, State};
 use axum::http::{header, HeaderMap, StatusCode};
 use axum::response::{Html, IntoResponse, Redirect, Response};
@@ -289,21 +289,177 @@ pub async fn files_page(
         return no_space(language);
     }
     let url = format!("/app/files/{}", escape(&space));
-    // One file asked for: the page shows it at once. An identifier only, never free text.
-    let one = wanted
-        .get("fichier")
-        .filter(|id| id.len() <= 64 && id.bytes().all(|b| b.is_ascii_alphanumeric() || b == b'-'))
-        .map(|id| format!("#{id}"))
-        .unwrap_or_default();
+    // One file asked for: it is shown alone, on an ordinary Scribe page.
+    if let Some(file) = wanted.get("fichier").and_then(|id| one_file(&app, &account, &space, id)) {
+        let confirm = wanted.contains_key("retirer");
+        return file_alone(&app, &account, &file, confirm, &csrf_token(&headers), language);
+    }
     host(
         language,
         &crate::words::label(&space),
         (&format!("/app/explorer/{}", crate::ui::enc(&space)), language.text(i18n::EXPLORER)),
         "",
-        &format!("{url}/depot{one}"),
+        &format!("{url}/depot"),
         &format!("{url}/api"),
         &csrf_token(&headers),
     )
+}
+
+/// An active file of this folder, never an application page.
+fn one_file(app: &App, account: &str, space: &str, id: &str) -> Option<FileRecord> {
+    let state = app.memory(account)?.state().ok()?;
+    let file = state.files.values().find(|file| file.id == id)?;
+    (file.account == account && file.space == space && file.status == FileStatus::Active && !is_page(&file.name))
+        .then(|| file.clone())
+}
+
+fn extension_of(name: &str) -> String {
+    name.rsplit_once('.').map(|(_, extension)| extension.to_ascii_uppercase()).unwrap_or_default()
+}
+
+/// Image types a browser can show from the original without running anything.
+fn inline_image(extension: &str) -> Option<&'static str> {
+    match extension {
+        "PNG" => Some("image/png"),
+        "JPG" | "JPEG" => Some("image/jpeg"),
+        "WEBP" => Some("image/webp"),
+        "GIF" => Some("image/gif"),
+        _ => None,
+    }
+}
+
+/// Largest text file read into the page, and the number of its lines shown.
+const TEXT_PREVIEW: u64 = 200_000;
+const TEXT_LINES: usize = 200;
+
+const FILE_CSS: &str = r#"<style>
+  .fx-back { display: inline-flex; align-items: center; min-height: 44px; }
+  .fx h1 { overflow-wrap: anywhere; margin: .2rem 0; }
+  .fx-view { display: flex; justify-content: center; margin: 1rem 0; padding: .75rem; border: 1px solid var(--line); border-radius: var(--radius); background: var(--surface); }
+  .fx-view img { display: block; max-width: 100%; max-height: 70vh; height: auto; width: auto; }
+  .fx-view pre { width: 100%; max-height: 70vh; overflow: auto; margin: 0; white-space: pre-wrap; overflow-wrap: anywhere; }
+  .fx-view p { margin: 2rem 0; color: var(--muted); text-align: center; }
+  .fx-acts { display: flex; flex-wrap: wrap; gap: .6rem; align-items: center; }
+  .fx-acts .btn, .fx-acts button { min-height: 44px; margin: 0; display: inline-flex; align-items: center; }
+  .fx-acts form { margin: 0; }
+</style>"#;
+
+fn file_alone(app: &App, account: &str, file: &FileRecord, confirm: bool, token: &str, language: Language) -> Response {
+    let say = |french: &'static str, english: &'static str| match language {
+        Language::French => french,
+        Language::English => english,
+    };
+    let base = format!("/app/files/{}", crate::ui::enc(&file.space));
+    let id = crate::ui::enc(&file.id);
+    let extension = extension_of(&file.name);
+    let name = escape(&file.name);
+    let preview = if inline_image(&extension).is_some() {
+        format!("<img src=\"{base}/telecharger?fichier={id}&amp;voir=1\" alt=\"{name}\">")
+    } else if let Some(picture) = crate::derive::picture(file, &extension) {
+        picture
+    } else if let Some(text) = ["TXT", "MD", "CSV", "TSV", "OFX", "QIF", "JSON"]
+        .contains(&extension.as_str())
+        .then_some(())
+        .filter(|_| file.size <= TEXT_PREVIEW)
+        .and_then(|_| crate::files::read_blob(app, account, &file.sha256).ok())
+    {
+        let text = String::from_utf8_lossy(&text);
+        let lines: Vec<&str> = text.lines().take(TEXT_LINES).collect();
+        format!("<pre>{}</pre>", escape(&lines.join("\n")))
+    } else {
+        format!("<p>{}</p>", say("Pas d’aperçu pour ce type\u{a0}: téléchargez-le.", "No preview for this type: download it."))
+    };
+    let actions = if confirm {
+        format!(
+            "<p><strong>{}</strong><br>{}</p><div class=\"fx-acts\"><form method=\"post\" action=\"{base}/retirer\"><input type=\"hidden\" name=\"csrf\" value=\"{}\"><input type=\"hidden\" name=\"fichier\" value=\"{}\"><button class=\"danger\">{}</button></form><a class=\"btn quiet\" href=\"{base}?fichier={id}\">{}</a></div>",
+            say("Retirer ce fichier\u{a0}?", "Remove this file?"),
+            say(
+                "Il disparaîtra de Scribe et vous ne pourrez pas le faire revenir vous-même. Il n’est pas effacé du serveur.",
+                "It will disappear from Scribe and you cannot bring it back yourself. It is not erased from the server.",
+            ),
+            escape(token),
+            escape(&file.id),
+            say("Confirmer le retrait", "Confirm removal"),
+            say("Annuler", "Cancel"),
+        )
+    } else {
+        format!(
+            "<div class=\"fx-acts\"><a class=\"btn\" href=\"{base}/telecharger?fichier={id}\" download>{}</a><a class=\"btn quiet\" href=\"{base}?fichier={id}&amp;retirer=1\">{}</a></div>",
+            say("Télécharger", "Download"),
+            say("Retirer", "Remove"),
+        )
+    };
+    let body = format!(
+        "{FILE_CSS}<div class=\"fx\"><a class=\"fx-back\" href=\"/app/explorer/{}\">‹ {}</a><h1>{name}</h1><p class=\"muted\">{} · {} · {}</p><div class=\"fx-view\">{preview}</div>{actions}</div>",
+        crate::ui::enc(&file.space),
+        escape(language.text(i18n::EXPLORER)),
+        escape(&crate::words::label(&file.space)),
+        crate::explorer::bytes_label(file.size, language),
+        crate::site::page_date(file.created_at, language),
+    );
+    let mut response = crate::site::localized_page(language, &file.name, &body, true);
+    response.headers_mut().insert(header::CACHE_CONTROL, header::HeaderValue::from_static("no-store"));
+    response
+}
+
+/// The file itself: saved as a download, or shown in place for the few image types.
+pub async fn files_download(
+    State(app): State<App>,
+    headers: HeaderMap,
+    Path(space): Path<String>,
+    axum::extract::Query(wanted): axum::extract::Query<std::collections::HashMap<String, String>>,
+) -> Response {
+    let language = Language::negotiate(&headers);
+    let Some(account) = current_account(&app, &headers) else {
+        return Redirect::to("/").into_response();
+    };
+    let found = live_space(&app, &account, &space)
+        .then(|| wanted.get("fichier").and_then(|id| one_file(&app, &account, &space, id)))
+        .flatten();
+    let Some(file) = found else { return no_space(language) };
+    let Ok(bytes) = crate::files::read_blob(&app, &account, &file.sha256) else { return no_space(language) };
+    let shown = wanted.get("voir").and_then(|_| inline_image(&extension_of(&file.name)));
+    let (kind, disposition) = match shown {
+        Some(kind) => (kind, "inline".to_string()),
+        None => ("application/octet-stream", format!("attachment; filename*=UTF-8''{}", crate::ui::enc(&file.name))),
+    };
+    (
+        [
+            (header::CONTENT_TYPE, kind.to_string()),
+            (header::CONTENT_DISPOSITION, disposition),
+            (header::CACHE_CONTROL, "private, no-store".to_string()),
+            (header::X_CONTENT_TYPE_OPTIONS, "nosniff".to_string()),
+        ],
+        bytes,
+    )
+        .into_response()
+}
+
+/// Removal asked from the page of one file, after its confirmation.
+pub async fn files_remove(
+    State(app): State<App>,
+    headers: HeaderMap,
+    Path(space): Path<String>,
+    axum::Form(form): axum::Form<std::collections::HashMap<String, String>>,
+) -> Response {
+    let language = Language::negotiate(&headers);
+    let refuse = |status: StatusCode| (status, language.text(i18n::TABLE_SESSION_EXPIRED)).into_response();
+    if !csrf_ok(&headers, form.get("csrf").map_or("", String::as_str)) {
+        return refuse(StatusCode::FORBIDDEN);
+    }
+    let Some(account) = current_account(&app, &headers) else {
+        return refuse(StatusCode::FORBIDDEN);
+    };
+    let found = live_space(&app, &account, &space)
+        .then(|| form.get("fichier").and_then(|id| one_file(&app, &account, &space, id)))
+        .flatten();
+    let Some(file) = found else { return no_space(language) };
+    let mut auth = KeyAuth::local(&account);
+    auth.name = account.clone();
+    match operate(&app, &auth, &space, "retire_file", &json!({ "id": file.id })) {
+        Ok(_) => Redirect::to(&format!("/app/explorer/{}", crate::ui::enc(&space))).into_response(),
+        Err(reason) => (StatusCode::BAD_REQUEST, reason).into_response(),
+    }
 }
 
 pub async fn files_content(

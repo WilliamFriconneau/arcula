@@ -384,6 +384,8 @@ pub fn router_with_app(app: App) -> Router {
         .route("/app/files", get(apps::files_list))
         .route("/app/files/{space}", get(apps::files_page))
         .route("/app/files/{space}/depot", get(apps::files_content))
+        .route("/app/files/{space}/telecharger", get(apps::files_download))
+        .route("/app/files/{space}/retirer", post(apps::files_remove))
         .route("/app/files/{space}/api", post(apps::files_api).layer(axum::extract::DefaultBodyLimit::max(apps::MAX_BODY)))
         .fallback(site::not_found)
         .layer(axum::middleware::from_fn_with_state(app.clone(), ui::nav_middleware))

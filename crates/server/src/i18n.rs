@@ -140,6 +140,7 @@ pub(crate) const XP_NOTE: Label = Label("Note", "Note");
 pub(crate) const XP_EMPTY: Label = Label("Ce dossier est vide", "This folder is empty");
 pub(crate) const XP_NO_MATCH: Label = Label("Aucun nom ne correspond dans ce dossier.", "No name matches in this folder.");
 pub(crate) const XP_SEARCH: Label = Label("Chercher dans ce dossier", "Search this folder");
+pub(crate) const XP_SEARCH_HINT: Label = Label("Chercher", "Search");
 pub(crate) const XP_ADD_FILE: Label = Label("Ajouter un fichier", "Add a file");
 pub(crate) const XP_GRID: Label = Label("Grille", "Grid");
 pub(crate) const XP_LIST: Label = Label("Liste", "List");

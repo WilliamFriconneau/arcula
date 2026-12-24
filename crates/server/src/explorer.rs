@@ -89,7 +89,7 @@ fn count_label(count: usize, language: Language) -> String {
     }
 }
 
-fn bytes_label(bytes: u64, language: Language) -> String {
+pub(crate) fn bytes_label(bytes: u64, language: Language) -> String {
     let (o, ko, mo, comma) = match language {
         Language::French => ("o", "ko", "Mo", ","),
         Language::English => ("B", "kB", "MB", "."),
@@ -394,11 +394,12 @@ fn render(tree: &TreeData, space: &str, view: &View, mut all: Vec<Item>, languag
 
     let search = language.text(i18n::XP_SEARCH);
     out.push_str(&format!(
-        "<div class=\"xp-tools\"><form method=\"get\" action=\"/app/explorer/{}\" role=\"search\">{}{}<input type=\"search\" name=\"q\" value=\"{}\" placeholder=\"{search}\" aria-label=\"{search}\"></form><span class=\"xp-seg\">",
+        "<div class=\"xp-tools\"><form method=\"get\" action=\"/app/explorer/{}\" role=\"search\">{}{}<input type=\"search\" name=\"q\" value=\"{}\" placeholder=\"{}\" aria-label=\"{search}\"></form><span class=\"xp-seg\">",
         enc(space),
         if list { "<input type=\"hidden\" name=\"v\" value=\"liste\">" } else { "" },
         if sort != "nom" { format!("<input type=\"hidden\" name=\"tri\" value=\"{sort}\">") } else { String::new() },
         escape(view.q.trim()),
+        language.text(i18n::XP_SEARCH_HINT),
     ));
     for (as_list, drawn, label) in [(false, "grid", i18n::XP_GRID), (true, "table", i18n::XP_LIST)] {
         out.push_str(&format!(
@@ -418,10 +419,16 @@ fn render(tree: &TreeData, space: &str, view: &View, mut all: Vec<Item>, languag
     out.push_str(&format!("<p class=\"xp-sort\"><span>{}</span>", language.text(i18n::XP_SORT)));
     for (key, label) in [("nom", i18n::XP_NAME), ("date", i18n::XP_CHANGED), ("taille", i18n::XP_SIZE), ("type", i18n::XP_TYPE)] {
         out.push_str(&format!(
-            "<a href=\"{}\"{}>{}</a>",
+            "<a href=\"{}\"{}>{}{}</a>",
             escape(&address(space, list, key, &[("q", &view.q)])),
             if key == sort { " aria-current=\"true\"" } else { "" },
-            language.text(label)
+            language.text(label),
+            // The way of the chosen order: names go up, dates and sizes start with the largest.
+            match (key == sort, key) {
+                (false, _) => "",
+                (true, "date" | "taille") => "<span aria-hidden=\"true\">↓</span>",
+                (true, _) => "<span aria-hidden=\"true\">↑</span>",
+            }
         ));
     }
     out.push_str(&format!("<span class=\"xp-total\">{}</span></p>", count_label(all.len(), language)));
@@ -509,15 +516,15 @@ const CSS: &str = r#"
   .xp-path li + li::before { content: "›"; margin-right: .25rem; color: var(--muted); }
   .xp-path li { display: flex; align-items: center; min-width: 0; overflow-wrap: anywhere; }
   .xp-path h1 { font-size: 1rem; margin: 0; }
-  .xp-tools { display: flex; align-items: center; gap: .5rem; margin-top: .6rem; }
-  .xp-tools form { flex: 1; margin: 0; min-width: 0; }
+  .xp-tools { display: flex; flex-wrap: wrap; align-items: center; gap: .5rem; margin-top: .6rem; }
+  .xp-tools form { flex: 1 1 8rem; margin: 0; min-width: 0; }
   .xp-tools input[type=search] { width: 100%; box-sizing: border-box; min-height: 44px; margin: 0; }
   .xp-seg { display: flex; border: 1px solid var(--line); border-radius: 999px; overflow: hidden; }
   .xp-seg a { display: grid; place-items: center; min-width: 44px; min-height: 42px; }
   .xp-add { display: flex; align-items: center; justify-content: center; gap: .4rem; min-width: 44px; min-height: 44px; padding: 0 .9rem; border: 1px solid var(--line); border-radius: 999px; white-space: nowrap; font-weight: 600; }
   .xp-sort { display: flex; flex-wrap: wrap; align-items: center; gap: .2rem; margin: .5rem 0; font-size: .85rem; color: var(--muted); }
   .xp-sort > span:first-child { margin-right: .3rem; }
-  .xp-sort a { display: inline-flex; align-items: center; min-height: 36px; padding: 0 .6rem; border-radius: 999px; }
+  .xp-sort a { display: inline-flex; gap: .25rem; align-items: center; min-height: 36px; padding: 0 .6rem; border-radius: 999px; }
   .xp-total { margin-left: auto; }
   .xp ul.xp-grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(9.5rem, 1fr)); gap: .7rem; }
   .xp-grid li { min-width: 0; }
