@@ -8,12 +8,12 @@ options:
 settings:
   base:
     SWIFT_VERSION: "5.0"
-    PRODUCT_NAME: Loculus Scribe
-    MARKETING_VERSION: "0.1.1"
-    CURRENT_PROJECT_VERSION: "0"
-    # The Rust core is built for this Mac only (Apple silicon): a newer Xcode
-    # would also link an Intel slice, for which there is no library.
+    # The Rust core is built for Apple Silicon only; newer Xcodes would
+    # otherwise ask it for an Intel half too.
     ARCHS: arm64
+    PRODUCT_NAME: Loculus Scribe
+    MARKETING_VERSION: "0.2.0"
+    CURRENT_PROJECT_VERSION: "0"
 targets:
   Loculus Scribe:
     type: application
@@ -23,12 +23,15 @@ targets:
     settings:
       base:
         SWIFT_OBJC_BRIDGING_HEADER: Sources/Bridge.h
+        # Only what Xcode has no setting for; the rest is generated into it.
+        INFOPLIST_FILE: Info.plist
         GENERATE_INFOPLIST_FILE: true
         PRODUCT_BUNDLE_IDENTIFIER: dev.scribe.loculus-scribe
         INFOPLIST_KEY_CFBundleDisplayName: Loculus Scribe
         INFOPLIST_KEY_LSApplicationCategoryType: public.app-category.productivity
+        INFOPLIST_KEY_NSMicrophoneUsageDescription: Loculus Scribe enregistre votre voix pendant les réunions que vous choisissez, pour en faire une note écrite.
         MACOSX_DEPLOYMENT_TARGET: "15.0"
-        OTHER_LDFLAGS: "$(PROJECT_DIR)/../../target/release/libbridge_ffi.a"
+        OTHER_LDFLAGS: "$(PROJECT_DIR)/../../target/release/libbridge_ffi.a -lc++ -framework Accelerate -framework Metal -framework MetalKit"
         ASSETCATALOG_COMPILER_APPICON_NAME: AppIcon
         DEAD_CODE_STRIPPING: false
         DEFINES_MODULE: false

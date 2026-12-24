@@ -133,7 +133,7 @@ fn nav_html(
         ("/journal", language.text(i18n::DAILY_NOTE), "pen"),
         ("/app/dashboards", language.text(i18n::DASHBOARDS), "dash"),
         ("/app/bases", language.text(i18n::TABLES), "table"),
-        ("/app/files", language.text(i18n::FILES), "folder"),
+        ("/app/explorer", language.text(i18n::EXPLORER), "folder"),
     ];
     let mut menu_list: Vec<(&str, &str, &str)> = vec![
         ("/account", language.text(i18n::ACCOUNT), "user"),
@@ -144,8 +144,8 @@ fn nav_html(
     }
     let current = if is_admin_path(path) {
         Some("/admin")
-    } else if path.starts_with("/app/files/") {
-        Some("/app/files")
+    } else if path == "/app/files" || path.starts_with("/app/files/") {
+        Some("/app/explorer")
     } else if path.starts_with("/app/base/") {
         Some("/app/bases")
     } else if path.starts_with("/app/dashboard/") {
@@ -524,6 +524,10 @@ impl TreeData {
 
     pub fn label<'a>(&'a self, space: &'a str) -> &'a str {
         self.labels.get(space).map(String::as_str).unwrap_or(space)
+    }
+
+    pub fn roots(&self) -> &[String] {
+        &self.roots
     }
 
     pub fn total(&self) -> usize {

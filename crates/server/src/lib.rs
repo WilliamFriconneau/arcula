@@ -31,6 +31,7 @@ pub mod keyring;
 pub mod key_spaces;
 pub mod janitor;
 pub mod loculus;
+pub mod explorer;
 pub mod files;
 pub mod mcp;
 pub mod voice;
@@ -378,6 +379,8 @@ pub fn router_with_app(app: App) -> Router {
         .route("/app/page/{space}/{id}", get(apps::page))
         .route("/app/page/{space}/{id}/contenu", get(apps::content))
         .route("/app/page/{space}/{id}/api", post(apps::api).layer(axum::extract::DefaultBodyLimit::max(apps::MAX_BODY)))
+        .route("/app/explorer", get(explorer::root))
+        .route("/app/explorer/{space}", get(explorer::folder))
         .route("/app/files", get(apps::files_list))
         .route("/app/files/{space}", get(apps::files_page))
         .route("/app/files/{space}/depot", get(apps::files_content))

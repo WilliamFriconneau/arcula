@@ -19,7 +19,10 @@ struct RéglagesView: View {
     var body: some View {
         TabView(selection: $page) {
             Tab("Stockage", systemImage: "externaldrive", value: Page.stockage) {
-                Form { Lieux() }
+                Form {
+                    Lieux()
+                    TranscriptionIci()
+                }
                     .modifier(PageDeRéglages())
             }
             Tab("Serveur", systemImage: "server.rack", value: Page.serveur) {
@@ -28,17 +31,85 @@ struct RéglagesView: View {
             }
         }
         .frame(width: 600)
+        .background(ResteÀLÉcran())
         .onAppear { envoi.rafraîchir() }
     }
 }
 
-/// As tall as what it holds, never a scroll for a few lines.
+/// Without a server, the audio and the model that reads it.
+private struct TranscriptionIci: View {
+    @EnvironmentObject private var modèle: Modèle
+    @AppStorage(Préférences.clefGarder) private var garder = false
+    @AppStorage(Réglages.modeDossierSeul) private var dossierSeul = false
+
+    var body: some View {
+        if dossierSeul {
+            Section {
+                Toggle("Garder l’audio après la transcription", isOn: $garder)
+                LabeledContent("Transcription sur ce Mac") { ÉtatDuModèle() }
+            } footer: {
+                if modèle.état != .prêt {
+                    Text("Pour transcrire sur ce Mac, Scribe télécharge une fois son modèle de reconnaissance de la parole : \(Modèle.taille), depuis Hugging Face. Vos audios restent sur ce Mac.")
+                }
+            }
+        }
+    }
+}
+
+/// As tall as what it holds, never a scroll for a few lines; on a small screen,
+/// no taller than the screen leaves, and then it scrolls.
 private struct PageDeRéglages: ViewModifier {
     func body(content: Content) -> some View {
-        content
-            .formStyle(.grouped)
-            .fixedSize(horizontal: false, vertical: true)
+        // The title bar and the tabs take their own height above the page.
+        let libre = NSScreen.main?.visibleFrame.height ?? 800
+        PasPlusHautQue(limite: libre - 100) {
+            content.formStyle(.grouped)
+        }
+        .fixedSize(horizontal: false, vertical: true)
     }
+}
+
+private struct PasPlusHautQue: Layout {
+    let limite: CGFloat
+
+    func sizeThatFits(proposal: ProposedViewSize, subviews: Subviews, cache: inout ()) -> CGSize {
+        let voulue = subviews[0].sizeThatFits(ProposedViewSize(width: proposal.width, height: nil))
+        return CGSize(width: voulue.width, height: min(voulue.height, limite))
+    }
+
+    func placeSubviews(in bounds: CGRect, proposal: ProposedViewSize, subviews: Subviews, cache: inout ()) {
+        subviews[0].place(at: bounds.origin, proposal: ProposedViewSize(bounds.size))
+    }
+}
+
+/// The window grows downwards from one page to a taller one: it goes up when
+/// it would end under the Dock.
+private struct ResteÀLÉcran: NSViewRepresentable {
+    final class Vue: NSView {
+        override func viewDidMoveToWindow() {
+            super.viewDidMoveToWindow()
+            NotificationCenter.default.removeObserver(self)
+            guard let window else { return }
+            NotificationCenter.default.addObserver(
+                self, selector: #selector(remonter), name: NSWindow.didResizeNotification, object: window)
+            remonter()
+        }
+
+        @objc private func remonter() {
+            // After the resize in hand, not inside it.
+            DispatchQueue.main.async { [weak self] in
+                guard let window = self?.window, let libre = window.screen?.visibleFrame else { return }
+                var cadre = window.frame
+                guard cadre.minY < libre.minY else { return }
+                // Too tall for both: the title bar stays in reach.
+                cadre.origin.y = min(libre.minY, libre.maxY - cadre.height)
+                window.setFrame(cadre, display: true)
+            }
+        }
+    }
+
+    func makeNSView(context: Context) -> Vue { Vue() }
+    func updateNSView(_ view: Vue, context: Context) {}
 }
 
 /// The server at hand: who, in what state, what waits, and the way out.
@@ -95,7 +166,7 @@ private struct PageServeur: View {
             if let motif { MotifPanne(texte: motif, côté: .leading) }
         } footer: {
             if dossierSeul {
-                Text("Vos notes vont dans un dossier de ce Mac : ce serveur n'est pas utilisé en ce moment.")
+                Text("Vos notes vont dans un dossier de ce Mac : ce serveur n’est pas utilisé en ce moment.")
             }
         }
     }
@@ -154,7 +225,7 @@ private struct PageServeur: View {
             LabeledContent("Vos notes") {
                 Button("Ouvrir Scribe dans le navigateur") { ouvrir(accès.page("/app")) }
             }
-            LabeledContent("Clés d'accès") {
+            LabeledContent("Clés d’accès") {
                 Button("Gérer les clés…") { ouvrir(accès.page("/voice")) }
             }
         }

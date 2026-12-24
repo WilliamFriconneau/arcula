@@ -902,6 +902,8 @@ const SHELL_CSS: &str = r#"
   .khead { position: relative; display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: .5rem 1rem; }
   .khead h1 { margin: 0; min-width: 0; overflow-wrap: anywhere; }
   .kadd { margin-left: auto; }
+  .kfolders .chip { min-height: 44px; }
+  .kfolders a.chip[aria-current=true] { background: var(--hl); color: var(--hl-ink); }
   .kadd > summary { display: flex; align-items: center; justify-content: center; list-style: none; width: max-content; min-height: 44px; margin: 0; }
   .kadd > summary::-webkit-details-marker { display: none; }
   .kadd form { position: absolute; z-index: 5; top: 100%; left: 0; right: 0; box-shadow: 0 8px 24px rgb(0 0 0 / .18); display: flex; flex-wrap: wrap; align-items: flex-end; gap: .6rem; margin: .75rem 0 0; padding: .8rem; background: var(--surface); border: 1px solid var(--line); border-radius: var(--radius); }
@@ -2070,7 +2072,7 @@ fn space_levels(tree: &crate::ui::TreeData, spaces: impl IntoIterator<Item = Str
         .collect()
 }
 
-fn note_title(note: &arcula_core::Note) -> String {
+pub(crate) fn note_title(note: &arcula_core::Note) -> String {
     display_title(&note.title, &note.body)
 }
 
@@ -2136,7 +2138,7 @@ pub(crate) fn body_without_title<'a>(title: &str, body: &'a str) -> std::borrow:
 }
 
 /// One-line preview of a note under its title, without the title repeated.
-fn note_excerpt(note: &arcula_core::Note) -> String {
+pub(crate) fn note_excerpt(note: &arcula_core::Note) -> String {
     excerpt(&body_without_title(&note.title, &note.body))
 }
 
@@ -5061,7 +5063,7 @@ fn french_date(at: i64) -> String {
 }
 
 /// La même date, dans la langue de la page : « 15 janv. 2026 » ou « 15 Jan 2026 ».
-fn page_date(at: i64, language: Language) -> String {
+pub(crate) fn page_date(at: i64, language: Language) -> String {
     match language {
         Language::French => french_date(at),
         Language::English => {

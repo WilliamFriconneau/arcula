@@ -46,7 +46,9 @@ const encode=file=>new Promise((ok,ko)=>{const r=new FileReader();r.onload=()=>o
 async function list(){
   const files=[];let cursor;
   do{const page=await arcula.call('files',cursor?{cursor}:{});files.push(...page.items);cursor=page.next_cursor}while(cursor&&files.length<1000);
-  $('#list').replaceChildren(...files.map(item));
+  const wanted=location.hash.slice(1), one=files.find(f=>f.id===wanted);
+  $('#list').replaceChildren(...(one?[one,...files.filter(f=>f!==one)]:files).map(item));
+  if(one) $('#list li button')?.click();
   const count=files.length;
   say(count
     ? msg(`${count} fichier${count===1?'':'s'}`,`${count} file${count===1?'':'s'}`)

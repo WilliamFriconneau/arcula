@@ -37,7 +37,7 @@ fn main() {
             .layer(axum::middleware::from_fn(
                 |request: axum::extract::Request, next: axum::middleware::Next| async {
                     if request.method() == axum::http::Method::PUT {
-                        tokio::time::sleep(Duration::from_secs(1)).await;
+                        tokio::time::sleep(Duration::from_secs(8)).await;
                     }
                     next.run(request).await
                 },

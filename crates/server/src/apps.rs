@@ -279,6 +279,7 @@ pub async fn files_page(
     State(app): State<App>,
     headers: HeaderMap,
     Path(space): Path<String>,
+    axum::extract::Query(wanted): axum::extract::Query<std::collections::HashMap<String, String>>,
 ) -> Response {
     let language = Language::negotiate(&headers);
     let Some(account) = current_account(&app, &headers) else {
@@ -288,12 +289,18 @@ pub async fn files_page(
         return no_space(language);
     }
     let url = format!("/app/files/{}", escape(&space));
+    // One file asked for: the page shows it at once. An identifier only, never free text.
+    let one = wanted
+        .get("fichier")
+        .filter(|id| id.len() <= 64 && id.bytes().all(|b| b.is_ascii_alphanumeric() || b == b'-'))
+        .map(|id| format!("#{id}"))
+        .unwrap_or_default();
     host(
         language,
         &crate::words::label(&space),
-        ("/app/files", language.text(i18n::FILES)),
+        (&format!("/app/explorer/{}", crate::ui::enc(&space)), language.text(i18n::EXPLORER)),
         "",
-        &format!("{url}/depot"),
+        &format!("{url}/depot{one}"),
         &format!("{url}/api"),
         &csrf_token(&headers),
     )
