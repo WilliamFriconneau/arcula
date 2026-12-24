@@ -922,6 +922,7 @@ impl Store {
 
     fn from_connection(conn: Connection) -> Result<Self> {
         conn.execute_batch(SCHEMA)?;
+        conn.execute_batch(crate::cards::CARD_SCHEMA)?;
         let version: Option<i64> = conn
             .query_row("SELECT version FROM schema_version LIMIT 1", [], |row| {
                 row.get(0)
@@ -3108,7 +3109,7 @@ pub fn hash_secret(secret: &str) -> String {
     hash_key(secret)
 }
 
-fn hash_key(key: &str) -> String {
+pub(crate) fn hash_key(key: &str) -> String {
     hex(&Sha256::digest(key.as_bytes()))
 }
 
