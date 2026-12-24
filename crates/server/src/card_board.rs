@@ -7,7 +7,7 @@
 use std::collections::{BTreeMap, BTreeSet};
 
 use arcula_core::{Card, CardState, NewCard, State, Store, Writer};
-use axum::extract::{Form, Path, State as Ctx};
+use axum::extract::{Form, Path, Query, State as Ctx};
 use axum::http::{HeaderMap, StatusCode};
 use axum::response::{IntoResponse, Redirect, Response};
 use serde::Deserialize;
@@ -110,8 +110,56 @@ pub(crate) fn tiles(store: &Store, state: &State, account: &str, language: Langu
     out
 }
 
+/// Le dossier choisi sur le tableau, repris d'une adresse à la suivante.
+#[derive(Deserialize)]
+pub(crate) struct Folder {
+    #[serde(default)]
+    dossier: Option<String>,
+}
+
+/// Ce qu'un dossier choisi montre : lui et ses sous-dossiers ; l'espace du tableau, ses cartes sans dossier.
+fn covered(state: &State, account: &str, root: &str, folder: &str) -> BTreeSet<String> {
+    if folder == root {
+        BTreeSet::from([root.to_string()])
+    } else {
+        tree(state, account, folder)
+    }
+}
+
+/// Les pastilles « Tout », « Sans dossier » et un par dossier qui a des cartes ; rien sans dossier rempli.
+fn folder_chips(state: &State, account: &str, root: &str, spaces: &BTreeSet<String>, cards: &[Card], folder: Option<&str>, language: Language) -> String {
+    let count = |held: &BTreeSet<String>| cards.iter().filter(|card| held.contains(&card.space)).count();
+    let mut folders: Vec<(String, &str, usize)> = spaces
+        .iter()
+        .filter(|space| *space != root)
+        .map(|space| (name_of(state, account, space), space.as_str(), count(&covered(state, account, root, space))))
+        .filter(|(_, space, held)| *held > 0 || folder == Some(*space))
+        .collect();
+    if folders.is_empty() {
+        return String::new();
+    }
+    folders.sort();
+    let base = format!("/app/dashboard/{}/{BOARD_ID}", enc(root));
+    let chip = |name: &str, space: Option<&str>, held: usize| {
+        let query = space.map_or_else(String::new, |space| format!("?dossier={}", enc(space)));
+        let current = if folder == space { " aria-current=\"true\"" } else { "" };
+        format!("<a class=\"chip\" href=\"{base}{query}\"{current}>{}<span class=\"chip-count\">{held}</span></a>", escape(name))
+    };
+    let mut out = format!("<nav class=\"chips kfolders\" aria-label=\"{}\">", language.text(i18n::TASKS_COL_FOLDER));
+    out.push_str(&chip(language.text(i18n::TASKS_ALL), None, cards.len()));
+    let alone = count(&covered(state, account, root, root));
+    if alone > 0 || folder == Some(root) {
+        out.push_str(&chip(language.text(i18n::TASKS_NO_FOLDER), Some(root), alone));
+    }
+    for (name, space, held) in folders {
+        out.push_str(&chip(&name, Some(space), held));
+    }
+    out.push_str("</nav>");
+    out
+}
+
 /// « + Tâche » : un formulaire replié ; le dossier ne se choisit que s'il y en a.
-fn add_form(state: &State, account: &str, root: &str, spaces: &BTreeSet<String>, csrf: &str, language: Language) -> String {
+fn add_form(state: &State, account: &str, root: &str, spaces: &BTreeSet<String>, folder_shown: Option<&str>, csrf: &str, language: Language) -> String {
     let folder = if spaces.len() < 2 {
         String::new()
     } else {
@@ -120,17 +168,21 @@ fn add_form(state: &State, account: &str, root: &str, spaces: &BTreeSet<String>,
         folders.sort();
         let options: String = std::iter::once((name_of(state, account, root), root))
             .chain(folders.iter().map(|(name, space)| (name.clone(), space.as_str())))
-            .map(|(name, space)| format!("<option value=\"{}\">{}</option>", escape(space), escape(&name)))
+            .map(|(name, space)| {
+                let selected = if folder_shown == Some(space) { " selected" } else { "" };
+                format!("<option value=\"{}\"{selected}>{}</option>", escape(space), escape(&name))
+            })
             .collect();
         format!("<label>{}<select name=\"folder\">{options}</select></label>", language.text(i18n::TASKS_COL_FOLDER))
     };
     format!(
-        "<details class=\"kadd\"><summary class=\"btn\">+ {}</summary><form method=\"post\" action=\"/app/dashboard/{}/{BOARD_ID}/ajouter\"><input type=\"hidden\" name=\"csrf\" value=\"{}\"><label>{}<input type=\"text\" name=\"title\" required maxlength=\"{TITLE_LENGTH}\" autocomplete=\"off\"></label>{folder}<button>{}</button></form></details>",
+        "<details class=\"kadd\"><summary class=\"btn\">+ {}</summary><form method=\"post\" action=\"/app/dashboard/{}/{BOARD_ID}/ajouter{query}\"><input type=\"hidden\" name=\"csrf\" value=\"{}\"><label>{}<input type=\"text\" name=\"title\" required maxlength=\"{TITLE_LENGTH}\" autocomplete=\"off\"></label>{folder}<button>{}</button></form></details>",
         language.text(i18n::TASKS_ONE),
         enc(root),
         escape(csrf),
         language.text(i18n::TASKS_COL_TITLE),
         language.text(i18n::TASKS_ADD),
+        query = folder_shown.map_or_else(String::new, |space| format!("?dossier={}", enc(space))),
     )
 }
 
@@ -196,7 +248,7 @@ pub(crate) fn badges(store: &Store, account: &str, card: &Card, language: Langua
 }
 
 #[allow(clippy::too_many_arguments)]
-fn card_html(store: &Store, state: &State, account: &str, root: &str, card: &Card, shown: &[CardState], csrf: &str, language: Language) -> String {
+fn card_html(store: &Store, state: &State, account: &str, root: &str, card: &Card, shown: &[CardState], query: &str, csrf: &str, language: Language) -> String {
     let mut meta = meta(state, account, root, card, language);
     // Ce que la fiche contient, dit sur la carte.
     if card.result.is_some() {
@@ -216,7 +268,7 @@ fn card_html(store: &Store, state: &State, account: &str, root: &str, card: &Car
     );
     let (check, menu) = controls(card, shown, language);
     format!(
-        "<li class=\"kcard\" id=\"c-{id}\" data-state=\"{}\"><form method=\"post\" action=\"/app/dashboard/{}/{BOARD_ID}/deplacer\"><input type=\"hidden\" name=\"csrf\" value=\"{}\"><input type=\"hidden\" name=\"card\" value=\"{id}\">{check}<div class=\"kbody\">{head}<p class=\"kmeta\">{}</p>{badges}</div>{menu}</form></li>",
+        "<li class=\"kcard\" id=\"c-{id}\" data-state=\"{}\"><form method=\"post\" action=\"/app/dashboard/{}/{BOARD_ID}/deplacer{query}\"><input type=\"hidden\" name=\"csrf\" value=\"{}\"><input type=\"hidden\" name=\"card\" value=\"{id}\">{check}<div class=\"kbody\">{head}<p class=\"kmeta\">{}</p>{badges}</div>{menu}</form></li>",
         card.state.as_str(),
         enc(root),
         escape(csrf),
@@ -226,7 +278,7 @@ fn card_html(store: &Store, state: &State, account: &str, root: &str, card: &Car
 }
 
 /// La page du tableau d'un coffre ou d'un dossier. `None` : cet espace n'existe pas.
-pub(crate) fn page(store: &Store, account: &str, space: &str, headers: &HeaderMap, moved: Option<&str>, added: bool) -> Option<Response> {
+pub(crate) fn page(store: &Store, account: &str, space: &str, headers: &HeaderMap, moved: Option<&str>, added: bool, folder: Option<&str>) -> Option<Response> {
     let state = store.state().ok()?;
     if !state.spaces.contains_key(&(account.to_string(), space.to_string())) || state.is_retired(account, space) {
         return None;
@@ -245,14 +297,25 @@ pub(crate) fn page(store: &Store, account: &str, space: &str, headers: &HeaderMa
         .into_iter()
         .filter(|column| *column != CardState::AControler || cards.iter().any(|card| card.state == *column))
         .collect();
+    // Un dossier inconnu, retiré ou d'un autre coffre : on montre tout.
+    let folder = folder.filter(|space| spaces.contains(*space));
+    let chips = folder_chips(&state, account, space, &spaces, &cards, folder, language);
+    let query = folder.map_or_else(String::new, |space| format!("?dossier={}", enc(space)));
+    let cards: Vec<Card> = match folder {
+        Some(folder) => {
+            let held = covered(&state, account, space, folder);
+            cards.into_iter().filter(|card| held.contains(&card.space)).collect()
+        }
+        None => cards,
+    };
     let csrf = csrf_token(headers);
     let moved = moved.and_then(|id| cards.iter().find(|card| card.id == id));
     // L'onglet ouvert au téléphone : la colonne de la carte qu'on vient de toucher, sinon la première.
     let current = moved.map_or(CardState::AFaire, |card| card.state);
     let mut body = format!(
-        "<p class=\"crumbs\"><a href=\"/app/dashboards\">{}</a> › {title}</p><div class=\"khead\"><h1>{title}</h1>{}</div><div class=\"dgrid kanban\"><div class=\"kpick\" role=\"group\" aria-label=\"{}\">",
+        "<p class=\"crumbs\"><a href=\"/app/dashboards\">{}</a> › {title}</p><div class=\"khead\"><h1>{title}</h1>{}</div>{chips}<div class=\"dgrid kanban\"><div class=\"kpick\" role=\"group\" aria-label=\"{}\">",
         language.text(i18n::DASHBOARDS),
-        add_form(&state, account, space, &spaces, &csrf, language),
+        add_form(&state, account, space, &spaces, folder, &csrf, language),
         language.text(i18n::TASKS_COLUMN),
         title = escape(&title)
     );
@@ -284,7 +347,7 @@ pub(crate) fn page(store: &Store, account: &str, space: &str, headers: &HeaderMa
             language.text(column_label(column))
         ));
         for card in held {
-            body.push_str(&card_html(store, &state, account, space, card, &shown, &csrf, language));
+            body.push_str(&card_html(store, &state, account, space, card, &shown, &query, &csrf, language));
         }
         if total == 0 {
             body.push_str(&format!("<li class=\"muted\">{}</li>", language.text(i18n::TASKS_NONE)));
@@ -318,6 +381,7 @@ pub(crate) async fn move_card(
     Ctx(app): Ctx<App>,
     headers: HeaderMap,
     Path((space, id)): Path<(String, String)>,
+    Query(filter): Query<Folder>,
     Form(form): Form<MoveForm>,
 ) -> Response {
     if !csrf_ok(&headers, &form.csrf) {
@@ -347,7 +411,8 @@ pub(crate) async fn move_card(
         return StatusCode::SERVICE_UNAVAILABLE.into_response();
     }
     let card_id = enc(&card.id);
-    Redirect::to(&format!("/app/dashboard/{}/{BOARD_ID}?carte={card_id}#c-{card_id}", enc(&space))).into_response()
+    let kept = filter.dossier.map_or_else(String::new, |folder| format!("&dossier={}", enc(&folder)));
+    Redirect::to(&format!("/app/dashboard/{}/{BOARD_ID}?carte={card_id}{kept}#c-{card_id}", enc(&space))).into_response()
 }
 
 #[derive(Deserialize)]
@@ -364,6 +429,7 @@ pub(crate) async fn add_card(
     Ctx(app): Ctx<App>,
     headers: HeaderMap,
     Path((space, id)): Path<(String, String)>,
+    Query(filter): Query<Folder>,
     Form(form): Form<AddForm>,
 ) -> Response {
     if !csrf_ok(&headers, &form.csrf) {
@@ -390,7 +456,9 @@ pub(crate) async fn add_card(
     match store.card_add(&account, &new, &account, arcula_core::now()) {
         Ok(card) => {
             let card = enc(&card);
-            Redirect::to(&format!("/app/dashboard/{}/{BOARD_ID}?carte={card}&ajoutee=1#c-{card}", enc(&space))).into_response()
+            // La carte ajoutée reste visible : le filtre suit son dossier.
+            let kept = filter.dossier.map_or_else(String::new, |_| format!("&dossier={}", enc(folder)));
+            Redirect::to(&format!("/app/dashboard/{}/{BOARD_ID}?carte={card}&ajoutee=1{kept}#c-{card}", enc(&space))).into_response()
         }
         Err(arcula_core::Error::Invalid(_)) => {
             (StatusCode::BAD_REQUEST, Language::negotiate(&headers).text(i18n::TASKS_BAD_TITLE)).into_response()

@@ -24,6 +24,7 @@ pub struct DashQuery {
     /// Carte du tableau « Tâches » qui vient d’être déplacée.
     carte: Option<String>,
     ajoutee: Option<String>,
+    dossier: Option<String>,
 }
 
 fn not_found(headers: &HeaderMap) -> Response {
@@ -750,7 +751,7 @@ pub async fn dashboard_page(
     };
     if id == crate::card_board::BOARD_ID {
         let Some(store) = app.memory(&account) else { return unavailable() };
-        return crate::card_board::page(&store, &account, &space, &headers, query.carte.as_deref(), query.ajoutee.is_some()).unwrap_or_else(|| not_found(&headers));
+        return crate::card_board::page(&store, &account, &space, &headers, query.carte.as_deref(), query.ajoutee.is_some(), query.dossier.as_deref()).unwrap_or_else(|| not_found(&headers));
     }
     let broken = app
         .memory(&account)
