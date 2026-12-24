@@ -16,6 +16,7 @@ input:not([type=checkbox]){width:100%;min-width:13ch;min-height:44px;border:0;ba
 input:focus{outline:2px solid var(--btn);outline-offset:-2px}input[type=checkbox]{width:22px;height:22px;margin:11px}
 tfoot td{background:var(--soft)}#preview{padding:.5rem;border-bottom:1px solid var(--line)}#preview[hidden]{display:none}
 .file input{position:absolute;width:1px;height:1px;opacity:0}
+.ro tr>:first-child,.ro #undo,.ro #retire{display:none}.ro tbody td{padding:.55rem .6rem;min-width:8ch;max-width:32ch;overflow-wrap:break-word;vertical-align:top}
 </style></head><body>
 <header>
 <button id="undo" disabled>Annuler</button>
@@ -74,6 +75,13 @@ function field(col,value,label){
   if(col.kind==='text') i.setAttribute('list','choix-'+COLS.indexOf(col));
   return i;
 }
+// En lecture seule, du texte qui passe à la ligne plutôt que des champs grisés et coupés.
+function shown(col,value){
+  if(value==null) return '';
+  if(col.kind==='bool') return value?msg('Oui','Yes'):'';
+  if(col.kind==='date'&&/^\d{4}-\d{2}-\d{2}$/.test(value)) return new Date(value+'T12:00').toLocaleDateString(lang==='en'?'en-GB':'fr-FR');
+  return String(value);
+}
 const read=(col,input)=>col.kind==='bool'?input.checked:parse(col,input.value);
 
 function visible(){
@@ -101,7 +109,10 @@ function body(){
     const tr=el('tr'), pick=el('input',{type:'checkbox',checked:picked.has(r.id),disabled:TABLE.readonly});
     tr.dataset.id=r.id;pick.dataset.pick='1';pick.setAttribute('aria-label',msg(`Sélectionner la ligne ${n+1}`,`Select row ${n+1}`));
     tr.append(el('td',{},pick));
-    for(const c of COLS){const i=field(c,r.values[c.name],msg(`${c.label}, ligne ${n+1}`,`${c.label}, row ${n+1}`));i.disabled=TABLE.readonly;tr.append(el('td',{},i))}
+    for(const c of COLS){
+      if(TABLE.readonly){tr.append(el('td',{textContent:shown(c,r.values[c.name])}));continue}
+      tr.append(el('td',{},field(c,r.values[c.name],msg(`${c.label}, ligne ${n+1}`,`${c.label}, row ${n+1}`))));
+    }
     return tr;
   }));
   for(const [n,c] of COLS.entries()) if(c.kind==='text'){
@@ -113,7 +124,7 @@ function body(){
   say(rowsLabel(list.length)+limit);
 }
 function foot(){
-  if(TABLE.readonly) return $('#importer').remove();
+  if(TABLE.readonly){document.body.classList.add('ro');return $('#importer').remove()}
   const tr=el('tr'), add=el('button',{type:'button',className:'primary',textContent:msg('Ajouter','Add')});
   tr.id='new';add.onclick=()=>run(async()=>{
     const values={};

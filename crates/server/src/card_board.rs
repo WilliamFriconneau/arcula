@@ -25,7 +25,7 @@ const SCRIPT: &str = concat!("<script>", include_str!("card_board.js"), "</scrip
 /// Les cartes faites montrées, les plus récentes d'abord.
 const DONE_SHOWN: usize = 30;
 
-fn name_of(state: &State, account: &str, space: &str) -> String {
+pub(crate) fn name_of(state: &State, account: &str, space: &str) -> String {
     state
         .spaces
         .get(&(account.to_string(), space.to_string()))
@@ -35,7 +35,7 @@ fn name_of(state: &State, account: &str, space: &str) -> String {
 }
 
 /// Les coffres : les espaces sans parent, non retirés.
-fn vaults(state: &State, account: &str) -> BTreeSet<String> {
+pub(crate) fn vaults(state: &State, account: &str) -> BTreeSet<String> {
     state
         .spaces
         .values()
@@ -45,7 +45,7 @@ fn vaults(state: &State, account: &str) -> BTreeSet<String> {
 }
 
 /// Un espace et ses dossiers non retirés.
-fn tree(state: &State, account: &str, root: &str) -> BTreeSet<String> {
+pub(crate) fn tree(state: &State, account: &str, root: &str) -> BTreeSet<String> {
     let mut found = BTreeSet::from([root.to_string()]);
     loop {
         let before = found.len();
@@ -62,7 +62,7 @@ fn tree(state: &State, account: &str, root: &str) -> BTreeSet<String> {
     }
 }
 
-fn column_label(state: CardState) -> i18n::Label {
+pub(crate) fn column_label(state: CardState) -> i18n::Label {
     match state {
         CardState::AFaire => i18n::TASKS_TO_DO,
         CardState::EnCours => i18n::TASKS_DOING,
@@ -71,7 +71,7 @@ fn column_label(state: CardState) -> i18n::Label {
     }
 }
 
-const COLUMNS: [CardState; 4] = [CardState::AFaire, CardState::EnCours, CardState::AControler, CardState::Fait];
+pub(crate) const COLUMNS: [CardState; 4] = [CardState::AFaire, CardState::EnCours, CardState::AControler, CardState::Fait];
 
 /// Une tuile par coffre, pour la tête de la page des tableaux de bord.
 pub(crate) fn tiles(store: &Store, state: &State, account: &str, language: Language) -> String {

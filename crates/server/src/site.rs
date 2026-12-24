@@ -5057,7 +5057,10 @@ pub async fn bases_page(State(app): State<App>, headers: HeaderMap) -> Response 
     };
     let title = language.text(i18n::TABLES);
     let mut body = format!("<h1>{title}</h1><ul class=\"rowlist\">");
-    let mut bases: Vec<_> = state.live_bases(&account).filter(|b| !state.is_retired(&account, &b.space)).collect();
+    let Ok(tasks) = crate::card_table::tables(&store, &state, &account, |_| true, language) else {
+        return unavailable();
+    };
+    let mut bases: Vec<_> = state.live_bases(&account).filter(|b| !state.is_retired(&account, &b.space)).chain(&tasks).collect();
     bases.sort_by(|a, b| (&a.space, &a.name).cmp(&(&b.space, &b.name)));
     for base in &bases {
         let count = base.active_count();
