@@ -367,12 +367,16 @@ fn file_alone(app: &App, account: &str, file: &FileRecord, confirm: bool, token:
         let lines: Vec<&str> = text.lines().take(TEXT_LINES).collect();
         format!("<pre>{}</pre>", escape(&lines.join("\n")))
     } else {
-        format!("<p>{}</p>", say("Pas d’aperçu pour ce type : téléchargez-le.", "No preview for this type: download it."))
+        format!("<p>{}</p>", say("Pas d’aperçu pour ce type\u{a0}: téléchargez-le.", "No preview for this type: download it."))
     };
     let actions = if confirm {
         format!(
-            "<p><strong>{}</strong></p><div class=\"fx-acts\"><form method=\"post\" action=\"{base}/retirer\"><input type=\"hidden\" name=\"csrf\" value=\"{}\"><input type=\"hidden\" name=\"fichier\" value=\"{}\"><button class=\"danger\">{}</button></form><a class=\"btn quiet\" href=\"{base}?fichier={id}\">{}</a></div>",
-            say("Retirer ce fichier ?", "Remove this file?"),
+            "<p><strong>{}</strong><br>{}</p><div class=\"fx-acts\"><form method=\"post\" action=\"{base}/retirer\"><input type=\"hidden\" name=\"csrf\" value=\"{}\"><input type=\"hidden\" name=\"fichier\" value=\"{}\"><button class=\"danger\">{}</button></form><a class=\"btn quiet\" href=\"{base}?fichier={id}\">{}</a></div>",
+            say("Retirer ce fichier\u{a0}?", "Remove this file?"),
+            say(
+                "Il disparaîtra de Scribe et vous ne pourrez pas le faire revenir vous-même. Il n’est pas effacé du serveur.",
+                "It will disappear from Scribe and you cannot bring it back yourself. It is not erased from the server.",
+            ),
             escape(token),
             escape(&file.id),
             say("Confirmer le retrait", "Confirm removal"),
