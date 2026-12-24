@@ -42,6 +42,15 @@ final class SansServeur: Essai {
         app.launch()
         attendre(texte("reunion"))
 
+        // A new install pointed at a folder that already holds notes lists them.
+        app.terminate()
+        try lancer(anglais: anglais, sombre: sombre)
+        attendre(dossier)
+        cliquer(dossier)
+        désigner(try variable("SCRIBE_FOLDERS") + "/\(suffixe)/Mes notes")
+        attendre(texte("reunion"))
+        capture("d5-dossier-deja-rempli")
+
         guard jusquAuServeur else { return }
         // To a server, from the settings: the window follows, and the folder
         // is one button away.
