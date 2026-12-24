@@ -32,6 +32,7 @@ pub mod key_spaces;
 pub mod janitor;
 pub mod loculus;
 pub mod codemap;
+pub mod repo;
 pub mod explorer;
 pub mod files;
 pub mod mcp;

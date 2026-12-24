@@ -264,6 +264,13 @@ enum CodeCmd {
         #[arg(long)]
         name: String,
     },
+    /// Read one revision of owner/name from the host and store its copy for one account.
+    Fetch {
+        account: String,
+        repository: String,
+        #[arg(long, default_value = "HEAD")]
+        revision: String,
+    },
     /// Store the copy read on standard input for one account (see the code map of the explorer).
     Add { account: String, name: String },
     /// List the copies of one account.
@@ -437,6 +444,13 @@ async fn run(cli: Cli) -> Result<(), Box<dyn std::error::Error>> {
             let data = path.parent().ok_or("the database has no folder")?;
             match cmd {
                 CodeCmd::Pack { .. } => {}
+                CodeCmd::Fetch { account, repository, revision } => {
+                    let name = arcula_server::repo::name_of(&repository).ok_or("repository: owner/name expected")?;
+                    let fetched = arcula_server::repo::fetch(data, &repository, &revision)?;
+                    let copy = arcula_server::codemap::pack(fetched.path(), "FETCH_HEAD", name)?;
+                    let copy = arcula_server::codemap::add(data, &account, name, copy)?;
+                    println!("{name}: {} files at {}, left out: {:?}", copy.files.len(), copy.revision, copy.skipped);
+                }
                 CodeCmd::Add { account, name } => {
                     // Raw text takes more room once escaped: twice the source limit is plenty.
                     let input = std::io::Read::take(std::io::stdin().lock(), 160 * 1024 * 1024);

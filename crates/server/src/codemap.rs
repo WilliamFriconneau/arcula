@@ -1,9 +1,9 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 //! The code map of a project: folders, files, functions and the calls between them.
 //!
-//! The server never calls out and holds no token. A read-only copy of a repository is
-//! prepared on a machine that already has it (`scribe code pack`), then stored for one
-//! account (`scribe code add`). A folder of the explorer is linked to a copy by its
+//! A read-only copy of a repository is made by the server (`scribe code fetch`, see
+//! [`crate::repo`]) or on a machine that already has it (`scribe code pack`, then
+//! `scribe code add`), and stored for one account. The pages never call out. A folder of the explorer is linked to a copy by its
 //! owner. The code never enters the notes nor their search. The analysis runs in the
 //! browser with vendored files (see `vendor/codemap/VERSIONS.md`).
 
