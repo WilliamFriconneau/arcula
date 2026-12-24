@@ -85,4 +85,13 @@ async fn each_vault_has_its_task_board_with_the_cards_of_its_folders() {
         let (_, board) = get("/app/dashboard/chalet/taches").await;
         assert!(board.contains(&format!("id=\"c-{card}\" data-state=\"{to}\"")), "{to}: {board}");
     }
+
+    // Une carte faite ne montre plus « Bloquée » ; l'étiquette revient si elle repart sans déblocage.
+    tool("card_block", json!({"id": card, "reason": "attend les graines"})).await;
+    for (to, blocked) in [("en_cours", true), ("fait", false), ("a_faire", true), ("fait", false), ("en_cours", true)] {
+        assert_eq!(post(move_to, format!("csrf=c&card={card}&to={to}")).await, StatusCode::SEE_OTHER);
+        let (_, board) = get("/app/dashboard/chalet/taches").await;
+        assert!(board.contains(&format!("id=\"c-{card}\" data-state=\"{to}\"")), "{to}: {board}");
+        assert_eq!(board.contains("Bloquée : attend les graines"), blocked, "{to}: {board}");
+    }
 }
