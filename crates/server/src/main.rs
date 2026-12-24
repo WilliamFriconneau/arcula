@@ -23,6 +23,9 @@ struct Cli {
 enum Command {
     /// Create the database and its schema.
     Init,
+    /// Record that a backup of the data folder just succeeded (`status` shows it as
+    /// `last_backup_at`). Call it from the backup job, after the copy is verified.
+    BackupDone,
     /// Manage accounts.
     Account {
         #[command(subcommand)]
@@ -266,6 +269,18 @@ enum KeyCmd {
         #[arg(long)]
         workouts: bool,
     },
+    /// Show the spaces of an existing key, add one or remove one. The key itself does not change.
+    Spaces {
+        account: String,
+        /// Label of the key, or its identifier when several active keys share the label.
+        key: String,
+        /// Space to add: `space`, `space:read` or `space:deposit`.
+        #[arg(long, conflicts_with = "remove")]
+        add: Option<String>,
+        /// Space to remove.
+        #[arg(long)]
+        remove: Option<String>,
+    },
     /// Give an existing health key the right to deposit workouts. The key itself does not change.
     Workouts {
         account: String,
@@ -303,6 +318,14 @@ async fn run(cli: Cli) -> Result<(), Box<dyn std::error::Error>> {
         Command::Init => {
             Store::open(&path)?;
             println!("database ready: {}", path.display());
+        }
+        Command::BackupDone => {
+            // Never create a database here: a wrong path must fail, not look backed up.
+            if !path.is_file() {
+                return Err(format!("no database at {}", path.display()).into());
+            }
+            Store::open(&path)?.set_setting("last_backup_at", &arcula_core::now().to_string())?;
+            println!("backup recorded");
         }
         Command::Account { cmd } => {
             let store = Store::open(&path)?;
@@ -377,8 +400,18 @@ async fn run(cli: Cli) -> Result<(), Box<dyn std::error::Error>> {
         );
     }
     Command::Key { cmd } => {
-            let store = Store::open(&path)?;
+            let mut store = Store::open(&path)?;
             match cmd {
+                KeyCmd::Spaces { account, key, add, remove } => {
+                    use arcula_server::key_spaces::Change;
+                    let change = match (add.as_deref(), remove.as_deref()) {
+                        (Some(space), _) => Change::Add(space),
+                        (None, Some(space)) => Change::Remove(space),
+                        (None, None) => Change::Show,
+                    };
+                    let spaces = arcula_server::key_spaces::change(&mut store, &path, &account, &key, change)?;
+                    println!("{key} : {}", spaces.as_deref().unwrap_or("tous les espaces"));
+                }
                 KeyCmd::Create { account, label, spaces, scope, expires_days, workouts } => {
                     let spaces = match spaces.as_deref() {
                         Some(list) => arcula_core::normalize_space_grants(list)?,

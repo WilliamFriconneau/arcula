@@ -134,7 +134,8 @@ try {
     await page.setViewportSize(viewport);
     await page.goto(url + "/app/dashboards");
     const home = await inspect(page, `accueil (${device})`);
-    check((await page.locator(".dtile").count()) === dashboards.length, `accueil : ${dashboards.length} tuiles attendues`);
+    check((await page.locator(".dtile:not(.tasks)").count()) === dashboards.length, `accueil : ${dashboards.length} tuiles attendues`);
+    check((await page.locator(".dtile.tasks").count()) > 0, "accueil : tableau des tâches d'un coffre attendu");
     for (const dashboard of dashboards) check(home.includes(dashboard.manifest.title), `accueil : titre « ${dashboard.manifest.title} » absent`);
     await shoot(page, `${device}-accueil`);
     for (const dashboard of dashboards) {

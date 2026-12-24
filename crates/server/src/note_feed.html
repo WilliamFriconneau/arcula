@@ -5,6 +5,15 @@
   const status = feed.querySelector("[data-feed-status]");
   let loading = false;
 
+  // Days are cut in the time zone of this browser: announce it, and ask for the page
+  // again once when it changes what is shown.
+  const zone = Intl.DateTimeFormat().resolvedOptions().timeZone;
+  const announced = () => document.cookie.split("; ").includes("scribe_tz=" + zone);
+  if (zone && /^[A-Za-z0-9_+\/-]+$/.test(zone) && !announced()) {
+    document.cookie = "scribe_tz=" + zone + "; Path=/app; Max-Age=31536000; SameSite=Lax";
+    if (zone !== feed.dataset.zone && announced()) location.reload();
+  }
+
   function focusNote(note) {
     note.focus({ preventScroll: true });
     note.scrollIntoView({ block: "nearest" });
@@ -58,19 +67,25 @@
       const followsFocus = document.activeElement === link;
       link.remove();
       let first = null;
-      for (const list of batch.querySelectorAll("ul[data-note-day]")) {
-        const heading = list.previousElementSibling;
-        for (const row of [...list.children]) {
+      for (const day of batch.querySelectorAll("div[data-day]")) {
+        for (const row of day.querySelectorAll(".note-edition > li")) {
           if (document.getElementById(row.id)) row.remove();
           else row.dataset.feedPage = new URL(page).search;
         }
-        if (!list.firstElementChild) continue;
-        first ??= list.firstElementChild;
-        const previous = stream.lastElementChild;
-        if (previous?.dataset.noteDay === list.dataset.noteDay) {
-          previous.append(...list.children);
-        } else {
-          stream.append(heading, list);
+        let list = day.querySelector(".note-edition");
+        if (list && !list.firstElementChild) {
+          list.remove();
+          list = null;
+        }
+        if (!day.querySelector("ul")) continue;
+        first ??= list?.firstElementChild ?? null;
+        const previous = stream.querySelector(`div[data-day="${day.dataset.day}"]`);
+        if (!previous) {
+          stream.append(day);
+        } else if (list) {
+          const shown = previous.querySelector(".note-edition");
+          if (shown) shown.append(...list.children);
+          else previous.append(list);
         }
       }
       const more = batch.querySelector("[data-feed-more]");

@@ -139,9 +139,9 @@ async fn images_and_pdfs_get_a_thumbnail_on_the_home_page() {
     put(&f, "cellier", "liste.txt", b"trois bocaux", json!({})).await;
 
     let page = home(&f).await;
-    assert!(page.contains("class=\"recent-files\""), "strip missing");
+    assert!(page.contains("class=\"day-objects\""), "cards of the day missing");
     assert!(page.contains(&format!("/app/thumb/{image}?v=")) && page.contains(&format!("/app/thumb/{doc}?v=")));
-    assert!(page.contains("liste.txt") && page.contains(">TXT<"));
+    assert!(page.contains("liste.txt") && page.contains(">TXT<") && page.contains(">PDF<"));
 
     for id in [&image, &doc] {
         let (status, headers, body) = thumb(&f, id).await;
@@ -264,4 +264,71 @@ fn the_helper_process_reads_its_folder_only_and_has_no_network() {
     let script = format!("exec 3<>/dev/tcp/127.0.0.1/{}", listener.local_addr().unwrap().port());
     assert!(Command::new("bash").args(["-c", &script]).status().unwrap().success(), "control");
     assert!(!confined(&["/usr/bin/bash", "-c", &script]).status.success());
+}
+
+/// Layout rules of the home page: names stay inside their card, tabs are never
+/// squeezed under the search box, thumbnails fill their frame.
+#[tokio::test]
+async fn the_home_layout_keeps_names_and_tabs_apart() {
+    let f = fixture().await;
+    put(&f, "cellier", "a.png", &picture("blue", "64x64"), json!({})).await;
+    let page = home(&f).await;
+    for rule in [
+        ".note-feed .obj-name, .note-feed .obj-meta { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }",
+        ".find { flex: 0 1 17rem; min-width: 0;",
+        ".note-feed img.obj-visual { object-fit: cover; }",
+    ] {
+        assert!(page.contains(rule), "missing rule: {rule}");
+    }
+}
+
+#[tokio::test]
+async fn files_tables_and_notes_are_grouped_under_today() {
+    let f = fixture().await;
+    put(&f, "cellier", "piece.stl", b"solid invented", json!({})).await;
+    let table = tool(&f, "base_create", json!({ "space": "cellier", "name": "bocaux", "columns": [{ "name": "contenu", "kind": "text" }] })).await;
+    assert!(table.get("error").is_none(), "{table}");
+    tool(&f, "remember", json!({ "space": "cellier", "text": "Trois bocaux inventés." })).await;
+
+    let page = home(&f).await;
+    assert!(page.contains("data-zone=\"Europe/Paris\""));
+    assert_eq!(page.matches("<div class=\"day\"").count(), 1, "one day");
+    let day = page.split_once("<div class=\"day\"").unwrap().1;
+    for marker in ["Aujourd’hui", "class=\"day-objects\"", "class=\"bento note-edition\"", "Trois bocaux inventés"] {
+        assert!(day.contains(marker), "{marker}");
+    }
+    assert!(day.contains(">3D<") && day.contains(">Tableau<") && day.contains("/app/base/cellier/"));
+    assert!(!page.contains("Rien encore aujourd’hui"));
+
+    // A filter keeps the cards of its own part of the memory only.
+    let (_, _, body) = get(&f, "/app?vue=agents", Some(&f.cookie), None).await;
+    let filtered = String::from_utf8(body).unwrap();
+    assert!(!filtered.contains("piece.stl"));
+}
+
+#[tokio::test]
+async fn each_filter_counts_what_it_lists() {
+    let f = fixture().await;
+    put(&f, "cellier", "piece.stl", b"solid invented", json!({})).await;
+    put(&f, "grenier", "mesures.csv", b"a;b\n1;2\n", json!({})).await;
+    let table = tool(&f, "base_create", json!({ "space": "cellier", "name": "bocaux", "columns": [{ "name": "contenu", "kind": "text" }] })).await;
+    assert!(table.get("error").is_none(), "{table}");
+    for (text, tags) in [("Note inventée à moi.", json!([])), ("Note inventée d’agent.", json!(["dev"])), ("Note inventée du travail.", json!(["depuis-travail"]))] {
+        let note = tool(&f, "remember", json!({ "space": "cellier", "text": text, "tags": tags })).await;
+        assert!(note.get("error").is_none(), "{note}");
+    }
+
+    // Files and tables count with the notes of their part of the memory.
+    for (address, chip, expected) in [("/app", "", 6), ("/app?vue=mes-notes", "?vue=mes-notes", 4), ("/app?vue=agents", "?vue=agents", 1), ("/app?vue=travail", "?vue=travail", 1)] {
+        let (_, _, body) = get(&f, address, Some(&f.cookie), None).await;
+        let page = String::from_utf8(body).unwrap();
+        let after = page.split_once(&format!("class=\"chip\" href=\"/app{chip}#notes-feed\"")).unwrap().1;
+        let count = after.split_once("class=\"chip-count\">").unwrap().1.split_once('<').unwrap().0;
+        assert_eq!(count, expected.to_string(), "{address} chip");
+        let notes = page.matches("<li id=\"feed-note-").count();
+        let objects: usize = page.split("class=\"day-objects\"").skip(1)
+            .map(|list| list.split_once("</ul>").unwrap().0.matches("<li>").count())
+            .sum();
+        assert_eq!(notes + objects, expected, "{address} list");
+    }
 }

@@ -922,6 +922,7 @@ impl Store {
 
     fn from_connection(conn: Connection) -> Result<Self> {
         conn.execute_batch(SCHEMA)?;
+        conn.execute_batch(crate::cards::CARD_SCHEMA)?;
         let version: Option<i64> = conn
             .query_row("SELECT version FROM schema_version LIMIT 1", [], |row| {
                 row.get(0)
@@ -1818,6 +1819,20 @@ impl Store {
         let changed = self.conn.execute(
             "UPDATE api_keys SET expires_at = ?3 WHERE account = ?1 AND key_id = ?2",
             params![account, key_id, expires_at],
+        )?;
+        Ok(changed > 0)
+    }
+
+    /// Replace the space grants of one active key. Nothing else of the key changes. The caller
+    /// validates the list: an empty one would read back as every space.
+    pub fn set_key_spaces(&self, account: &str, key_id: &str, spaces: &str) -> Result<bool> {
+        if spaces.split(',').all(|entry| entry.trim().is_empty()) {
+            return Err(Error::Invalid("empty space list".into()));
+        }
+        let changed = self.conn.execute(
+            "UPDATE api_keys SET spaces = ?3
+             WHERE account = ?1 AND key_id = ?2 AND revoked_at IS NULL",
+            params![account, key_id, spaces],
         )?;
         Ok(changed > 0)
     }
@@ -3094,7 +3109,7 @@ pub fn hash_secret(secret: &str) -> String {
     hash_key(secret)
 }
 
-fn hash_key(key: &str) -> String {
+pub(crate) fn hash_key(key: &str) -> String {
     hex(&Sha256::digest(key.as_bytes()))
 }
 

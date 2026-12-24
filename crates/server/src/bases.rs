@@ -105,7 +105,7 @@ pub fn tools() -> Vec<Value> {
         ),
         tool(
             "base_list",
-            "List bases with their columns (written name:kind, no kind for text, * when required) and active row count. Give space when you know it. full true details the columns.",
+            "List bases with their columns (written name:kind, no kind for text, * when required) and active row count. Each vault with cards also has a read-only Tâches base (derived), written with the card_* tools. Give space when you know it. full true details the columns.",
             json!({ "space": { "type": "string" }, "full": { "type": "boolean" } }),
             &[],
         ),
@@ -630,6 +630,21 @@ fn run(app: &App, auth: &KeyAuth, name: &str, args: &Value) -> Result<Value, Fai
     crate::rules::inject_views(app, &auth.account, &mut state);
     let access = Access { app, auth, state: &state, tool: name };
     let account = auth.account.as_str();
+    // The « Tâches » tables come from the cards, not from the journal: read here, written by card_*.
+    let tasks = match name {
+        "base_list" | "base_rows" | "base_add" | "base_drop" => {
+            let allowed = |space: &str| access.can_read(space);
+            crate::card_table::tables(&store, &state, account, allowed, crate::i18n::Language::French)
+                .map_err(internal)?
+        }
+        _ => Vec::new(),
+    };
+    if matches!(name, "base_add" | "base_drop") {
+        let wanted = text(args, "base");
+        if access.base(wanted).is_err() && crate::card_table::find(&tasks, wanted).is_some() {
+            return invalid("The Tâches table is read only: use the card_* tools");
+        }
+    }
 
     match name {
         "base_create" => {
@@ -677,6 +692,7 @@ fn run(app: &App, auth: &KeyAuth, name: &str, args: &Value) -> Result<Value, Fai
             }
             let mut bases: Vec<&Base> = state
                 .live_bases(account)
+                .chain(&tasks)
                 .filter(|base| access.can_read(&base.space) && wanted.is_none_or(|space| space == base.space))
                 .collect();
             bases.sort_by_key(|base| (base.space.clone(), fold(&base.name)));
@@ -695,7 +711,12 @@ fn run(app: &App, auth: &KeyAuth, name: &str, args: &Value) -> Result<Value, Fai
             ))
         }
         "base_rows" => {
-            let base = access.base(text(args, "base"))?;
+            let wanted = text(args, "base");
+            // A stored base wins over a task table of the same name.
+            let base = match access.base(wanted) {
+                Ok(base) => base,
+                Err(error) => crate::card_table::find(&tasks, wanted).ok_or(error)?,
+            };
             let filters = args.get("filters").and_then(Value::as_object).cloned().unwrap_or_default();
             check_filters(base, &filters).or_else(invalid)?;
             let limit = args.get("limit").and_then(Value::as_u64).map_or(DEFAULT_LIMIT, |limit| limit as usize);
