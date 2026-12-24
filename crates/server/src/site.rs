@@ -683,16 +683,6 @@ const SHELL_CSS: &str = r#"
   ul.notes .nt { display: block; flex: 1 1 auto; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
   ul.notes .excerpt { overflow: hidden; display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; overflow-wrap: anywhere; }
   ul.notes li:has(> a:hover) { background: var(--soft); }
-  .recent-files { margin-top: .75rem; min-width: 0; }
-  .mem-main .recent-files h2 { margin: 0 0 .45rem; font-size: 1.25rem; line-height: 1.4; }
-  .recent-files ul { list-style: none; margin: 0; padding: 0 0 .4rem; display: flex; gap: .6rem; overflow-x: auto; }
-  .recent-files li { flex: 0 0 10rem; min-width: 0; }
-  .recent-files a { display: flex; flex-direction: column; align-items: stretch; gap: .3rem; text-decoration: none; color: inherit; }
-  .recent-files img, .recent-files .file-kind { width: 10rem; height: 6.25rem; border-radius: .6rem; border: 1px solid color-mix(in srgb, currentColor 18%, transparent); box-sizing: border-box; }
-  .recent-files img { object-fit: cover; }
-  @media (max-width: 40rem) { .recent-files ul { scrollbar-width: none; } .recent-files ul::-webkit-scrollbar { display: none; } }
-  .recent-files .file-kind { display: flex; align-items: center; justify-content: center; font-weight: 600; opacity: .7; }
-  .recent-files .file-name { font-size: .8125rem; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
   .note-feed { margin-top: .5rem; }
   .mem-main .note-feed h2 { margin: 0; font-size: 1.25rem; line-height: 1.4; }
   .note-feed .note-date-hint { margin: 0; color: var(--journal-on-variant); font-size: .8125rem; }
@@ -731,6 +721,28 @@ const SHELL_CSS: &str = r#"
     max-width: 100%; padding: .13rem .5rem; border-radius: 8px; background: var(--journal-chip);
     color: var(--journal-on-variant); font-size: .75rem; line-height: 1.4;
   }
+  .note-feed .day-word { font-size: 1.2rem; font-weight: 700; color: var(--journal-on-surface); margin-right: .2rem; }
+  .note-feed .day-empty { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: .6rem; padding: .8rem 1rem; border: 1px dashed var(--line); border-radius: 16px; }
+  .note-feed .day-empty p { margin: 0; }
+  .note-feed .day-objects { list-style: none; margin: 0 0 .65rem; padding: 0; display: grid; grid-template-columns: repeat(auto-fill, minmax(min(100%, 11.5rem), 1fr)); gap: .65rem; }
+  @media (max-width: 40rem) { .note-feed .day-objects { grid-template-columns: repeat(2, minmax(0, 1fr)); } }
+  .note-feed .day-objects > li { min-width: 0; margin: 0; }
+  .note-feed .day-objects a { display: flex; flex-direction: column; align-items: stretch; gap: .3rem; height: 100%; min-width: 0; box-sizing: border-box; padding: .5rem; border-radius: 16px; background: var(--journal-container-low); color: var(--journal-on-surface); text-decoration: none; line-height: 1.35; }
+  .note-feed .day-objects a:hover .obj-name { text-decoration: underline; text-underline-offset: .15em; }
+  .note-feed .day-objects a:focus-visible { outline: 3px solid var(--journal-primary); outline-offset: -3px; }
+  .note-feed .obj-visual { display: block; width: 100%; height: auto; aspect-ratio: 16 / 10; box-sizing: border-box; border-radius: 10px; overflow: hidden; background: var(--journal-container); }
+  .note-feed img.obj-visual { object-fit: cover; }
+  .note-feed img.obj-visual.obj-top { object-position: top; }
+  .note-feed .obj-plain { display: flex; align-items: center; justify-content: center; font-weight: 700; color: var(--journal-on-variant); }
+  .note-feed .obj-table { display: flex; flex-direction: column; justify-content: flex-start; padding: .35rem .5rem; font-size: .6875rem; }
+  .note-feed .obj-row { display: grid; grid-auto-flow: column; grid-auto-columns: minmax(0, 1fr); gap: .4rem; padding: .12rem 0; border-bottom: 1px solid var(--line); }
+  .note-feed .obj-row > span { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+  .note-feed .obj-row.head { font-weight: 700; }
+  .note-feed .obj-kind { align-self: flex-start; padding: .05rem .45rem; border-radius: 6px; background: var(--journal-chip); color: var(--journal-on-variant); font-size: .6875rem; font-weight: 700; }
+  .note-feed .obj-name, .note-feed .obj-meta { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+  .note-feed .obj-name { font-size: .875rem; font-weight: 650; }
+  .note-feed .obj-meta { font-size: .75rem; color: var(--journal-on-variant); }
+  .note-feed .day-more a { justify-content: center; align-items: center; min-height: 44px; font-weight: 650; text-align: center; }
   html:has(.note-home-head) { scroll-padding-block-start: 4.5rem; }
   @media (max-width: 23.4rem), (40rem < width <= 76rem) {
     .top .note-fab span { display: none; }
@@ -2122,6 +2134,10 @@ fn note_item(note: &arcula_core::Note) -> String {
 }
 
 const NOTE_FEED_BATCH: usize = 15;
+/// Cards of files and tables shown for one day.
+const DAY_CARDS: usize = 8;
+/// Days holding only files or tables, past the last note.
+const FILE_DAYS: usize = 30;
 
 type FeedPosition = (i64, i64);
 
@@ -2142,21 +2158,26 @@ fn feed_roots(cell: &'static std::sync::OnceLock<Vec<String>>, variable: &str) -
 const AGENT_TAGS: [&str; 10] = ["dev", "page-du-jour", "journal", "todo", "nuit", "nuit-pro", "relais-nuit", "github-bref", "ecart", "instructions"];
 
 fn feed_group(tree: &crate::ui::TreeData, note: &arcula_core::Note) -> FeedGroup {
-    let root = tree.ancestors(&note.space).into_iter().next().unwrap_or_else(|| note.space.clone());
+    space_group(tree, &note.space, &note.tags)
+}
+
+/// The group of anything filed in a space, with its tags when it has some.
+fn space_group(tree: &crate::ui::TreeData, space: &str, tags: &[String]) -> FeedGroup {
+    let root = tree.ancestors(space).into_iter().next().unwrap_or_else(|| space.to_string());
     static WORK: std::sync::OnceLock<Vec<String>> = std::sync::OnceLock::new();
     static AGENTS: std::sync::OnceLock<Vec<String>> = std::sync::OnceLock::new();
     static WORK_WORDS: std::sync::OnceLock<Vec<String>> = std::sync::OnceLock::new();
     // Work words (`ARCULA_FEED_WORK_WORDS`, comma separated) are matched in tags and in the space names, wherever the note is filed.
     let words = feed_roots(&WORK_WORDS, "ARCULA_FEED_WORK_WORDS");
-    let work_tagged = note.tags.iter().any(|tag| {
+    let work_tagged = tags.iter().any(|tag| {
         let tag = tag.to_lowercase();
         tag == "depuis-travail" || words.iter().any(|word| tag.contains(word.as_str()))
-    }) || (!words.is_empty() && tree.ancestors(&note.space).iter().chain(std::iter::once(&note.space))
+    }) || (!words.is_empty() && tree.ancestors(space).iter().map(String::as_str).chain(std::iter::once(space))
         .any(|space| { let space = space.to_lowercase(); words.iter().any(|word| space.contains(word.as_str())) }));
     if work_tagged || feed_roots(&WORK, "ARCULA_FEED_WORK_ROOTS").contains(&root) {
         FeedGroup::Work
     } else if feed_roots(&AGENTS, "ARCULA_FEED_AGENT_ROOTS").contains(&root)
-        || note.tags.iter().any(|tag| { let tag = tag.to_lowercase(); AGENT_TAGS.contains(&tag.as_str()) || tag.starts_with("dev/") })
+        || tags.iter().any(|tag| { let tag = tag.to_lowercase(); AGENT_TAGS.contains(&tag.as_str()) || tag.starts_with("dev/") })
     {
         FeedGroup::Agents
     } else {
@@ -2271,18 +2292,17 @@ fn feed_link(note: &arcula_core::Note, label: &str, description: &str, content: 
 fn note_feed_batch(
     tree: &crate::ui::TreeData,
     notes: &[&arcula_core::Note],
+    arrivals: &[crate::home::Arrival<'_>],
     before: Option<FeedPosition>,
     view: FeedView,
     language: Language,
+    zone: &crate::home::Zone,
 ) -> String {
-    use crate::civil::{format_date, paris_clock, paris_today};
+    use crate::civil::format_date;
 
     let start = before.map_or(0, |key| notes.partition_point(|note| feed_position(note) >= key));
     let end = (start + NOTE_FEED_BATCH).min(notes.len());
     let mut html = String::new();
-    if start == end {
-        return format!("<p>{}</p>", language.text(i18n::NO_OLDER_NOTES));
-    }
     let card_title = |note: &arcula_core::Note| {
         let title = note_title(note);
         if title.is_empty() {
@@ -2309,25 +2329,91 @@ fn note_feed_batch(
         let title = card_title(note);
         if titles.contains(&title) {
             let at = note.created_at;
-            homonyms.entry((title, space_path(note), paris_today(at), paris_clock(at)))
+            homonyms.entry((title, space_path(note), zone.day(at), zone.clock(at)))
                 .or_default().push((note.created_at, note.space.as_str(), note.id.as_str()));
         }
     }
     for matches in homonyms.values_mut() {
         matches.sort_unstable();
     }
-    for group in notes[start..end].chunk_by(|a, b| paris_today(a.created_at) == paris_today(b.created_at)) {
-        let date = format_date(paris_today(group[0].created_at));
-        let date_label = crate::words::localized_date(&date, language, false);
+    // Each batch carries the files and tables of the days it covers: from the day
+    // after the previous batch down to the day of its own last note.
+    let above = before.map(|(at, _)| zone.day(at));
+    let below = (end < notes.len()).then(|| zone.day(notes[end - 1].created_at));
+    let mut days = std::collections::BTreeMap::<i64, (Vec<crate::home::Arrival>, &[&arcula_core::Note])>::new();
+    for group in notes[start..end].chunk_by(|a, b| zone.day(a.created_at) == zone.day(b.created_at)) {
+        days.entry(zone.day(group[0].created_at)).or_default().1 = group;
+    }
+    for arrival in arrivals {
+        let day = zone.day(arrival.at());
+        if above.is_none_or(|limit| day < limit) && below.is_none_or(|limit| day >= limit) {
+            days.entry(day).or_default().0.push(*arrival);
+        }
+    }
+    // Past the last note, only so many days of files.
+    let oldest_note = notes[start..end].last().map(|note| zone.day(note.created_at));
+    let without_notes: Vec<i64> = days.keys().rev().copied()
+        .filter(|day| oldest_note.is_none_or(|oldest| *day < oldest))
+        .collect();
+    let more_days = without_notes.len() > FILE_DAYS;
+    for day in without_notes.iter().skip(FILE_DAYS) {
+        days.remove(day);
+    }
+    if days.is_empty() {
+        return if before.is_some() {
+            format!("<p>{}</p>", language.text(i18n::NO_OLDER_NOTES))
+        } else {
+            format!("<div class=\"empty\">{}</div>", language.text(i18n::NO_RECENT_NOTES))
+        };
+    }
+    let today = zone.day(arcula_core::now());
+    let date_of = |day: i64| crate::words::localized_date(&format_date(day), language, false);
+    if before.is_none() && !days.contains_key(&today) {
         html.push_str(&format!(
-            r#"<h3 class="note-day" id="feed-day-{date}"><time datetime="{date}">{label}</time></h3><ul class="bento note-edition" role="list" aria-labelledby="feed-day-{date}" data-note-day="{date}">"#,
+            r#"<div class="day"><h3 class="note-day" id="feed-today"><span class="day-word">{word}</span> <time datetime="{date}">{label}</time></h3><div class="day-empty"><p>{nothing}</p><a class="btn" href="/app/new">{new}</a></div></div>"#,
+            word = language.text(i18n::DAY_TODAY),
+            date = format_date(today),
+            label = escape(&date_of(today)),
+            nothing = language.text(i18n::NOTHING_TODAY),
+            new = language.text(i18n::NEW_NOTE),
+        ));
+    }
+    for (day, (objects, group)) in days.into_iter().rev() {
+        let date = format_date(day);
+        let date_label = date_of(day);
+        let word = match today - day {
+            0 => format!(r#"<span class="day-word">{}</span> "#, language.text(i18n::DAY_TODAY)),
+            1 => format!(r#"<span class="day-word">{}</span> "#, language.text(i18n::DAY_YESTERDAY)),
+            _ => String::new(),
+        };
+        html.push_str(&format!(
+            r#"<div class="day" data-day="{date}"><h3 class="note-day" id="feed-day-{date}">{word}<time datetime="{date}">{label}</time></h3>"#,
             label = escape(&date_label)
         ));
+        if !objects.is_empty() {
+            html.push_str(&format!(r#"<ul class="day-objects" role="list" aria-labelledby="feed-day-{date}">"#));
+            for object in objects.iter().take(DAY_CARDS) {
+                html.push_str(&crate::home::card(*object, &tree.label(object.space()), zone, language));
+            }
+            if let Some(hidden) = objects.get(DAY_CARDS..).filter(|rest| !rest.is_empty()) {
+                let page = if hidden.iter().any(|object| object.is_file()) { "/app/files" } else { "/app/bases" };
+                html.push_str(&format!(
+                    r#"<li class="day-more"><a href="{page}">{}</a></li>"#,
+                    language.format(i18n::DAY_MORE, &[("count", &hidden.len().to_string())]),
+                ));
+            }
+            html.push_str("</ul>");
+        }
+        if !group.is_empty() {
+            html.push_str(&format!(
+                r#"<ul class="bento note-edition" role="list" aria-labelledby="feed-day-{date}">"#
+            ));
+        }
         for note in group {
             let title = card_title(note);
             let space = space_path(note);
-            let clock = paris_clock(note.created_at);
-            let matches = &homonyms[&(title.clone(), space.clone(), paris_today(note.created_at), clock.clone())];
+            let clock = zone.clock(note.created_at);
+            let matches = &homonyms[&(title.clone(), space.clone(), zone.day(note.created_at), clock.clone())];
             let title = if matches.len() > 1 {
                 let key = (note.created_at, note.space.as_str(), note.id.as_str());
                 let rank = matches.binary_search(&key).expect("note in its homonym group") + 1;
@@ -2373,7 +2459,13 @@ fn note_feed_batch(
                 feed_link(note, &label, &description, &article),
             ));
         }
-        html.push_str("</ul>");
+        if !group.is_empty() {
+            html.push_str("</ul>");
+        }
+        html.push_str("</div>");
+    }
+    if more_days {
+        html.push_str(&format!(r#"<p><a class="btn quiet" href="/app/files">{}</a></p>"#, language.text(i18n::OLDER_FILES)));
     }
     if end < notes.len() {
         let (at, seq) = feed_position(notes[end - 1]);
@@ -2437,9 +2529,15 @@ pub async fn app_home(
     let notes: Vec<&arcula_core::Note> = everything.iter().copied()
         .filter(|note| view.shows(feed_group(&tree, note)))
         .collect();
+    crate::derive::prune(&app, &account, &state);
+    let arrivals: Vec<_> = crate::home::arrivals(&state, &account)
+        .into_iter()
+        .filter(|arrival| view.shows(space_group(&tree, arrival.space(), &[])))
+        .collect();
+    let zone = crate::home::Zone::from_headers(&headers);
 
     if query.fragment.as_deref() == Some("1") {
-        let batch = note_feed_batch(&tree, &notes, before, view, language);
+        let batch = note_feed_batch(&tree, &notes, &arrivals, before, view, language, &zone);
         let mut response = Html(format!(r#"<div data-feed-batch>{batch}</div>"#)).into_response();
         language.set_headers(response.headers_mut());
         return response;
@@ -2448,7 +2546,6 @@ pub async fn app_home(
     let stats = crate::stats::compute(&state, &account, None);
     let title = language.text(i18n::MY_MEMORY);
     let mut content = format!(r#"<div class="note-home-head"><h1>{title}</h1></div>"#);
-    content.push_str(&crate::derive::strip(&app, &state, &account, language.text(i18n::RECENT_FILES)));
     if everything.is_empty() && tree.total() == 0 {
         content.push_str(&format!(
             "<div class=\"empty\"><strong>{}</strong><p>{}</p><p><a class=\"btn\" href=\"/brancher\">{}</a></p></div>",
@@ -2458,7 +2555,8 @@ pub async fn app_home(
         ));
     } else {
         content.push_str(&format!(
-            r#"<section class="note-feed" aria-labelledby="notes-feed"><h2 id="notes-feed" tabindex="-1">{}</h2><p class="note-date-hint">{}</p>"#,
+            r#"<section class="note-feed" aria-labelledby="notes-feed" data-zone="{}"><h2 id="notes-feed" tabindex="-1">{}</h2><p class="note-date-hint">{}</p>"#,
+            escape(zone.name()),
             language.text(i18n::NOTES_FEED),
             language.text(i18n::NOTE_FEED_DATES),
         ));
@@ -2482,23 +2580,16 @@ pub async fn app_home(
                 language.text(i18n::NOTE_FEED_START),
             ));
         }
-        if notes.is_empty() && before.is_none() {
-            content.push_str(&format!(
-                "<div class=\"empty\">{}</div>",
-                language.text(i18n::NO_RECENT_NOTES)
-            ));
-        } else {
-            content.push_str(&format!(
-                r#"<div data-feed-batch>{}</div><p role="status" data-feed-status data-loaded="{}" data-skip="{}" data-end="{}" data-missing="{}" data-failed="{}"></p>"#,
-                note_feed_batch(&tree, &notes, before, view, language),
-                escape(language.text(i18n::NOTE_FEED_LOADED)),
-                escape(language.text(i18n::NOTE_FEED_SKIPPED)),
-                escape(language.text(i18n::NO_OLDER_NOTES)),
-                escape(language.text(i18n::NOTE_FEED_RESUME_MISSING)),
-                escape(language.text(i18n::NOTE_FEED_FAILED)),
-            ));
-            content.push_str(include_str!("note_feed.html"));
-        }
+        content.push_str(&format!(
+            r#"<div data-feed-batch>{}</div><p role="status" data-feed-status data-loaded="{}" data-skip="{}" data-end="{}" data-missing="{}" data-failed="{}"></p>"#,
+            note_feed_batch(&tree, &notes, &arrivals, before, view, language, &zone),
+            escape(language.text(i18n::NOTE_FEED_LOADED)),
+            escape(language.text(i18n::NOTE_FEED_SKIPPED)),
+            escape(language.text(i18n::NO_OLDER_NOTES)),
+            escape(language.text(i18n::NOTE_FEED_RESUME_MISSING)),
+            escape(language.text(i18n::NOTE_FEED_FAILED)),
+        ));
+        content.push_str(include_str!("note_feed.html"));
         content.push_str("</section>");
         content.push_str(&format!(
             "<div class=\"stats\"><div class=\"stat\"><span class=\"stat-ico c-coral\">{}</span><strong>{}</strong><span class=\"stat-lbl\">{}</span></div><div class=\"stat\"><span class=\"stat-ico c-blue\">{}</span><strong>{}</strong><span class=\"stat-lbl\">{}</span></div><div class=\"stat\"><span class=\"stat-ico c-green\">{}</span><strong>{}</strong><span class=\"stat-lbl\">{}</span></div><div class=\"stat\"><span class=\"stat-ico c-purple\">{}</span><strong>{}</strong><span class=\"stat-lbl\">{}</span></div></div>",

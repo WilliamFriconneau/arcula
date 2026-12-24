@@ -10,6 +10,7 @@ pub mod civil;
 pub mod cli;
 pub mod apps;
 mod dash_web;
+mod home;
 mod tutorial;
 pub mod dashboards;
 mod words;

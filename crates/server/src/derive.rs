@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: AGPL-3.0-only
-//! Derived data of the stored files: today, the thumbnails of the "recent files" strip.
+//! Derived data of the stored files: today, the thumbnails of the files shown on the home page.
 //!
 //! `accounts/<id>/derive.db` sits next to the account database, is encrypted with the same
 //! key and holds nothing that cannot be rebuilt from the journal and the blobs. A thumbnail
@@ -31,8 +31,6 @@ const MAX_THUMB: u64 = 1_000_000;
 const MAX_ADDRESS_SPACE: u64 = 1 << 30;
 const CPU_SECONDS: u64 = 10;
 const WALL: Duration = Duration::from_secs(15);
-/// Cards of the strip.
-const STRIP: usize = 8;
 
 /// One thumbnail at a time: the server is shared.
 static ONE_AT_A_TIME: Mutex<()> = Mutex::new(());
@@ -72,7 +70,7 @@ pub fn sniff(bytes: &[u8]) -> Option<Kind> {
 }
 
 /// The files of the account that its owner can read: what the home page may show.
-fn home_files<'a>(state: &'a State, account: &str) -> Vec<&'a FileRecord> {
+pub(crate) fn home_files<'a>(state: &'a State, account: &str) -> Vec<&'a FileRecord> {
     state
         .files
         .values()
@@ -407,38 +405,18 @@ pub async fn thumb(AppState(app): AppState<App>, headers: HeaderMap, UrlPath(id)
     response
 }
 
-/// The "recent files" strip of the home page; empty when there is nothing to show.
-pub(crate) fn strip(app: &App, state: &State, account: &str, title: &str) -> String {
-    prune(app, account, state);
-    let mut files = home_files(state, account);
-    if files.is_empty() {
-        return String::new();
-    }
-    files.sort_by_key(|f| std::cmp::Reverse((f.created_at, f.seq)));
-    let mut cards = String::new();
-    for file in files.into_iter().take(STRIP) {
-        let extension = file.name.rsplit_once('.').map(|(_, e)| e.to_uppercase()).unwrap_or_default();
-        let extension: String = extension.chars().take(5).collect();
-        let pictured = file.preview.is_some()
-            || (file.size <= MAX_SOURCE
-                && ["PNG", "JPG", "JPEG", "WEBP", "GIF", "PDF"].contains(&extension.as_str()));
-        let picture = if pictured {
-            format!(
-                r#"<img src="/app/thumb/{}?v={}" alt="" loading="lazy" decoding="async" width="160" height="100">"#,
-                crate::site::escape(&file.id),
-                crate::site::escape(source(file).get(..8).unwrap_or("")),
-            )
-        } else {
-            format!(r#"<span class="file-kind">{}</span>"#, crate::site::escape(&extension))
-        };
-        cards.push_str(&format!(
-            r#"<li><a href="/app/space/{}">{picture}<span class="file-name" title="{name}">{name}</span></a></li>"#,
-            crate::site::escape(&file.space),
-            name = crate::site::escape(&file.name),
-        ));
-    }
-    let title = crate::site::escape(title);
-    format!(r#"<section class="recent-files" aria-labelledby="recent-files"><h2 id="recent-files">{title}</h2><ul>{cards}</ul></section>"#)
+/// The thumbnail tag of a file that can have one.
+pub(crate) fn picture(file: &FileRecord, extension: &str) -> Option<String> {
+    let pictured = file.preview.is_some()
+        || (file.size <= MAX_SOURCE && ["PNG", "JPG", "JPEG", "WEBP", "GIF", "PDF"].contains(&extension));
+    pictured.then(|| {
+        format!(
+            r#"<img class="obj-visual{}" src="/app/thumb/{}?v={}" alt="" loading="lazy" decoding="async" width="160" height="100">"#,
+            if extension == "PDF" { " obj-top" } else { "" },
+            crate::site::escape(&file.id),
+            crate::site::escape(source(file).get(..8).unwrap_or("")),
+        )
+    })
 }
 
 #[cfg(test)]
