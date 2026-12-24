@@ -112,7 +112,7 @@ async fn a_folder_shows_everything_it_holds_and_nothing_of_others() {
     assert_eq!(status, StatusCode::NOT_FOUND, "{got}");
     // Removal asks first, and the request is refused without the token of the session.
     let (_, asked) = page(&app, &alice, &format!("/app/files/chalet?fichier={id}&retirer=1")).await;
-    assert!(asked.contains("/app/files/chalet/retirer") && asked.contains("name=\"csrf\""), "{asked}");
+    assert!(asked.contains("/app/files/chalet/retirer") && asked.contains("name=\"csrf\"") && asked.contains("pas effacé du serveur") | asked.contains("not erased from the server"), "{asked}");
     let remove = |session: String, token: &str| {
         axum::http::Request::post("/app/files/chalet/retirer")
             .header("cookie", session)
