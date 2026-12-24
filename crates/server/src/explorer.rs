@@ -334,11 +334,13 @@ pub(crate) async fn folder(
         }
     }
     order(&mut all, view.sort());
-    let body = render(&tree, &space, &view, all, language);
+    let switch = crate::codemap::offered(&app, &account)
+        .then(|| crate::codemap::switch(language, &format!("/app/explorer/{}", enc(&space)), false));
+    let body = render(&tree, &space, &view, all, switch.as_deref().unwrap_or(""), language);
     memory_page(language, tree.label(&space), &body)
 }
 
-fn render(tree: &TreeData, space: &str, view: &View, mut all: Vec<Item>, language: Language) -> String {
+fn render(tree: &TreeData, space: &str, view: &View, mut all: Vec<Item>, switch: &str, language: Language) -> String {
     let (list, sort) = (view.list(), view.sort());
     let needle = crate::dedup::fold(view.q.trim());
     if !needle.is_empty() {
@@ -391,6 +393,7 @@ fn render(tree: &TreeData, space: &str, view: &View, mut all: Vec<Item>, languag
         ));
     }
     out.push_str(&format!("<li><h1>{}</h1></li></ol></div>", escape(tree.label(space))));
+    out.push_str(switch);
 
     let search = language.text(i18n::XP_SEARCH);
     out.push_str(&format!(
@@ -516,6 +519,9 @@ const CSS: &str = r#"
   .xp-path li + li::before { content: "›"; margin-right: .25rem; color: var(--muted); }
   .xp-path li { display: flex; align-items: center; min-width: 0; overflow-wrap: anywhere; }
   .xp-path h1 { font-size: 1rem; margin: 0; }
+  .cm-switch { display: inline-flex; margin-top: .6rem; border: 1px solid var(--line); border-radius: 999px; overflow: hidden; }
+  .xp .cm-switch a { display: inline-flex; align-items: center; min-height: 42px; padding: 0 1rem; }
+  .xp .cm-switch a[aria-current] { background: var(--md-secondary-container); color: var(--md-on-primary-container); font-weight: 650; }
   .xp-tools { display: flex; align-items: center; gap: .5rem; margin-top: .6rem; }
   .xp-tools form { flex: 1; margin: 0; min-width: 0; }
   .xp-tools input[type=search] { width: 100%; box-sizing: border-box; min-height: 44px; margin: 0; }

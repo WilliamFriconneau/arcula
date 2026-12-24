@@ -1,0 +1,525 @@
+// SPDX-License-Identifier: AGPL-3.0-only
+// The page of the code map: search, functions, callers, source and map.
+// Code is only ever written as text nodes, never as markup.
+import {sourceTree, visibleTree, levelForZoom, autoNodes, autoLinks, displayLinks, tileBranches} from "./hierarchy.js"
+
+const app = document.getElementById("cm-app")
+const T = JSON.parse(app.dataset.labels)
+const root = app.closest(".cm")
+const fill = (label, values) => label.replace(/\{(\w+)\}/g, (_, key) => values[key])
+const counted = (n, one, many) => fill(n === 1 ? T[one] : T[many], {count:n})
+const narrow = matchMedia("(max-width: 899px)")
+
+function el(tag, attributes = {}, ...children) {
+  const node = document.createElement(tag)
+  for (const [key, value] of Object.entries(attributes)) {
+    if (key === "onclick") node.addEventListener("click", value)
+    else if (value !== false && value != null) node.setAttribute(key, value === true ? "" : value)
+  }
+  node.append(...children.flat().filter(c => c != null && c !== false))
+  return node
+}
+const SVG = "http://www.w3.org/2000/svg"
+function svg(tag, attributes = {}, ...children) {
+  const node = document.createElementNS(SVG, tag)
+  for (const [key, value] of Object.entries(attributes)) node.setAttribute(key, value)
+  node.append(...children)
+  return node
+}
+
+const fold = text => text.normalize("NFD").replace(/\p{M}/gu, "").toLowerCase()
+const bare = symbol => symbol.replace(/ \(line \d+\)$/, "")
+const basename = file => file.slice(file.lastIndexOf("/") + 1)
+
+let data, tree, functions, state = {file:"", symbol:"", map:false}, query = "", opened = new Set()
+let mapView
+
+function parseHash() {
+  const params = new URLSearchParams(location.hash.slice(1))
+  const file = params.get("f") || ""
+  state = {file: Object.hasOwn(data.files, file) ? file : "", symbol: params.get("s") || "", map: params.has("map")}
+  if (!state.file || !data.blocks[state.file].some(b => b[0] === state.symbol)) state.symbol = ""
+}
+function address(file, symbol, map) {
+  const params = new URLSearchParams()
+  if (file) params.set("f", file)
+  if (symbol) params.set("s", symbol)
+  if (map) params.set("map", "1")
+  const text = params.toString()
+  return text ? "#" + text : location.pathname + location.search
+}
+function go(file, symbol, map = false) {
+  history.pushState({inside:true}, "", address(file, symbol, map))
+  parseHash()
+  render()
+}
+
+function block(file, symbol) { return data.blocks[file].find(b => b[0] === symbol) }
+
+// The first line of the caller that names what it calls.
+function callLine(file, from, to) {
+  const lines = data.lines(file)
+  const found = from && block(file, from)
+  const name = bare(to).split(".").pop().replace(/[^\p{L}\p{N}_$]/gu, "").replace(/\$/g, "\\$&")
+  if (!name) return 0
+  const word = new RegExp("(^|[^\\p{L}\\p{N}_$])" + name + "($|[^\\p{L}\\p{N}_$])", "u")
+  const first = found ? found[1] : 1, last = found ? found[2] : lines.length
+  for (let n = first; n <= last; n++) {
+    if (word.test(lines[n - 1] || "") && !(found && n === found[1])) return n
+  }
+  return 0
+}
+
+function relations(file, symbol) {
+  const callers = [], callees = []
+  for (const [origin, from, dest, to, relation, confidence] of data.edges) {
+    if (relation !== "calls" && relation !== "uses") continue
+    const inferred = confidence === "INFERRED"
+    if (dest === file && to === symbol) callers.push({file:origin, symbol:from, relation, inferred, line:callLine(origin, from, to)})
+    if (origin === file && from === symbol && to) callees.push({file:dest, symbol:to, relation, inferred, line:callLine(origin, from, to)})
+  }
+  const order = (a, b) => a.inferred - b.inferred || a.file.localeCompare(b.file) || a.line - b.line
+  return {callers: callers.sort(order), callees: callees.sort(order)}
+}
+
+/* Lists ------------------------------------------------------------------ */
+
+function item(title, detail, current, onclick, inferred) {
+  return el("li", {}, el("button", {type:"button", class:"cm-item", "aria-current": current && "true", onclick},
+    el("span", {class:"cm-name"}, title), el("span", {class:"cm-detail"}, detail),
+    inferred && el("span", {class:"cm-badge"}, T.inferred)))
+}
+
+function searchResults(list) {
+  const needle = fold(query.trim())
+  const files = Object.keys(data.files).filter(f => fold(f).includes(needle))
+  const found = functions.filter(f => f.key.includes(needle))
+    .sort((a, b) => b.key.startsWith(needle) - a.key.startsWith(needle) || a.key.localeCompare(b.key))
+  if (!found.length && !files.length) return list.replaceChildren(el("p", {class:"cm-muted"}, T.noResult))
+  const shownFiles = files.slice(0, 20)
+  list.replaceChildren(
+    el("p", {class:"cm-muted"}, counted(found.length, "fn", "fns") + " · " + counted(files.length, "file", "files")),
+    el("ul", {},
+      found.slice(0, 60).map(f => item(bare(f.symbol), f.file + " · l. " + f.line,
+        f.file === state.file && f.symbol === state.symbol, () => go(f.file, f.symbol))),
+      shownFiles.map(file => item(basename(file), file, file === state.file && !state.symbol, () => go(file, "")))),
+    ...(found.length > 60 || files.length > 20 ? [el("p", {class:"cm-muted"}, T.more)] : []))
+}
+
+function fileTree(list) {
+  function branch(node) {
+    if (node.kind === "file") {
+      const n = data.blocks[node.file].length
+      return item(node.name, counted(n, "fn", "fns"), node.file === state.file, () => go(node.file, ""))
+    }
+    const open = opened.has(node.id) || (state.file && state.file.startsWith(node.id.replace(/^(group|folder):\/?/, "") + "/"))
+    const holder = el("ul", {})
+    const fillBranch = () => { if (!holder.childElementCount) holder.append(...node.children.map(branch)) }
+    const details = el("details", {open: !!open}, el("summary", {},
+      el("span", {class:"cm-name"}, node.name === "Root files" ? T.root : node.name),
+      el("span", {class:"cm-detail"}, counted(node.count, "file", "files"))), holder)
+    if (open) fillBranch()
+    details.addEventListener("toggle", () => {
+      if (details.open) { opened.add(node.id); fillBranch() } else opened.delete(node.id)
+    })
+    return el("li", {}, details)
+  }
+  list.replaceChildren(el("ul", {class:"cm-tree"}, tree.roots.map(branch)))
+}
+
+function renderList(list) {
+  if (query.trim()) searchResults(list)
+  else fileTree(list)
+}
+
+/* Source ------------------------------------------------------------------ */
+
+const KEYWORDS = new Set(("as async await break case catch class const continue def default defer do elif else enum export " +
+  "extends extension false final finally fn for from func function go guard if impl implements import in init interface is let " +
+  "loop match mod move mut new nil none null override package private protected protocol pub public raise ref return self " +
+  "static struct super switch this throw throws trait true try type use var void where while with yield " +
+  "False None True and not or pass lambda").split(" "))
+
+function highlighted(line, python) {
+  const out = []
+  const pattern = python
+    ? /(#.*$)|("(?:\\.|[^"\\])*"|'(?:\\.|[^'\\])*')|([\p{L}_][\p{L}\p{N}_]*)|(\d[\d_.]*)/gu
+    : /(\/\/.*$|^\s*\/?\*.*$)|("(?:\\.|[^"\\])*"|'(?:\\.|[^'\\])'|`(?:\\.|[^`\\])*`)|([\p{L}_][\p{L}\p{N}_]*)|(\d[\d_.]*)/gu
+  let last = 0
+  for (const match of line.matchAll(pattern)) {
+    const [text, comment, string, word, number] = match
+    const kind = comment ? "c" : string ? "s" : number ? "n" : word && KEYWORDS.has(word) ? "k" : ""
+    if (!kind) continue
+    if (match.index > last) out.push(line.slice(last, match.index))
+    out.push(el("span", {class:"cm-" + kind}, text))
+    last = match.index + text.length
+  }
+  out.push(line.slice(last))
+  return out
+}
+
+function source(file, symbol, focus) {
+  const lines = data.lines(file)
+  const found = symbol && block(file, symbol)
+  const python = file.endsWith(".py")
+  const code = el("ol", {class:"cm-code", tabindex:"0"}, lines.map((line, i) => {
+    const n = i + 1
+    const marked = found && n >= found[1] && n <= found[2]
+    return el("li", {class: found && n === found[1] ? "cm-def" : marked ? "cm-in" : null, "data-n": n},
+      el("code", {}, highlighted(line, python)))
+  }))
+  code.style.setProperty("--digits", String(lines.length).length)
+  const panel = el("section", {class:"cm-source", "aria-label": T.code}, el("h3", {}, file), code)
+  const line = focus || (found && found[1])
+  if (line) requestAnimationFrame(() => {
+    const target = code.children[line - 1]
+    if (target) code.scrollTop = target.offsetTop - code.offsetTop - code.clientHeight / 4
+  })
+  return panel
+}
+
+/* Function or file card --------------------------------------------------- */
+
+function relationList(title, rows, empty) {
+  return [el("h3", {}, title + " · " + rows.length),
+    rows.length ? el("ul", {class:"cm-links"}, rows.map(r => item(
+      r.symbol ? bare(r.symbol) : basename(r.file) + " (" + T.topLevel + ")",
+      r.file + (r.line ? " · " + (r.relation === "uses" ? T.use : T.call) + ", l. " + r.line : ""),
+      false, () => go(r.file, r.symbol), r.inferred)))
+    : el("p", {class:"cm-muted"}, empty)]
+}
+
+function fileLinks(file, outward) {
+  const found = new Map()
+  for (const [origin, , dest, , , confidence] of data.edges) {
+    const [here, there] = outward ? [origin, dest] : [dest, origin]
+    if (here !== file || there === file) continue
+    found.set(there, (found.get(there) ?? true) && confidence === "INFERRED")
+  }
+  return [...found].sort().map(([other, inferred]) => item(basename(other), other, false, () => go(other, ""), inferred))
+}
+
+function card() {
+  const {file, symbol} = state
+  const out = el("section", {class:"cm-card"})
+  let uses = false
+  if (symbol) {
+    const [, start, end, doc] = block(file, symbol)
+    const {callers, callees} = relations(file, symbol)
+    uses = [...callers, ...callees].some(r => r.inferred)
+    out.append(el("h2", {}, bare(symbol)),
+      el("p", {class:"cm-muted"}, file + " · " + fill(T.lines, {from:start, to:end})),
+      ...(doc ? [el("p", {class:"cm-doc"}, doc)] : []),
+      ...relationList(T.callers, callers, T.nobody),
+      ...relationList(T.callees, callees, T.nothing))
+  } else {
+    const used = fileLinks(file, false), using = fileLinks(file, true)
+    uses = true
+    out.append(el("h2", {}, basename(file)), el("p", {class:"cm-muted"}, file))
+    if (data.errors[file]) out.append(el("p", {class:"cm-muted"}, counted(1, "syntaxOne", "syntax")))
+    const list = data.blocks[file]
+    out.append(el("h3", {}, T.contains + " · " + list.length), list.length
+      ? el("ul", {class:"cm-links"}, list.map(([name, start]) => item(bare(name), "l. " + start, false, () => go(file, name))))
+      : el("p", {class:"cm-muted"}, T.nothing))
+    for (const [title, rows] of [[T.usedBy, used], [T.uses, using]]) {
+      if (rows.length) out.append(el("h3", {}, title + " · " + rows.length), el("ul", {class:"cm-links"}, rows))
+    }
+  }
+  if (uses) out.append(el("p", {class:"cm-note"}, T.inferredNote))
+  return out
+}
+
+/* Map --------------------------------------------------------------------- */
+
+// Split a name in lines that fit a width, at separators first.
+function wrap(text, width, max) {
+  const room = Math.max(1, Math.floor(width / 6.8))
+  if (text.length <= room + 3) return [text]
+  // Never cut a word: a name is split between its parts, and may spill a little.
+  const lines = [""]
+  for (const part of text.split(/(?<=[_\- /])|(?<=[a-z])(?=[A-Z])|(?=\.)/)) {
+    if (lines.at(-1).length + part.length > room && lines.at(-1)) lines.push("")
+    lines[lines.length - 1] += part
+  }
+  return lines.length <= max && lines.every(l => l.length <= room + 3) ? lines : null
+}
+
+function label(x, y, lines, cls) {
+  const group = svg("g", {class:"cm-label " + cls})
+  const width = Math.max(...lines.map(l => l.length)) * 6.8 + 10
+  group.append(svg("rect", {x:x - width / 2, y:y - 8, width, height:lines.length * 14 + 2, rx:7}))
+  lines.forEach((line, i) => {
+    const node = svg("text", {x, y:y + 4 + i * 14, "text-anchor":"middle"})
+    node.textContent = line
+    group.append(node)
+  })
+  return group
+}
+
+function createMap(holder, mini) {
+  const surface = svg("svg", {class:"cm-svg", role:"group", "aria-label":T.map})
+  holder.append(surface)
+  let zoom = 1, panX = 0, panY = 0, frame = 0
+  const overrides = new Map()
+  const reveal = file => {
+    for (let node = tree.nodes.get(file)?.parent; node; node = node.parent) overrides.set(node.id, true)
+  }
+  if (state.file) reveal(state.file)
+  let aim = !mini && state.file ? 2 : 0
+  // A collapsed folder keeps a readable share of the map beside an opened one.
+  const widen = (view, least) => {
+    view.weight = Math.max(view.weight, least)
+    view.children.forEach(child => widen(child, least))
+  }
+
+  function draw() {
+    frame = 0
+    const width = holder.clientWidth, height = holder.clientHeight
+    if (!width || !height) return
+    surface.setAttribute("viewBox", `0 0 ${width} ${height}`)
+    const level = mini ? 3 : levelForZoom(zoom * .8)
+    const target = mini ? 14 : autoNodes(width, height, zoom)
+    const shown = visibleTree(tree, level, overrides, data.edges, target)
+    const all = shown.roots.reduce((sum, view) => sum + view.weight, 0)
+    shown.roots.forEach(view => widen(view, all / 40))
+    const boxes = [], places = new Map(), titles = []
+    function place(view, x, y, w, h) {
+      if (view.open && view.children.length) {
+        const title = !view.item.file || view.item.kind === "file" ? 22 : 0
+        boxes.push({view, x:x + 3, y:y + 3, w:w - 6, h:h - 6})
+        if (w > 50 && h > 34) titles.push({view, x:x + w / 2, y:y + 14, w:w - 12})
+        tileBranches(view.children, x + 6, y + title, w - 12, h - title - 6, place)
+      } else places.set(view.item.id, {view, x:x + w / 2, y:y + h / 2, w, h})
+    }
+    const pad = 4
+    // The room under the drawing belongs to the zoom buttons.
+    const floor = mini ? pad : 52
+    tileBranches(shown.roots, pad * zoom + panX, pad * zoom + panY, (width - 2 * pad) * zoom, (height - pad - floor) * zoom, place)
+
+    const selected = state.file && shown.endpoint(state.file, state.symbol)?.item.id
+    // Opening the map on a selection: come close enough to read the names around it.
+    // Two passes: come closer, then centre, since a closer view opens more of the tree.
+    const found = aim && places.get(selected)
+    if (!found) aim = 0
+    else if (aim === 2) {
+      aim = 1
+      const factor = Math.min(3, Math.max(96 / found.w, 64 / found.h))
+      if (factor > 1) {
+        zoom = factor
+        return draw()
+      }
+    } else {
+      aim = 0
+      if (zoom > 1) {
+        panX += width / 2 - found.x
+        panY += height / 2 - found.y
+        return draw()
+      }
+    }
+    const layers = {boxes:svg("g"), links:svg("g", {class:"cm-wires"}), nodes:svg("g"), labels:svg("g")}
+    const openable = (node, view) => {
+      node.setAttribute("tabindex", "0")
+      node.setAttribute("role", "button")
+      const act = () => {
+        const it = view.item
+        if (it.kind === "symbol") go(it.file, it.symbol, true)
+        else if (it.kind === "file" && !view.open) go(it.file, "", true)
+        else { overrides.set(it.id, !view.open); schedule() }
+      }
+      node.addEventListener("click", () => { if (!moved) act() })
+      node.addEventListener("keydown", event => {
+        if (event.key === "Enter" || event.key === " ") { event.preventDefault(); act() }
+      })
+    }
+    for (const {view, x, y, w, h} of boxes) {
+      if (w < 2 || h < 2) continue
+      layers.boxes.append(svg("rect", {class:"cm-box cm-" + view.item.kind, x, y, width:w, height:h, rx:10}))
+    }
+    const near = new Set([selected])
+    const links = displayLinks([...shown.pairs.values()], mini ? "focus" : autoLinks(Object.keys(data.files).length), shown.visible.get(selected))
+    const extra = selected ? displayLinks([...shown.pairs.values()], "focus", shown.visible.get(selected)) : []
+    for (const link of new Set([...links, ...extra])) {
+      const a = places.get(link.source.item.id), b = places.get(link.target.item.id)
+      if (!a || !b) continue
+      const lit = link.source.item.id === selected || link.target.item.id === selected
+      if (lit) { near.add(link.source.item.id); near.add(link.target.item.id) }
+      const bend = .12
+      layers.links.append(svg("path", {
+        class:(link.confirmed ? "" : "cm-guess ") + (lit ? "cm-lit" : selected ? "cm-dim" : ""),
+        d:`M${a.x} ${a.y} Q${(a.x + b.x) / 2 - (b.y - a.y) * bend} ${(a.y + b.y) / 2 + (b.x - a.x) * bend} ${b.x} ${b.y}`}))
+    }
+    for (const {view, x, y, w, h} of places.values()) {
+      if (x + w / 2 < 0 || y + h / 2 < 0 || x - w / 2 > width || y - h / 2 > height) continue
+      const it = view.item
+      const radius = Math.max(3, Math.min(it.kind === "symbol" ? 6 : 14, w / 5, h / 6))
+      const name = it.name === "Root files" ? T.root : it.name
+      const node = svg("g", {class:"cm-node cm-" + it.kind + (it.id === selected ? " cm-selected" : "") +
+        (selected && !near.has(it.id) ? " cm-dim" : "")})
+      const hint = svg("title")
+      hint.textContent = it.file ? it.file + (it.symbol ? " · " + bare(it.symbol) : "") : name + " · " + counted(it.count, "file", "files")
+      node.append(hint, svg("rect", {class:"cm-hit", x:x - w / 2, y:y - h / 2, width:w, height:h}),
+        it.file ? svg("circle", {cx:x, cy:y - 8, r:radius})
+                : svg("rect", {class:"cm-folderdot", x:x - radius * 1.5, y:y - 8 - radius, width:radius * 3, height:radius * 2, rx:4}))
+      if (!mini) openable(node, view)
+      layers.nodes.append(node)
+      const wanted = !mini || near.has(it.id)
+      const lines = wanted && wrap(name, mini ? 110 : w - 6, 3)
+      if (lines && (mini || h > 24 + lines.length * 14)) layers.labels.append(label(x, y + radius + 2, lines, it.id === selected ? "cm-selected" : ""))
+    }
+    for (const {view, x, y, w} of titles) {
+      const name = view.item.name === "Root files" ? T.root : view.item.name
+      const lines = wrap(name, w, 1)
+      if (!lines) continue
+      const node = label(x, y, lines, "cm-title")
+      if (!mini) openable(node, view)
+      layers.labels.append(node)
+    }
+    surface.replaceChildren(layers.boxes, layers.links, layers.nodes, layers.labels)
+  }
+  const schedule = () => { frame ||= requestAnimationFrame(draw) }
+
+  let moved = false
+  if (!mini) {
+    const scale = (factor, x = holder.clientWidth / 2, y = holder.clientHeight / 2) => {
+      const next = Math.min(12, Math.max(1, zoom * factor))
+      panX = x - (x - panX) * next / zoom
+      panY = y - (y - panY) * next / zoom
+      zoom = next
+      if (zoom === 1) panX = panY = 0
+      schedule()
+    }
+    const pointers = new Map()
+    let spread = 0
+    const local = event => {
+      const bounds = surface.getBoundingClientRect()
+      return [event.clientX - bounds.left, event.clientY - bounds.top]
+    }
+    surface.addEventListener("wheel", event => {
+      event.preventDefault()
+      scale(Math.exp(-event.deltaY * .0015), ...local(event))
+    }, {passive:false})
+    surface.addEventListener("pointerdown", event => {
+      if (!pointers.size) moved = false
+      pointers.set(event.pointerId, local(event))
+      spread = 0
+    })
+    surface.addEventListener("pointermove", event => {
+      const before = pointers.get(event.pointerId)
+      if (!before) return
+      const now = local(event)
+      if (!moved && Math.hypot(now[0] - before[0], now[1] - before[1]) < 5) return
+      if (!moved) surface.setPointerCapture?.(event.pointerId)
+      moved = true
+      pointers.set(event.pointerId, now)
+      if (pointers.size === 1) {
+        panX += now[0] - before[0]
+        panY += now[1] - before[1]
+        schedule()
+      } else {
+        const [a, b] = [...pointers.values()]
+        const distance = Math.hypot(a[0] - b[0], a[1] - b[1])
+        if (spread) scale(distance / spread, (a[0] + b[0]) / 2, (a[1] + b[1]) / 2)
+        spread = distance
+      }
+    })
+    for (const type of ["pointerup", "pointercancel", "pointerleave"]) {
+      surface.addEventListener(type, event => { pointers.delete(event.pointerId); spread = 0 })
+    }
+    const button = (text, name, onclick) => el("button", {type:"button", class:"secondary small", "aria-label":name, title:name, onclick}, text)
+    holder.append(el("div", {class:"cm-zoom"},
+      button("+", T.zoomIn, () => scale(1.4)), button("−", T.zoomOut, () => scale(1 / 1.4)),
+      button(T.fit, T.fit, () => { zoom = 1; panX = panY = 0; overrides.clear(); schedule() })))
+  }
+  const observer = new ResizeObserver(schedule)
+  observer.observe(holder)
+  return {draw:schedule, reveal, stop:() => observer.disconnect()}
+}
+
+/* Page -------------------------------------------------------------------- */
+
+let left, list, search, center, right, legend
+
+function render() {
+  mapView?.stop()
+  mapView = null
+  const phone = narrow.matches
+  const chosen = !!state.file
+  app.className = "cm-app" + (chosen ? " cm-chosen" : "") + (state.map ? " cm-onmap" : "")
+  renderList(list)
+  center.replaceChildren()
+  right.replaceChildren()
+  const showMap = phone ? state.map : state.map || !chosen
+  const back = text => el("button", {type:"button", class:"cm-back", onclick:() => {
+    if (history.state?.inside) history.back()
+    else { history.replaceState(null, "", address("", "", false)); parseHash(); render() }
+  }}, "‹ " + text)
+
+  if (showMap) {
+    const holder = el("div", {class:"cm-map"})
+    if (phone || chosen) center.append(back(chosen ? bare(state.symbol) || basename(state.file) : T.results))
+    center.append(holder, legend)
+    mapView = createMap(holder, false)
+    mapView.draw()
+    if (!phone) {
+      if (chosen) right.append(card())
+      else right.append(el("div", {class:"cm-placeholder"}, el("h2", {}, T.choose), el("p", {}, T.chooseHint)))
+    }
+  } else if (chosen) {
+    if (phone) {
+      center.append(back(T.results), card(), source(state.file, state.symbol),
+        el("button", {type:"button", class:"secondary", onclick:() => go(state.file, state.symbol, true)}, T.seeMap))
+    } else {
+      const holder = el("div", {class:"cm-mini"})
+      const panel = card()
+      panel.append(el("h3", {}, T.onMap), holder,
+        el("button", {type:"button", class:"secondary small", onclick:() => go(state.file, state.symbol, true)}, T.seeMap))
+      center.append(panel)
+      right.append(source(state.file, state.symbol))
+      mapView = createMap(holder, true)
+      mapView.draw()
+    }
+  } else if (phone) {
+    center.append(el("button", {type:"button", class:"secondary", onclick:() => go("", "", true)}, T.seeMap))
+  }
+}
+
+function start(snapshot) {
+  data = snapshot
+  const cache = new Map()
+  data.lines = file => {
+    if (!cache.has(file)) cache.set(file, data.files[file].split("\n"))
+    return cache.get(file)
+  }
+  tree = sourceTree(data)
+  functions = []
+  for (const [file, blocks] of Object.entries(data.blocks)) {
+    for (const [symbol, line] of blocks) functions.push({file, symbol, line, key:fold(bare(symbol))})
+  }
+  search = el("input", {type:"search", placeholder:T.search, "aria-label":T.search, autocomplete:"off", spellcheck:"false"})
+  list = el("div", {class:"cm-list"})
+  search.addEventListener("input", () => { query = search.value; renderList(list) })
+  left = el("aside", {class:"cm-left"}, search, list)
+  center = el("div", {class:"cm-center"})
+  right = el("div", {class:"cm-right"})
+  legend = el("p", {class:"cm-legend"}, el("span", {class:"cm-solid"}, T.read), el("span", {class:"cm-dashed"}, T.inferred))
+  const unreadable = Object.keys(data.errors).length
+  app.replaceChildren(left, center, right)
+  if (unreadable) app.before(el("div", {class:"cm-notice"}, el("span", {}, counted(unreadable, "syntaxOne", "syntax"))))
+  parseHash()
+  render()
+  addEventListener("popstate", () => { parseHash(); render() })
+  narrow.addEventListener("change", render)
+  root.dataset.ready = "1"
+}
+
+const status = app.querySelector(".cm-status")
+const worker = new Worker(new URL("./worker.js", import.meta.url), {type:"module"})
+const failed = text => { status.textContent = text; status.classList.add("cm-failed"); worker.terminate() }
+worker.onerror = () => failed(T.failed)
+worker.onmessage = ({data:message}) => {
+  if (message.progress) status.textContent = fill(T.reading, {done:message.progress[0], total:message.progress[1]})
+  else if (message.stale) failed(T.stale)
+  else if (message.error) failed(T.failed + " " + message.error)
+  else { worker.terminate(); start(message.snapshot) }
+}
+worker.postMessage({url:new URL(app.dataset.source, location.href).href})
