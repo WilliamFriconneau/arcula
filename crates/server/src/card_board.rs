@@ -1,11 +1,12 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 //! Le tableau « Tâches » d'un coffre : un kanban d'office dans les tableaux de bord, sans fichier.
-//! La personne y déplace ses cartes (glisser, menu « Déplacer vers », pastille « fait ») ; les
-//! agents passent par les outils `card_*`.
+//! La personne y ajoute des cartes (« + Tâche ») et les déplace (glisser, menu « Déplacer vers »,
+//! pastille « fait ») ; les agents passent par les outils `card_*`. Au téléphone, une colonne à la
+//! fois, choisie par onglet ; sans JavaScript elles restent l'une sous l'autre.
 
 use std::collections::{BTreeMap, BTreeSet};
 
-use arcula_core::{Card, CardState, State, Store, Writer};
+use arcula_core::{Card, CardState, NewCard, State, Store, Writer};
 use axum::extract::{Form, Path, State as Ctx};
 use axum::http::{HeaderMap, StatusCode};
 use axum::response::{IntoResponse, Redirect, Response};
@@ -21,6 +22,9 @@ pub(crate) const BOARD_ID: &str = "taches";
 
 /// Le glisser ; sans lui, le menu et la pastille marchent par formulaire.
 const SCRIPT: &str = concat!("<script>", include_str!("card_board.js"), "</script>");
+
+/// Longueur du champ titre : même en lettres accentuées, elle tient dans la limite du stockage.
+const TITLE_LENGTH: usize = 150;
 
 /// Les cartes faites montrées, les plus récentes d'abord.
 const DONE_SHOWN: usize = 30;
@@ -106,6 +110,30 @@ pub(crate) fn tiles(store: &Store, state: &State, account: &str, language: Langu
     out
 }
 
+/// « + Tâche » : un formulaire replié ; le dossier ne se choisit que s'il y en a.
+fn add_form(state: &State, account: &str, root: &str, spaces: &BTreeSet<String>, csrf: &str, language: Language) -> String {
+    let folder = if spaces.len() < 2 {
+        String::new()
+    } else {
+        let mut folders: Vec<(String, &String)> =
+            spaces.iter().filter(|space| *space != root).map(|space| (name_of(state, account, space), space)).collect();
+        folders.sort();
+        let options: String = std::iter::once((name_of(state, account, root), root))
+            .chain(folders.iter().map(|(name, space)| (name.clone(), space.as_str())))
+            .map(|(name, space)| format!("<option value=\"{}\">{}</option>", escape(space), escape(&name)))
+            .collect();
+        format!("<label>{}<select name=\"folder\">{options}</select></label>", language.text(i18n::TASKS_COL_FOLDER))
+    };
+    format!(
+        "<details class=\"kadd\"><summary class=\"btn\">+ {}</summary><form method=\"post\" action=\"/app/dashboard/{}/{BOARD_ID}/ajouter\"><input type=\"hidden\" name=\"csrf\" value=\"{}\"><label>{}<input type=\"text\" name=\"title\" required maxlength=\"{TITLE_LENGTH}\" autocomplete=\"off\"></label>{folder}<button>{}</button></form></details>",
+        language.text(i18n::TASKS_ONE),
+        enc(root),
+        escape(csrf),
+        language.text(i18n::TASKS_COL_TITLE),
+        language.text(i18n::TASKS_ADD),
+    )
+}
+
 /// Où la carte peut aller : les colonnes montrées, sauf la sienne.
 fn controls(card: &Card, shown: &[CardState], language: Language) -> (String, String) {
     let title = escape(&card.title);
@@ -189,7 +217,7 @@ fn card_html(store: &Store, state: &State, account: &str, root: &str, card: &Car
 }
 
 /// La page du tableau d'un coffre ou d'un dossier. `None` : cet espace n'existe pas.
-pub(crate) fn page(store: &Store, account: &str, space: &str, headers: &HeaderMap, moved: Option<&str>) -> Option<Response> {
+pub(crate) fn page(store: &Store, account: &str, space: &str, headers: &HeaderMap, moved: Option<&str>, added: bool) -> Option<Response> {
     let state = store.state().ok()?;
     if !state.spaces.contains_key(&(account.to_string(), space.to_string())) || state.is_retired(account, space) {
         return None;
@@ -203,17 +231,32 @@ pub(crate) fn page(store: &Store, account: &str, space: &str, headers: &HeaderMa
         .filter(|card| spaces.contains(&card.space))
         .collect();
     let title = format!("{} · {}", language.text(i18n::TASKS), name_of(&state, account, space));
-    let mut body = format!(
-        "<p class=\"crumbs\"><a href=\"/app/dashboards\">{}</a> › {title}</p><h1>{title}</h1><div class=\"dgrid kanban\">",
-        language.text(i18n::DASHBOARDS),
-        title = escape(&title)
-    );
     // « À contrôler » ne sert qu'aux apps : la colonne n'apparaît que si elle a une carte.
     let shown: Vec<CardState> = COLUMNS
         .into_iter()
         .filter(|column| *column != CardState::AControler || cards.iter().any(|card| card.state == *column))
         .collect();
     let csrf = csrf_token(headers);
+    let moved = moved.and_then(|id| cards.iter().find(|card| card.id == id));
+    // L'onglet ouvert au téléphone : la colonne de la carte qu'on vient de toucher, sinon la première.
+    let current = moved.map_or(CardState::AFaire, |card| card.state);
+    let mut body = format!(
+        "<p class=\"crumbs\"><a href=\"/app/dashboards\">{}</a> › {title}</p><div class=\"khead\"><h1>{title}</h1>{}</div><div class=\"dgrid kanban\"><div class=\"kpick\" role=\"group\" aria-label=\"{}\">",
+        language.text(i18n::DASHBOARDS),
+        add_form(&state, account, space, &spaces, &csrf, language),
+        language.text(i18n::TASKS_COLUMN),
+        title = escape(&title)
+    );
+    for &column in &shown {
+        body.push_str(&format!(
+            "<button type=\"button\" data-state=\"{}\" aria-pressed=\"{}\">{} <span>{}</span></button>",
+            column.as_str(),
+            column == current,
+            language.text(column_label(column)),
+            cards.iter().filter(|card| card.state == column).count(),
+        ));
+    }
+    body.push_str("</div>");
     for &column in &shown {
         let mut held: Vec<&Card> = cards.iter().filter(|card| card.state == column).collect();
         if column == CardState::Fait {
@@ -226,7 +269,8 @@ pub(crate) fn page(store: &Store, account: &str, space: &str, headers: &HeaderMa
             held.truncate(DONE_SHOWN);
         }
         body.push_str(&format!(
-            "<section class=\"kcol\" data-state=\"{}\"><h2>{} <span class=\"muted\">{total}</span></h2><ul>",
+            "<section class=\"kcol{}\" data-state=\"{}\"><h2>{} <span class=\"muted\">{total}</span></h2><ul>",
+            if column == current { " on" } else { "" },
             column.as_str(),
             language.text(column_label(column))
         ));
@@ -239,10 +283,10 @@ pub(crate) fn page(store: &Store, account: &str, space: &str, headers: &HeaderMa
         body.push_str("</ul></section>");
     }
     body.push_str("</div>");
-    if let Some(card) = moved.and_then(|id| cards.iter().find(|card| card.id == id)) {
+    if let Some(card) = moved {
         body.push_str(&format!(
             "<p class=\"ksaid\" role=\"status\">{} : {} → {}</p>",
-            language.text(i18n::TASKS_MOVED),
+            language.text(if added { i18n::TASKS_ADDED } else { i18n::TASKS_MOVED }),
             escape(&card.title),
             language.text(column_label(card.state))
         ));
@@ -295,4 +339,53 @@ pub(crate) async fn move_card(
     }
     let card_id = enc(&card.id);
     Redirect::to(&format!("/app/dashboard/{}/{BOARD_ID}?carte={card_id}#c-{card_id}", enc(&space))).into_response()
+}
+
+#[derive(Deserialize)]
+pub struct AddForm {
+    #[serde(default)]
+    csrf: String,
+    title: String,
+    #[serde(default)]
+    folder: String,
+}
+
+/// Une carte ajoutée à la main depuis le tableau, dans son espace ou un de ses dossiers.
+pub(crate) async fn add_card(
+    Ctx(app): Ctx<App>,
+    headers: HeaderMap,
+    Path((space, id)): Path<(String, String)>,
+    Form(form): Form<AddForm>,
+) -> Response {
+    if !csrf_ok(&headers, &form.csrf) {
+        return (StatusCode::FORBIDDEN, "Session expirée : rechargez la page.").into_response();
+    }
+    let Some(account) = current_account(&app, &headers) else {
+        return Redirect::to("/").into_response();
+    };
+    if id != BOARD_ID {
+        return StatusCode::NOT_FOUND.into_response();
+    }
+    let Some(store) = app.memory(&account) else {
+        return StatusCode::SERVICE_UNAVAILABLE.into_response();
+    };
+    let Ok(state) = store.state() else {
+        return StatusCode::SERVICE_UNAVAILABLE.into_response();
+    };
+    let known = state.spaces.contains_key(&(account.clone(), space.clone())) && !state.is_retired(&account, &space);
+    let folder = if form.folder.is_empty() { &space } else { &form.folder };
+    if !known || !tree(&state, &account, &space).contains(folder) {
+        return StatusCode::NOT_FOUND.into_response();
+    }
+    let new = NewCard { space: folder, title: &form.title, ..NewCard::default() };
+    match store.card_add(&account, &new, &account, arcula_core::now()) {
+        Ok(card) => {
+            let card = enc(&card);
+            Redirect::to(&format!("/app/dashboard/{}/{BOARD_ID}?carte={card}&ajoutee=1#c-{card}", enc(&space))).into_response()
+        }
+        Err(arcula_core::Error::Invalid(_)) => {
+            (StatusCode::BAD_REQUEST, Language::negotiate(&headers).text(i18n::TASKS_BAD_TITLE)).into_response()
+        }
+        Err(_) => StatusCode::SERVICE_UNAVAILABLE.into_response(),
+    }
 }

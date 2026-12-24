@@ -4,6 +4,7 @@
 //! Scribe qui l'entoure, qui ne les sert que pour l'espace du fichier, avec les droits du
 //! compte connecté et les mêmes règles d'écriture que les assistants.
 
+use base64::Engine as _;
 use arcula_core::{Base, FileStatus, KeyAuth, RowStatus};
 use axum::extract::{Path, RawQuery, State};
 use axum::http::{header, HeaderMap, StatusCode};
@@ -139,7 +140,9 @@ pub async fn table_content(State(app): State<App>, headers: HeaderMap, Path((spa
     let columns: Vec<Value> = base.columns.iter().map(|c| json!({ "name": c.name, "label": crate::words::label(&c.name), "kind": c.kind, "required": c.required })).collect();
     // « < » échappé : un nom de colonne ne peut pas fermer la balise script.
     let meta = json!({ "columns": columns, "readonly": base.is_view }).to_string().replace('<', "\\u003c");
-    let html = TABLE.replace("@@lang@@", language.code());
+    // Page isolée : la police de l'app voyage avec elle, aucune requête possible.
+    let font = base64::engine::general_purpose::STANDARD.encode(include_bytes!("../assets/geist.woff2"));
+    let html = TABLE.replace("@@lang@@", language.code()).replace("@@font@@", &font);
     let mut response = isolated(html.replacen("<head>", &format!("<head>{CLIENT}<script>const TABLE={meta}</script>"), 1));
     language.set_headers(response.headers_mut());
     response

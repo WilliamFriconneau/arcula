@@ -94,4 +94,20 @@ async fn each_vault_has_its_task_board_with_the_cards_of_its_folders() {
         assert!(board.contains(&format!("id=\"c-{card}\" data-state=\"{to}\"")), "{to}: {board}");
         assert_eq!(board.contains("Bloquée : attend les graines"), blocked, "{to}: {board}");
     }
+
+    // « + Tâche » : ajout à la main, dans le coffre ou un de ses dossiers, et nulle part ailleurs.
+    let add = "/app/dashboard/chalet/taches/ajouter";
+    let (_, board) = get("/app/dashboard/chalet/taches").await;
+    assert!(board.contains(&format!("action=\"{add}\"")) && board.contains("<option value=\"potager\">Potager</option>"), "{board}");
+    assert!(board.contains("class=\"kpick\"") && board.contains("class=\"kcol on\" data-state=\"a_faire\""), "{board}");
+    assert_eq!(post(add, "csrf=x&title=Scier".to_string()).await, StatusCode::FORBIDDEN);
+    assert_eq!(post(add, "csrf=c&title=Scier&folder=cave".to_string()).await, StatusCode::NOT_FOUND);
+    assert_eq!(post(add, "csrf=c&title=++".to_string()).await, StatusCode::BAD_REQUEST);
+    assert_eq!(post("/app/dashboard/inconnu/taches/ajouter", "csrf=c&title=Scier".to_string()).await, StatusCode::NOT_FOUND);
+    assert!(!get("/app/dashboard/chalet/taches").await.1.contains("Scier"));
+    assert_eq!(post(add, "csrf=c&title=Scier+%3Cle%3E+bois&folder=potager".to_string()).await, StatusCode::SEE_OTHER);
+    assert_eq!(post(add, "csrf=c&title=Ranger".to_string()).await, StatusCode::SEE_OTHER);
+    let (_, board) = get("/app/dashboard/chalet/taches").await;
+    assert!(board.contains("Scier &lt;le&gt; bois") && board.contains("Ranger"), "{board}");
+    assert!(board.contains(">À faire <span>2</span></button>"), "{board}");
 }
