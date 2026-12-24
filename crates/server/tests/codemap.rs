@@ -93,8 +93,9 @@ async fn a_copy_of_code_is_read_by_its_owner_only() {
     assert_eq!(send(&app, request).await.status, StatusCode::OK);
 
     let copy = arcula_server::codemap::pack(&repository(&dir), "HEAD", "arrosage").unwrap();
-    assert_eq!(copy.files.keys().collect::<Vec<_>>(), ["src/lib.rs", "src/sonde.rs"]);
-    assert_eq!((copy.skipped.secret, copy.skipped.swift), (1, 1), "{:?}", copy.skipped);
+    // Swift is read like the other languages: `App.swift` is kept.
+    assert_eq!(copy.files.keys().collect::<Vec<_>>(), ["App.swift", "src/lib.rs", "src/sonde.rs"]);
+    assert_eq!(copy.skipped.secret, 1, "{:?}", copy.skipped);
 
     // Without any copy the explorer says nothing of the map.
     assert!(!get(&app, &alice, "/app/explorer/potager").await.body.contains("/carte\""));
@@ -115,12 +116,14 @@ async fn a_copy_of_code_is_read_by_its_owner_only() {
     assert_eq!(post(&app, &alice, relier, "csrf=c&name=arrosage").await.status, StatusCode::SEE_OTHER);
 
     let linked = get(&app, &alice, page).await;
-    assert!(linked.body.contains("id=\"cm-app\"") && linked.body.contains("Swift"), "{}", linked.body);
+    // Nothing is announced as unread any more, Swift included.
+    assert!(linked.body.contains("id=\"cm-app\"") && !linked.body.contains("Swift"), "{}", linked.body);
     assert!(linked.policy.contains("worker-src 'self'") && linked.policy.contains("'wasm-unsafe-eval'"), "{}", linked.policy);
     assert!(linked.policy.contains("frame-ancestors 'none'") && !linked.policy.contains("github"), "{}", linked.policy);
     let read = get(&app, &alice, data).await;
     assert_eq!(read.status, StatusCode::OK);
-    assert!(read.body.contains("mesurer") && !read.body.contains("ghp_") && !read.body.contains("dependance"), "{}", read.body);
+    assert!(read.body.contains("mesurer") && read.body.contains("ouvrir") && !read.body.contains("ghp_") &&
+        !read.body.contains("dependance"), "{}", read.body);
     assert!(read.cache.contains("no-store"), "{}", read.cache);
 
     // Another account, and no session: neither the map, nor the sources, nor the link.
@@ -138,7 +141,7 @@ async fn a_copy_of_code_is_read_by_its_owner_only() {
 
     // The vendored files, from this server, kept by the browser.
     let version = env!("CARGO_PKG_VERSION");
-    for (file, kind) in [("codemap.js", "javascript"), ("worker.js", "javascript"), ("toml/index.js", "javascript"), ("tree-sitter-rust.wasm", "wasm"), ("VERSIONS.md", "text")] {
+    for (file, kind) in [("codemap.js", "javascript"), ("worker.js", "javascript"), ("toml/index.js", "javascript"), ("tree-sitter-rust.wasm", "wasm"), ("tree-sitter-swift.wasm", "wasm"), ("VERSIONS.md", "text")] {
         let answer = get(&app, "", &format!("/codemap/{version}/{file}")).await;
         assert_eq!(answer.status, StatusCode::OK, "{file}");
         assert!(answer.kind.contains(kind) && answer.cache.contains("immutable"), "{file}: {} {}", answer.kind, answer.cache);

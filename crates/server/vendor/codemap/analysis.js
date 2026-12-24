@@ -6,7 +6,8 @@ const declarations = new Set([
   "method_definition","method_declaration","constructor_declaration","struct_declaration",
   "interface_declaration","type_spec","enum_declaration","type_alias_declaration",
   "function_item","struct_item","enum_item","trait_item","generator_function_declaration",
-  "record_declaration","mod_item","function_signature","method_signature"
+  "record_declaration","mod_item","function_signature","method_signature",
+  "protocol_declaration","protocol_function_declaration"
 ])
 const calls = new Set(["call","call_expression","method_invocation","invocation_expression",
   "new_expression","object_creation_expression"])
@@ -53,8 +54,13 @@ function inspect(root,lang) {
     }
     const variable = type==="variable_declarator" &&
       ["arrow_function","function_expression","class"].includes(field(node,"value")?.type)
+    // A Swift extension opens the scope of the type it extends and adds no block of
+    // its own: its members are the members of that type.
+    const extension = lang==="swift" && type==="class_declaration" &&
+      field(node,"name")?.type==="user_type"
+    if (extension) scope = field(node,"name").text
     let definition
-    if (declarations.has(type) || variable) {
+    if ((declarations.has(type) || variable) && !extension) {
       definition = field(node,"name")
       if (definition) {
         const start = node.startPosition.row+1
@@ -82,6 +88,11 @@ function inspect(root,lang) {
     let target
     if (calls.has(type)) {
       target = field(node,"function") || field(node,"constructor") || field(node,"name") || field(node,"type")
+      // Swift writes the called name as the first child: `ouvrir()` or `panier.ajouter()`.
+      if (!target && lang==="swift" && type==="call_expression") {
+        const callee = node.firstNamedChild
+        if (callee?.type==="simple_identifier" || callee?.type==="navigation_expression") target = callee
+      }
       if (target) {
         const object = field(node,"object")
         const name = ((object ? object.text+"." : "")+target.text).replace(/::<[^]*>/g,"")
@@ -92,7 +103,7 @@ function inspect(root,lang) {
       info.references.push({scope,name:node.text})
     }
     for (const child of node.namedChildren) {
-      if (child.id===definition?.id || (child.id===target?.id && child.type==="identifier")) continue
+      if (child.id===definition?.id || (child.id===target?.id && (child.type==="identifier" || lang==="swift"))) continue
       visit(child,scope,receiver)
     }
   }
@@ -164,13 +175,14 @@ function relationships(records) {
   }
   // Scribe: these languages have no file-level imports here. A call that names a
   // function declared once in the project is linked to it, marked as inferred.
-  const unfollowed = new Set(["rust","go","java","c-sharp"])
+  const unfollowed = new Set(["rust","go","java","c-sharp","swift"])
   const tops = new Map()
   for (const [file,info] of records) {
     if (!unfollowed.has(info.lang)) continue
     for (const [block] of info.blocks) {
       const name = block.replace(/ \(line \d+\)$/,"")
-      if (name.includes(".")) continue
+      // Swift calls name their type (`Panier.ajouter`), so typed members are indexed.
+      if (name.includes(".") && info.lang!=="swift") continue
       const key = info.lang+":"+name
       if (!tops.has(key)) tops.set(key,[])
       tops.get(key).push([file,block])
@@ -187,6 +199,8 @@ function relationships(records) {
       const qualifier = parts.at(-2).toLowerCase()
       hits = hits.filter(([file])=>moduleName(file)===qualifier)
     }
+    // A Swift member is written `Type.member`: look for that name in the whole project.
+    if (!hits.length) hits = tops.get(lang+":"+parts.slice(-2).join(".")) || []
     return hits.length===1 ? hits[0] : null
   }
   for (const [file,info] of records) {
@@ -235,7 +249,7 @@ function relationships(records) {
         if (found) { add(scope,file,found,"calls"); continue }
       }
       const binding = bindings.get(first)
-      if (!binding && call && unfollowed.has(info.lang) && !name.includes(".")) {
+      if (!binding && call && unfollowed.has(info.lang) && (!name.includes(".") || info.lang==="swift")) {
         if (first==="Self" && info.names.get(last)) { add(scope,file,last,"calls"); continue }
         const found = elsewhere(info.lang,parts)
         if (found) add(scope,found[0],found[1],"calls",true)

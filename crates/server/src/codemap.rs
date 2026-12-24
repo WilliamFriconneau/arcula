@@ -27,7 +27,7 @@ const MAX_FILES: usize = 5_000;
 const MAX_BYTES: usize = 64 * 1024 * 1024;
 const MAX_FILE: usize = 1024 * 1024;
 
-const LANGUAGES: [&str; 11] = ["py", "js", "jsx", "mjs", "ts", "mts", "cts", "tsx", "go", "java", "cs"];
+const LANGUAGES: [&str; 12] = ["py", "js", "jsx", "mjs", "ts", "mts", "cts", "tsx", "go", "java", "cs", "swift"];
 const RUST: &str = "rs";
 /// Folders of dependencies and build products, never copied.
 const IGNORED: [&str; 16] = [
@@ -38,9 +38,6 @@ const IGNORED: [&str; 16] = [
 /// What was left out of a copy, so that the page can say it.
 #[derive(Default, Serialize, Deserialize, Clone, Debug)]
 pub struct Skipped {
-    /// Swift sources: not read by the map yet.
-    #[serde(default)]
-    pub swift: usize,
     /// Files that look like they hold a secret.
     #[serde(default)]
     pub secret: usize,
@@ -70,7 +67,6 @@ pub struct Snapshot {
 #[derive(Clone, Copy, PartialEq, Debug)]
 enum Kind {
     Source,
-    Swift,
     Other,
 }
 
@@ -87,7 +83,6 @@ fn kind(path: &str) -> Kind {
         return Kind::Other;
     }
     match name.rsplit_once('.') {
-        Some((_, "swift")) => Kind::Swift,
         Some((_, extension)) if extension == RUST || LANGUAGES.contains(&extension) => Kind::Source,
         _ => Kind::Other,
     }
@@ -126,7 +121,6 @@ fn filtered(mut copy: Snapshot) -> Snapshot {
     for (path, text) in std::mem::take(&mut copy.files) {
         match kind(&path) {
             Kind::Other => {}
-            Kind::Swift => copy.skipped.swift += 1,
             Kind::Source if looks_secret(&text) => copy.skipped.secret += 1,
             Kind::Source if text.len() > MAX_FILE || kept.len() == MAX_FILES || bytes + text.len() > MAX_BYTES => {
                 copy.skipped.large += 1
@@ -186,9 +180,7 @@ pub fn pack(repository: &Path, revision: &str, name: &str) -> Result<Snapshot, S
         if path != "archview.toml" && kind == Kind::Other {
             continue;
         }
-        if kind == Kind::Swift {
-            copy.skipped.swift += 1;
-        } else if size.parse::<usize>().map_or(true, |size| size > MAX_FILE) {
+        if size.parse::<usize>().map_or(true, |size| size > MAX_FILE) {
             copy.skipped.large += 1;
         } else {
             wanted.push((id.to_string(), path.to_string()));
@@ -454,12 +446,6 @@ pub(crate) async fn page(
         Some(copy) => {
             let mut notices = String::new();
             let skipped = &copy.skipped;
-            if skipped.swift > 0 {
-                notices.push_str(&notice(
-                    language.text(i18n::CM_SWIFT),
-                    &count(language, skipped.swift, i18n::CM_SWIFT_ONE, i18n::CM_SWIFT_MANY),
-                ));
-            }
             if skipped.secret + skipped.large + skipped.unreadable > 0 {
                 let total = skipped.secret + skipped.large + skipped.unreadable;
                 notices.push_str(&notice(
@@ -471,7 +457,7 @@ pub(crate) async fn page(
                 out.push_str(&format!(
                     "{notices}<div class=\"cm-empty\"><h2>{}</h2><p>{}</p><a class=\"btn quiet\" href=\"{folder}\">{}</a></div>",
                     language.text(i18n::CM_NOTHING_READABLE),
-                    language.text(if skipped.swift > 0 { i18n::CM_ALL_SWIFT } else { i18n::CM_NO_SOURCE }),
+                    language.text(i18n::CM_NO_SOURCE),
                     language.text(i18n::CM_SEE_FILES)
                 ));
             } else {
@@ -588,6 +574,7 @@ fn asset(name: &str) -> Option<(&'static [u8], &'static str)> {
         "tree-sitter-java.wasm" => WASM,
         "tree-sitter-c-sharp.wasm" => WASM,
         "tree-sitter-rust.wasm" => WASM,
+        "tree-sitter-swift.wasm" => WASM,
         "toml/date.js" => JS,
         "toml/error.js" => JS,
         "toml/extract.js" => JS,
@@ -629,7 +616,7 @@ mod tests {
             assert_eq!(kind(path), Kind::Other, "{path}");
         }
         assert_eq!(kind("src/lib.rs"), Kind::Source);
-        assert_eq!(kind("App/Main.swift"), Kind::Swift);
+        assert_eq!(kind("App/Main.swift"), Kind::Source);
         let key = format!("-----BEGIN {}-----\n{}\n", concat!("PRIVATE ", "KEY"), "MIIEvQIBADANBgkqhkiG9w0BAQEFAASCBKcwggSj");
         assert!(looks_secret(&key));
         assert!(looks_secret(&format!("let t = \"ghp_{}\";", "a1B2c3D4e5F6g7H8i9J0")));

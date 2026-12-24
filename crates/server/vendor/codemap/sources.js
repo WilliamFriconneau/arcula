@@ -3,7 +3,7 @@ import {parse} from "./toml/index.js"
 const languages = {
   py:"python", js:"javascript", jsx:"javascript", mjs:"javascript",
   ts:"typescript", mts:"typescript", cts:"typescript", tsx:"tsx",
-  go:"go", java:"java", cs:"c-sharp", rs:"rust"
+  go:"go", java:"java", cs:"c-sharp", rs:"rust", swift:"swift"
 }
 const ignored = new Set(["node_modules","vendor","__pycache__","venv","env","dist",
   "build","coverage","target","out","bin","obj","site-packages","bower_components"])
