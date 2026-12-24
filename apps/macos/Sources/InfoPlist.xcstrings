@@ -1,0 +1,40 @@
+{
+  "sourceLanguage": "fr",
+  "strings": {
+    "NSMicrophoneUsageDescription": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Loculus Scribe records your voice in the meetings you choose, to turn it into a written note."
+          }
+        },
+        "fr": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Loculus Scribe enregistre votre voix pendant les réunions que vous choisissez, pour en faire une note écrite."
+          }
+        }
+      }
+    },
+    "NSAudioCaptureUsageDescription": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Loculus Scribe records the other people in the meetings you choose, to turn what they say into a written note."
+          }
+        },
+        "fr": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Loculus Scribe enregistre les autres personnes pendant les réunions que vous choisissez, pour en faire une note écrite."
+          }
+        }
+      }
+    }
+  },
+  "version": "1.0"
+}

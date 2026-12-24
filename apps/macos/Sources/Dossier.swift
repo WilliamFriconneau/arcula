@@ -13,6 +13,12 @@ struct NoteDuDossier: Decodable, Identifiable {
     let created_at: Double
     let path: String
     let audio: String?
+    /// Known once transcribed.
+    let duration: String?
+    /// Its audio is not transcribed yet.
+    let waiting: Bool
+    /// A meeting the app recorded.
+    let recording: Bool
 
     var id: String { path }
     var fichier: URL { URL(fileURLWithPath: path) }
@@ -38,7 +44,7 @@ final class Dossier: ObservableObject {
         panneau.canChooseDirectories = true
         panneau.canCreateDirectories = true
         panneau.allowsMultipleSelection = false
-        panneau.message = String(localized: "Chaque audio y sera copié avec sa note, sans serveur ni transcription.")
+        panneau.message = String(localized: "Chaque audio y deviendra une note écrite, transcrite sur ce Mac.")
         panneau.prompt = String(localized: "Choisir")
         guard panneau.runModal() == .OK else { return nil }
         return panneau.url?.path
@@ -58,6 +64,7 @@ final class Dossier: ObservableObject {
                 // Another folder was chosen meanwhile: its own answer comes.
                 guard dossier == Réglages.dossier else { return }
                 self.notes = lues
+                Vie.modèle.lire()
             }
         }
     }
@@ -96,13 +103,13 @@ final class Dossier: ObservableObject {
         Cœur.lireIci([NoteDuDossier].self) { scribe_folder_notes(dossier) }
     }
 
-    private nonisolated static func raison(_ code: Int32, _ titre: String) -> String? {
+    nonisolated static func raison(_ code: Int32, _ titre: String) -> String? {
         switch code {
         case 0: return nil
-        case 1: return String(localized: "« \(titre) » est vide : ce n'est pas un audio.")
-        case 4: return String(localized: "« \(titre) » n'a pas été gardé : le dossier est introuvable.")
-        case 5: return String(localized: "« \(titre) » n'a pas été gardé : le dossier est en lecture seule.")
-        default: return String(localized: "« \(titre) » n'a pas pu être lu ou copié. Vérifiez le fichier et la place sur le disque.")
+        case 1: return String(localized: "« \(titre) » est vide : ce n’est pas un audio.")
+        case 4: return String(localized: "« \(titre) » n’a pas été gardé : le dossier est introuvable.")
+        case 5: return String(localized: "« \(titre) » n’a pas été gardé : le dossier est en lecture seule.")
+        default: return String(localized: "« \(titre) » n’a pas pu être lu ou copié. Vérifiez le fichier et la place sur le disque.")
         }
     }
 }
@@ -111,11 +118,18 @@ final class Dossier: ObservableObject {
 /// a right click gives the rest.
 struct DossierView: View {
     @EnvironmentObject private var dossier: Dossier
+    @EnvironmentObject private var modèle: Modèle
     @AppStorage(Réglages.dossierMarkdown) private var chemin = ""
 
     var body: some View {
         contenu
             .frame(maxWidth: .infinity, maxHeight: .infinity)
+            .safeAreaInset(edge: .top, spacing: 0) {
+                VStack(spacing: 0) {
+                    BandeauRéunion()
+                    if dossier.notes?.contains(where: { $0.waiting && $0.audio != nil }) == true { BandeauModèle() }
+                }
+            }
             .toolbar {
                 ToolbarItemGroup(placement: .primaryAction) {
                     if dossier.enCours > 0 {
@@ -126,15 +140,14 @@ struct DossierView: View {
                     }
                     .help("Ouvrir le dossier dans le Finder")
                     .disabled(dossier.notes == nil)
-                    if dossier.notes?.isEmpty == false {
-                        // The microphone's button comes beside this one.
+                    if audios?.isEmpty == false {
                         Button("Choisir un fichier…", systemImage: "plus") { déposer() }
                             .help("Choisir un fichier audio")
                     }
                 }
             }
             .modifier(Dépôt(actif: dossier.notes != nil) { dossier.garder($0) })
-            .alert("Un fichier n'a pas été pris", isPresented: échoué) {
+            .alert("Un fichier n’a pas été pris", isPresented: échoué) {
                 Button("OK", role: .cancel) {}
             } message: {
                 Text(dossier.échec ?? "")
@@ -149,9 +162,9 @@ struct DossierView: View {
 
     @ViewBuilder
     private var contenu: some View {
-        if let notes = dossier.notes {
+        if let notes = audios {
             if notes.isEmpty {
-                ChoisirUnFichier(suite: String(localized: "L'audio sera rangé dans « \(nom) » avec une note à compléter, sans transcription.")) { déposer() }
+                ChoisirUnFichier(suite: String(localized: "Scribe en fera une note écrite dans « \(nom) », sans rien envoyer hors de ce Mac.")) { déposer() }
             } else {
                 liste(notes)
             }
@@ -163,7 +176,7 @@ struct DossierView: View {
                     Image(systemName: "questionmark.folder")
                 }
             } description: {
-                Text("« \(nom) » a été déplacé, ou son disque n'est pas branché. Scribe n'y a rien supprimé.")
+                Text("« \(nom) » a été déplacé, ou son disque n’est pas branché. Scribe n’y a rien supprimé.")
             } actions: {
                 Button("Réessayer") { dossier.rafraîchir() }
                 Button("Choisir un autre dossier…") {
@@ -173,32 +186,19 @@ struct DossierView: View {
         }
     }
 
+    /// The meetings have their own page.
+    private var audios: [NoteDuDossier]? { dossier.notes?.filter { !$0.recording } }
+
     private func liste(_ notes: [NoteDuDossier]) -> some View {
         List(notes, selection: $dossier.choix) { note in
-            HStack(spacing: 10) {
-                VStack(alignment: .leading, spacing: 2) {
-                    Text(note.title).lineLimit(1).truncationMode(.middle)
-                    HStack(spacing: 8) {
-                        Text(note.date, format: .dateTime.day().month().year().hour().minute())
-                        if note.audio == nil {
-                            Label("Audio absent", systemImage: "speaker.slash")
-                        }
-                    }
-                    .font(.callout)
-                    .foregroundStyle(.secondary)
-                }
-                Spacer(minLength: 8)
-                Button("Ouvrir la note") { dossier.ouvrir(note.fichier) }
-                    .accessibilityLabel("Ouvrir la note de \(note.title)")
-            }
-            .padding(.vertical, 2)
+            LigneNote(note: note)
         }
         .contextMenu(forSelectionType: NoteDuDossier.ID.self) { ids in
             let visées = notes.filter { ids.contains($0.id) }
             if !visées.isEmpty {
                 Button("Ouvrir la note") { visées.forEach { dossier.ouvrir($0.fichier) } }
                 if visées.count == 1, let audio = visées[0].audio {
-                    Button("Écouter l'audio") { dossier.ouvrir(URL(fileURLWithPath: audio)) }
+                    Button("Écouter l’audio") { dossier.ouvrir(URL(fileURLWithPath: audio)) }
                 }
                 Divider()
                 Button("Afficher dans le Finder") {
@@ -221,5 +221,50 @@ struct DossierView: View {
     private func déposer() {
         let audios = Audio.choisir()
         if !audios.isEmpty { dossier.garder(audios) }
+    }
+}
+
+/// One note of the folder: its name, where it stands, and how to open it.
+struct LigneNote: View {
+    let note: NoteDuDossier
+    @EnvironmentObject private var dossier: Dossier
+    @EnvironmentObject private var modèle: Modèle
+
+    var body: some View {
+        HStack(spacing: 10) {
+            VStack(alignment: .leading, spacing: 2) {
+                Text(note.title).lineLimit(1).truncationMode(.middle)
+                HStack(spacing: 8) {
+                    Text(note.date, format: .dateTime.day().month().year().hour().minute())
+                    if let durée = note.duration { Text(durée) }
+                    état(de: note)
+                }
+                .font(.callout)
+                .foregroundStyle(.secondary)
+            }
+            Spacer(minLength: 8)
+            if modèle.ratées.contains(note.id) {
+                Button("Réessayer") { modèle.réessayer(note.id) }
+            }
+            Button("Ouvrir la note") { dossier.ouvrir(note.fichier) }
+                .accessibilityLabel("Ouvrir la note de \(note.title)")
+        }
+        .padding(.vertical, 2)
+    }
+
+    @ViewBuilder
+    private func état(de note: NoteDuDossier) -> some View {
+        if note.waiting {
+            if note.audio == nil {
+                Label("Audio absent", systemImage: "speaker.slash")
+            } else if modèle.lue == note.id {
+                Text("Transcription : \(modèle.avancée) %")
+            } else if modèle.ratées.contains(note.id) {
+                Label("Transcription impossible", systemImage: "exclamationmark.triangle.fill")
+                    .symbolRenderingMode(.multicolor)
+            } else {
+                Text("En attente de transcription")
+            }
+        }
     }
 }

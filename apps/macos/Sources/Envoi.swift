@@ -14,6 +14,7 @@ struct Fichier: Decodable, Identifiable, Equatable {
     }
 
     let id: String
+    let title: String
     let source_name: String
     let state: État
     let reason: String
@@ -21,9 +22,16 @@ struct Fichier: Decodable, Identifiable, Equatable {
     let progress: Double
     let sent_at: Double
     let note: String?
+    /// The app's own recording: it has no original elsewhere. Absent for
+    /// what the person deposited.
+    let recording: Bool?
 
     /// It has not left this Mac yet.
     var attend: Bool { [.waiting, .sending, .refused].contains(state) }
+
+    /// The line's name: the person's own file name, or the recording's
+    /// readable title.
+    var nom: String { recording == true ? title : source_name }
 }
 
 /// Where it stands, in words: on its line, and said when it changes.
@@ -35,11 +43,11 @@ extension Fichier {
         case .waiting:
             switch reason {
             case "unreachable":
-                return String(localized: "En attente : le serveur ne répond pas. L'envoi reprendra tout seul.")
+                return String(localized: "En attente : le serveur ne répond pas. L’envoi reprendra tout seul.")
             case "server":
-                return String(localized: "En attente : le serveur a un problème. L'envoi reprendra tout seul.")
+                return String(localized: "En attente : le serveur a un problème. L’envoi reprendra tout seul.")
             default:
-                return String(localized: "En attente d'envoi")
+                return String(localized: "En attente d’envoi")
             }
         case .refused:
             switch reason {
@@ -52,9 +60,9 @@ extension Fichier {
             case "unreadable":
                 return String(localized: "Illisible : la copie gardée sur ce Mac est abîmée. Supprimez-la, puis déposez le fichier de nouveau.")
             case "local":
-                return String(localized: "En attente : ce Mac n'a plus la place d'écrire. Libérez de l'espace, puis réessayez.")
+                return String(localized: "En attente : ce Mac n’a plus la place d’écrire. Libérez de l’espace, puis réessayez.")
             default:
-                return String(localized: "Le serveur n'a pas pu prendre ce fichier. L'envoi reprendra tout seul.")
+                return String(localized: "Le serveur n’a pas pu prendre ce fichier. L’envoi reprendra tout seul.")
             }
         case .transcribing:
             return Date().timeIntervalSince1970 - sent_at < 30 * 60
@@ -69,7 +77,7 @@ extension Fichier {
             case "forgotten":
                 return String(localized: "Le serveur ne retrouve plus cet envoi. Déposez le fichier de nouveau.")
             default:
-                return String(localized: "Pas de note : le serveur n'a pas pu transcrire ce fichier. Vérifiez qu'il s'écoute bien, puis déposez-le de nouveau.")
+                return String(localized: "Pas de note : le serveur n’a pas pu transcrire ce fichier. Vérifiez qu’il s’écoute bien, puis déposez-le de nouveau.")
             }
         }
     }
@@ -134,8 +142,8 @@ final class Envoi: ObservableObject {
                     let titre = url.deletingPathExtension().lastPathComponent
                     switch scribe_keep_audio(outbox, url.path, titre) {
                     case 0: return nil
-                    case 1: return String(localized: "« \(titre) » est vide : ce n'est pas un audio.")
-                    default: return String(localized: "« \(titre) » n'a pas pu être lu ou copié. Vérifiez le fichier et la place sur le disque.")
+                    case 1: return String(localized: "« \(titre) » est vide : ce n’est pas un audio.")
+                    default: return String(localized: "« \(titre) » n’a pas pu être lu ou copié. Vérifiez le fichier et la place sur le disque.")
                     }
                 }
             }.value
@@ -148,7 +156,7 @@ final class Envoi: ObservableObject {
     func retirer(_ fichier: Fichier) {
         let outbox = Endroit.outbox
         if scribe_outbox_remove(outbox, fichier.id) != 0 {
-            échec = String(localized: "« \(fichier.source_name) » n'a pas pu être retiré.")
+            échec = String(localized: "« \(fichier.nom) » n’a pas pu être retiré.")
         }
         rafraîchir()
     }
@@ -210,7 +218,7 @@ final class Envoi: ObservableObject {
     private func annoncer(_ lus: [Fichier]) {
         let finis = lus.filter { [.ready, .failed, .refused].contains($0.state) }
         for fichier in finis where dit != nil && dit?[fichier.id] != fichier.explication {
-            Annonce.dire("\(fichier.source_name). \(fichier.explication)")
+            Annonce.dire("\(fichier.nom). \(fichier.explication)")
         }
         var suite = (dit ?? [:]).filter { ancien in lus.contains { $0.id == ancien.key } }
         for fichier in finis { suite[fichier.id] = fichier.explication }
@@ -306,10 +314,10 @@ struct ServeurView: View {
 
     var body: some View {
         Group {
-            if envoi.fichiers.isEmpty {
-                ChoisirUnFichier(suite: String(localized: "Scribe en fera une note écrite, que vous pourrez ouvrir ici dès qu'elle est prête."), principale: !session.finie) { choisir() }
+            if audios.isEmpty {
+                ChoisirUnFichier(suite: String(localized: "Scribe en fera une note écrite, que vous pourrez ouvrir ici dès qu’elle est prête."), principale: !session.finie) { choisir() }
             } else {
-                List(envoi.fichiers, selection: $envoi.choix) { fichier in
+                List(audios, selection: $envoi.choix) { fichier in
                     LigneFichier(fichier: fichier, supprimer: { retirer([fichier]) })
                 }
                 .contextMenu(forSelectionType: Fichier.ID.self) { ids in
@@ -323,31 +331,39 @@ struct ServeurView: View {
         // The bar below the title, not above the words in the middle.
         .frame(maxWidth: .infinity, maxHeight: .infinity)
         .safeAreaInset(edge: .top, spacing: 0) {
-            if session.finie { expirée }
+            VStack(spacing: 0) {
+                BandeauRéunion()
+                if session.finie { expirée }
+            }
         }
         .toolbar {
-            if !envoi.fichiers.isEmpty {
-                // The microphone's button comes beside this one.
-                ToolbarItem(placement: .primaryAction) {
+            if !audios.isEmpty {
+                ToolbarItemGroup(placement: .primaryAction) {
                     Button("Choisir un fichier…", systemImage: "plus") { choisir() }
                         .help("Choisir un fichier audio")
                 }
             }
         }
         .modifier(Dépôt { envoi.garder($0) })
-        .alert("Un fichier n'a pas été pris", isPresented: échoué) {
+        .alert("Un fichier n’a pas été pris", isPresented: échoué) {
             Button("OK", role: .cancel) {}
         } message: {
             Text(envoi.échec ?? "")
         }
-        .confirmationDialog("Supprimer l'envoi ?", isPresented: suppression, presenting: àSupprimer) { fichiers in
+        .confirmationDialog("Supprimer l’envoi ?", isPresented: suppression, presenting: àSupprimer) { fichiers in
             Button("Supprimer", role: .destructive) { fichiers.forEach(envoi.retirer) }
             Button("Annuler", role: .cancel) {}
         } message: { fichiers in
-            if fichiers.count == 1 {
-                Text("« \(fichiers[0].source_name) » ne partira pas. Votre fichier d'origine n'est pas touché.")
+            // A recording has no original elsewhere: removing it loses it,
+            // and it must be said, not implied.
+            if fichiers.count == 1, fichiers[0].recording == true {
+                Text("« \(fichiers[0].nom) » n’existe pas ailleurs : il sera perdu. Le serveur ne l’a pas encore pris.")
+            } else if fichiers.count == 1 {
+                Text("« \(fichiers[0].nom) » ne partira pas. Votre fichier d’origine n’est pas touché.")
+            } else if fichiers.contains(where: { $0.recording == true }) {
+                Text("Ces envois ne partiront pas : \(fichiers.count). Ceux enregistrés avec le micro n’existent pas ailleurs : ils seront perdus.")
             } else {
-                Text("Ces fichiers ne partiront pas : \(fichiers.count). Vos fichiers d'origine ne sont pas touchés.")
+                Text("Ces fichiers ne partiront pas : \(fichiers.count). Vos fichiers d’origine ne sont pas touchés.")
             }
         }
         .sheet(isPresented: $reconnexion) {
@@ -358,6 +374,9 @@ struct ServeurView: View {
         }
         .onAppear { envoi.relancer() }
     }
+
+    /// The meetings have their own page.
+    private var audios: [Fichier] { envoi.fichiers.filter { $0.recording != true } }
 
     /// The access ended: the only thing to do, above what waits.
     private var expirée: some View {
@@ -406,7 +425,7 @@ struct ServeurView: View {
         if fichiers.contains(where: \.attend) {
             Button("Envoyer maintenant") { envoi.relancer() }
                 .disabled(envoi.enCours)
-            Button("Supprimer l'envoi…", role: .destructive) { retirer(fichiers) }
+            Button("Supprimer l’envoi…", role: .destructive) { retirer(fichiers) }
                 .disabled(fichiers.allSatisfy { $0.state == .sending })
         } else if !fichiers.isEmpty {
             Button("Retirer de la liste") { retirer(fichiers) }
@@ -445,7 +464,7 @@ struct LigneFichier: View {
             symbole
                 .frame(width: 18)
             VStack(alignment: .leading, spacing: 3) {
-                Text(fichier.source_name)
+                Text(fichier.nom)
                     .lineLimit(1)
                     .truncationMode(.middle)
                 Text(fichier.explication)
@@ -485,7 +504,7 @@ struct LigneFichier: View {
         switch (fichier.state, fichier.reason) {
         case (.ready, _):
             Button("Ouvrir la note") { envoi.ouvrir(fichier) }
-                .accessibilityLabel("Ouvrir la note de \(fichier.source_name)")
+                .accessibilityLabel("Ouvrir la note de \(fichier.nom)")
                 .accessibilityIdentifier("ouvrir-la-note")
         case (.refused, "dictation_only"):
             if let page = session.accès?.page("/voice") {
@@ -493,14 +512,14 @@ struct LigneFichier: View {
             }
         case (.refused, "too_large"), (.refused, "unreadable"):
             Button("Supprimer…", action: supprimer)
-                .accessibilityLabel("Supprimer l'envoi de \(fichier.source_name)")
+                .accessibilityLabel("Supprimer l’envoi de \(fichier.nom)")
         case (.failed, _):
             Button("Retirer", action: supprimer)
-                .accessibilityLabel("Retirer \(fichier.source_name) de la liste")
+                .accessibilityLabel("Retirer \(fichier.nom) de la liste")
         case (.waiting, let raison) where !raison.isEmpty && !session.finie, (.refused, let raison) where !session.finie && raison != "unauthorized":
             Button("Réessayer") { envoi.relancer() }
                 .disabled(envoi.enCours)
-                .accessibilityLabel("Réessayer l'envoi de \(fichier.source_name)")
+                .accessibilityLabel("Réessayer l’envoi de \(fichier.nom)")
         default:
             EmptyView()
         }

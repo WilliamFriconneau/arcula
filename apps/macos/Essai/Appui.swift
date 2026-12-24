@@ -2,13 +2,14 @@
 // What the trials share: the app in a language and an appearance, the words
 // on its buttons, the system's panels, and the screens to keep.
 
+import AppKit
 import XCTest
 
 @MainActor
 class Essai: XCTestCase {
     private(set) var app: XCUIApplication!
     private var anglais = false
-    private var suffixe = ""
+    private(set) var suffixe = ""
 
     override func setUp() async throws {
         continueAfterFailure = false
@@ -30,7 +31,7 @@ class Essai: XCTestCase {
         ]
         // The next launches of the same trial keep what this one leaves.
         let habituels = app.launchArguments
-        app.launchArguments.append("-comme-neuve")
+        app.launchArguments.append(contentsOf: ["-comme-neuve", "YES"])
         app.launch()
         app.launchArguments = habituels
     }
@@ -38,7 +39,7 @@ class Essai: XCTestCase {
     /// The sheet for another server, with the trial's address in it; its key
     /// is still to type.
     func ouvrirUnAutreServeur() throws -> XCUIElement {
-        let autre = bouton("Saisir l'adresse…", "Enter Address…")
+        let autre = bouton("Saisir l’adresse…", "Enter Address…")
         attendre(autre)
         cliquer(autre)
         let clé = app.secureTextFields.firstMatch
@@ -69,6 +70,34 @@ class Essai: XCTestCase {
         app.launchEnvironment["SCRIBE_FICHIERS_MONTRES"] = nil
     }
 
+    /// From now on, `voix` in place of the microphone and of the call
+    /// (`refus`: the microphone the person said no to).
+    func factice(_ mode: String = "1", voix: String? = nil, modèle: String? = nil) {
+        app.launchEnvironment["SCRIBE_FAKE_MIC"] = mode
+        app.launchEnvironment["SCRIBE_FAKE_VOICE"] = voix
+        app.launchEnvironment["SCRIBE_FAKE_MODEL"] = modèle
+        app.launchEnvironment["SCRIBE_FAKE_CALL"] = Self.tableau
+        tient(nil)
+    }
+
+    private static let tableau = "dev.scribe.essai.appel"
+
+    /// The app that holds the microphone, by its identifier.
+    func tient(_ identifiant: String?) {
+        let tableau = NSPasteboard(name: .init(Self.tableau))
+        tableau.clearContents()
+        tableau.setString(identifiant ?? "", forType: .string)
+    }
+
+    /// The whole screen: the menu bar's own menu is in no window.
+    func captureÉcran(_ nom: String) {
+        usleep(600_000)
+        let image = XCTAttachment(screenshot: XCUIScreen.main.screenshot())
+        image.name = "\(suffixe)-\(nom)"
+        image.lifetime = .keepAlways
+        add(image)
+    }
+
     func mot(_ français: String, _ anglaisMot: String) -> String {
         anglais ? anglaisMot : français
     }
@@ -80,10 +109,23 @@ class Essai: XCTestCase {
     }
 
     func attendre(_ élément: XCUIElement, _ secondes: TimeInterval = 20, _ ligne: UInt = #line) {
-        if !élément.waitForExistence(timeout: secondes) {
+        if !élément.waitForExistence(timeout: secondes),
+           !(refuserLeMicro() && élément.waitForExistence(timeout: secondes))
+        {
             capture("echec")
             XCTFail("absent : \(élément)", line: ligne)
         }
+    }
+
+    /// macOS 27 may ask for the microphone while the app only reads back its
+    /// own recordings, and the question covers the app. It is refused, never
+    /// granted: the trials use a pretend microphone.
+    @discardableResult
+    func refuserLeMicro() -> Bool {
+        let refus = XCUIApplication(bundleIdentifier: "com.apple.UserNotificationCenter").buttons["Don’t Allow"]
+        guard refus.waitForExistence(timeout: 2) else { return false }
+        refus.click()
+        return true
     }
 
     func texte(_ morceau: String) -> XCUIElement {
@@ -106,6 +148,7 @@ class Essai: XCTestCase {
         attendre(élément)
         let limite = Date().addingTimeInterval(5)
         while !élément.isHittable, Date() < limite { usleep(100_000) }
+        if !élément.isHittable { refuserLeMicro() }
         usleep(400_000)
         élément.click()
     }
