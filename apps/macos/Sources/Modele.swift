@@ -165,7 +165,10 @@ struct BandeauModèle: View {
                 HStack(spacing: 12) {
                     Label("Pour transcrire sur ce Mac, Scribe télécharge une fois son modèle de reconnaissance de la parole : \(Modèle.taille), depuis Hugging Face. Vos audios restent sur ce Mac.", systemImage: "text.bubble")
                         .fixedSize(horizontal: false, vertical: true)
-                    Spacer()
+                        // With no floor on the width, the smallest window size
+                        // wraps this text word by word: the content grows past
+                        // the window, which then shows nothing.
+                        .frame(minWidth: 220, maxWidth: .infinity, alignment: .leading)
                     ÉtatDuModèle()
                 }
                 .padding(.horizontal, 16)
