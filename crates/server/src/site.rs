@@ -549,13 +549,13 @@ const SHELL_CSS: &str = r#"
   .top .bar { display: flex; align-items: center; gap: 1.25rem; max-width: 76rem; margin: 0 auto; padding: 0 1.25rem; height: 3.5rem; }
   .brand { display: inline-flex; align-items: center; gap: .5rem; font-weight: 650; font-size: 1.05rem; letter-spacing: -.01em; text-decoration: none; color: var(--ink); flex: none; }
   .brand .logo { width: 1.8rem; height: 1.8rem; image-rendering: pixelated; }
-  nav.tabs { display: flex; align-items: stretch; gap: .25rem; height: 100%; flex: 1 1 auto; min-width: 0; }
+  nav.tabs { display: flex; align-items: stretch; gap: .25rem; height: 100%; flex: 1 0 auto; min-width: 0; }
   nav.tabs a { position: relative; display: inline-flex; align-items: center; gap: .45rem; padding: 0 .7rem; text-decoration: none; font-weight: 550; font-size: .94rem; color: var(--muted); white-space: nowrap; }
   nav.tabs a .ic { width: 1.05rem; height: 1.05rem; }
   nav.tabs a:hover { color: var(--ink); }
   nav.tabs a[aria-current="page"] { color: var(--ink); }
   nav.tabs a[aria-current="page"]::after { content: ""; position: absolute; left: .7rem; right: .7rem; bottom: -1px; height: 2px; border-radius: 2px; background: var(--accent); }
-  .find { flex: 0 1 17rem; margin: 0; }
+  .find { flex: 0 1 17rem; min-width: 0; margin: 0; }
   .find input { height: 2.25rem; min-height: 0; border-radius: 10px; border-color: transparent; background-color: var(--soft); padding: .3rem .8rem .3rem 2.1rem; font-size: .94rem; background-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='none' stroke='%238e8e93' stroke-width='2.2' stroke-linecap='round'%3E%3Ccircle cx='11' cy='11' r='6.5'/%3E%3Cpath d='m20 20-4.2-4.2'/%3E%3C/svg%3E"); background-repeat: no-repeat; background-position: .7rem center; background-size: 1rem; }
   .find input:focus { background-color: var(--surface); border-color: var(--accent); outline: none; box-shadow: 0 0 0 3px var(--hl); }
   .acct { position: relative; flex: none; }
@@ -580,6 +580,7 @@ const SHELL_CSS: &str = r#"
     .find { margin-left: auto; }
     nav.tabs { order: 3; flex: 1 1 100%; height: 2.6rem; margin: 0 -.7rem; overflow-x: auto; scrollbar-width: none; }
   }
+  @media (64rem < width <= 76rem) { nav.tabs a .ic { display: none; } }
   /* Téléphone : une seule bande en haut (marque, recherche, bulle), barre d'onglets fixe en bas, comme une app iOS. */
   @media (max-width: 40rem) {
     /* Sans flou ici : un backdrop-filter ferait de l en-tête le repère de la barre fixe du bas. */
@@ -686,9 +687,10 @@ const SHELL_CSS: &str = r#"
   .mem-main .recent-files h2 { margin: 0 0 .45rem; font-size: 1.25rem; line-height: 1.4; }
   .recent-files ul { list-style: none; margin: 0; padding: 0 0 .4rem; display: flex; gap: .6rem; overflow-x: auto; }
   .recent-files li { flex: 0 0 10rem; min-width: 0; }
-  .recent-files a { display: flex; flex-direction: column; gap: .3rem; text-decoration: none; color: inherit; }
+  .recent-files a { display: flex; flex-direction: column; align-items: stretch; gap: .3rem; text-decoration: none; color: inherit; }
   .recent-files img, .recent-files .file-kind { width: 10rem; height: 6.25rem; border-radius: .6rem; border: 1px solid color-mix(in srgb, currentColor 18%, transparent); box-sizing: border-box; }
-  .recent-files img { object-fit: contain; }
+  .recent-files img { object-fit: cover; }
+  @media (max-width: 40rem) { .recent-files ul { scrollbar-width: none; } .recent-files ul::-webkit-scrollbar { display: none; } }
   .recent-files .file-kind { display: flex; align-items: center; justify-content: center; font-weight: 600; opacity: .7; }
   .recent-files .file-name { font-size: .8125rem; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
   .note-feed { margin-top: .5rem; }
