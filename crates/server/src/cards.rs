@@ -97,7 +97,7 @@ pub fn tools() -> Vec<Value> {
             &["id", "to"],
         ),
         tool("card_block", "Mark a task as blocked, with the reason.", with(json!({ "reason": text })), &["id", "reason"]),
-        tool("card_unblock", "Unblock a task.", with(json!({})), &["id"]),
+        tool("card_unblock", "Unblock a blocked task so that it can be taken again.", with(json!({})), &["id"]),
         tool("card_assign", "Say who a task is for; no assignee removes it.", with(json!({ "assignee": text })), &["id"]),
         tool("card_comment", "Add a comment or a link to a task.", json!({ "id": text, "text": text, "agent": agent }), &["id", "text"]),
         tool("card_retire", "Remove a task that should not exist, with the reason; its history stays. A done task is moved to fait instead.", with(json!({ "reason": text })), &["id", "reason"]),
