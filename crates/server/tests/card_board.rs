@@ -192,3 +192,69 @@ async fn a_card_opens_to_read_and_write_its_result_and_comments() {
     let results = read["history"].as_array().unwrap().iter().filter(|entry| entry["action"] == "result").count();
     assert_eq!(results, 1, "{read}");
 }
+
+#[tokio::test]
+async fn folder_chips_filter_the_board_and_stay_after_a_gesture() {
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("arcula.db");
+    let store = arcula_core::Store::open(&path).unwrap();
+    store.create_account("alice", None).unwrap();
+    store.set_setting("storage", "sqlite").unwrap();
+    let cookie = format!("arcula_session={}; arcula_csrf=c", store.create_session("alice", 3600).unwrap());
+    let key = store.create_key("alice", None).unwrap();
+    let app = arcula_server::router_with_app(arcula_server::app_at(store, true, path));
+    let tool = |name: &'static str, arguments: Value| {
+        let request = Request::post("/mcp")
+            .header("authorization", format!("Bearer {key}"))
+            .header("content-type", "application/json")
+            .body(Body::from(json!({"jsonrpc":"2.0","id":1,"method":"tools/call","params":{"name":name,"arguments":arguments}}).to_string()))
+            .unwrap();
+        let app = app.clone();
+        async move {
+            let (_, body) = send(&app, request).await;
+            let value: Value = serde_json::from_str(&body).unwrap();
+            assert_eq!(value["result"]["isError"], false, "{name}: {value}");
+        }
+    };
+    let get = |route: &'static str| {
+        let request = Request::get(route).header("cookie", &cookie).body(Body::empty()).unwrap();
+        let app = app.clone();
+        async move { send(&app, request).await.1 }
+    };
+
+    tool("space_create", json!({"name": "chalet", "label": "Chalet"})).await;
+    tool("card_add", json!({"space": "chalet", "title": "Ramoner"})).await;
+    let alone = get("/app/dashboard/chalet/taches").await;
+    assert!(!alone.contains("kfolders\" aria"), "{alone}");
+
+    tool("space_create", json!({"name": "potager", "label": "Potager", "parent": "chalet"})).await;
+    tool("card_add", json!({"space": "potager", "title": "Semer"})).await;
+    let all = get("/app/dashboard/chalet/taches").await;
+    for wanted in ["kfolders", "Sans dossier", "?dossier=potager", "Ramoner", "Semer"] {
+        assert!(all.contains(wanted), "{wanted}: {all}");
+    }
+    let potager = get("/app/dashboard/chalet/taches?dossier=potager").await;
+    assert!(potager.contains("Semer") && !potager.contains("Ramoner"), "{potager}");
+    assert!(potager.contains("taches/deplacer?dossier=potager") && potager.contains("taches/ajouter?dossier=potager"), "{potager}");
+    assert!(potager.contains("value=\"potager\" selected"), "{potager}");
+    let none = get("/app/dashboard/chalet/taches?dossier=chalet").await;
+    assert!(none.contains("Ramoner") && !none.contains("Semer"), "{none}");
+    let unknown = get("/app/dashboard/chalet/taches?dossier=ailleurs").await;
+    assert!(unknown.contains("Ramoner") && unknown.contains("Semer"), "{unknown}");
+
+    // Le déplacement garde le filtre ; l'ajout le fait suivre le dossier choisi.
+    let card = potager.split("name=\"card\" value=\"").nth(1).unwrap().split('"').next().unwrap().to_string();
+    for (route, body, kept) in [
+        ("/app/dashboard/chalet/taches/deplacer?dossier=potager", format!("csrf=c&card={card}&to=fait"), "&dossier=potager#"),
+        ("/app/dashboard/chalet/taches/ajouter?dossier=potager", "csrf=c&title=Bois&folder=chalet".to_string(), "&dossier=chalet#"),
+    ] {
+        let request = Request::post(route)
+            .header("cookie", &cookie)
+            .header("content-type", "application/x-www-form-urlencoded")
+            .body(Body::from(body))
+            .unwrap();
+        let response = app.clone().oneshot(request).await.unwrap();
+        let location = response.headers()["location"].to_str().unwrap().to_string();
+        assert!(location.contains(kept), "{location}");
+    }
+}
