@@ -246,6 +246,13 @@ function wrap(text, width, max) {
   return lines.length <= max && lines.every(l => l.length <= room + 3) ? lines : null
 }
 
+// The ways to write a name in a width: whole, on up to `max` lines, then shortened.
+function* spellings(name, width, max) {
+  const whole = wrap(name, width, max)
+  if (whole) yield whole
+  for (let n = name.length - 1; n >= 2; n--) yield [name.slice(0, n) + "…"]
+}
+
 // The frame a name takes, centred on x, starting at the top y.
 function frameOf(x, y, lines) {
   const k = scaleOfText()
@@ -278,6 +285,8 @@ function createMap(holder, mini) {
   if (state.file) reveal(state.file)
   let aim = !mini && state.file ? 2 : 0
   let follow = aim > 0
+  // A share of the usual number of elements, lowered while some cannot be named.
+  let room = 1
   // A collapsed folder keeps a readable share of the map beside an opened one.
   const widen = (view, least) => {
     view.weight = Math.max(view.weight, least)
@@ -290,7 +299,7 @@ function createMap(holder, mini) {
     if (!width || !height) return
     surface.setAttribute("viewBox", `0 0 ${width} ${height}`)
     const level = mini ? 3 : levelForZoom(zoom * .8)
-    const target = mini ? 14 : autoNodes(width, height, zoom)
+    const target = Math.ceil((mini ? 14 : autoNodes(width, height, zoom)) * room)
     const shown = visibleTree(tree, level, overrides, data.edges, target)
     const all = shown.roots.reduce((sum, view) => sum + view.weight, 0)
     shown.roots.forEach(view => widen(view, all / 40))
@@ -337,7 +346,7 @@ function createMap(holder, mini) {
         const it = view.item
         if (it.kind === "symbol") go(it.file, it.symbol, true)
         else if (it.kind === "file" && !view.open) go(it.file, "", true)
-        else { follow = false; overrides.set(it.id, !view.open); schedule() }
+        else { follow = false; room = 1; overrides.set(it.id, !view.open); schedule() }
       }
       node.addEventListener("click", () => { if (!moved) act() })
       node.addEventListener("keydown", event => {
@@ -368,25 +377,33 @@ function createMap(holder, mini) {
     const taken = []
     const overlaps = box => taken.some(o =>
       box.x < o.x + o.width && o.x < box.x + box.width && box.y < o.y + o.height && o.y < box.y + box.height)
-    // A name stays inside its own frame and inside the drawing, and covers no other name.
-    // One that does not fit is not drawn, rather than spilling over its neighbours.
-    const nameBox = (item, lines, top) => {
+    // A name stays inside its frame and inside the drawing, and covers no other name.
+    const nameBox = (item, lines, top, centre = item.x + item.w / 2) => {
       const f = frameOf(0, 0, lines)
       const lo = Math.max(item.y, 0) + 1, hi = Math.min(item.y + item.h, height) - f.height - 1
       const left = Math.max(item.x, 0), right = Math.min(item.x + item.w, width)
       if (f.width > item.w + 2 || lo > hi || right - left < f.width) return null
-      const x = Math.min(Math.max(item.x + item.w / 2, left + f.width / 2), right - f.width / 2)
+      const x = Math.min(Math.max(centre, left + f.width / 2), right - f.width / 2)
       const box = {x:x - f.width / 2, y:Math.min(Math.max(top, lo), hi), width:f.width, height:f.height}
       return overlaps(box) ? null : box
+    }
+    // The first way of writing a name that finds a free place.
+    const fit = (spelled, item, tops, centre) => {
+      for (const lines of spelled) {
+        for (const top of tops(lines)) {
+          const at = nameBox(item, lines, top, centre)
+          if (at) return {at, lines}
+        }
+      }
+      return null
     }
     // Folder names: on the strip the layout keeps at the top of their frame.
     for (const {view, x, y, w} of titles) {
       const name = view.item.name === "Root files" ? T.root : view.item.name
-      const lines = wrap(name, w, 1)
-      if (!lines) continue
       const strip = {x:x - w / 2, y:y - 11, w, h:22}
-      const at = nameBox(strip, lines, strip.y + 4)
-      if (!at) continue
+      const found = fit(spellings(name, w, 1), strip, () => [strip.y + 4])
+      if (!found) continue
+      const {at, lines} = found
       taken.push(at)
       const node = label(at.x + at.width / 2, at.y, lines, "cm-title")
       if (!mini) openable(node, view)
@@ -395,30 +412,41 @@ function createMap(holder, mini) {
     // The chosen file first, then its neighbours, then the largest.
     const rank = p => (p.view.item.id === selected ? 2 : near.has(p.view.item.id) ? 1 : 0)
     const drawn = new Map()
+    let unnamed = 0
     for (const {view, x, y, w, h} of [...places.values()].sort((a, b) => rank(b) - rank(a) || b.w * b.h - a.w * a.h)) {
       const it = view.item
       if (mini && !near.has(it.id)) continue
       const item = {x:x - w / 2, y:y - h / 2, w, h}
       const radius = Math.max(3, Math.min(it.kind === "symbol" ? 6 : 14, w / 5, h / 6))
       const name = it.name === "Root files" ? T.root : it.name
-      const lines = wrap(name, mini ? 110 * k : w - 6, 3)
-      if (!lines) continue
-      const tall = (lines.length * 14 + 2) * k
       const cy = Math.min(Math.max(y - 8, item.y + radius + 1), item.y + h - radius - 1)
-      const at = [cy + radius + 2, cy - radius - 2 - tall]
-        .map(top => nameBox(item, lines, top)).find(Boolean)
-      if (!at) continue
-      taken.push(at)
+      // Below the dot or above it. Whole in its own frame, else whole with the free room
+      // of its parent folder, else shortened. A dot outside the drawing lends nothing.
+      const tops = lines => [cy + radius + 2, cy - radius - 2 - (lines.length * 14 + 2) * k]
+      const seen = x > 0 && x < width && cy > 0 && cy < height
+      const home = boxes.find(box => box.view.item === it.parent) || {x:0, y:0, w:width, h:height}
+      const whole = wrap(name, 110 * k, 2)
+      const found = (!mini && fit([wrap(name, w - 6, 3)].filter(Boolean), item, tops))
+        || (seen && whole && fit([whole], home, tops, x))
+        || (!mini && fit(spellings(name, w - 6, 3), item, tops))
+        || (seen && fit(spellings(name, 110 * k, 1), home, tops, x))
+        || (mini && seen && fit(spellings(name, 110 * k, 1), {x:0, y:0, w:width, h:height}, tops, x))
       drawn.set(it.id, {x, y:cy})
       const node = svg("g", {class:"cm-node cm-" + it.kind + (it.id === selected ? " cm-selected" : "") +
         (selected && !near.has(it.id) ? " cm-dim" : "")})
       const hint = svg("title")
       hint.textContent = it.file ? it.file + (it.symbol ? " · " + bare(it.symbol) : "") : name + " · " + counted(it.count, "file", "files")
-      node.append(hint, svg("rect", {class:"cm-hit", x:x - w / 2, y:y - h / 2, width:w, height:h}),
+      node.append(hint, svg("rect", {class:"cm-hit", x:x - w / 2, y:y - h / 2, width:Math.max(0, w), height:Math.max(0, h)}),
         it.file ? svg("circle", {cx:x, cy, r:radius})
                 : svg("rect", {class:"cm-folderdot", x:x - radius * 1.5, y:cy - radius, width:radius * 3, height:radius * 2, rx:4}))
       if (!mini) openable(node, view)
       layers.nodes.append(node)
+      if (!found) {
+        if (x > 0 && x < width && cy > 0 && cy < height) unnamed++
+        continue
+      }
+      const {at, lines} = found
+      taken.push(at)
       layers.labels.append(label(at.x + at.width / 2, at.y, lines, it.id === selected ? "cm-selected" : ""))
     }
     for (const link of wires) {
@@ -430,6 +458,10 @@ function createMap(holder, mini) {
         class:(link.confirmed ? "" : "cm-guess ") + (lit ? "cm-lit" : selected ? "cm-dim" : ""),
         d:`M${a.x} ${a.y} Q${(a.x + b.x) / 2 - (b.y - a.y) * bend} ${(a.y + b.y) / 2 + (b.x - a.x) * bend} ${b.x} ${b.y}`}))
     }
+    // Too crowded to name everything: keep more folders closed, and draw again.
+    if (unnamed && room > .04) { room *= .7; return draw() }
+    // The dashed key only when a dashed link is on the drawing.
+    if (!mini) legend.querySelector(".cm-dashed").hidden = !wires.some(link => !link.confirmed)
     // The links of a function that the map only shows as its file: say it.
     if (!mini) {
       const end = selected && state.symbol && shown.endpoint(state.file, state.symbol).item
@@ -448,6 +480,7 @@ function createMap(holder, mini) {
       panX = x - (x - panX) * next / zoom
       panY = y - (y - panY) * next / zoom
       zoom = next
+      room = 1
       if (zoom === 1) panX = panY = 0
       schedule()
     }
@@ -492,7 +525,7 @@ function createMap(holder, mini) {
     const button = (text, name, onclick) => el("button", {type:"button", class:"secondary small", "aria-label":name, title:name, onclick}, text)
     holder.append(el("div", {class:"cm-zoom"},
       button("+", T.zoomIn, () => scale(1.4)), button("−", T.zoomOut, () => scale(1 / 1.4)),
-      button(T.fit, T.fit, () => { zoom = 1; panX = panY = 0; follow = false; overrides.clear(); schedule() })))
+      button(T.fit, T.fit, () => { zoom = 1; panX = panY = 0; follow = false; overrides.clear(); room = 1; schedule() })))
   }
   const observer = new ResizeObserver(schedule)
   observer.observe(area)
