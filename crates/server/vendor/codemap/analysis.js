@@ -186,6 +186,12 @@ function relationships(records) {
       const key = info.lang+":"+name
       if (!tops.has(key)) tops.set(key,[])
       tops.get(key).push([file,block])
+      // Inside a type, Swift writes the receiver in lower case (`panier.ajouter`).
+      if (info.lang==="swift" && name.includes(".")) {
+        const folded = info.lang+":"+name.toLowerCase()
+        if (!tops.has(folded)) tops.set(folded,[])
+        tops.get(folded).push([file,block])
+      }
     }
   }
   const moduleName = file => {
@@ -199,8 +205,9 @@ function relationships(records) {
       const qualifier = parts.at(-2).toLowerCase()
       hits = hits.filter(([file])=>moduleName(file)===qualifier)
     }
-    // A Swift member is written `Type.member`: look for that name in the whole project.
-    if (!hits.length) hits = tops.get(lang+":"+parts.slice(-2).join(".")) || []
+    // A Swift member is written `Type.member` or `valeur.member`: look for that name in
+    // the whole project, without the case of the receiver.
+    if (!hits.length) hits = tops.get(lang+":"+parts.slice(-2).join(".").toLowerCase()) || []
     return hits.length===1 ? hits[0] : null
   }
   for (const [file,info] of records) {

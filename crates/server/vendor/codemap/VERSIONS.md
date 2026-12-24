@@ -28,7 +28,7 @@ Served by Scribe itself at `/codemap/{version}/`. Nothing is loaded from another
 ## SHA-256
 
 ```
-b464178bf4ea8c6346cf74b06679ccd33826b6098afeffe8d6b77e8cca493994  analysis.js
+7d3cd20e28d69cb53ab652d220ce7b16a1cbf841bb84baedd93f40a0c1a8331a  analysis.js
 31e7cc4161b68226e12e6235b64a356980dba85e70a38af141c11bbfbbad8a98  hierarchy.js
 f3c519d605d8bee7931404d5b95aa6ab9c15b993741ebfab4271e723d930887f  sources.js
 033651f5f3b57e7690cdb9202b0b5dd8869f2d1defb3a8a81c4664ac04f08daf  web-tree-sitter.js
