@@ -239,7 +239,8 @@ function wrap(text, width, max) {
   if (text.length <= room + 3) return [text]
   // Never cut a word: a name is split between its parts, and may spill a little.
   const lines = [""]
-  for (const part of text.split(/(?<=[_\- /])|(?<=[a-z])(?=[A-Z])|(?=\.)/)) {
+  // Never a line break before the dot of an extension: a name then ".swift" alone reads badly.
+  for (const part of text.split(/(?<=[_\-+ /])|(?<=[a-z])(?=[A-Z])/)) {
     if (lines.at(-1).length + part.length > room && lines.at(-1)) lines.push("")
     lines[lines.length - 1] += part
   }
