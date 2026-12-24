@@ -590,8 +590,8 @@ const SHELL_CSS: &str = r#"
     .brand span { display: none; }
     .find { flex: 1 1 auto; }
     .find input, .acct-menu a, .acct-out { min-height: 2.75rem; }
-    nav.tabs { position: fixed; left: 0; right: 0; bottom: 0; height: auto; z-index: 20; justify-content: space-around; gap: 0; padding: .3rem .25rem calc(.3rem + env(safe-area-inset-bottom)); background: var(--glass); -webkit-backdrop-filter: saturate(180%) blur(16px); backdrop-filter: saturate(180%) blur(16px); border-top: 1px solid var(--line); }
-    nav.tabs a { flex: 1 1 0; flex-direction: column; gap: .15rem; padding: .25rem 0; min-height: 3rem; font-size: .68rem; font-weight: 550; justify-content: center; }
+    nav.tabs { position: fixed; left: 0; right: 0; bottom: 0; height: auto; z-index: 20; justify-content: space-around; gap: 0; padding: .3rem .45rem calc(.3rem + env(safe-area-inset-bottom)); background: var(--glass); -webkit-backdrop-filter: saturate(180%) blur(16px); backdrop-filter: saturate(180%) blur(16px); border-top: 1px solid var(--line); }
+    nav.tabs a { flex: 1 1 auto; flex-direction: column; gap: .15rem; padding: .25rem .2rem; min-height: 3rem; font-size: .68rem; font-weight: 550; justify-content: center; text-align: center; line-height: 1.15; white-space: normal; overflow-wrap: anywhere; }
     nav.tabs a .ic { width: 1.45rem; height: 1.45rem; stroke-width: 1.9; }
     nav.tabs a[aria-current="page"] { color: var(--accent); }
     nav.tabs a[aria-current="page"]::after { display: none; }

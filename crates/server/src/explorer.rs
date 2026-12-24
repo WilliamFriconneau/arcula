@@ -552,8 +552,8 @@ const CSS: &str = r#"
   .xp-path li + li::before { content: "›"; margin-right: .25rem; color: var(--muted); }
   .xp-path li { display: flex; align-items: center; min-width: 0; overflow-wrap: anywhere; }
   .xp-path h1 { font-size: 1rem; margin: 0; }
-  .cm-switch { display: inline-flex; margin-top: .6rem; border: 1px solid var(--line); border-radius: 999px; overflow: hidden; }
-  .xp .cm-switch a { display: inline-flex; align-items: center; min-height: 42px; padding: 0 1rem; }
+  .cm-switch { display: inline-flex; flex-wrap: wrap; max-width: 100%; margin-top: .6rem; border: 1px solid var(--line); border-radius: 999px; overflow: hidden; }
+  .xp .cm-switch a { display: inline-flex; align-items: center; min-height: 42px; padding: 0 .8rem; font-size: .95rem; }
   .xp .cm-switch a[aria-current] { background: var(--md-secondary-container); color: var(--md-on-primary-container); font-weight: 650; }
   .xp-tools { display: flex; flex-wrap: wrap; align-items: center; gap: .5rem; margin-top: .6rem; }
   .xp-tools form { flex: 1 1 8rem; margin: 0; min-width: 0; }
