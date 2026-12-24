@@ -699,7 +699,7 @@ main:has(.pg){max-width:64rem}
 .pg-card .big{font-size:1.5rem;font-weight:700;margin:0;overflow-wrap:anywhere}
 .pg-card .st{font-weight:650;margin:.25rem 0}.pg-card .st.old{border:1px dashed var(--line);border-radius:8px;padding:.2rem .5rem}
 .pg-foot{color:var(--muted);font-size:.9rem}
-.pg-empty form:has(select:invalid) button{background:transparent;color:var(--ink);border:1px solid var(--muted);cursor:default}
+.pg-empty form:has(select:invalid) button{background:transparent;color:var(--muted);border:1px solid var(--muted);cursor:default}
 @media (prefers-color-scheme:dark){.verdict.ok,.pg-card li .tag.ok{background:#1c4a35;color:#c9f2da}.verdict.ko,.pg-card li .tag.ko{background:#5c2431;color:#ffd9df}}
 @media (max-width:700px){.pg-grid{grid-template-columns:1fr}.pg-head .pg-repo{display:none}.pg-repo.foot{display:block;margin:1.1rem 0 .2rem}}
 </style>";
