@@ -149,7 +149,8 @@ fn card_html(store: &Store, state: &State, account: &str, root: &str, card: &Car
     if card.priority > 0 {
         badges.push_str(&format!("<span class=\"kbadge\">{}</span>", language.text(i18n::TASKS_PRIORITY)));
     }
-    if let Some(reason) = &card.blocked_reason {
+    // A done card is not blocked; the reason stays in its history and shows again if it reopens.
+    if let Some(reason) = card.blocked_reason.as_ref().filter(|_| card.state != CardState::Fait) {
         badges.push_str(&format!(
             "<span class=\"kbadge stop\">{} : {}</span>",
             language.text(i18n::TASKS_BLOCKED),
