@@ -48,8 +48,11 @@ final class SansServeur: Essai {
         attendre(dossier)
         cliquer(dossier)
         désigner(try variable("SCRIBE_FOLDERS") + "/\(suffixe)/Mes notes")
-        attendre(texte("reunion"))
-        capture("d5-dossier-deja-rempli")
+        let note = texte("reunion")
+        attendre(note)
+        // In the tree is not enough: the person must see it.
+        XCTAssertTrue(note.isHittable, "the note is not on screen")
+        capture("d5-dossier-deja-rempli", note)
 
         guard jusquAuServeur else { return }
         // To a server, from the settings: the window follows, and the folder
