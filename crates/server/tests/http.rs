@@ -670,6 +670,9 @@ async fn pages_offer_a_skip_link_and_a_visible_focus_ring() {
     // On a phone the menu is a tab bar fixed at the bottom, the search field carries its own
     // magnifier and submits from the keyboard, and the account lives in a bubble.
     assert!(text.contains("nav.tabs { position: fixed; left: 0; right: 0; bottom: 0;"));
+    // Le libellé d un onglet ne suit pas l agrandissement du texte de l appareil :
+    // au-delà de 11 px, les cinq libellés se touchaient sur un téléphone (S12).
+    assert!(text.contains("font-size: min(.68rem, 11px)"));
     assert!(!text.contains(">Chercher</button>"));
     assert!(text.contains(r#"<details class="acct""#));
     assert!(text.contains(":where(main li > a:first-child, main td > a:first-child) { display: inline-flex; align-items: center; min-height: 44px; padding: 0; }"));

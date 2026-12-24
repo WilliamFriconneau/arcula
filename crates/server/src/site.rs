@@ -591,7 +591,8 @@ const SHELL_CSS: &str = r#"
     .find { flex: 1 1 auto; }
     .find input, .acct-menu a, .acct-out { min-height: 2.75rem; }
     nav.tabs { position: fixed; left: 0; right: 0; bottom: 0; height: auto; z-index: 20; justify-content: space-around; gap: 0; padding: .3rem .25rem calc(.3rem + env(safe-area-inset-bottom)); background: var(--glass); -webkit-backdrop-filter: saturate(180%) blur(16px); backdrop-filter: saturate(180%) blur(16px); border-top: 1px solid var(--line); }
-    nav.tabs a { flex: 1 1 0; flex-direction: column; gap: .15rem; padding: .25rem 0; min-height: 3rem; font-size: .68rem; font-weight: 550; justify-content: center; }
+    /* Libellés des onglets : la taille du texte de l appareil ne les agrandit plus, sinon ils se collent (S12). */
+    nav.tabs a { flex: 1 1 0; flex-direction: column; gap: .15rem; padding: .25rem .1rem; min-height: 3rem; font-size: min(.68rem, 11px); font-weight: 550; justify-content: center; text-align: center; }
     nav.tabs a .ic { width: 1.45rem; height: 1.45rem; stroke-width: 1.9; }
     nav.tabs a[aria-current="page"] { color: var(--accent); }
     nav.tabs a[aria-current="page"]::after { display: none; }
@@ -1920,10 +1921,39 @@ pub async fn logout(State(app): State<App>, headers: HeaderMap) -> Response {
     response
 }
 
-fn when(timestamp: i64) -> String {
+/// « 24 déc. 2026 15:32 » en français, « 24 December 2026 15:32 » en anglais, à l'heure de Paris.
+fn when(timestamp: i64, language: Language) -> String {
     chrono::DateTime::from_timestamp(timestamp, 0)
-        .map(|at| at.with_timezone(&chrono::Local).format("%d/%m/%Y %H:%M").to_string())
+        .map(|at| {
+            let local = at.with_timezone(&chrono::Local);
+            let day = local.format("%Y-%m-%d").to_string();
+            // Espaces insécables : la date et l heure ne se coupent jamais en deux lignes.
+            let mut text = crate::words::localized_date(&day, language, false).replace(' ', "\u{a0}");
+            text.push('\u{a0}');
+            text.push_str(&local.format("%H:%M").to_string());
+            text
+        })
         .unwrap_or_default()
+}
+
+#[cfg(test)]
+mod tests_dates {
+    use super::*;
+
+    #[test]
+    fn dates_suivent_la_langue_de_la_page() {
+        // 24 décembre 2026 vers midi : le mois reste le même quel que soit le fuseau.
+        let at = 1_798_113_600;
+        let fr = when(at, Language::French);
+        let en = when(at, Language::English);
+        assert!(fr.contains("déc."), "{fr}");
+        assert!(en.contains("December"), "{en}");
+        // Plus de date à l'américaine ni de jour en premier.
+        assert!(!fr.contains('/') && !en.contains('/'), "{fr} / {en}");
+        // La même heure, à la fin des deux, sans coupure possible entre la date et l heure.
+        assert_eq!(fr.len() - fr.rfind('\u{a0}').unwrap(), en.len() - en.rfind('\u{a0}').unwrap());
+        assert!(!fr.contains(" 2026 ") && !en.contains(" 2026 "), "{fr} / {en}");
+    }
 }
 
 fn is_live(note: &arcula_core::Note) -> bool {
@@ -2170,8 +2200,8 @@ fn note_link(note: &arcula_core::Note) -> String {
     )
 }
 
-fn note_item(note: &arcula_core::Note) -> String {
-    let mut line = when(note.updated_at);
+fn note_item(note: &arcula_core::Note, language: Language) -> String {
+    let mut line = when(note.updated_at, language);
     if !note.tags.is_empty() {
         line = format!("{} · {}", line, note.tags.join(" · "));
     }
@@ -4858,7 +4888,7 @@ pub async fn space_page(
     } else {
         content.push_str("<ul class=\"notes\">");
         for note in notes.iter().take(500) {
-            content.push_str(&note_item(note));
+            content.push_str(&note_item(note, language));
         }
         content.push_str("</ul>");
         if notes.len() > 500 {
@@ -4923,7 +4953,7 @@ pub async fn note_page(
         &[
             ("version", &note.version.to_string()),
             ("status", status),
-            ("date", &when(note.updated_at)),
+            ("date", &when(note.updated_at, language)),
         ],
     );
     let title = note_title(note);
@@ -4963,7 +4993,7 @@ pub async fn note_page(
                 i18n::NOTE_HISTORY_LINE,
                 &[
                     ("version", &version.version.to_string()),
-                    ("date", &when(version.at)),
+                    ("date", &when(version.at, language)),
                     ("title", &escape(&version.title)),
                 ],
             );
@@ -5052,7 +5082,7 @@ pub async fn search_page(
                     "<li>{}<span class=\"excerpt\">{} · {}</span><span class=\"excerpt\">{}</span></li>",
                     note_link(note),
                     escape(tree.label(&note.space)),
-                    when(note.updated_at),
+                    when(note.updated_at, language),
                     escape(&note_excerpt(note))
                 ));
             }
