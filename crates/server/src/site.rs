@@ -2522,18 +2522,21 @@ pub async fn app_home(
         .filter(|note| note.account == account && is_live(note))
         .collect();
     everything.sort_by_key(|note| std::cmp::Reverse(feed_position(note)));
-    let mut counts = [0usize; 3];
-    for note in &everything {
-        counts[feed_group(&tree, note) as usize] += 1;
-    }
     let notes: Vec<&arcula_core::Note> = everything.iter().copied()
         .filter(|note| view.shows(feed_group(&tree, note)))
         .collect();
     crate::derive::prune(&app, &account, &state);
-    let arrivals: Vec<_> = crate::home::arrivals(&state, &account)
-        .into_iter()
-        .filter(|arrival| view.shows(space_group(&tree, arrival.space(), &[])))
-        .collect();
+    // A chip counts what its view lists: notes, files and tables.
+    let mut arrivals = crate::home::arrivals(&state, &account);
+    let mut counts = [0usize; 3];
+    for note in &everything {
+        counts[feed_group(&tree, note) as usize] += 1;
+    }
+    for arrival in &arrivals {
+        counts[space_group(&tree, arrival.space(), &[]) as usize] += 1;
+    }
+    let listed = everything.len() + arrivals.len();
+    arrivals.retain(|arrival| view.shows(space_group(&tree, arrival.space(), &[])));
     let zone = crate::home::Zone::from_headers(&headers);
 
     if query.fragment.as_deref() == Some("1") {
@@ -2571,7 +2574,7 @@ pub async fn app_home(
             chip(FeedView::Mine, language.text(i18n::FEED_MINE), counts[FeedGroup::Mine as usize]),
             chip(FeedView::Agents, language.text(i18n::FEED_AGENTS), counts[FeedGroup::Agents as usize]),
             chip(FeedView::Work, language.text(i18n::FEED_WORK), counts[FeedGroup::Work as usize]),
-            chip(FeedView::All, language.text(i18n::FEED_ALL), everything.len()),
+            chip(FeedView::All, language.text(i18n::FEED_ALL), listed),
         ));
         if before.is_some() {
             let start = if view.param().is_empty() { "/app#notes-feed".to_string() } else { format!("/app?vue={}#notes-feed", view.param()) };
