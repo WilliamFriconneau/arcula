@@ -89,7 +89,7 @@ fn count_label(count: usize, language: Language) -> String {
     }
 }
 
-fn bytes_label(bytes: u64, language: Language) -> String {
+pub(crate) fn bytes_label(bytes: u64, language: Language) -> String {
     let (o, ko, mo, comma) = match language {
         Language::French => ("o", "ko", "Mo", ","),
         Language::English => ("B", "kB", "MB", "."),
@@ -394,11 +394,12 @@ fn render(tree: &TreeData, space: &str, view: &View, mut all: Vec<Item>, languag
 
     let search = language.text(i18n::XP_SEARCH);
     out.push_str(&format!(
-        "<div class=\"xp-tools\"><form method=\"get\" action=\"/app/explorer/{}\" role=\"search\">{}{}<input type=\"search\" name=\"q\" value=\"{}\" placeholder=\"{search}\" aria-label=\"{search}\"></form><span class=\"xp-seg\">",
+        "<div class=\"xp-tools\"><form method=\"get\" action=\"/app/explorer/{}\" role=\"search\">{}{}<input type=\"search\" name=\"q\" value=\"{}\" placeholder=\"{}\" aria-label=\"{search}\"></form><span class=\"xp-seg\">",
         enc(space),
         if list { "<input type=\"hidden\" name=\"v\" value=\"liste\">" } else { "" },
         if sort != "nom" { format!("<input type=\"hidden\" name=\"tri\" value=\"{sort}\">") } else { String::new() },
         escape(view.q.trim()),
+        language.text(i18n::XP_SEARCH_HINT),
     ));
     for (as_list, drawn, label) in [(false, "grid", i18n::XP_GRID), (true, "table", i18n::XP_LIST)] {
         out.push_str(&format!(
@@ -418,10 +419,16 @@ fn render(tree: &TreeData, space: &str, view: &View, mut all: Vec<Item>, languag
     out.push_str(&format!("<p class=\"xp-sort\"><span>{}</span>", language.text(i18n::XP_SORT)));
     for (key, label) in [("nom", i18n::XP_NAME), ("date", i18n::XP_CHANGED), ("taille", i18n::XP_SIZE), ("type", i18n::XP_TYPE)] {
         out.push_str(&format!(
-            "<a href=\"{}\"{}>{}</a>",
+            "<a href=\"{}\"{}>{}{}</a>",
             escape(&address(space, list, key, &[("q", &view.q)])),
             if key == sort { " aria-current=\"true\"" } else { "" },
-            language.text(label)
+            language.text(label),
+            // The way of the chosen order: names go up, dates and sizes start with the largest.
+            match (key == sort, key) {
+                (false, _) => "",
+                (true, "date" | "taille") => " <span aria-hidden=\"true\">↓</span>",
+                (true, _) => " <span aria-hidden=\"true\">↑</span>",
+            }
         ));
     }
     out.push_str(&format!("<span class=\"xp-total\">{}</span></p>", count_label(all.len(), language)));

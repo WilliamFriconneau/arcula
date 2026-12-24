@@ -101,7 +101,31 @@ async fn a_folder_shows_everything_it_holds_and_nothing_of_others() {
     assert!(shown.contains(&format!("href=\"/app/files/chalet?fichier={id}\"")), "{shown}");
     let (status, files) = page(&app, &alice, &format!("/app/files/chalet?fichier={id}")).await;
     assert_eq!(status, StatusCode::OK);
-    assert!(files.contains(&format!("#{id}")), "{files}");
+    // The file alone: its name, its content, Download and Remove; no list, no frame.
+    for wanted in ["zinc.txt", "<pre>abc</pre>", &format!("/app/files/chalet/telecharger?fichier={id}"), &format!("?fichier={id}&amp;retirer=1")] {
+        assert!(files.contains(wanted), "{wanted}: {files}");
+    }
+    assert!(!files.contains("<iframe") && !files.contains("meteo.app.html"), "{files}");
+    let (status, got) = page(&app, &alice, &format!("/app/files/chalet/telecharger?fichier={id}")).await;
+    assert_eq!((status, got.as_str()), (StatusCode::OK, "abc"));
+    let (status, got) = page(&app, &bruno, &format!("/app/files/chalet/telecharger?fichier={id}")).await;
+    assert_eq!(status, StatusCode::NOT_FOUND, "{got}");
+    // Removal asks first, and the request is refused without the token of the session.
+    let (_, asked) = page(&app, &alice, &format!("/app/files/chalet?fichier={id}&retirer=1")).await;
+    assert!(asked.contains("/app/files/chalet/retirer") && asked.contains("name=\"csrf\""), "{asked}");
+    let remove = |session: String, token: &str| {
+        axum::http::Request::post("/app/files/chalet/retirer")
+            .header("cookie", session)
+            .header("content-type", "application/x-www-form-urlencoded")
+            .body(axum::body::Body::from(format!("csrf={token}&fichier={id}")))
+            .unwrap()
+    };
+    let refused = app.clone().oneshot(remove(alice.clone(), "x")).await.unwrap();
+    assert_eq!(refused.status(), StatusCode::FORBIDDEN);
+    let done = app.clone().oneshot(remove(alice.clone(), "c")).await.unwrap();
+    assert_eq!(done.status(), StatusCode::SEE_OTHER);
+    let (_, after) = page(&app, &alice, "/app/explorer/chalet").await;
+    assert!(!after.contains("zinc.txt"), "{after}");
     let (_, odd) = page(&app, &alice, "/app/files/chalet?fichier=%22%3E%3Cb").await;
     assert!(!odd.contains("\"><b"), "{odd}");
 
