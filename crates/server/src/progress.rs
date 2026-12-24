@@ -19,7 +19,7 @@ use serde_json::Value;
 
 use crate::codemap::{data_of, reader, switch, Tab};
 use crate::i18n::Language;
-use crate::site::{csrf_ok, csrf_token, escape, memory_page, page_date, unavailable};
+use crate::site::{csrf_ok, csrf_token, escape, memory_page, unavailable};
 use crate::ui::enc;
 use crate::App;
 
@@ -60,6 +60,9 @@ pub struct Version {
     pub usual_days: Option<i64>,
     /// Changes not yet published.
     pub waiting: u64,
+    /// Where the host lists them.
+    #[serde(default)]
+    pub all: String,
 }
 
 #[derive(Serialize, Deserialize, Clone, Debug, Default)]
@@ -213,6 +216,7 @@ fn read_with(get: impl Fn(&str) -> Result<Value, String>, repository: &str) -> R
                 url: link_of(&last["html_url"]),
                 usual_days: usual_days(&dates),
                 waiting: ahead["ahead_by"].as_u64().ok_or("network")?,
+                all: format!("https://github.com/{repository}/compare/{tag}...{branch}"),
             })
         }
     };
@@ -328,7 +332,15 @@ impl Words {
     }
 
     fn day(self, at: i64) -> String {
-        page_date(at, self.0).replace(' ', "\u{a0}")
+        let (year, month, day) = crate::civil::civil_from_days(crate::civil::paris_today(at));
+        let months = self.t(
+            "janv. févr. mars avr. mai juin juil. août sept. oct. nov. déc.",
+            "Jan Feb Mar Apr May Jun Jul Aug Sep Oct Nov Dec",
+        );
+        let month = months.split(' ').nth((month - 1) as usize).unwrap_or("");
+        // The year only when it is not this one.
+        let this = crate::civil::civil_from_days(crate::civil::paris_today(arcula_core::now())).0;
+        if year == this { format!("{day}\u{a0}{month}") } else { format!("{day}\u{a0}{month}\u{a0}{year}") }
     }
 
     fn moment(self, at: i64) -> String {
@@ -372,7 +384,10 @@ fn verdict(words: Words, report: &Report, now: i64) -> Verdict {
             class: "ko",
             title: words.t("À corriger", "Needs a fix").into(),
             line: match words.0 {
-                Language::French => format!("Le contrôle « {} » est rouge depuis le {since}.{also}", red.name),
+                Language::French => {
+                    let stop = if since.ends_with('.') { "" } else { "." };
+                    format!("Le contrôle « {} » est rouge depuis le {since}{stop}{also}", red.name)
+                }
                 Language::English => format!("The “{}” check has been red since {since}.{also}", red.name),
             },
             todo: match words.0 {
@@ -394,12 +409,24 @@ fn verdict(words: Words, report: &Report, now: i64) -> Verdict {
         let days = words.days(days_since(first.at, now));
         return Verdict {
             class: "",
-            title: words.t("Ça va, un travail à relancer", "All good, one item stalled").into(),
+            title: match (words.0, idle.len()) {
+                (Language::French, 1) => "Ça va, un travail à relancer".into(),
+                (Language::French, n) => format!("Ça va, {n} travaux à relancer"),
+                (Language::English, 1) => "All good, one item stalled".into(),
+                (Language::English, n) => format!("All good, {n} items stalled"),
+            },
             line: match words.0 {
+                Language::French if idle.len() > 1 => format!("{checks} Le plus ancien, « {} », n’a pas bougé depuis {days}.", first.title),
                 Language::French => format!("{checks} « {} » n’a pas bougé depuis {days}.", first.title),
+                Language::English if idle.len() > 1 => format!("{checks} The oldest, “{}”, has not moved for {days}.", first.title),
                 Language::English => format!("{checks} “{}” has not moved for {days}.", first.title),
             },
-            todo: words.t("À faire : le reprendre ou le fermer sur GitHub.", "To do: resume it or close it on GitHub.").into(),
+            todo: if idle.len() > 1 {
+                words.t("À faire : les reprendre ou les fermer sur GitHub.", "To do: resume or close them on GitHub.")
+            } else {
+                words.t("À faire : le reprendre ou le fermer sur GitHub.", "To do: resume it or close it on GitHub.")
+            }
+            .into(),
             button: Some((see.into(), first.url.clone())),
         };
     }
@@ -465,9 +492,9 @@ fn cards(words: Words, report: &Report, now: i64, stale: Option<i64>) -> String 
 
     let red = report.checks.iter().filter(|c| c.state == "red").count();
     let summary = if report.checks.is_empty() {
-        words.t("aucun contrôle", "no check").to_string()
+        words.t("Aucun contrôle", "No check").to_string()
     } else if red == 0 {
-        words.t("aucun contrôle rouge", "no red check").to_string()
+        words.t("Aucun contrôle rouge", "No red check").to_string()
     } else {
         format!("{red} {} {}", words.t("rouge sur", "red out of"), report.checks.len())
     };
@@ -504,6 +531,9 @@ fn cards(words: Words, report: &Report, now: i64, stale: Option<i64>) -> String 
         Some(v) => {
             let pace = match v.usual_days {
                 None => words.t("Pas encore assez de versions pour juger le rythme.", "Not enough versions yet to judge the pace.").into(),
+                Some(1) if days_since(v.at, now) <= 2 => {
+                    words.t("Au rythme habituel : environ une version par jour.", "At the usual pace: about one version a day.").into()
+                }
                 Some(usual) if days_since(v.at, now) > usual * 2 => format!(
                     "{} {}.",
                     words.t("Plus lent que d’habitude : une version tous les", "Slower than usual: one version every"),
@@ -538,7 +568,7 @@ fn cards(words: Words, report: &Report, now: i64, stale: Option<i64>) -> String 
 
     let idle = report.work.iter().filter(|i| days_since(i.at, now) > IDLE_DAYS).count();
     let summary = match report.work.len() {
-        0 => words.t("aucun travail ouvert", "no open work").to_string(),
+        0 => words.t("Aucun travail ouvert", "No open work").to_string(),
         n => format!("{n} {}, {idle} {}", words.t("en cours", "open"), words.t("à relancer", "to follow up")),
     };
     let rows: String = report
@@ -575,7 +605,18 @@ fn cards(words: Words, report: &Report, now: i64, stale: Option<i64>) -> String 
     let body = if report.changes.is_empty() {
         format!("<p>{}</p>", words.t("Rien de nouveau depuis la dernière version.", "Nothing new since the latest version."))
     } else {
-        format!("<ul>{rows}</ul>")
+        let shown = report.changes.len() as u64;
+        let others = report.version.as_ref().filter(|v| v.waiting > shown).map(|v| {
+            let n = v.waiting - shown;
+            let label = match (words.0, n) {
+                (Language::French, 1) => "Voir l’autre sur GitHub ↗".to_string(),
+                (Language::French, _) => format!("Voir les {n} autres sur GitHub ↗"),
+                (Language::English, 1) => "See the other one on GitHub ↗".to_string(),
+                (Language::English, _) => format!("See the other {n} on GitHub ↗"),
+            };
+            format!("<p>{}</p>", out_link(&v.all, &label, ""))
+        });
+        format!("<ul>{rows}</ul>{}", others.unwrap_or_default())
     };
     let changes = card(words.t("Derniers changements", "Latest changes"), hint, &body);
     format!("<div class=\"pg-grid\">{checks}{version}{work}{changes}</div>")
@@ -586,7 +627,9 @@ main:has(.pg){max-width:64rem}
 .pg-head{display:flex;flex-wrap:wrap;gap:.75rem;align-items:center;justify-content:space-between}
 .pg-head h1{margin:0;font-size:1.4rem}
 .pg .cm-switch{display:inline-flex;border:1px solid var(--line);border-radius:999px;overflow:hidden}
-.pg .cm-switch a{display:inline-flex;align-items:center;min-height:42px;padding:0 1rem;text-decoration:none;color:var(--ink)}
+.pg .cm-switch a{display:inline-flex;align-items:center;min-height:42px;padding:0 1rem;text-decoration:none;color:var(--ink);white-space:nowrap}
+.pg-unlink{margin:1rem 0 0}
+@media (max-width:420px){.pg .cm-switch a{padding:0 .7rem}}
 .pg .cm-switch a[aria-current]{background:var(--md-secondary-container);color:var(--md-on-primary-container);font-weight:650}
 .pg-repo{margin:.4rem 0;color:var(--muted);overflow-wrap:anywhere}
 .pg-repo.foot{display:none}
@@ -759,7 +802,7 @@ pub(crate) async fn page(
             let busy = now - kept.checked >= FRESH || reading(&data, repository);
             out.push_str(&state(words, &folder, &csrf, &offered, &kept, busy, now));
             out.push_str(&format!(
-                "<p class=\"pg-repo foot\">{heading}</p><form method=\"post\" action=\"{folder}/suivi/relier\"><input type=\"hidden\" name=\"csrf\" value=\"{csrf}\"><input type=\"hidden\" name=\"name\" value=\"\"><button class=\"secondary small\" type=\"submit\">{}</button></form>",
+                "<p class=\"pg-repo foot\">{heading}</p><form class=\"pg-unlink\" method=\"post\" action=\"{folder}/suivi/relier\"><input type=\"hidden\" name=\"csrf\" value=\"{csrf}\"><input type=\"hidden\" name=\"name\" value=\"\"><button class=\"secondary small\" type=\"submit\">{}</button></form>",
                 words.t("Délier le dépôt", "Unlink the repository")
             ));
         }
