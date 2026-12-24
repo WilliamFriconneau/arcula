@@ -399,24 +399,27 @@ function createMap(holder, mini, partial) {
     }
     const k = scaleOfText()
     const taken = []
-    const overlaps = box => taken.some(o =>
-      box.x < o.x + o.width && o.x < box.x + box.width && box.y < o.y + o.height && o.y < box.y + box.height)
-    // A name stays inside its frame and inside the drawing, and covers no other name.
-    const nameBox = (item, lines, top, centre = item.x + item.w / 2) => {
+    const hit = (a, b) => a.x < b.x + b.width && b.x < a.x + a.width && a.y < b.y + b.height && b.y < a.y + a.height
+    const overlaps = box => taken.some(o => hit(box, o))
+    // A name stays inside its frame and inside the drawing, and covers no other name
+    // nor its own dot.
+    const nameBox = (item, lines, top, centre = item.x + item.w / 2, dot) => {
       const f = frameOf(0, 0, lines)
       const lo = Math.max(item.y, 0) + 1, hi = Math.min(item.y + item.h, height) - f.height - 1
       const left = Math.max(item.x, 0), right = Math.min(item.x + item.w, width)
       if (f.width > item.w + 2 || lo > hi || right - left < f.width) return null
       const x = Math.min(Math.max(centre, left + f.width / 2), right - f.width / 2)
       const box = {x:x - f.width / 2, y:Math.min(Math.max(top, lo), hi), width:f.width, height:f.height}
-      return overlaps(box) ? null : box
+      return overlaps(box) || dot && hit(box, dot) ? null : box
     }
     // The first way of writing a name that finds a free place.
-    const fit = (spelled, item, tops, centre) => {
+    const fit = (spelled, item, tries, centre, dotAt) => {
       for (const lines of spelled) {
-        for (const top of tops(lines)) {
-          const at = nameBox(item, lines, top, centre)
-          if (at) return {at, lines}
+        for (const [dotY, top] of tries(lines, item)) {
+          const dot = dotAt?.(dotY)
+          if (dot === null) continue
+          const at = nameBox(item, lines, top, centre, dot)
+          if (at) return {at, lines, dotY, dot}
         }
       }
       return null
@@ -425,7 +428,7 @@ function createMap(holder, mini, partial) {
     for (const {view, x, y, w} of titles) {
       const name = view.item.name === "Root files" ? T.root : view.item.name
       const strip = {x:x - w / 2, y:y - 11, w, h:22}
-      const found = fit(spellings(name, w, 1), strip, () => [strip.y + 4])
+      const found = fit(spellings(name, w, 1), strip, () => [[0, strip.y + 4]])
       if (!found) continue
       const {at, lines} = found
       taken.push(at)
@@ -443,27 +446,45 @@ function createMap(holder, mini, partial) {
       const item = {x:x - w / 2, y:y - h / 2, w, h}
       const radius = Math.max(3, Math.min(it.kind === "symbol" ? 6 : 14, w / 5, h / 6))
       const name = it.name === "Root files" ? T.root : it.name
-      const cy = Math.min(Math.max(y - 8, item.y + radius + 1), item.y + h - radius - 1)
-      // Below the dot or above it. Whole in its own frame, else whole with the free room
-      // of its parent folder, else shortened. A dot outside the drawing lends nothing.
-      const tops = lines => [cy + radius + 2, cy - radius - 2 - (lines.length * 14 + 2) * k]
+      let cy = Math.min(Math.max(y - 8, item.y + radius + 1), item.y + h - radius - 1)
+      const half = it.file ? radius : radius * 1.5
+      // On the small map a dot covers no name and no other dot.
+      const dotAt = at => {
+        const box = {x:x - half, y:at - radius, width:half * 2, height:radius * 2}
+        return mini && overlaps(box) ? null : box
+      }
+      // Below the dot or above it, else below a dot moved up to make room.
+      const tries = (lines, area) => {
+        const tall = (lines.length * 14 + 2) * k
+        const at = [[cy, cy + radius + 2], [cy, cy - radius - 2 - tall]]
+        const raised = Math.min(area.y + area.h, height) - tall - radius - 4
+        if (raised < cy && raised - radius >= Math.max(area.y, 0) + 1) at.push([raised, raised + radius + 2])
+        return at
+      }
+      // Whole in its own frame, else whole with the free room of its parent folder, else
+      // shortened. A dot outside the drawing lends nothing.
       const seen = x > 0 && x < width && cy > 0 && cy < height
       const home = boxes.find(box => box.view.item === it.parent) || {x:0, y:0, w:width, h:height}
       // Whole on one or two lines, then narrower on up to three, before any shortening.
       const whole = [wrap(name, 110 * k, 2), wrap(name, 64 * k, 3)].filter(Boolean)
       const page = {x:0, y:0, w:width, h:height}
-      const found = (!mini && fit([wrap(name, w - 6, 3)].filter(Boolean), item, tops))
-        || (seen && fit(whole, home, tops, x))
-        || (!mini && fit([broken(name, w - 6, 3)].filter(Boolean), item, tops))
-        || (seen && fit([broken(name, Math.min(64 * k, home.w - 10), 3)].filter(Boolean), home, tops, x))
-        || (!mini && fit(spellings(name, w - 6, 3), item, tops))
-        || (seen && fit(spellings(name, 110 * k, 1), home, tops, x))
-        || (mini && seen && fit(spellings(name, 110 * k, 1), page, tops, x))
-        // Last resort, rather than a dot without a name.
-        || (!mini && seen && fit(spellings(name, w - 6, 3, 2), item, tops))
-        || (!mini && seen && fit(spellings(name, 110 * k, 1, 2), home, tops, x))
-      // The small map of a card draws only what it can name, and says what it leaves out.
+      const own = spelled => fit(spelled, item, tries, undefined, dotAt)
+      const lent = (spelled, area = home) => seen && fit(spelled, area, tries, x, dotAt)
+      // The small map only draws a dot with its whole name, both clear of the others.
+      const found = mini ? lent(whole) || lent(whole, page)
+        : own([wrap(name, w - 6, 3)].filter(Boolean))
+          || lent(whole)
+          || own([broken(name, w - 6, 3)].filter(Boolean))
+          || lent([broken(name, Math.min(64 * k, home.w - 10), 3)].filter(Boolean))
+          || own(spellings(name, w - 6, 3))
+          || lent(spellings(name, 110 * k, 1))
+          // Last resort, rather than a dot without a name.
+          || (seen && own(spellings(name, w - 6, 3, 2)))
+          || lent(spellings(name, 110 * k, 1, 2))
+      // The small map of a card says what it leaves out.
       if (mini && !found) { omitted++; if (seen) unnamed++; continue }
+      if (found) cy = found.dotY
+      if (mini) taken.push(found.dot)
       drawn.set(it.id, {x, y:cy})
       const node = svg("g", {class:"cm-node cm-" + it.kind + (it.id === selected ? " cm-selected" : "") +
         (selected && !near.has(it.id) ? " cm-dim" : "")})
