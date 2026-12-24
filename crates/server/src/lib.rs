@@ -384,6 +384,7 @@ pub fn router_with_app(app: App) -> Router {
         .route("/app/page/{space}/{id}/api", post(apps::api).layer(axum::extract::DefaultBodyLimit::max(apps::MAX_BODY)))
         .route("/app/explorer", get(explorer::root))
         .route("/app/explorer/{space}", get(explorer::folder))
+        .route("/app/explorer/{space}/fichiers", get(explorer::files))
         .route("/app/explorer/{space}/carte", get(codemap::page))
         .route("/app/explorer/{space}/carte/donnees", get(codemap::data))
         .route("/app/explorer/{space}/carte/relier", post(codemap::link))

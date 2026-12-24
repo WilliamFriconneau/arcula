@@ -315,6 +315,11 @@ fn followed(app: &App, data: &Path, account: &str, space: &str) -> Option<String
     repositories(data).contains(&name).then_some(name)
 }
 
+/// Whether a folder follows a repository the server still offers.
+pub(crate) fn linked(app: &App, account: &str, space: &str) -> bool {
+    data_of(app).is_some_and(|data| followed(app, &data, account, space).is_some())
+}
+
 /// Whether the explorer offers the page: the server has chosen repositories.
 pub(crate) fn offered(app: &App) -> bool {
     data_of(app).is_some_and(|data| !repositories(&data).is_empty())

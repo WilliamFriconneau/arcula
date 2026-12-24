@@ -493,10 +493,13 @@ pub(crate) fn switch(language: Language, folder: &str, tab: Tab, map: bool, prog
         if shown { format!("<a href=\"{folder}{path}\"{current}>{label}</a>") } else { String::new() }
     };
     let followed = if matches!(language, Language::French) { "Suivi" } else { "Progress" };
+    // With a progress page, the bare address of a folder opens the progress first: the files
+    // view then keeps its own address, or nobody could reach it.
+    let files = if progress { "/fichiers" } else { "" };
     format!(
         "<nav class=\"cm-switch\">{}{}{}</nav>",
         entry(progress, Tab::Progress, "/suivi", followed),
-        entry(true, Tab::Files, "", language.text(i18n::FILES)),
+        entry(true, Tab::Files, files, language.text(i18n::FILES)),
         entry(map, Tab::Map, "/carte", language.text(i18n::CODE_MAP)),
     )
 }
@@ -617,6 +620,20 @@ pub(crate) async fn file(UrlPath((_, name)): UrlPath<(String, String)>) -> Respo
         .into_response();
     response.extensions_mut().insert(Scripts { asset: true });
     response
+}
+
+#[cfg(test)]
+mod addresses {
+    use super::*;
+
+    #[test]
+    fn the_files_view_keeps_its_own_address_beside_the_progress() {
+        let with = switch(Language::French, "/f", Tab::Files, false, true);
+        assert!(with.contains("/f/fichiers"), "{with}");
+        let without = switch(Language::French, "/f", Tab::Files, false, false);
+        assert!(!without.contains("/fichiers"), "{without}");
+        assert!(without.contains("<a href=\"/f\" aria-current=\"page\">"), "{without}");
+    }
 }
 
 #[cfg(test)]

@@ -33,6 +33,11 @@ pub(crate) struct View {
 }
 
 impl View {
+    /// A plain opening of the folder, with no list, sort, search, page or selection asked for.
+    fn landing(&self) -> bool {
+        self.v.is_empty() && self.tri.is_empty() && self.q.is_empty() && self.page.is_none() && self.sel.is_empty()
+    }
+
     fn list(&self) -> bool {
         self.v == "liste"
     }
@@ -296,12 +301,34 @@ pub(crate) async fn root(AxumState(app): AxumState<App>, headers: HeaderMap) -> 
     }
 }
 
+/// Opening a folder: its progress first when it follows a repository, else its files.
 pub(crate) async fn folder(
     AxumState(app): AxumState<App>,
     headers: HeaderMap,
     Path(space): Path<String>,
     Query(view): Query<View>,
 ) -> Response {
+    if view.landing() {
+        if let Some(account) = current_account(&app, &headers) {
+            if crate::progress::linked(&app, &account, &space) {
+                return Redirect::to(&format!("/app/explorer/{}/suivi", enc(&space))).into_response();
+            }
+        }
+    }
+    listing(app, headers, space, view).await
+}
+
+/// The files of a folder, at the address that reaches them whatever the progress shows.
+pub(crate) async fn files(
+    AxumState(app): AxumState<App>,
+    headers: HeaderMap,
+    Path(space): Path<String>,
+    Query(view): Query<View>,
+) -> Response {
+    listing(app, headers, space, view).await
+}
+
+async fn listing(app: App, headers: HeaderMap, space: String, view: View) -> Response {
     let Some(account) = current_account(&app, &headers) else {
         return Redirect::to("/").into_response();
     };
@@ -600,3 +627,17 @@ const CSS: &str = r#"
     .xp-panel { position: fixed; inset: 0; z-index: 40; overflow-y: auto; border: 0; border-radius: 0; background: var(--bg); padding: .8rem 1rem 2rem; }
   }
 "#;
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_plain_opening_of_a_folder_is_a_landing() {
+        assert!(View::default().landing());
+        for asked in [r#"{"tri":"nom"}"#, r#"{"q":"a"}"#, r#"{"page":2}"#, r#"{"sel":"b:1"}"#, r#"{"v":"big"}"#] {
+            let view: View = serde_json::from_str(asked).unwrap();
+            assert!(!view.landing(), "{asked}");
+        }
+    }
+}
