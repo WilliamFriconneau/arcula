@@ -15,7 +15,11 @@
   board.classList.add("tabbed");
   board.querySelector(".kpick").addEventListener("click", function (event) {
     var tab = event.target.closest("button");
-    if (tab) { menus(); show(tab.dataset.state); }
+    if (!tab) { return; }
+    // Le message du dernier geste ne parle plus de la colonne ouverte.
+    var said = document.querySelector(".ksaid");
+    if (said && tab.getAttribute("aria-pressed") !== "true") { said.remove(); }
+    menus(); show(tab.dataset.state);
   });
   // La pastille « fait » laisse sur la colonne ouverte, pour cocher la suivante.
   var stay = null;
@@ -24,7 +28,9 @@
     if (!event.submitter || !event.submitter.classList.contains("kcheck")) { return; }
     try { sessionStorage.setItem("kanban-column", event.target.closest(".kcol").dataset.state); } catch (error) {}
   });
-  if (stay && location.hash.indexOf("#c-") === 0) { show(stay); }
+  // Au retour d'une fiche, la colonne de la carte.
+  var target = location.hash.indexOf("#c-") === 0 && document.getElementById(location.hash.slice(1));
+  if (target) { show(stay || target.closest(".kcol").dataset.state); }
   var add = document.querySelector(".kadd");
   if (add) {
     add.addEventListener("toggle", function () { if (add.open) { add.querySelector("input[name=title]").focus(); } });
@@ -65,7 +71,7 @@
     if (!card) { return; }
     var handle = event.target.closest(".kmove > summary");
     // Au doigt, seule la poignée saisit la carte : le reste fait défiler la page.
-    if (!handle && (event.pointerType !== "mouse" || event.target.closest("button, a, .kmenu, details > p"))) { return; }
+    if (!handle && (event.pointerType !== "mouse" || event.target.closest("button, a:not(.ktitle), .kmenu"))) { return; }
     swallow = false;
     drag = { card: card, id: event.pointerId, x0: event.clientX, y0: event.clientY, x: event.clientX, y: event.clientY, sx: window.scrollX, sy: window.scrollY, on: false };
   });
@@ -98,7 +104,7 @@
     if (button) { over.classList.add("over"); form.requestSubmit(button); }
   });
   window.addEventListener("pointercancel", stop);
-  // Le relâchement d'un glisser n'est pas un clic : ni menu ni détail ne s'ouvrent.
+  // Le relâchement d'un glisser n'est pas un clic : ni menu ni fiche ne s'ouvrent.
   board.addEventListener("click", function (event) {
     if (swallow) { event.preventDefault(); event.stopPropagation(); swallow = false; }
   }, true);
@@ -114,7 +120,7 @@
   window.addEventListener("pageshow", function () { clear(null); });
   // Après un déplacement, le clavier repart de la carte déplacée.
   // Au chargement fini : plus tôt, l'ancre de l'adresse reprendrait le focus.
-  var moved = location.hash.indexOf("#c-") === 0 && document.getElementById(location.hash.slice(1));
+  var moved = target;
   if (moved) {
     window.addEventListener("load", function () {
       window.setTimeout(function () { moved.querySelector(".kmove > summary").focus({ preventScroll: true }); }, 0);

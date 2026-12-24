@@ -111,3 +111,84 @@ async fn each_vault_has_its_task_board_with_the_cards_of_its_folders() {
     assert!(board.contains("Scier &lt;le&gt; bois") && board.contains("Ranger"), "{board}");
     assert!(board.contains(">À faire <span>2</span></button>"), "{board}");
 }
+
+#[tokio::test]
+async fn a_card_opens_to_read_and_write_its_result_and_comments() {
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("arcula.db");
+    let store = arcula_core::Store::open(&path).unwrap();
+    store.create_account("alice", None).unwrap();
+    store.set_setting("storage", "sqlite").unwrap();
+    let cookie = format!("arcula_session={}; arcula_csrf=c", store.create_session("alice", 3600).unwrap());
+    let key = store.create_key("alice", None).unwrap();
+    let app = arcula_server::router_with_app(arcula_server::app_at(store, true, path));
+    let tool = |name: &'static str, arguments: Value| {
+        let request = Request::post("/mcp")
+            .header("authorization", format!("Bearer {key}"))
+            .header("content-type", "application/json")
+            .body(Body::from(json!({"jsonrpc":"2.0","id":1,"method":"tools/call","params":{"name":name,"arguments":arguments}}).to_string()))
+            .unwrap();
+        let app = app.clone();
+        async move {
+            let (_, body) = send(&app, request).await;
+            let value: Value = serde_json::from_str(&body).unwrap();
+            assert_eq!(value["result"]["isError"], false, "{name}: {value}");
+            value["result"]["content"][0]["text"].as_str().unwrap().to_string()
+        }
+    };
+    let get = |route: String| {
+        let request = Request::get(route).header("cookie", &cookie).body(Body::empty()).unwrap();
+        let app = app.clone();
+        async move { send(&app, request).await }
+    };
+    let post = |route: String, body: String| {
+        let request = Request::post(route)
+            .header("cookie", &cookie)
+            .header("content-type", "application/x-www-form-urlencoded")
+            .body(Body::from(body))
+            .unwrap();
+        let app = app.clone();
+        async move { send(&app, request).await.0 }
+    };
+
+    tool("space_create", json!({"name": "chalet", "label": "Chalet"})).await;
+    tool("space_create", json!({"name": "cave", "label": "Cave"})).await;
+    tool("card_add", json!({"space": "chalet", "title": "Poser <l'évier>", "body": "Plan : https://exemple.org/plan"})).await;
+    let (_, board) = get("/app/dashboard/chalet/taches".into()).await;
+    let card = board.split("name=\"card\" value=\"").nth(1).unwrap().split('"').next().unwrap().to_string();
+    let at = format!("/app/dashboard/chalet/taches/carte/{card}");
+    assert!(board.contains(&format!("href=\"{at}\"")), "{board}");
+
+    let (status, page) = get(at.clone()).await;
+    assert_eq!(status, StatusCode::OK, "{page}");
+    for wanted in ["Poser &lt;l'évier&gt;", "href=\"https://exemple.org/plan\"", "À faire", "Résultat", "Commentaires"] {
+        assert!(page.contains(wanted), "{wanted}: {page}");
+    }
+    // Une carte d'un autre coffre ou inconnue n'est pas lisible par cette adresse.
+    assert_eq!(get(format!("/app/dashboard/cave/taches/carte/{card}")).await.0, StatusCode::NOT_FOUND);
+    assert_eq!(get("/app/dashboard/chalet/taches/carte/inconnue".into()).await.0, StatusCode::NOT_FOUND);
+
+    for (route, status) in [("commenter", "commentaire"), ("resultat", "resultat")] {
+        let to = format!("{at}/{route}");
+        assert_eq!(post(to.clone(), "csrf=x&text=non".into()).await, StatusCode::FORBIDDEN);
+        assert_eq!(post(to.clone(), "csrf=c&text=++".into()).await, StatusCode::BAD_REQUEST);
+        assert_eq!(post(to.clone(), format!("csrf=c&text={}", "a".repeat(17_000))).await, StatusCode::BAD_REQUEST);
+        let elsewhere = format!("/app/dashboard/cave/taches/carte/{card}/{route}");
+        assert_eq!(post(elsewhere, "csrf=c&text=non".into()).await, StatusCode::NOT_FOUND);
+        assert_eq!(post(to, "csrf=c&text=Joint+%3Cpos%C3%A9%3E%0D%0Aet+v%C3%A9rifi%C3%A9".into()).await, StatusCode::SEE_OTHER);
+        assert!(get(format!("{at}?dit={status}")).await.1.contains("role=\"status\""));
+    }
+    let (_, page) = get(at.clone()).await;
+    assert_eq!(page.matches("Joint &lt;posé&gt;\net vérifié").count(), 3, "{page}");
+    assert!(!page.contains("non</p>") && page.contains("Modifier le résultat"), "{page}");
+    let (_, board) = get("/app/dashboard/chalet/taches".into()).await;
+    assert!(board.contains("Résultat · 1 commentaire"), "{board}");
+
+    // Les agents relisent ce que la personne a écrit ; le même résultat renvoyé ne s'ajoute pas.
+    let read = tool("card_read", json!({"id": card})).await;
+    assert!(read.contains("Joint <posé>\\net vérifié"), "{read}");
+    assert_eq!(post(format!("{at}/resultat"), "csrf=c&text=Joint+%3Cpos%C3%A9%3E%0D%0Aet+v%C3%A9rifi%C3%A9".into()).await, StatusCode::SEE_OTHER);
+    let read: Value = serde_json::from_str(&tool("card_read", json!({"id": card})).await).unwrap();
+    let results = read["history"].as_array().unwrap().iter().filter(|entry| entry["action"] == "result").count();
+    assert_eq!(results, 1, "{read}");
+}
