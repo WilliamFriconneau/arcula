@@ -91,7 +91,7 @@ pub(crate) async fn show(
     let mut facts = vec![language.text(column_label(card.state)).to_string()];
     facts.extend(meta(&state, &account, &space, &card, language));
     let mut body = format!(
-        "<div class=\"kfiche\"><p class=\"crumbs\"><a href=\"/app/dashboards\">{}</a> › <a href=\"/app/dashboard/{}/{BOARD_ID}#c-{}\">{}</a></p><h1>{title}</h1><p class=\"kmeta\">{}</p>{}",
+        "<div class=\"kfiche\"><p class=\"crumbs\"><a href=\"/app/dashboards\">{}</a> › <a href=\"/app/dashboard/{}/{BOARD_ID}?depuis=fiche#c-{}\">{}</a></p><h1>{title}</h1><p class=\"kmeta\">{}</p>{}",
         language.text(i18n::DASHBOARDS),
         enc(&space),
         enc(&card.id),

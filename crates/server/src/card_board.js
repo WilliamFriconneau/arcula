@@ -118,12 +118,12 @@
     if (menu) { menu.removeAttribute("open"); menu.querySelector("summary").focus(); }
   });
   window.addEventListener("pageshow", function () { clear(null); });
-  // Après un déplacement, le clavier repart de la carte déplacée.
+  // Après un déplacement, le clavier repart de la carte déplacée ; au retour d’une fiche, de son titre.
   // Au chargement fini : plus tôt, l'ancre de l'adresse reprendrait le focus.
   var moved = target;
   if (moved) {
     window.addEventListener("load", function () {
-      window.setTimeout(function () { moved.querySelector(".kmove > summary").focus({ preventScroll: true }); }, 0);
+      window.setTimeout(function () { moved.querySelector(location.search === "?depuis=fiche" ? "a.ktitle" : ".kmove > summary").focus({ preventScroll: true }); }, 0);
     });
   }
 })();
