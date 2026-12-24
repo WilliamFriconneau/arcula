@@ -24,6 +24,7 @@ mod i18n;
 pub mod markdown;
 pub mod md;
 pub mod keyring;
+pub mod key_spaces;
 pub mod janitor;
 pub mod loculus;
 pub mod files;

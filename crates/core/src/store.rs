@@ -1823,6 +1823,20 @@ impl Store {
         Ok(changed > 0)
     }
 
+    /// Replace the space grants of one active key. Nothing else of the key changes. The caller
+    /// validates the list: an empty one would read back as every space.
+    pub fn set_key_spaces(&self, account: &str, key_id: &str, spaces: &str) -> Result<bool> {
+        if spaces.split(',').all(|entry| entry.trim().is_empty()) {
+            return Err(Error::Invalid("empty space list".into()));
+        }
+        let changed = self.conn.execute(
+            "UPDATE api_keys SET spaces = ?3
+             WHERE account = ?1 AND key_id = ?2 AND revoked_at IS NULL",
+            params![account, key_id, spaces],
+        )?;
+        Ok(changed > 0)
+    }
+
     /// Give one active health key the right to deposit workouts, or take it back. Nothing changes,
     /// and `false` comes back, for a key of another scope or a revoked key.
     pub fn set_key_workouts(&self, account: &str, key_id: &str, allowed: bool) -> Result<bool> {
