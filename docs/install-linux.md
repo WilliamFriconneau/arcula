@@ -8,6 +8,10 @@ Scribe (la commande s’appelle `scribe`, l’ancienne `arcula` reste un alias) 
 la mémoire soit disponible. L'installation par défaut n'ouvre aucun port vers
 l'extérieur ; le serveur écoute sur `127.0.0.1`.
 
+Il faut un Linux 64 bits pour processeur Intel ou AMD (x86_64), avec systemd :
+Debian 12 ou plus récent, Ubuntu 22.04 ou plus récent, Arch. Il n'y a pas encore
+de programme pour les processeurs ARM (Raspberry Pi).
+
 ## Télécharger et installer
 
 Des programmes prêts à l'emploi sont publiés pour Linux, macOS et Windows : ni
@@ -34,8 +38,27 @@ Le script :
 
 ## Premier lancement
 
-Ouvre <http://127.0.0.1:8791> : l'onboarding crée le premier compte, qui devient
-propriétaire de l'instance, et affiche une clé d'accès une seule fois.
+Ouvre <http://127.0.0.1:8791> sur cet ordinateur : la page crée le premier compte,
+qui devient propriétaire, et affiche une clé d'accès une seule fois. Garde-la
+dans ton gestionnaire de mots de passe.
+
+La machine n'a pas d'écran ? Depuis ton ordinateur, ouvre un tunnel puis la même
+adresse dans ton navigateur :
+
+```sh
+ssh -L 8791:127.0.0.1:8791 ton-utilisateur@adresse-de-la-machine
+```
+
+## Laisser la machine allumée
+
+Une machine en veille ne répond plus. Sur un serveur sans écran, il n'y a en
+général rien à faire. Sur un ordinateur de bureau ou un portable, désactive la
+mise en veille automatique dans les réglages d'énergie, ou :
+
+```sh
+sudo systemctl mask sleep.target suspend.target hibernate.target hybrid-sleep.target
+# pour revenir en arrière : la même ligne avec « unmask »
+```
 
 ## Premier compte en ligne de commande (facultatif)
 
@@ -44,7 +67,8 @@ sudo -u arcula scribe account create alice --email alice@example.com
 sudo -u arcula scribe key create alice --label mon-assistant
 ```
 
-La clé n'est affichée qu'une fois. Garde-la.
+La clé n'est affichée qu'une fois. Garde-la. Les commandes qui touchent à la
+mémoire (`account`, `key`, `onboarding`) se lancent avec `sudo -u arcula`.
 
 ## Ecouter sur le réseau local
 
@@ -75,6 +99,25 @@ HTTPS : voir [Avec un nom de domaine](domaine.md) ou
 systemctl status arcula
 curl http://127.0.0.1:8791/healthz
 ```
+
+Si le service ne démarre pas : `sudo journalctl -u arcula -n 30`.
+
+## Mettre à jour
+
+Fais d'abord une [sauvegarde](backup.md). Télécharge la nouvelle archive,
+décompresse-la et, depuis son dossier, rejoue la même commande :
+
+```sh
+sudo ARCULA_BIN=./scribe sh install-linux.sh
+scribe --version
+```
+
+La mémoire et tes réglages (`systemctl edit`) sont conservés.
+
+## Ensuite
+
+[Sauvegarder](backup.md) · [Désinstaller](uninstall.md) ·
+[Brancher un assistant](connect-assistant.md)
 
 ## Déverrouillage automatique par TPM
 

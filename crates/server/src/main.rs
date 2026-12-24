@@ -305,10 +305,16 @@ fn main() -> Result<std::process::ExitCode, Box<dyn std::error::Error>> {
 
 #[tokio::main]
 async fn run(cli: Cli) -> Result<(), Box<dyn std::error::Error>> {
-    let path = cli
-        .db
-        .clone()
-        .unwrap_or_else(|| paths::data_dir().join("arcula.db"));
+    let path = match cli.db.clone() {
+        Some(path) => path,
+        None => paths::default_database(matches!(
+            cli.command,
+            Command::Account { .. }
+                | Command::Key { .. }
+                | Command::Mcp { .. }
+                | Command::Onboarding { .. }
+        ))?,
+    };
     arcula_server::refuse_account_database(&path)?;
     if let Some(parent) = path.parent() {
         std::fs::create_dir_all(parent)?;
@@ -476,6 +482,9 @@ async fn run(cli: Cli) -> Result<(), Box<dyn std::error::Error>> {
         }
         Command::Mcp { account } => {
             let store = Store::open(&path)?;
+            if !store.account_exists(&account)? {
+                return Err(format!("compte inconnu : {account}").into());
+            }
             arcula_server::stdio::run(store, &account, path.clone())?;
         }
         Command::Login { url, key } => {

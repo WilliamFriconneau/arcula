@@ -10,7 +10,27 @@ même mémoire, chacun avec ses limites.
 
 Scribe est un logiciel libre sous **AGPL-3.0-only**. Voir [LICENSE](LICENSE).
 
-## Démarrage rapide (local)
+## Installer
+
+Rien à compiler : télécharge le programme de ton système sur la
+[page des versions](https://github.com/WilliamFriconneau/scribe/releases/latest),
+puis suis son guide :
+
+- [Linux](docs/install-linux.md) (démarre tout seul avec l'ordinateur) ;
+- [macOS ou Windows](docs/install-desktop.md).
+
+Scribe est un serveur : l'ordinateur qui l'héberge doit rester allumé, sans veille.
+Choisis ensuite selon ton usage :
+
+| Tu veux l'utiliser | Il te faut | Guide |
+|---|---|---|
+| sur ce seul ordinateur | rien de plus | [En local](docs/local.md) |
+| depuis tes autres appareils | Tailscale sur chacun | [Tailscale](docs/tailscale.md) |
+| avec un assistant en ligne (Claude, ChatGPT…) | un nom de domaine et une box réglable | [Nom de domaine](docs/domaine.md) |
+
+Puis [brancher un assistant](docs/connect-assistant.md).
+
+## Compiler (développement)
 
 ```sh
 cargo build --release
@@ -20,23 +40,11 @@ cargo build --release
 ./target/release/scribe serve            # http://127.0.0.1:8791
 ```
 
-Brancher un assistant en HTTP :
-
-```
-URL : http://127.0.0.1:8791/mcp
-En-tête : Authorization: Bearer <clé affichée une seule fois>
-```
-
-Brancher un assistant en STDIO (même machine) :
-
-```
-commande : scribe mcp --account alice
-```
-
 La base vit par défaut dans le dossier de données du système
 (`~/.local/share/arcula` sous Linux, `~/Library/Application Support/Arcula`
-sous macOS, `%PROGRAMDATA%\Arcula` sous Windows). `ARCULA_DB` force un autre
-fichier ; `ARCULA_DATA_DIR` un autre dossier.
+sous macOS, `%PROGRAMDATA%\Arcula` sous Windows ; `/var/lib/arcula` avec le
+service Linux). `ARCULA_DB` force un autre fichier ; `ARCULA_DATA_DIR` un autre
+dossier.
 
 ## Ce que Scribe sait faire
 

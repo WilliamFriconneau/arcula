@@ -5,24 +5,23 @@ sur Internet : seuls tes appareils voient la machine.
 
 ## Étapes
 
-1. Installe Tailscale sur le serveur et sur ton téléphone ou ton ordinateur.
-2. Connecte les deux appareils au même compte Tailscale.
-3. Donne un nom à la machine, par exemple `memoire`.
-4. Depuis un autre appareil, ouvre `http://memoire:8791`.
-
-## Tailscale Serve
-
-`tailscale serve` publie le serveur en HTTPS à l'intérieur du réseau Tailscale,
-avec un certificat géré par Tailscale :
+1. Installe [Tailscale](https://tailscale.com/download) sur l'ordinateur qui
+   héberge Scribe et sur ton téléphone ou ton autre ordinateur, avec le même
+   compte.
+2. Crée ton compte Scribe en local (<http://127.0.0.1:8791>).
+3. Dans la console d'administration Tailscale, active MagicDNS et les
+   certificats HTTPS.
+4. Sur l'ordinateur de Scribe, publie-le dans ton réseau privé :
 
 ```sh
 sudo tailscale serve --bg 8791
 tailscale serve status
 ```
 
-Tailscale affiche alors une adresse HTTPS propre à ton tailnet, avec son certificat,
-qui se termine par `ts.net` (active d'abord les certificats
-HTTPS dans la console d'administration Tailscale).
+Tailscale affiche une adresse HTTPS qui se termine par `ts.net`. C'est elle qu'on
+ouvre depuis les autres appareils. Le réglage est gardé après un redémarrage.
+Scribe n'écoute que sur sa propre machine : `http://nom-de-la-machine:8791` ne
+répond pas depuis un autre appareil, c'est normal.
 
 ## Dire son adresse à Scribe
 
