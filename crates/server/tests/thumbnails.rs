@@ -305,3 +305,30 @@ async fn files_tables_and_notes_are_grouped_under_today() {
     let filtered = String::from_utf8(body).unwrap();
     assert!(!filtered.contains("piece.stl"));
 }
+
+#[tokio::test]
+async fn each_filter_counts_what_it_lists() {
+    let f = fixture().await;
+    put(&f, "cellier", "piece.stl", b"solid invented", json!({})).await;
+    put(&f, "grenier", "mesures.csv", b"a;b\n1;2\n", json!({})).await;
+    let table = tool(&f, "base_create", json!({ "space": "cellier", "name": "bocaux", "columns": [{ "name": "contenu", "kind": "text" }] })).await;
+    assert!(table.get("error").is_none(), "{table}");
+    for (text, tags) in [("Note inventée à moi.", json!([])), ("Note inventée d’agent.", json!(["dev"])), ("Note inventée du travail.", json!(["depuis-travail"]))] {
+        let note = tool(&f, "remember", json!({ "space": "cellier", "text": text, "tags": tags })).await;
+        assert!(note.get("error").is_none(), "{note}");
+    }
+
+    // Files and tables count with the notes of their part of the memory.
+    for (address, chip, expected) in [("/app", "", 6), ("/app?vue=mes-notes", "?vue=mes-notes", 4), ("/app?vue=agents", "?vue=agents", 1), ("/app?vue=travail", "?vue=travail", 1)] {
+        let (_, _, body) = get(&f, address, Some(&f.cookie), None).await;
+        let page = String::from_utf8(body).unwrap();
+        let after = page.split_once(&format!("class=\"chip\" href=\"/app{chip}#notes-feed\"")).unwrap().1;
+        let count = after.split_once("class=\"chip-count\">").unwrap().1.split_once('<').unwrap().0;
+        assert_eq!(count, expected.to_string(), "{address} chip");
+        let notes = page.matches("<li id=\"feed-note-").count();
+        let objects: usize = page.split("class=\"day-objects\"").skip(1)
+            .map(|list| list.split_once("</ul>").unwrap().0.matches("<li>").count())
+            .sum();
+        assert_eq!(notes + objects, expected, "{address} list");
+    }
+}
