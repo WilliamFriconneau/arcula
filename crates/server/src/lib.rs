@@ -6,6 +6,7 @@ pub mod bases;
 pub mod buffer;
 pub mod cards;
 mod card_board;
+mod card_page;
 mod card_table;
 pub mod civil;
 pub mod cli;
@@ -369,6 +370,9 @@ pub fn router_with_app(app: App) -> Router {
         .route("/app/dashboard/{space}/{id}/saisie", post(dash_web::dashboard_entry))
         .route("/app/dashboard/{space}/{id}/deplacer", post(card_board::move_card))
         .route("/app/dashboard/{space}/{id}/ajouter", post(card_board::add_card))
+        .route("/app/dashboard/{space}/{id}/carte/{card}", get(card_page::show))
+        .route("/app/dashboard/{space}/{id}/carte/{card}/commenter", post(card_page::comment))
+        .route("/app/dashboard/{space}/{id}/carte/{card}/resultat", post(card_page::result))
         .route("/apps/{name}", get(apps::short_page))
         .route("/apps/{name}/", get(apps::short_page))
         .route("/app/page/{space}/{id}", get(apps::page))

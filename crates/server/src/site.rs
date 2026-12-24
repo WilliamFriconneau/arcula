@@ -918,10 +918,8 @@ const SHELL_CSS: &str = r#"
   .kcard p { margin: .25rem 0; }
   .kbody { flex: 1; min-width: 0; }
   .kcard .kbody .ktitle { display: flex; align-items: center; gap: .5rem; min-height: 44px; margin: 0; font-weight: 600; line-height: 1.3; }
-  summary.ktitle { cursor: pointer; list-style: none; }
-  summary.ktitle::-webkit-details-marker { display: none; }
-  summary.ktitle::after { content: ""; width: .45rem; height: .45rem; margin: 0 .2rem; border-right: 2px solid var(--muted); border-bottom: 2px solid var(--muted); transform: rotate(45deg); flex: none; }
-  details[open] > summary.ktitle::after { transform: rotate(-135deg); }
+  a.ktitle { color: inherit; text-decoration: none; }
+  a.ktitle:hover { text-decoration: underline; }
   .kbody > .kbadge, .kbody > .kmeta { margin-bottom: .35rem; }
   .kcard button.kcheck, .kmove > summary { display: flex; align-items: center; justify-content: center; width: 44px; height: 44px; min-height: 44px; margin: 0; padding: 0; flex: none; background: transparent; border: 0; border-radius: 10px; color: var(--muted); cursor: pointer; }
   .kcheck i { width: 1.3rem; height: 1.3rem; border-radius: 999px; border: 2px solid var(--line-strong); }
@@ -950,6 +948,19 @@ const SHELL_CSS: &str = r#"
   }
   .kbadge { display: inline-block; font-size: .8rem; border: 1px solid var(--line); border-radius: 999px; padding: .1rem .55rem; margin: .2rem .3rem 0 0; }
   .kbadge.stop { border-color: currentColor; font-weight: 600; }
+  .kfiche { max-width: 44rem; overflow-wrap: anywhere; }
+  .kfiche h1 { margin: 0 0 .3rem; }
+  .kfiche section { margin-top: 1.25rem; padding: 1rem; background: var(--surface); border: 1px solid var(--line); border-radius: var(--radius); }
+  .kfiche h2 { margin: 0 0 .7rem; font-size: 1.05rem; }
+  .kfiche .ktext { white-space: pre-wrap; margin: .3rem 0; }
+  .kfiche .kintro { margin-top: 1rem; }
+  .kfiche ol { list-style: none; margin: 0 0 1rem; padding: 0; }
+  .kfiche li { margin: 0; padding: .6rem 0; border-bottom: 1px solid var(--line); }
+  .kfiche li p { margin: .15rem 0; }
+  .kfiche form { margin: 0; }
+  .kfiche textarea { display: block; min-height: 6rem; resize: vertical; line-height: 1.5; }
+  .kfiche button { margin: .7rem 0 0; }
+  .kfiche summary { display: flex; align-items: center; min-height: 44px; cursor: pointer; color: var(--accent); font-weight: 600; }
   .dtile-head .ic { color: var(--accent); width: 1.35rem; height: 1.35rem; }
   .dtile-head strong { line-height: 1.3; }
   .dtile .figure { font-size: 2.1rem; line-height: 1.1; font-weight: 650; letter-spacing: -.02em; }

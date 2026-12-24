@@ -161,8 +161,8 @@ fn controls(card: &Card, shown: &[CardState], language: Language) -> (String, St
     (check, menu)
 }
 
-#[allow(clippy::too_many_arguments)]
-fn card_html(store: &Store, state: &State, account: &str, root: &str, card: &Card, shown: &[CardState], csrf: &str, language: Language) -> String {
+/// Dossier, personne qui la tient, échéance : déjà échappés.
+pub(crate) fn meta(state: &State, account: &str, root: &str, card: &Card, language: Language) -> Vec<String> {
     let mut meta = Vec::new();
     if card.space != root {
         meta.push(escape(&name_of(state, account, &card.space)));
@@ -173,6 +173,10 @@ fn card_html(store: &Store, state: &State, account: &str, root: &str, card: &Car
     if let Some(due) = &card.due {
         meta.push(escape(&words::localized_date(due, language, false)));
     }
+    meta
+}
+
+pub(crate) fn badges(store: &Store, account: &str, card: &Card, language: Language) -> String {
     let mut badges = String::new();
     if card.priority > 0 {
         badges.push_str(&format!("<span class=\"kbadge\">{}</span>", language.text(i18n::TASKS_PRIORITY)));
@@ -188,23 +192,28 @@ fn card_html(store: &Store, state: &State, account: &str, root: &str, card: &Car
     if card.state != CardState::Fait && store.card_waiting_on(account, &card.id).is_ok_and(|ids| !ids.is_empty()) {
         badges.push_str(&format!("<span class=\"kbadge\">{}</span>", language.text(i18n::TASKS_WAITING)));
     }
-    let mut detail = String::new();
-    for text in [Some(&card.body), card.result.as_ref(), card.delivered_version.as_ref(), card.delivered_proof.as_ref()]
-        .into_iter()
-        .flatten()
-        .filter(|text| !text.trim().is_empty())
-    {
-        detail.push_str(&format!("<p>{}</p>", escape(text)));
+    badges
+}
+
+#[allow(clippy::too_many_arguments)]
+fn card_html(store: &Store, state: &State, account: &str, root: &str, card: &Card, shown: &[CardState], csrf: &str, language: Language) -> String {
+    let mut meta = meta(state, account, root, card, language);
+    // Ce que la fiche contient, dit sur la carte.
+    if card.result.is_some() {
+        meta.push(language.text(i18n::TASKS_RESULT).to_string());
     }
-    for comment in store.card_comments(account, &card.id).unwrap_or_default() {
-        detail.push_str(&format!("<p><strong>{}</strong> {}</p>", escape(&comment.author), escape(&comment.body)));
+    let comments = store.card_comments(account, &card.id).map_or(0, |comments| comments.len());
+    if comments > 0 {
+        let word = if comments > 1 { i18n::TASKS_COMMENTS } else { i18n::TASKS_ONE_COMMENT };
+        meta.push(format!("{comments} {}", language.text(word).to_lowercase()));
     }
+    let badges = badges(store, account, card, language);
     let title = escape(&card.title);
-    let head = if detail.is_empty() {
-        format!("<p class=\"ktitle\">{title}</p>")
-    } else {
-        format!("<details><summary class=\"ktitle\">{title}</summary>{detail}</details>")
-    };
+    let head = format!(
+        "<a class=\"ktitle\" draggable=\"false\" href=\"/app/dashboard/{}/{BOARD_ID}/carte/{}\">{title}</a>",
+        enc(root),
+        enc(&card.id)
+    );
     let (check, menu) = controls(card, shown, language);
     format!(
         "<li class=\"kcard\" id=\"c-{id}\" data-state=\"{}\"><form method=\"post\" action=\"/app/dashboard/{}/{BOARD_ID}/deplacer\"><input type=\"hidden\" name=\"csrf\" value=\"{}\"><input type=\"hidden\" name=\"card\" value=\"{id}\">{check}<div class=\"kbody\">{head}<p class=\"kmeta\">{}</p>{badges}</div>{menu}</form></li>",
