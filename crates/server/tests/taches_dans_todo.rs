@@ -152,3 +152,38 @@ async fn une_carte_cochee_quitte_les_deux_listes_et_revient_si_on_la_rouvre() {
     let start = ok(&app, &key, "start", json!({})).await;
     assert_eq!(taches_de_start(&start), vec![carte], "et dans start aussi : {start}");
 }
+
+/// Ce qu'un assistant qui lit déjà `todo` voit changer : des cartes en plus, rien d'autre.
+/// Les compteurs restent cohérents avec la liste, et aucune clé n'apparaît sans être annoncée.
+#[tokio::test]
+async fn un_lecteur_ne_voit_que_des_cartes_en_plus() {
+    let (app, key) = setup().await;
+    ok(&app, &key, "space_create", json!({ "name": "jardin", "label": "Jardin" })).await;
+    let vide = ok(&app, &key, "todo", json!({ "space": "jardin" })).await;
+    // Les clés d'avant, plus `taches`. Rien d'autre : un ajout, jamais un retrait.
+    let mut cles: Vec<&str> = vide.as_object().unwrap().keys().map(String::as_str).collect();
+    cles.sort_unstable();
+    assert_eq!(cles, ["count", "notes", "space", "taches", "todo"], "{vide}");
+    assert_eq!(vide["count"], 0, "liste vide : {vide}");
+    assert!(vide["todo"].as_array().is_some_and(Vec::is_empty), "{vide}");
+
+    ok(&app, &key, "card_add", json!({ "space": "jardin", "title": "Tailler la haie" })).await;
+    ok(&app, &key, "card_add", json!({ "space": "jardin", "title": "Rentrer les outils" })).await;
+    let plein = ok(&app, &key, "todo", json!({ "space": "jardin" })).await;
+    // L'invariant d'avant tient toujours : le compte est la longueur de la liste.
+    let liste = plein["todo"].as_array().map(Vec::len).unwrap_or(0);
+    assert_eq!(plein["count"].as_u64(), Some(liste as u64), "{plein}");
+    // Et les deux nombres annoncés expliquent le total, sans le contredire.
+    let notes = plein["notes"].as_u64().unwrap_or(0);
+    let taches = plein["taches"].as_u64().unwrap_or(0);
+    assert_eq!(notes + taches, liste as u64, "{plein}");
+    assert_eq!(taches, 2, "{plein}");
+    assert_eq!(notes, 0, "aucune note ici : {plein}");
+
+    // `start` gagne `tasks` ; ses autres champs d'avant sont toujours là.
+    let start = ok(&app, &key, "start", json!({})).await;
+    for cle in ["rights", "todo", "instructions", "journal", "for_agent", "tasks", "space"] {
+        assert!(start.get(cle).is_some(), "champ {cle} absent : {start}");
+    }
+    assert_eq!(taches_de_start(&start).len(), 2, "{start}");
+}
