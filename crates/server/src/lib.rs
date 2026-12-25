@@ -334,6 +334,8 @@ pub fn router_with_app(app: App) -> Router {
         .route("/account/keys/revoke", post(site::revoke_key))
         .route("/account/keys/expiry", post(site::key_expiry))
         .route("/account/keys/rotate", post(site::rotate_key))
+        .route("/account/devices", get(site::devices_page))
+        .route("/account/devices/close", post(site::devices_close))
         .route("/account/recovery-codes", post(site::account_recovery_codes))
         .route("/account/oauth/revoke", post(site::account_oauth_revoke))
         .route("/setup", get(site::setup_page).post(site::setup_save))

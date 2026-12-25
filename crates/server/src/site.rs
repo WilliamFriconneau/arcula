@@ -89,8 +89,17 @@ pub(crate) fn session_token(headers: &HeaderMap) -> Option<String> {
 
 pub(crate) fn current_account(app: &App, headers: &HeaderMap) -> Option<String> {
     let token = session_token(headers)?;
-    let store = app.store.read();
-    store.account_for_session(&token).ok().flatten()
+    let account = {
+        let store = app.store.read();
+        store.account_for_session(&token).ok().flatten()?
+    };
+    // Une visite dit que cette session sert encore, et quel appareil l'a ouverte.
+    // Si l'écrivain est occupé, la visite suivante suffira : jamais d'attente ici.
+    if let Ok(store) = app.store.try_lock() {
+        let agent = headers.get(header::USER_AGENT).and_then(|value| value.to_str().ok());
+        let _ = store.touch_session(&token, arcula_core::now(), agent);
+    }
+    Some(account)
 }
 
 /// A page opened without a session answers with a plain redirect to the sign-in
@@ -2870,6 +2879,197 @@ pub async fn new_note_save(
     .into_response()
 }
 
+/// « Mes appareils » : les sessions ouvertes du compte, groupées par appareil puis
+/// par jour de connexion. Chaque ligne peut être fermée, la sienne comprise.
+pub async fn devices_page(State(app): State<App>, headers: HeaderMap) -> Response {
+    let Some(account) = current_account(&app, &headers) else {
+        return Redirect::to("/").into_response();
+    };
+    let language = Language::negotiate(&headers);
+    let session = session_token(&headers).unwrap_or_default();
+    let fingerprint = {
+        // La même empreinte que la page emploie pour désigner une session.
+        use sha2::Digest;
+        let digest = sha2::Sha256::digest(session.as_bytes());
+        let mut text = String::new();
+        for byte in &digest[..8] {
+            text.push_str(&format!("{byte:02x}"));
+        }
+        text
+    };
+    let sessions = app
+        .store
+        .read()
+        .sessions_of(&account, arcula_core::now())
+        .unwrap_or_default();
+    let closed = headers
+        .get(header::COOKIE)
+        .and_then(|value| value.to_str().ok())
+        .map(|cookies| cookies.split(';').any(|part| part.trim() == format!("{FLASH_COOKIE}=device-closed")))
+        .unwrap_or(false);
+    let mut body = format!("<h1>{}</h1>", language.text(i18n::ACCOUNT_DEVICES));
+    if closed {
+        body.push_str(&format!("<p class=\"ok\">{}</p>", language.text(i18n::DEVICES_CLOSED)));
+    }
+    body.push_str(&format!("<p class=\"lead\">{}</p>", language.text(i18n::DEVICES_INTRO)));
+    if sessions.is_empty() {
+        body.push_str(&format!("<p>{}</p>", language.text(i18n::DEVICES_NONE)));
+    }
+    // Groupes : l'appareil d'abord, puis le jour de la connexion.
+    let mut order: Vec<String> = Vec::new();
+    let mut by_agent: std::collections::BTreeMap<String, Vec<&arcula_core::SessionInfo>> =
+        std::collections::BTreeMap::new();
+    for info in &sessions {
+        let label = info
+            .agent
+            .clone()
+            .map(|agent| device_label(&agent))
+            .unwrap_or_else(|| language.text(i18n::DEVICES_UNKNOWN).to_string());
+        if !order.contains(&label) {
+            order.push(label.clone());
+        }
+        by_agent.entry(label).or_default().push(info);
+    }
+    for label in order {
+        let Some(group) = by_agent.get(&label) else { continue };
+        body.push_str(&format!(
+            "<section class=\"card\"><h2>{}</h2><ul class=\"accesses\">",
+            escape(&label)
+        ));
+        for info in group {
+            let connected = language.format(i18n::DEVICES_CONNECTED, &[("date", &when(info.created_at, language))]);
+            let used = match info.last_used_at {
+                Some(at) => language.format(i18n::DEVICES_LAST_USE, &[("date", &when(at, language))]),
+                None => language.text(i18n::DEVICES_NEVER).to_string(),
+            };
+            let mine = info.id == fingerprint;
+            let here = if mine {
+                format!(" <span class=\"chip\">{}</span>", language.text(i18n::DEVICES_THIS))
+            } else {
+                String::new()
+            };
+            let button = if mine {
+                language.text(i18n::DEVICES_CLOSE_THIS).to_string()
+            } else {
+                language.text(i18n::DEVICES_CLOSE).to_string()
+            };
+            body.push_str(&format!(
+                r#"<li><div><strong>{connected}</strong>{here}<div>{used}</div></div><form method="post" action="/account/devices/close"><input type="hidden" name="id" value="{id}"><input type="hidden" name="csrf" value="{csrf}"><button class="{} small" type="submit">{button}</button></form></li>"#,
+                if mine { "danger" } else { "secondary" },
+                connected = escape(&connected),
+                here = here,
+                used = escape(&used),
+                id = escape(&info.id),
+                csrf = escape(&csrf_token(&headers)),
+                button = escape(&button),
+            ));
+        }
+        body.push_str("</ul></section>");
+    }
+    let mut response = memory_page(language, language.text(i18n::ACCOUNT_DEVICES), &body);
+    if closed {
+        if let Ok(value) = header::HeaderValue::from_str(&format!(
+            "{FLASH_COOKIE}=; HttpOnly; SameSite=Strict; Path=/account/devices; Max-Age=0"
+        )) {
+            response.headers_mut().append(header::SET_COOKIE, value);
+        }
+    }
+    response
+}
+
+/// Un libellé court et lisible à partir de l'en-tête d'un navigateur.
+fn device_label(agent: &str) -> String {
+    let agent = agent.to_ascii_lowercase();
+    let system = if agent.contains("iphone") {
+        "iPhone"
+    } else if agent.contains("ipad") {
+        "iPad"
+    } else if agent.contains("android") {
+        "Android"
+    } else if agent.contains("mac os") || agent.contains("macintosh") {
+        "Mac"
+    } else if agent.contains("windows") {
+        "Windows"
+    } else if agent.contains("linux") {
+        "Linux"
+    } else {
+        return agent[..agent.len().min(60)].to_string();
+    };
+    let browser = if agent.contains("edg/") {
+        "Edge"
+    } else if agent.contains("firefox") {
+        "Firefox"
+    } else if agent.contains("chrome") || agent.contains("crios") {
+        "Chrome"
+    } else if agent.contains("safari") {
+        "Safari"
+    } else {
+        ""
+    };
+    if browser.is_empty() {
+        system.to_string()
+    } else {
+        format!("{system} · {browser}")
+    }
+}
+
+#[derive(serde::Deserialize)]
+pub struct DeviceCloseForm {
+    pub id: String,
+    #[serde(default)]
+    pub csrf: String,
+}
+
+/// Ferme une session du compte : la sienne, ou une autre. Aucun mot de passe n'est
+/// demandé, et la fermeture prend effet tout de suite.
+pub async fn devices_close(
+    State(app): State<App>,
+    headers: HeaderMap,
+    Form(form): Form<DeviceCloseForm>,
+) -> Response {
+    let Some(account) = current_account(&app, &headers) else {
+        return Redirect::to("/").into_response();
+    };
+    if !csrf_ok(&headers, &form.csrf) {
+        return bad_request("Votre page a expiré : rechargez « Mes appareils » et recommencez.");
+    }
+    let mine = session_token(&headers)
+        .map(|token| {
+            if token.is_empty() {
+                return false;
+            }
+            {
+                let store = match app.store.lock() {
+                    Ok(store) => store,
+                    Err(_) => return false,
+                };
+                store.account_for_session(&token).ok().flatten().as_deref() == Some(account.as_str())
+            }
+        })
+        .unwrap_or(false);
+    let closed = match app.store.lock() {
+        Ok(store) => store.close_session(&account, &form.id).unwrap_or(false),
+        Err(_) => false,
+    };
+    if closed && mine {
+        // Sa propre session vient de tomber : on le dit sur la page d'accueil.
+        let mut response = Redirect::to("/").into_response();
+        for cookie in [
+            format!("{SESSION_COOKIE}=; HttpOnly; SameSite=Lax; Path=/; Max-Age=0"),
+            format!("{CSRF_COOKIE}=; SameSite=Lax; Path=/; Max-Age=0"),
+        ] {
+            if let Ok(value) = header::HeaderValue::from_str(&cookie) {
+                response.headers_mut().append(header::SET_COOKIE, value);
+            }
+        }
+        return response;
+    }
+    if closed {
+        return flash_to(&app, "device-closed", "/account/devices");
+    }
+    bad_request("Cette session n'existe plus.")
+}
+
 pub async fn account_page(
     State(app): State<App>,
     headers: HeaderMap,
@@ -2970,6 +3170,13 @@ pub async fn account_page(
         .ok()
         .and_then(|store| store.account_identity(&account).ok().flatten())
         .is_some();
+    // « Mes appareils » : une carte, et la page qui va avec.
+    let devices_card = format!(
+        "<div class=\"card\" id=\"appareils\"><h2>{title}</h2><p>{help}</p><a class=\"btn\" href=\"/account/devices\">{link}</a></div>",
+        title = language.text(i18n::ACCOUNT_DEVICES),
+        help = language.text(i18n::DEVICES_INTRO),
+        link = language.text(i18n::DEVICES_LINK),
+    );
     let identity_card = if linked {
         let manage = crate::loculus::account_url()
             .map(|url| {
@@ -3049,6 +3256,8 @@ pub async fn account_page(
 
 {identity_card}
 
+{devices_card}
+
 {passkey_card}
 
 <div class="card" id="connexions-lien">
@@ -3111,6 +3320,7 @@ pub async fn account_page(
 }})();
 </script>"#,
         identity_card = identity_card,
+        devices_card = devices_card,
         passkey_card = passkey_card,
         recovery_card = recovery_card,
     );

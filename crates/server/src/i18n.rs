@@ -626,6 +626,23 @@ pub(crate) const LOCULUS_SIGN_IN: Label =
     Label("Se connecter avec Loculus", "Sign in with Loculus");
 
 pub(crate) const ACCOUNT_CREATED: Label = Label("compte créé le", "account created on");
+pub(crate) const ACCOUNT_DEVICES: Label = Label("Mes appareils", "My devices");
+pub(crate) const DEVICES_INTRO: Label = Label(
+    "Les sessions ouvertes sur votre mémoire. Fermez celles que vous ne reconnaissez pas : c'est immédiat.",
+    "The sessions open on your memory. Close the ones you do not recognise: it takes effect at once.",
+);
+pub(crate) const DEVICES_UNKNOWN: Label = Label("Appareil inconnu", "Unknown device");
+pub(crate) const DEVICES_CONNECTED: Label =
+    Label("connecté le {date}", "signed in on {date}");
+pub(crate) const DEVICES_LAST_USE: Label =
+    Label("dernière activité {date}", "last active {date}");
+pub(crate) const DEVICES_NEVER: Label = Label("jamais utilisé", "never used");
+pub(crate) const DEVICES_THIS: Label = Label("cet appareil", "this device");
+pub(crate) const DEVICES_CLOSE: Label = Label("Fermer la session", "Close the session");
+pub(crate) const DEVICES_CLOSE_THIS: Label = Label("Fermer et me déconnecter", "Close and sign me out");
+pub(crate) const DEVICES_CLOSED: Label = Label("Session fermée.", "Session closed.");
+pub(crate) const DEVICES_NONE: Label = Label("Aucune session ouverte.", "No open session.");
+pub(crate) const DEVICES_LINK: Label = Label("Voir mes appareils", "See my devices");
 pub(crate) const ACCOUNT_EMAIL_SAVED: Label =
     Label("Adresse e-mail enregistrée.", "Email address saved.");
 pub(crate) const ACCOUNT_PASSWORD_SAVED: Label = Label(

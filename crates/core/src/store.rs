@@ -555,6 +555,21 @@ pub struct KeyAuth {
     pub workouts: bool,
 }
 
+/// Une session telle que la page « Mes appareils » la montre. Le jeton n'y est
+/// jamais : seul un doigté court permet de désigner la session à fermer.
+#[derive(Clone, Debug, serde::Serialize)]
+pub struct SessionInfo {
+    pub id: String,
+    pub created_at: i64,
+    pub expires_at: i64,
+    pub last_used_at: Option<i64>,
+    pub agent: Option<String>,
+}
+
+fn session_fingerprint(token: &str) -> String {
+    hex(&Sha256::digest(token.as_bytes())[..8])
+}
+
 /// Réglages de transcription d'un compte. Le vocabulaire personnel vit ici,
 /// en base, jamais dans une ligne de commande ni dans le code.
 #[derive(Clone, Debug, serde::Serialize)]
@@ -968,6 +983,14 @@ impl Store {
             "deposit",
             "ALTER TABLE voice_keys ADD COLUMN deposit INTEGER NOT NULL DEFAULT 1",
         )?;
+        // Une session se souvient de sa derniere utilisation et de l appareil qui
+        // l a ouverte : la page « Mes appareils » ne peut rien dire sans cela.
+        for (column, ddl) in [
+            ("last_used_at", "ALTER TABLE sessions ADD COLUMN last_used_at INTEGER"),
+            ("agent", "ALTER TABLE sessions ADD COLUMN agent TEXT"),
+        ] {
+            ensure_column(&conn, "sessions", column, ddl)?;
+        }
         // Migration backfills: only take a write lock when there is actually
         // something to backfill, so a fresh database opens without locking.
         let needs_key_id: i64 = conn
@@ -1451,6 +1474,68 @@ impl Store {
         self.conn
             .execute("DELETE FROM sessions WHERE token = ?1", params![token])?;
         Ok(())
+    }
+
+    /// Notes the use of a session, at most once every five minutes so a page view
+    /// does not mean a write, and keeps the first device that opened it.
+    pub fn touch_session(&self, token: &str, at: i64, agent: Option<&str>) -> Result<()> {
+        self.conn.execute(
+            "UPDATE sessions SET last_used_at = ?2
+             WHERE token = ?1 AND (last_used_at IS NULL OR last_used_at < ?2 - 300)",
+            params![token, at],
+        )?;
+        if let Some(agent) = agent.map(str::trim).filter(|a| !a.is_empty()) {
+            self.conn.execute(
+                "UPDATE sessions SET agent = ?2 WHERE token = ?1 AND agent IS NULL",
+                params![token, &agent[..agent.len().min(120)]],
+            )?;
+        }
+        Ok(())
+    }
+
+    /// The sessions of one account, the open ones first. A session is shown by a
+    /// short fingerprint, never by its token: a page must not hand out a way in.
+    pub fn sessions_of(&self, account: &str, now: i64) -> Result<Vec<SessionInfo>> {
+        let mut statement = self.conn.prepare(
+            "SELECT token, created_at, expires_at, last_used_at, agent
+             FROM sessions WHERE account = ?1 AND expires_at > ?2
+             ORDER BY coalesce(last_used_at, created_at) DESC",
+        )?;
+        let rows = statement.query_map(params![account, now], |row| {
+            let token: String = row.get(0)?;
+            Ok(SessionInfo {
+                id: session_fingerprint(&token),
+                created_at: row.get(1)?,
+                expires_at: row.get(2)?,
+                last_used_at: row.get(3)?,
+                agent: row.get(4)?,
+            })
+        })?;
+        let mut list = Vec::new();
+        for row in rows {
+            list.push(row?);
+        }
+        Ok(list)
+    }
+
+    /// Closes one session of this account, given its fingerprint. A session of
+    /// another account is simply not found.
+    pub fn close_session(&self, account: &str, id: &str) -> Result<bool> {
+        let mut statement = self
+            .conn
+            .prepare("SELECT token FROM sessions WHERE account = ?1")?;
+        let rows = statement.query_map(params![account], |row| row.get::<_, String>(0))?;
+        let mut tokens = Vec::new();
+        for row in rows {
+            tokens.push(row?);
+        }
+        for token in tokens {
+            if session_fingerprint(&token) == id {
+                self.delete_session(&token)?;
+                return Ok(true);
+            }
+        }
+        Ok(false)
     }
 
     /// Compte Scribe lie a un identifiant Loculus (le `sub` du jeton d'identite).
