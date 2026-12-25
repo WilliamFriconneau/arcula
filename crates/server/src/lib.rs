@@ -36,6 +36,7 @@ pub mod files;
 pub mod mcp;
 pub mod voice;
 pub mod oauth;
+mod offload;
 pub mod paths;
 pub mod providers;
 pub mod ratelimit;
@@ -403,6 +404,8 @@ pub fn router_with_app(app: App) -> Router {
         ))
         .layer(axum::middleware::from_fn_with_state(app.clone(), replay::dedupe))
         .layer(axum::middleware::from_fn(watchdog::track))
+        // Every handler and layer above runs off the async workers.
+        .layer(axum::middleware::from_fn(offload::middleware))
         // Outermost: the replay ledger and the page rewriting see plain bodies.
         .layer(
             tower_http::compression::CompressionLayer::new()
