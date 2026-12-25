@@ -234,8 +234,10 @@ fn items(
     for file in files {
         let extension = file.name.rsplit_once('.').map(|(_, e)| e.to_ascii_uppercase()).unwrap_or_default();
         let app_page = file.name.ends_with(".app.html");
+        let report = !app_page && matches!(extension.as_str(), "HTML" | "HTM");
         let (class, kind) = match extension.as_str() {
             _ if app_page => ("page", language.text(i18n::XP_PAGE).to_string()),
+            _ if report => ("report", language.text(i18n::XP_REPORT).to_string()),
             "STL" | "3MF" | "GLB" | "GLTF" | "OBJ" | "STEP" | "STP" => ("solid", "3D".to_string()),
             "PNG" | "JPG" | "JPEG" | "WEBP" | "GIF" | "HEIC" => ("image", language.text(i18n::KIND_IMAGE).to_string()),
             "" => ("file", language.text(i18n::KIND_FILE).to_string()),
@@ -244,6 +246,11 @@ fn items(
         let visual = crate::derive::picture(file, &extension)
             .map(|img| img.replace("obj-visual", "xp-visual"))
             .unwrap_or_else(|| {
+                // Une page et un rapport n'ont pas de vignette : leur document vaut mieux
+                // que le mot « HTML » dans une case vide.
+                if matches!(class, "page" | "report") {
+                    return drawing("page");
+                }
                 let short: String = extension.chars().take(5).collect();
                 format!(r#"<span class="xp-visual xp-icon xp-ext" aria-hidden="true">{}</span>"#, escape(&short))
             });

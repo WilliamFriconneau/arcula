@@ -334,6 +334,20 @@ fn inline_image(extension: &str) -> Option<&'static str> {
 const TEXT_PREVIEW: u64 = 200_000;
 const TEXT_LINES: usize = 200;
 
+/// Largest report opened in place: above it the original stays whole and downloadable.
+pub const REPORT_MAX: u64 = 20 * 1024 * 1024;
+
+/// An HTML file by its name, whether or not it is an application page.
+fn is_html_name(name: &str) -> bool {
+    let lower = name.to_ascii_lowercase();
+    lower.ends_with(".html") || lower.ends_with(".htm")
+}
+
+/// A report: an HTML file that is not an application page, under the limit.
+pub fn is_report(name: &str, size: u64) -> bool {
+    is_html_name(name) && !name.to_ascii_lowercase().ends_with(SUFFIX) && size <= REPORT_MAX
+}
+
 const FILE_CSS: &str = r#"<style>
   .fx-back { display: inline-flex; align-items: center; min-height: 44px; }
   .fx h1 { overflow-wrap: anywhere; margin: .2rem 0; }
@@ -341,6 +355,8 @@ const FILE_CSS: &str = r#"<style>
   .fx-view img { display: block; max-width: 100%; max-height: 70vh; height: auto; width: auto; }
   .fx-view pre { width: 100%; max-height: 70vh; overflow: auto; margin: 0; white-space: pre-wrap; overflow-wrap: anywhere; }
   .fx-view p { margin: 2rem 0; color: var(--muted); text-align: center; }
+  .fx-view.fx-report { display: block; padding: 0; overflow: hidden; }
+  .fx-report iframe { display: block; width: 100%; height: clamp(20rem, 45vh, 30rem); margin: 0; border: 0; background: var(--surface); }
   .fx-acts { display: flex; flex-wrap: wrap; gap: .6rem; align-items: center; }
   .fx-acts .btn, .fx-acts button { min-height: 44px; margin: 0; display: inline-flex; align-items: center; }
   .fx-acts form { margin: 0; }
@@ -373,8 +389,14 @@ fn file_alone(app: &App, account: &str, file: &FileRecord, confirm: bool, token:
     let extension = extension_of(&file.name);
     let name = escape(&file.name);
     let solid = extension == "STL";
+    let report = is_report(&file.name, file.size);
     let preview = if solid {
         stl_view(&format!("{base}/telecharger?fichier={id}"), file.size, language)
+    } else if report {
+        // Cadre isolé, sans pont : ni cookie, ni donnée de Scribe, ni réseau.
+        format!(
+            "<iframe class=\"fx-report\" title=\"{name}\" sandbox=\"allow-scripts\" referrerpolicy=\"no-referrer\" loading=\"lazy\" src=\"{base}/rapport?fichier={id}\"></iframe>"
+        )
     } else if inline_image(&extension).is_some() {
         format!("<img src=\"{base}/telecharger?fichier={id}&amp;voir=1\" alt=\"{name}\">")
     } else if let Some(picture) = crate::derive::picture(file, &extension) {
@@ -388,6 +410,14 @@ fn file_alone(app: &App, account: &str, file: &FileRecord, confirm: bool, token:
         let text = String::from_utf8_lossy(&text);
         let lines: Vec<&str> = text.lines().take(TEXT_LINES).collect();
         format!("<pre>{}</pre>", escape(&lines.join("\n")))
+    } else if is_html_name(&file.name) {
+        format!(
+            "<p>{}</p>",
+            say(
+                "Rapport trop lourd pour l’aperçu (20 Mo au plus)\u{a0}: téléchargez-le.",
+                "Report too large for the preview (20 MB at most): download it.",
+            )
+        )
     } else {
         format!("<p>{}</p>", say("Pas d’aperçu pour ce type\u{a0}: téléchargez-le.", "No preview for this type: download it."))
     };
@@ -418,7 +448,7 @@ fn file_alone(app: &App, account: &str, file: &FileRecord, confirm: bool, token:
         escape(&crate::words::label(&file.space)),
         crate::explorer::bytes_label(file.size, language),
         crate::site::page_date(file.created_at, language),
-        if solid { " fx-3d" } else { "" },
+        if solid { " fx-3d" } else if report { " fx-report" } else { "" },
         if solid { STL_SCRIPT } else { "" },
     );
     let mut response = crate::site::localized_page(language, &file.name, &body, true);
@@ -505,6 +535,30 @@ pub async fn files_download(
 }
 
 /// Removal asked from the page of one file, after its confirmation.
+/// Le rapport lui-même : les octets d'origine, servis isolés (ni réseau, ni pont, ni cookie).
+pub async fn files_report(
+    State(app): State<App>,
+    headers: HeaderMap,
+    Path(space): Path<String>,
+    axum::extract::Query(wanted): axum::extract::Query<std::collections::HashMap<String, String>>,
+) -> Response {
+    let Some(account) = current_account(&app, &headers) else {
+        return Redirect::to("/").into_response();
+    };
+    let Some(file) = wanted.get("fichier").and_then(|id| one_file(&app, &account, &space, id)) else {
+        return not_found();
+    };
+    if !is_report(&file.name, file.size) {
+        return not_found();
+    }
+    let Ok(bytes) = crate::files::read_blob(&app, &account, &file.sha256) else { return not_found() };
+    let Ok(html) = String::from_utf8(bytes) else { return not_found() };
+    let mut response = isolated(html);
+    response.headers_mut().insert(header::X_CONTENT_TYPE_OPTIONS, header::HeaderValue::from_static("nosniff"));
+    response.headers_mut().insert(header::CONTENT_DISPOSITION, header::HeaderValue::from_static("inline"));
+    response
+}
+
 pub async fn files_remove(
     State(app): State<App>,
     headers: HeaderMap,

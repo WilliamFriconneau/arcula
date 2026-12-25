@@ -136,6 +136,7 @@ pub(crate) const XP_FOLDER: Label = Label("Dossier", "Folder");
 pub(crate) const XP_TASK: Label = Label("Tâche", "Task");
 pub(crate) const XP_DASHBOARD: Label = Label("Tableau de bord", "Dashboard");
 pub(crate) const XP_PAGE: Label = Label("Page", "Page");
+pub(crate) const XP_REPORT: Label = Label("Rapport", "Report");
 pub(crate) const XP_NOTE: Label = Label("Note", "Note");
 pub(crate) const XP_EMPTY: Label = Label("Ce dossier est vide", "This folder is empty");
 pub(crate) const XP_NO_MATCH: Label = Label("Aucun nom ne correspond dans ce dossier.", "No name matches in this folder.");
