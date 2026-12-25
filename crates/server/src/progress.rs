@@ -71,6 +71,10 @@ pub struct Report {
     pub version: Option<Version>,
     pub work: Vec<Item>,
     pub changes: Vec<Item>,
+    /// Les taches deja ouvertes dans le depot (les tickets), lues comme le reste : sans cle.
+    /// Vide sur une lecture faite avant que ce champ existe.
+    #[serde(default)]
+    pub tasks: Vec<Item>,
 }
 
 #[derive(Serialize, Deserialize, Clone, Debug)]
@@ -238,10 +242,18 @@ fn read_with(get: impl Fn(&str) -> Result<Value, String>, repository: &str) -> R
             })
             .collect()
     };
+    // GitHub rend les demandes de fusion dans la liste des tickets : on ecarte celles-la,
+    // elles sont deja dans `work`.
+    let issues = get(&format!("{root}/issues?state=open&per_page=20"))?;
+    let tasks = list(&issues)
+        .iter()
+        .filter(|i| i.get("pull_request").is_none())
+        .map(|i| Item { title: text(&i["title"]), at: time(&i["updated_at"]), url: link_of(&i["html_url"]) })
+        .collect();
     let runs = get(&format!("{root}/actions/runs?branch={branch}&per_page=60&exclude_pull_requests=true"))?;
     let statuses = get(&format!("{root}/commits/{branch}/status"))?;
     let checks = checks_of(list(&runs["workflow_runs"]), list(&statuses["statuses"]));
-    Ok(Report { checks, version, work, changes })
+    Ok(Report { checks, version, work, changes, tasks })
 }
 
 fn read_host(repository: &str) -> Result<Report, String> {
@@ -972,6 +984,12 @@ mod tests {
                 json!({"ahead_by": 1})
             } else if path.contains("/pulls") {
                 json!([{"title": "A proposal", "updated_at": iso(pull_at), "html_url": "javascript:alert(1)"}])
+            } else if path.contains("/issues") {
+                json!([
+                    {"title": "Tache deja ouverte", "updated_at": iso(now - 2 * DAY), "html_url": "https://github.com/someone/thing/issues/7"},
+                    {"title": "Une demande de fusion, pas une tache", "updated_at": iso(now - DAY),
+                     "html_url": "https://github.com/someone/thing/pull/8", "pull_request": {"url": "x"}}
+                ])
             } else if path.contains("/commits?") {
                 assert!(path.ends_with("per_page=1"), "{path}");
                 json!([{"commit": {"message": "A change\n\nlong story", "committer": {"date": iso(now)}}}])
@@ -984,6 +1002,20 @@ mod tests {
                 json!({"statuses": []})
             })
         }
+    }
+
+    #[test]
+    fn existing_tasks_are_read_and_a_pull_request_is_not_counted_twice() {
+        let now = 1_800_000_000;
+        let report = read_with(host(false, "success", now, now), "someone/thing").unwrap();
+        let titles: Vec<&str> = report.tasks.iter().map(|t| t.title.as_str()).collect();
+        assert_eq!(titles, vec!["Tache deja ouverte"], "un ticket ouvert, et pas la demande de fusion : {:?}", titles);
+        assert_eq!(report.tasks[0].url, "https://github.com/someone/thing/issues/7");
+        assert_eq!(report.work.len(), 1, "la demande de fusion reste dans le travail ouvert");
+        // Une lecture d'avant ce champ se relit sans erreur, avec une liste vide.
+        let old = r#"{"checks":[],"version":null,"work":[],"changes":[]}"#;
+        let kept: Report = serde_json::from_str(old).unwrap();
+        assert!(kept.tasks.is_empty());
     }
 
     #[test]
