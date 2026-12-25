@@ -172,6 +172,36 @@ fn view(store: &Store, account: &str, card: &Card, full: bool) -> Result<Value, 
     Ok(value)
 }
 
+/// Les taches encore ouvertes d'un espace, dans la forme que lisent deja les autres
+/// assistants (`todo`, `start`). Meme identifiant que la carte : cocher d'un cote se voit
+/// de l'autre, et une carte finie disparait des deux listes.
+pub fn open_tasks(store: &Store, auth: &KeyAuth, space: &str, now: i64) -> Vec<Value> {
+    let cards = store.cards(&auth.account, Some(space), now).unwrap_or_default();
+    cards
+        .into_iter()
+        .filter(|card| card.state != CardState::Fait && auth.allows_space(&card.space))
+        .map(|card| {
+            let mut value = json!({
+                "id": card.id,
+                "space": card.space,
+                "title": card.title,
+                "state": card.state,
+                "kind": "tache",
+            });
+            if let Some(due) = card.due {
+                value["due"] = json!(due);
+            }
+            if let Some(repeat) = card.repeats {
+                value["repeat"] = json!(repeat);
+            }
+            if card.priority != 0 {
+                value["priority"] = json!(card.priority);
+            }
+            value
+        })
+        .collect()
+}
+
 fn moved(outcome: Moved) -> Result<(), Fail> {
     match outcome {
         Moved::Done => Ok(()),

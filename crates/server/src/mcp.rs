@@ -848,7 +848,7 @@ fn todo(app: &App, auth: &KeyAuth, args: &Value) -> Result<Value, Failure> {
         .memory(&auth.account)
         .ok_or_else(|| Failure::new("store_unavailable", "magasin occupé"))?;
     let state = store.state().map_err(Failure::internal)?;
-    let notes: Vec<Value> = state
+    let mut notes: Vec<Value> = state
         .notes
         .values()
         .filter(|note| note.account == auth.account && note.space == space)
@@ -862,10 +862,23 @@ fn todo(app: &App, auth: &KeyAuth, args: &Value) -> Result<Value, Failure> {
                 "body": note.body,
                 "tags": note.tags,
                 "updated_at": note.updated_at,
+                "kind": "note",
             })
         })
         .collect();
-    Ok(json!({ "space": space, "todo": notes, "count": notes.len() }))
+    let notes_count = notes.len();
+    // Les taches (cartes) du meme espace, dans la meme liste : un assistant qui lit `todo`
+    // voit les cartes, et la carte garde son identifiant pour la cocher.
+    let taches = crate::cards::open_tasks(&store, auth, space, arcula_core::now());
+    let taches_count = taches.len();
+    notes.extend(taches);
+    Ok(json!({
+        "space": space,
+        "todo": notes,
+        "count": notes_count + taches_count,
+        "notes": notes_count,
+        "taches": taches_count,
+    }))
 }
 
 fn memory_retract(app: &App, auth: &KeyAuth, args: &Value) -> Result<Value, Failure> {
