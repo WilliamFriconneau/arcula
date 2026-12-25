@@ -351,7 +351,10 @@ const FILE_CSS: &str = r#"<style>
   .fx-3d canvas:focus-visible { outline: 2px solid var(--accent); outline-offset: -3px; }
   .fx-3d [data-state], .fx-3d noscript p { display: flex; flex-direction: column; align-items: center; justify-content: center; gap: .6rem; min-height: min(56vh, 30rem); margin: 0; padding: 1.25rem; text-align: center; }
   .fx-3d [data-state] p { margin: 0; max-width: 28rem; }
-  .fx-3d progress { width: min(14rem, 100%); accent-color: var(--accent); }
+  .fx-3d progress { appearance: none; -webkit-appearance: none; width: min(14rem, 100%); height: .5rem; border: 0; border-radius: 999px; overflow: hidden; background: color-mix(in srgb, var(--accent) 22%, transparent); }
+  .fx-3d progress::-webkit-progress-bar { background: transparent; }
+  .fx-3d progress::-webkit-progress-value { background: var(--accent); }
+  .fx-3d progress::-moz-progress-bar { background: var(--accent); }
   .fx-tools { display: flex; flex-wrap: wrap; gap: .5rem; align-items: center; padding: .6rem; border-top: 1px solid var(--line); }
   .fx-tools button { min-width: 44px; min-height: 44px; margin: 0; }
   .fx-tools span { margin-left: auto; color: var(--muted); font-size: .875rem; }
@@ -429,7 +432,8 @@ fn stl_view(source: &str, size: u64, language: Language) -> String {
         Language::French => french,
         Language::English => english,
     };
-    let weight = crate::explorer::bytes_label(size, language);
+    // Le nombre et son unité restent sur la même ligne.
+    let weight = crate::explorer::bytes_label(size, language).replace(' ', "\u{a0}");
     format!(
         concat!(
             "<div data-stl=\"{source}\" data-size=\"{size}\">",
