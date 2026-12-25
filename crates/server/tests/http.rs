@@ -1015,12 +1015,28 @@ async fn join_creates_an_account_with_a_password() {
     store.create_account("owner", None).unwrap();
     let token = store.create_invite("owner", 3600).unwrap();
     let app = arcula_server::router_with(store, false);
+    // Comme un navigateur : la page pose son jeton, le formulaire le renvoie.
+    let page = app
+        .clone()
+        .oneshot(Request::get(format!("/join?token={token}")).body(Body::empty()).unwrap())
+        .await
+        .unwrap();
+    assert_eq!(page.status(), StatusCode::OK);
+    let csrf = page
+        .headers()
+        .get_all("set-cookie")
+        .iter()
+        .filter_map(|value| value.to_str().ok())
+        .find_map(|value| value.split(';').next()?.trim().strip_prefix("arcula_csrf="))
+        .expect("la page d'invitation doit poser son jeton")
+        .to_string();
     let response = app
         .oneshot(
             Request::post("/join")
                 .header("content-type", "application/x-www-form-urlencoded")
+                .header("cookie", format!("arcula_csrf={csrf}"))
                 .body(Body::from(format!(
-                    "token={token}&account=alice&password=correct-horse&confirm=correct-horse"
+                    "token={token}&account=alice&password=correct-horse&confirm=correct-horse&csrf={csrf}"
                 )))
                 .unwrap(),
         )
