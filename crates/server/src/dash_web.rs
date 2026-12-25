@@ -488,6 +488,51 @@ fn vega_html(card: &Value) -> String {
     out
 }
 
+/// Le bloc `kanban` : une colonne par état, avec le compte des cartes et le titre des
+/// premières, chacune ouvrant sa fiche. Lecture seule : la page du tableau « Tâches » reste
+/// l'endroit où l'on écrit et où l'on déplace.
+fn kanban_html(card: &Value, space: &str, language: Language) -> String {
+    let mut out = String::from("<div class=\"dgrid kanban blk\">");
+    let rows = card["rows"].as_array().map(Vec::as_slice).unwrap_or(&[]);
+    for state in crate::card_board::COLUMNS {
+        let key = state.as_str();
+        let label = language.text(crate::card_board::column_label(state));
+        let count = card["counts"][key].as_u64().unwrap_or(0);
+        out.push_str(&format!(
+            "<div class=\"kcol\"><h3>{label} <span class=\"muted\">{count}</span></h3>",
+        ));
+        if count == 0 {
+            out.push_str(&format!("<p class=\"muted\">{}</p></div>", language.text(i18n::TASKS_NONE)));
+            continue;
+        }
+        out.push_str("<ul class=\"klist\">");
+        for row in rows.iter().filter(|row| row["state"].as_str() == Some(key)) {
+            let id = row["id"].as_str().unwrap_or("");
+            let title = escape(row["title"].as_str().unwrap_or(""));
+            let href = format!("/app/dashboard/{}/{}/carte/{}", escape(space), crate::card_board::BOARD_ID, escape(id));
+            out.push_str(&format!("<li><a href=\"{href}\">{title}</a>"));
+            if row["blocked"].is_string() {
+                out.push_str(&format!(" <span class=\"chip warn\">{}</span>", language.text(i18n::TASKS_BLOCKED)));
+            }
+            out.push_str("</li>");
+        }
+        out.push_str("</ul></div>");
+    }
+    out.push_str("</div>");
+    let board = format!("/app/dashboard/{}/{}", escape(space), crate::card_board::BOARD_ID);
+    if card["truncated"].as_bool() == Some(true) {
+        out.push_str(&format!(
+            "<p class=\"muted\">{}</p>",
+            language.text(i18n::TASKS_MORE)
+        ));
+    }
+    out.push_str(&format!(
+        "<p class=\"kmore\"><a href=\"{board}\">{}</a></p>",
+        language.text(i18n::TASKS_BOARD_LINK)
+    ));
+    out
+}
+
 #[allow(clippy::too_many_arguments)]
 fn render_card(
     card: &Value,
@@ -498,6 +543,7 @@ fn render_card(
     values: &HashMap<String, String>,
     banner: &str,
     fold: Option<bool>,
+    language: Language,
 ) -> String {
     let (head, rest) = heading(card["title"].as_str().filter(|t| !t.trim().is_empty()).unwrap_or("Bloc"));
     let mut title = format!("<h2>{}</h2>", escape(&head));
@@ -521,6 +567,7 @@ fn render_card(
             "table" | "metric" => table_html(card),
             "timeline" => timeline_html(card),
             "vega" => vega_html(card),
+            "kanban" => kanban_html(card, space, language),
             _ => {
                 broken = true;
                 "<p class=\"muted\">Bloc non pris en charge.</p>".to_string()
@@ -690,6 +737,7 @@ fn render_page(
         return not_found(headers);
     }
     let csrf = csrf_token(headers);
+    let language = Language::negotiate(headers);
     let mut body = format!(
         "<p class=\"crumbs\"><a href=\"/app/dashboards\">Tableaux de bord</a> › {title}</p><h1>{title}</h1><div class=\"dgrid\">",
         title = escape(&title)
@@ -727,7 +775,7 @@ fn render_page(
             _ if card["type"] == "entry" => Some(forms <= 3 || busy),
             _ => None,
         };
-        body.push_str(&render_card(card, index, space, id, &csrf, &values, &banner, fold));
+        body.push_str(&render_card(card, index, space, id, &csrf, &values, &banner, fold, language));
     }
     body.push_str("</div>");
     if cards.iter().any(|c| c["type"] == "vega" || c["kind"] == "vega") {

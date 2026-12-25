@@ -1138,6 +1138,10 @@ pub(crate) const TASKS_EDIT: Label = Label("Modifier le résultat", "Edit the re
 pub(crate) const TASKS_VERSION: Label = Label("Version livrée", "Delivered version");
 pub(crate) const TASKS_PROOF: Label = Label("Preuve", "Proof");
 pub(crate) const TASKS_COMMENTS: Label = Label("Commentaires", "Comments");
+pub(crate) const TASKS_MORE: Label = Label(
+    "Toutes les tâches ne sont pas montrées ici.",
+    "Not all tasks are shown here.",
+);
 pub(crate) const TASKS_ONE_COMMENT: Label = Label("Commentaire", "Comment");
 pub(crate) const TASKS_YOUR_COMMENT: Label = Label("Votre commentaire", "Your comment");
 pub(crate) const TASKS_SEND_COMMENT: Label = Label("Commenter", "Comment");
