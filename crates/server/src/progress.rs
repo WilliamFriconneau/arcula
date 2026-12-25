@@ -694,7 +694,7 @@ main:has(.pg){max-width:64rem}
 .pg-card h2{margin:0;font-size:1.05rem}
 .pg-card .hint{margin:0 0 .5rem;color:var(--muted);font-size:.9rem}
 .pg-card ul{list-style:none;margin:0;padding:0}
-.pg-card li{display:flex;flex-wrap:wrap;gap:.35rem .75rem;justify-content:space-between;align-items:center;padding:.55rem 0;border-top:1px solid var(--line)}
+.pg-card li{display:flex;flex-wrap:wrap;gap:.35rem .75rem;justify-content:space-between;align-items:center;padding:.55rem 0;line-height:1.35;border-top:1px solid var(--line)}
 .pg-card li div{flex:1 1 10rem;min-width:0;overflow-wrap:break-word}.pg-card li b{display:block;font-weight:600}
 .pg-card li span{color:var(--muted);font-size:.9rem}
 .pg-card li .tag{flex:none;border:1px solid var(--line);border-radius:999px;padding:0 .6rem}
