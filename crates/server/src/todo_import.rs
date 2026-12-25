@@ -101,6 +101,60 @@ fn indented(line: &str) -> Option<String> {
     (!text.is_empty()).then(|| text.to_string())
 }
 
+/// Ce que l'import a réellement écrit, pour la preuve rendue à la personne.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Written {
+    pub vault: String,
+    pub titles: Vec<String>,
+}
+
+/// Crée le coffre demandé s'il n'existe pas encore, puis une carte par ligne ouverte, dans
+/// l'ordre du fichier : même intitulé, même corps, l'état et le blocage que donne la section.
+/// Rien d'autre n'est touché, et le fichier n'est jamais modifié.
+pub fn write(
+    store: &mut arcula_core::Store,
+    account: &str,
+    vault: &str,
+    source: &str,
+    lines: &[OpenLine],
+    now: i64,
+) -> arcula_core::Result<Written> {
+    let known = store
+        .state()
+        .map(|state| state.spaces.contains_key(&(account.to_string(), vault.to_string())))
+        .unwrap_or(false);
+    if !known {
+        store.append(account, vault, arcula_core::EventKind::SpaceCreated, "import", serde_json::json!({ "label": vault }))?;
+    }
+    let writer = arcula_core::Writer::Person(account);
+    let mut titles = Vec::with_capacity(lines.len());
+    for line in lines {
+        let body = line.body(source);
+        let new = arcula_core::NewCard {
+            space: vault,
+            title: &line.text,
+            body: &body,
+            priority: 0,
+            due: None,
+            repeats: None,
+        };
+        let id = store
+            .card_add_many(account, &[(new, Vec::new())], "import", now)?
+            .into_iter()
+            .next()
+            .expect("une carte ajoutée a un identifiant");
+        let (state, blocked) = line.state();
+        if state != arcula_core::CardState::AFaire {
+            store.card_move(account, &id, state, writer, now)?;
+        }
+        if let Some(reason) = blocked {
+            store.card_block(account, &id, Some(reason), writer, now)?;
+        }
+        titles.push(line.text.clone());
+    }
+    Ok(Written { vault: vault.to_string(), titles })
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -167,6 +221,32 @@ mod tests {
         assert!(body.ends_with("Repris de Shared/todo/auricula.md, ligne 4, section « Prêt (sans Mac) »."), "{body}");
         // Une ligne sans détail garde quand même son origine.
         assert!(lines[1].body("f.md").starts_with("Repris de f.md, ligne 10"), "{}", lines[1].body("f.md"));
+    }
+
+    #[test]
+    fn le_coffre_et_les_cartes_portent_les_intitules_exacts_du_fichier() {
+        let dir = tempfile::tempdir().unwrap();
+        let mut store = arcula_core::Store::open(dir.path().join("arcula.db")).unwrap();
+        store.create_account("alice", None).unwrap();
+        let lines = open_lines(FICHIER);
+        let written = write(&mut store, "alice", "Auricula", "f.md", &lines, 1_700_000_000).unwrap();
+        assert_eq!(written.vault, "Auricula");
+        assert_eq!(written.titles, lines.iter().map(|l| l.text.clone()).collect::<Vec<_>>());
+        // Le coffre existe, et il porte exactement une carte par ligne ouverte.
+        let state = store.state().unwrap();
+        assert!(state.spaces.contains_key(&("alice".to_string(), "Auricula".to_string())));
+        let cards = store.cards("alice", Some("Auricula"), 1_700_000_000).unwrap();
+        assert_eq!(cards.len(), lines.len(), "aucune ligne perdue, aucune carte inventée");
+        let shown: Vec<(String, &'static str, Option<String>)> = cards
+            .iter()
+            .map(|c| (c.title.clone(), c.state.as_str(), c.blocked_reason.clone()))
+            .collect();
+        assert!(shown.contains(&("Compiler sur la machine".to_string(), "a_faire", Some("Mac".to_string()))));
+        assert!(shown.contains(&("En cours, reprise du 24/12".to_string(), "en_cours", None)));
+        assert!(shown.contains(&("Attend un accord".to_string(), "a_faire", Some("Attend William".to_string()))));
+        // Le fichier n'est pas touché et le corps garde l'origine.
+        let card = store.cards("alice", Some("Auricula"), 1_700_000_000).unwrap();
+        assert!(card.iter().any(|c| c.title == "Première ligne ouverte" && c.body.contains("ligne 4")));
     }
 
     #[test]
