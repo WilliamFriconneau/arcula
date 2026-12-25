@@ -63,7 +63,7 @@ pub fn client_ip(headers: &HeaderMap, peer: Option<SocketAddr>) -> Option<IpAddr
 }
 
 fn sensitive(path: &str) -> bool {
-    ["/login", "/authorize", "/token", "/register", "/recover", "/signup", "/invite", "/auth/loculus"]
+    ["/login", "/authorize", "/token", "/register", "/recover", "/signup", "/invite", "/join", "/auth/loculus"]
         .iter()
         .any(|prefix| path == *prefix || path.starts_with(&format!("{prefix}/")))
 }

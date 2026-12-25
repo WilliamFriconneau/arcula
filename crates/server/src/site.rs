@@ -5709,21 +5709,45 @@ pub struct JoinForm {
     pub account: String,
     pub password: String,
     pub confirm: String,
+    #[serde(default)]
+    pub csrf: String,
+}
+
+/// Clé du compteur d'échecs d'un lien d'invitation : le jeton lui-même n'est
+/// jamais gardé en mémoire en clair.
+fn invite_attempt_key(token: &str) -> String {
+    use sha2::Digest;
+    let digest = sha2::Sha256::digest(token.as_bytes());
+    let mut text = String::with_capacity(digest.len() * 2);
+    for byte in digest {
+        text.push_str(&format!("{byte:02x}"));
+    }
+    format!("invite:{text}")
 }
 
 pub async fn join_page(
     State(app): State<App>,
+    headers: HeaderMap,
     axum::extract::Query(params): axum::extract::Query<std::collections::HashMap<String, String>>,
 ) -> Response {
     let token = params.get("token").cloned().unwrap_or_default();
     if token.is_empty() {
         return bad_request("Lien d'invitation incomplet.");
     }
+    // Le formulaire porte son propre jeton : une page d'un autre site ne peut pas
+    // ouvrir un compte avec le lien d'invitation de quelqu'un d'autre. La première
+    // visite n'a pas encore de cookie, on en pose un et on écrit la même valeur.
+    let mut csrf = csrf_token(&headers);
+    let fresh = csrf.is_empty();
+    if fresh {
+        csrf = uuid::Uuid::new_v4().simple().to_string();
+    }
     let body = format!(
         r#"<h1>Rejoindre cette mémoire</h1>
 <p>Choisissez votre identifiant et votre mot de passe. Vos notes resteront séparées de celles des autres comptes.</p>
 <form method="post" action="/join">
   <input type="hidden" name="token" value="{token}">
+  <input type="hidden" name="csrf" value="{csrf}">
   <div class="card">
     <label for="account">Identifiant</label>
     <input type="text" id="account" name="account" required pattern="[a-z0-9][a-z0-9._&#92;-]{{1,40}}">
@@ -5734,15 +5758,24 @@ pub async fn join_page(
     <button type="submit">Créer mon compte</button>
   </div>
 </form>"#,
-        token = escape(&token)
+        token = escape(&token),
+        csrf = escape(&csrf)
     );
-    page_public("Invitation", &body).into_response()
+    let mut response = page_public("Invitation", &body).into_response();
+    if fresh {
+        response = attach_csrf(&app, response, &csrf);
+    }
+    response
 }
 
 pub async fn join_submit(
     State(app): State<App>,
+    headers: HeaderMap,
     Form(form): Form<JoinForm>,
 ) -> Response {
+    if !csrf_ok(&headers, &form.csrf) {
+        return bad_request("Votre page a expiré : rouvrez le lien d'invitation et recommencez.");
+    }
     let account = form.account.trim().to_lowercase();
     if !valid_account(&account) {
         return bad_request("Identifiant invalide.");
@@ -5750,25 +5783,41 @@ pub async fn join_submit(
     if form.password.len() < 10 || form.password != form.confirm {
         return bad_request("Mot de passe trop court ou différent de la confirmation.");
     }
+    // Un lien se devine mal, mais il ne doit pas non plus se réessayer sans fin.
+    let attempt = invite_attempt_key(form.token.trim());
+    if too_many_attempts(&app, &attempt) {
+        return too_many("Trop d'essais sur ce lien d'invitation. Réessayez dans une minute.");
+    }
     let Some(hash) = hash_password(&form.password) else {
         return unavailable();
     };
-    {
+    let refused = {
         let store = match app.store.lock() {
             Ok(store) => store,
             Err(_) => return unavailable(),
         };
-        if !store.consume_invite(&form.token, &account).unwrap_or(false) {
-            return bad_request("Invitation inconnue, déjà utilisée ou expirée.");
-        }
-        if store.create_account(&account, None).is_err() {
-            return bad_request("Cet identifiant est déjà pris.");
-        }
-        if store.set_password(&account, &hash).is_err() {
+        if !store.consume_invite(form.token.trim(), &account).unwrap_or(false) {
+            Some(bad_request("Invitation inconnue, déjà utilisée ou expirée."))
+        } else if store.create_account(&account, None).is_err() {
+            Some(bad_request("Cet identifiant est déjà pris."))
+        } else if store.set_password(&account, &hash).is_err() {
             return unavailable();
+        } else {
+            None
+        }
+    };
+    match refused {
+        Some(response) => {
+            if response.status() == StatusCode::BAD_REQUEST {
+                record_failure(&app, &attempt);
+            }
+            response
+        }
+        None => {
+            clear_failures(&app, &attempt);
+            Redirect::to("/").into_response()
         }
     }
-    Redirect::to("/").into_response()
 }
 
 pub async fn providers_page(State(app): State<App>, headers: HeaderMap) -> Response {
@@ -6882,6 +6931,25 @@ pub(crate) fn bad_request(message: &str) -> Response {
             "Erreur",
             &format!(
                 "<h1>Impossible de continuer</h1><p>{}</p><p><a href=\"/\">Retour</a></p>",
+                escape(message)
+            ),
+        ),
+    )
+        .into_response()
+}
+
+/// Trop d'essais en peu de temps : on le dit franchement, avec le délai à attendre.
+pub(crate) fn too_many(message: &str) -> Response {
+    (
+        StatusCode::TOO_MANY_REQUESTS,
+        [(
+            header::RETRY_AFTER,
+            header::HeaderValue::from_static("60"),
+        )],
+        page(
+            "Trop d'essais",
+            &format!(
+                "<h1>Patientez un instant</h1><p>{}</p><p><a href=\"/\">Retour</a></p>",
                 escape(message)
             ),
         ),
