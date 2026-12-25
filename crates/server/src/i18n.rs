@@ -1401,9 +1401,25 @@ pub(crate) const OAUTH_CONSENT_ASKS: Label = Label(
     "<strong>{client}</strong> demande l'accès à votre mémoire{who}.",
     "<strong>{client}</strong> asks for access to your memory{who}.",
 );
-pub(crate) const OAUTH_CONSENT_RETURN: Label = Label(
-    "Après votre choix, vous reviendrez dans <strong>{client}</strong>.",
-    "After your choice, you will go back to <strong>{client}</strong>.",
+pub(crate) const OAUTH_DEST_LABEL: Label =
+    Label("L'accès sera envoyé à", "Access will be sent to");
+pub(crate) const OAUTH_DEST_DEVICE: Label =
+    Label("Une application sur cet appareil", "An app on this device");
+pub(crate) const OAUTH_DEST_UNVERIFIED: Label = Label(
+    "Le nom « {client} » est déclaré par l'application. Scribe ne l'a pas vérifié.",
+    "The name “{client}” is given by the application. Scribe has not verified it.",
+);
+pub(crate) const OAUTH_DEST_CHECK: Label = Label(
+    "N'autorisez que si vous venez de lancer cette connexion et reconnaissez la destination.",
+    "Allow only if you just started this connection and recognize the destination.",
+);
+pub(crate) const OAUTH_DEST_LOOKALIKE: Label = Label(
+    "Attention : cette adresse contient des caractères spéciaux (xn--) qui peuvent imiter un site connu.",
+    "Careful: this address contains special characters (xn--) that can imitate a known site.",
+);
+pub(crate) const OAUTH_RIGHTS_WHOLE: Label = Label(
+    "Sur toute votre mémoire, tous vos espaces compris.",
+    "Across your whole memory, all your spaces included.",
 );
 /// Dite seulement quand la connexion Loculus est configurée sur ce serveur.
 pub(crate) const OAUTH_LOCULUS_PITCH: Label = Label(

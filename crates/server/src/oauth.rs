@@ -330,6 +330,81 @@ pub async fn register(
     (StatusCode::CREATED, Json(response)).into_response()
 }
 
+/// Where the access goes once allowed, read from the return address the way a browser reads it.
+/// The application chooses its own name; it cannot choose what this shows.
+#[derive(Debug, PartialEq)]
+enum Destination {
+    /// An application on the device in use: loopback address or application link.
+    Device(String),
+    /// A web server: full host name (ASCII form) and the part of it that its owner registered.
+    Web { host: String, domain: Option<String>, port: Option<u16> },
+}
+
+fn destination(uri: &str) -> Destination {
+    if let Some(scheme) = private_scheme(uri) {
+        return Destination::Device(format!("{scheme}:"));
+    }
+    if let Some((host, _, _)) = loopback_parts(uri) {
+        return Destination::Device(host.to_string());
+    }
+    let parsed = url::Url::parse(uri).ok();
+    let Some((url, host)) = parsed.as_ref().and_then(|url| Some((url, url.host_str()?))) else {
+        return Destination::Web { host: uri.to_string(), domain: None, port: None };
+    };
+    let domain = matches!(url.host(), Some(url::Host::Domain(_)))
+        .then(|| psl::domain_str(host))
+        .flatten()
+        .filter(|domain| host.ends_with(domain))
+        .map(str::to_string);
+    Destination::Web { host: host.to_string(), domain, port: url.port() }
+}
+
+/// Characters that reorder the text around them have no place in a name shown beside an address.
+fn shown_name(name: &str) -> String {
+    name.chars()
+        .filter(|c| !matches!(c, '\u{061c}' | '\u{200e}' | '\u{200f}' | '\u{202a}'..='\u{202e}' | '\u{2066}'..='\u{2069}'))
+        .collect()
+}
+
+fn destination_card(language: Language, uri: &str, client: &str) -> String {
+    let (address, note) = match destination(uri) {
+        Destination::Device(detail) => (
+            format!("<strong>{}</strong>", language.text(i18n::OAUTH_DEST_DEVICE)),
+            format!("<p class=\"muted dest-detail\"><span dir=\"ltr\">{}</span></p>", escape(&detail)),
+        ),
+        Destination::Web { host, domain, port } => {
+            let port = port.map(|port| format!(":{port}")).unwrap_or_default();
+            let shown = match domain {
+                Some(domain) => format!(
+                    "{}<strong>{}</strong>",
+                    // Long names wrap at the dots, so the registered domain stays in one piece.
+                    escape(&host[..host.len() - domain.len()]).replace('.', ".<wbr>"),
+                    escape(&domain)
+                ),
+                None => format!("<strong>{}</strong>", escape(&host)),
+            };
+            let warning = if host.split('.').any(|label| label.starts_with("xn--")) {
+                format!("<p class=\"warn\">{}</p>", language.text(i18n::OAUTH_DEST_LOOKALIKE))
+            } else {
+                String::new()
+            };
+            (format!("<span dir=\"ltr\">{shown}{port}</span>"), warning)
+        }
+    };
+    format!(
+        r#"<div class="card dest">
+    <p class="muted">{label}</p>
+    <p class="dest-address">{address}</p>
+    {note}
+    <p>{unverified}</p>
+    <p>{check}</p>
+  </div>"#,
+        label = language.text(i18n::OAUTH_DEST_LABEL),
+        unverified = language.format(i18n::OAUTH_DEST_UNVERIFIED, &[("client", client)]),
+        check = language.text(i18n::OAUTH_DEST_CHECK),
+    )
+}
+
 struct Request {
     client_id: String,
     client_name: String,
@@ -421,7 +496,7 @@ fn authorize_request(app: &App, params: &HashMap<String, String>) -> Result<Requ
     if !redirect_matches(&client.redirect_uris, &request.redirect_uri) {
         return Err("Adresse de retour non déclarée pour ce client.".into());
     }
-    request.client_name = client.name;
+    request.client_name = shown_name(&client.name);
     Ok(request)
 }
 
@@ -555,6 +630,7 @@ fn consent_page(
     language: Language,
 ) -> Response {
     let health = request.scopes == [HEALTH_SCOPE];
+    let client = escape(&request.client_name);
     let mut boxes = String::new();
     for (scope, label) in [
         ("read", i18n::OAUTH_SCOPE_READ),
@@ -575,9 +651,15 @@ fn consent_page(
     let rights = if health {
         health_choice(app, account, language)
     } else {
+        // Read and write have no space limit: say so where the boxes are ticked.
+        let whole = if request.scopes.iter().any(|scope| scope == "read" || scope == "write") {
+            format!("<p>{}</p>\n    ", language.text(i18n::OAUTH_RIGHTS_WHOLE))
+        } else {
+            String::new()
+        };
         format!(
-            "<h2>{}</h2>\n    {boxes}",
-            language.format(i18n::OAUTH_RIGHTS_HEADING, &[("client", &escape(&request.client_name))])
+            "<h2>{}</h2>\n    {whole}{boxes}",
+            language.format(i18n::OAUTH_RIGHTS_HEADING, &[("client", &client)])
         )
     };
     let error = if message.is_empty() {
@@ -608,7 +690,7 @@ fn consent_page(
     let body = format!(
         r#"<h1>{heading}</h1>
 <p>{asks}</p>
-<p class="muted">{back}</p>
+  {destination}
 {pitch}
 {error}
 <form method="post" action="/authorize/consent">
@@ -623,10 +705,10 @@ fn consent_page(
 <p class="muted">{revoke}</p>"#,
         heading = language.text(i18n::OAUTH_CONSENT_HEADING),
         asks = language.format(i18n::OAUTH_CONSENT_ASKS, &[
-            ("client", &escape(&request.client_name)),
+            ("client", &client),
             ("who", &who),
         ]),
-        back = language.format(i18n::OAUTH_CONSENT_RETURN, &[("client", &escape(&request.client_name))]),
+        destination = destination_card(language, &request.redirect_uri, &client),
         pitch = pitch,
         hidden = hidden_request(request),
         rights = rights,
@@ -1136,6 +1218,48 @@ async fn token_inner(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    fn web(host: &str, domain: &str) -> Destination {
+        Destination::Web { host: host.into(), domain: Some(domain.into()), port: None }
+    }
+
+    #[test]
+    fn the_destination_is_the_host_a_browser_would_reach() {
+        for (uri, host, domain) in [
+            ("https://claude.ai/api/mcp/auth_callback", "claude.ai", "claude.ai"),
+            ("https://chatgpt.com/connector/oauth/x", "chatgpt.com", "chatgpt.com"),
+            ("https://callback.mistral.ai/v1/oauth", "callback.mistral.ai", "mistral.ai"),
+            ("https://claude.ai.login.account.example.co.uk/cb", "claude.ai.login.account.example.co.uk", "example.co.uk"),
+            ("https://cl\u{0430}ude.ai/cb", "xn--clude-5ve.ai", "xn--clude-5ve.ai"),
+            ("https://CLAUDE.AI:443/cb", "claude.ai", "claude.ai"),
+            ("https://other.example/claude.ai?next=https://claude.ai", "other.example", "other.example"),
+        ] {
+            assert_eq!(destination(uri), web(host, domain), "{uri}");
+        }
+        // A name placed before "@" is not the host.
+        assert_eq!(
+            destination("https://claude.ai@[2001:db8::1]/cb"),
+            Destination::Web { host: "[2001:db8::1]".into(), domain: None, port: None }
+        );
+        for (uri, detail) in [
+            ("http://127.0.0.1:28417/mcp-auth", "127.0.0.1"),
+            ("http://localhost:3000/cb", "localhost"),
+            ("http://[::1]/cb", "[::1]"),
+            ("org.example.health:/oauth", "org.example.health:"),
+        ] {
+            assert_eq!(destination(uri), Destination::Device(detail.into()), "{uri}");
+        }
+    }
+
+    #[test]
+    fn the_destination_card_names_the_address_and_keeps_markup_and_direction_out() {
+        let card = destination_card(Language::French, "https://claude.ai.example.com:8443/cb", "Claude");
+        assert!(card.contains("claude.<wbr>ai.<wbr><strong>example.com</strong>:8443"), "{card}");
+        assert!(!card.contains("class=\"warn\""), "{card}");
+        let card = destination_card(Language::French, "https://xn--clude-5ve.ai/cb", "Claude");
+        assert!(card.contains("class=\"warn\""), "{card}");
+        assert_eq!(shown_name("a\u{202e}b\u{2066}c"), "abc");
+    }
 
     #[test]
     fn loopback_parts_rejects_userinfo_and_lookalike_hosts() {

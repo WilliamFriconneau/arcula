@@ -191,6 +191,9 @@ async fn authorize_screens_follow_the_browser_language() {
     assert!(html.contains("Allow access"), "{html}");
     assert!(html.contains("What Assistant de test will be able to do"));
     assert!(html.contains("Read your notes and tables"));
+    assert!(html.contains("Access will be sent to"), "{html}");
+    assert!(html.contains("Scribe has not verified it."));
+    assert!(html.contains("Across your whole memory, all your spaces included."));
     assert!(html.contains(">Allow<"));
     assert!(html.contains(">Deny<"));
     assert!(html.contains("You can revoke this access at any time from the Connections page."));
@@ -203,6 +206,9 @@ async fn authorize_screens_follow_the_browser_language() {
     assert!(html.contains("Autoriser l'accès"), "{html}");
     assert!(html.contains("Ce que Assistant de test pourra faire"));
     assert!(html.contains("Lire vos notes et vos tableaux"));
+    assert!(html.contains("L'accès sera envoyé à"), "{html}");
+    assert!(html.contains("Scribe ne l'a pas vérifié."));
+    assert!(html.contains("Sur toute votre mémoire, tous vos espaces compris."));
     assert!(html.contains(">Autoriser<"));
     assert!(html.contains(">Refuser<"));
     assert!(!html.contains("Allow access"));
