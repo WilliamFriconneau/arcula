@@ -387,6 +387,9 @@ const SHELL_CSS: &str = r#"
   a:hover { text-decoration-color: currentColor; }
   hr { border: 0; border-top: 1px solid var(--line); margin: 1.5rem 0; }
   .muted { color: var(--muted); }
+  .dest-address { font-size: 1.35rem; line-height: 1.35; margin: .1rem 0 .5rem; color: var(--muted); overflow-wrap: anywhere; }
+  .dest-address strong { color: var(--ink); display: inline-block; max-width: 100%; }
+  .dest-detail { margin-top: -.4rem; overflow-wrap: anywhere; }
   .lead { font-size: 1.05rem; color: var(--muted); max-width: 40rem; }
   .card { background: var(--surface); border: 1px solid var(--line); border-radius: var(--radius); padding: 1.5rem; margin: 1rem 0; box-shadow: var(--shadow); }
   .card > :first-child { margin-top: 0; }

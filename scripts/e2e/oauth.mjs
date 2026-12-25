@@ -123,7 +123,10 @@ try {
   assert.ok(/Loculus/.test(consent) && /Loculus Scribe/.test(consent) && /mémoire/.test(consent), "la page d'accord explique Loculus et Loculus Scribe");
   assert.ok(!consent.includes("Mot de passe"), "aucun formulaire de mot de passe");
   assert.ok(!/membre-[0-9a-f]{8}/.test(consent) && consent.includes("membre@exemple.test"), "la personne est nommée par son adresse, jamais par un identifiant");
-  assert.ok(consent.includes("vous reviendrez dans Application d'essai") && !consent.includes("127.0.0.1:9"), "pas d'adresse technique de retour : " + consent);
+  assert.ok(consent.includes("L'accès sera envoyé à") && consent.includes("Une application sur cet appareil") && consent.includes("127.0.0.1"), "l'écran d'accord dit où part l'accès : " + consent);
+  assert.ok(!consent.includes("127.0.0.1:9") && !consent.includes("/retour"), "ni le port ni le chemin de retour ne sont affichés : " + consent);
+  assert.ok(consent.includes("est déclaré par l'application. Scribe ne l'a pas vérifié."), "le nom est dit non vérifié : " + consent);
+  assert.ok(consent.includes("Sur toute votre mémoire, tous vos espaces compris."), "la portée dit toute la mémoire : " + consent);
   assert.ok(!/\((read|write|deposit)\)/.test(consent) && !consent.includes("sans les relire"), "pas de codes de droits ni de formule obscure");
   assert.ok(!consent.includes("Ajouter de nouvelles notes"), "le droit de dépôt n'est proposé qu'à qui le demande");
   assert.ok((await page.getByRole("button", { name: "Refuser" }).getAttribute("class")).includes("secondary"), "Refuser est un bouton secondaire");

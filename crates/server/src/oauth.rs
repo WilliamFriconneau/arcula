@@ -126,7 +126,7 @@ fn translate(message: &str, language: Language) -> String {
         }
         "Identifiant ou mot de passe incorrect." => language.text(i18n::OAUTH_ERR_CREDENTIALS),
         "Choisissez un autre espace." => language.text(i18n::OAUTH_ERR_SPACE),
-        "Choisissez au moins un droit." => language.text(i18n::OAUTH_ERR_RIGHTS),
+        "Choisissez au moins un droit, ou Refuser." => language.text(i18n::OAUTH_ERR_RIGHTS),
         _ => return message.to_string(),
     };
     english.to_string()
@@ -330,6 +330,108 @@ pub async fn register(
     (StatusCode::CREATED, Json(response)).into_response()
 }
 
+/// Where the access goes once allowed, read from the return address the way a browser reads it.
+/// The application chooses its own name; it cannot choose what this shows.
+#[derive(Debug, PartialEq)]
+enum Destination {
+    /// An application on the device in use: loopback address or application link.
+    Device(String),
+    /// A web server: full host name (ASCII form) and the part of it that its owner registered.
+    Web { host: String, domain: Option<String>, port: Option<u16> },
+}
+
+fn destination(uri: &str) -> Destination {
+    if let Some(scheme) = private_scheme(uri) {
+        return Destination::Device(format!("{scheme}:"));
+    }
+    if let Some((host, _, _)) = loopback_parts(uri) {
+        return Destination::Device(host.to_string());
+    }
+    let parsed = url::Url::parse(uri).ok();
+    let Some((url, host)) = parsed.as_ref().and_then(|url| Some((url, url.host_str()?))) else {
+        return Destination::Web { host: uri.to_string(), domain: None, port: None };
+    };
+    let domain = matches!(url.host(), Some(url::Host::Domain(_)))
+        .then(|| psl::domain_str(host))
+        .flatten()
+        .filter(|domain| host.ends_with(domain))
+        .map(str::to_string);
+    Destination::Web { host: host.to_string(), domain, port: url.port() }
+}
+
+/// Characters that reorder the text around them have no place in a name shown beside an address.
+fn shown_name(name: &str) -> String {
+    name.chars()
+        .filter(|c| !matches!(c, '\u{061c}' | '\u{200e}' | '\u{200f}' | '\u{202a}'..='\u{202e}' | '\u{2066}'..='\u{2069}'))
+        .collect()
+}
+
+/// The rights actually granted: only those the application asked for, and only those the person
+/// kept ticked. A changed form never grants more than the request.
+fn kept_scopes(asked: &[String], ticked: &[&str]) -> Vec<String> {
+    let mut kept = Vec::new();
+    for scope in SCOPES {
+        if asked.iter().any(|wanted| wanted.as_str() == scope) && ticked.contains(&scope) {
+            kept.push(scope.to_string());
+        }
+    }
+    kept
+}
+
+/// A name that starts with a vowel elides the French "Ce que": "Ce qu'Alba pourra faire".
+/// A name that starts with a consonant, a digit or an H keeps the full form: whether an H is
+/// silent cannot be told from a name, and a wrong elision reads worse than none.
+fn rights_heading(name: &str) -> i18n::Label {
+    let vowel = name
+        .chars()
+        .next()
+        .is_some_and(|c| "aàâäeéèêëiîïoôöuùûüœAÀÂÄEÉÈÊËIÎÏOÔÖUÙÛÜŒ".contains(c));
+    if vowel {
+        i18n::OAUTH_RIGHTS_HEADING_VOWEL
+    } else {
+        i18n::OAUTH_RIGHTS_HEADING
+    }
+}
+
+fn destination_card(language: Language, uri: &str, client: &str) -> String {
+    let (address, note) = match destination(uri) {
+        Destination::Device(detail) => (
+            format!("<strong>{}</strong>", language.text(i18n::OAUTH_DEST_DEVICE)),
+            format!("<p class=\"muted dest-detail\"><span dir=\"ltr\">{}</span></p>", escape(&detail)),
+        ),
+        Destination::Web { host, domain, port } => {
+            let port = port.map(|port| format!(":{port}")).unwrap_or_default();
+            let shown = match domain {
+                Some(domain) => format!(
+                    "{}<strong>{}</strong>",
+                    // Long names wrap at the dots, so the registered domain stays in one piece.
+                    escape(&host[..host.len() - domain.len()]).replace('.', ".<wbr>"),
+                    escape(&domain)
+                ),
+                None => format!("<strong>{}</strong>", escape(&host)),
+            };
+            let warning = if host.split('.').any(|label| label.starts_with("xn--")) {
+                format!("<p class=\"warn\">{}</p>", language.text(i18n::OAUTH_DEST_LOOKALIKE))
+            } else {
+                String::new()
+            };
+            (format!("<span dir=\"ltr\">{shown}{port}</span>"), warning)
+        }
+    };
+    format!(
+        r#"<div class="card dest">
+    <p class="muted">{label}</p>
+    <p class="dest-address">{address}</p>
+    {note}
+    <p>{unverified}</p>
+    <p>{check}</p>
+  </div>"#,
+        label = language.text(i18n::OAUTH_DEST_LABEL),
+        unverified = language.format(i18n::OAUTH_DEST_UNVERIFIED, &[("client", client)]),
+        check = language.text(i18n::OAUTH_DEST_CHECK),
+    )
+}
+
 struct Request {
     client_id: String,
     client_name: String,
@@ -421,7 +523,7 @@ fn authorize_request(app: &App, params: &HashMap<String, String>) -> Result<Requ
     if !redirect_matches(&client.redirect_uris, &request.redirect_uri) {
         return Err("Adresse de retour non déclarée pour ce client.".into());
     }
-    request.client_name = client.name;
+    request.client_name = shown_name(&client.name);
     Ok(request)
 }
 
@@ -551,22 +653,24 @@ fn consent_page(
     account: &str,
     request: &Request,
     message: &str,
+    kept: &[String],
     csrf: &str,
     language: Language,
 ) -> Response {
     let health = request.scopes == [HEALTH_SCOPE];
+    let client = escape(&request.client_name);
     let mut boxes = String::new();
     for (scope, label) in [
         ("read", i18n::OAUTH_SCOPE_READ),
         ("write", i18n::OAUTH_SCOPE_WRITE),
         ("deposit", i18n::OAUTH_SCOPE_DEPOSIT),
     ] {
-        let wanted = request.scopes.iter().any(|granted| granted == scope);
-        // The deposit-only right is shown only to an application that asks for it.
-        if scope == "deposit" && !wanted {
+        // Only the rights the application asked for are shown: a card that listed the others
+        // would promise what the access does not give. The person unticks what they refuse.
+        if !request.scopes.iter().any(|asked| asked == scope) {
             continue;
         }
-        let checked = if wanted { "checked" } else { "" };
+        let checked = if kept.iter().any(|kept| kept == scope) { "checked" } else { "" };
         boxes.push_str(&format!(
             r#"<p><label style="font-weight:400"><input type="checkbox" name="scope_{scope}" value="yes" {checked}> {}</label></p>"#,
             language.text(label)
@@ -575,9 +679,15 @@ fn consent_page(
     let rights = if health {
         health_choice(app, account, language)
     } else {
+        // Read and write have no space limit: say so where the boxes are ticked.
+        let whole = if request.scopes.iter().any(|scope| scope == "read" || scope == "write") {
+            format!("<p>{}</p>\n    ", language.text(i18n::OAUTH_RIGHTS_WHOLE))
+        } else {
+            String::new()
+        };
         format!(
-            "<h2>{}</h2>\n    {boxes}",
-            language.format(i18n::OAUTH_RIGHTS_HEADING, &[("client", &escape(&request.client_name))])
+            "<h2>{}</h2>\n    {whole}{boxes}",
+            language.format(rights_heading(&request.client_name), &[("client", &client)])
         )
     };
     let error = if message.is_empty() {
@@ -592,7 +702,8 @@ fn consent_page(
         .ok()
         .and_then(|store| store.account_email(account).ok().flatten())
         .filter(|email| !email.trim().is_empty())
-        .map(|email| format!(" (<strong>{}</strong>)", escape(&email)))
+        // A no-break space keeps the address on the line of the words it belongs to.
+        .map(|email| format!("\u{a0}(<strong>{}</strong>)", escape(&email)))
         .unwrap_or_default();
     // The single sign-on sentence is true only where the Loculus connection is
     // really configured; a personal install says only what it offers.
@@ -608,7 +719,7 @@ fn consent_page(
     let body = format!(
         r#"<h1>{heading}</h1>
 <p>{asks}</p>
-<p class="muted">{back}</p>
+  {destination}
 {pitch}
 {error}
 <form method="post" action="/authorize/consent">
@@ -623,10 +734,10 @@ fn consent_page(
 <p class="muted">{revoke}</p>"#,
         heading = language.text(i18n::OAUTH_CONSENT_HEADING),
         asks = language.format(i18n::OAUTH_CONSENT_ASKS, &[
-            ("client", &escape(&request.client_name)),
+            ("client", &client),
             ("who", &who),
         ]),
-        back = language.format(i18n::OAUTH_CONSENT_RETURN, &[("client", &escape(&request.client_name))]),
+        destination = destination_card(language, &request.redirect_uri, &client),
         pitch = pitch,
         hidden = hidden_request(request),
         rights = rights,
@@ -650,7 +761,7 @@ pub async fn authorize(
         Err(message) => return page_error(language, &message),
     };
     match current_account(&app, &headers) {
-        Some(account) => consent_page(&app, &account, &request, "", &csrf_token(&headers), language),
+        Some(account) => consent_page(&app, &account, &request, "", &request.scopes, &csrf_token(&headers), language),
         // Single sign-on: without a session the request goes straight to Loculus and comes back to this
         // same request (`next`). The local password form stays reachable only on purpose (`idp=password`)
         // or when Loculus is not configured on this instance.
@@ -686,7 +797,7 @@ pub async fn authorize_submit(
         Err(message) => return page_error(language, &message),
     };
     if let Some(account) = current_account(&app, &headers) {
-        return consent_page(&app, &account, &request, "", &csrf_token(&headers), language);
+        return consent_page(&app, &account, &request, "", &request.scopes, &csrf_token(&headers), language);
     }
     if !csrf_ok(&headers, form.get("_csrf").map(String::as_str).unwrap_or("")) {
         return (StatusCode::FORBIDDEN, page_error(language, "Session expirée. Recommencez l'ajout du serveur."))
@@ -734,7 +845,7 @@ pub async fn authorize_submit(
     };
     site::clear_failures(&app, &account);
     let csrf = uuid::Uuid::new_v4().simple().to_string();
-    let response = consent_page(&app, &account, &request, "", &csrf, language);
+    let response = consent_page(&app, &account, &request, "", &request.scopes, &csrf, language);
     site::attach_session_with_csrf(&app, response, &token, &csrf)
 }
 
@@ -767,20 +878,20 @@ pub async fn consent(
         }
         return back_to_client(&redirect, &request.client_name, false, language);
     }
-    let mut scopes: Vec<String> = Vec::new();
-    for scope in SCOPES {
-        if form.get(&format!("scope_{scope}")).is_some() {
-            scopes.push(scope.to_string());
-        }
-    }
+    let ticked: Vec<&str> = SCOPES
+        .iter()
+        .copied()
+        .filter(|scope| form.get(&format!("scope_{scope}")).is_some())
+        .collect();
+    let scopes = kept_scopes(&request.scopes, &ticked);
     let scopes = if request.scopes == [HEALTH_SCOPE] {
         let space = form.get("space").map(String::as_str).unwrap_or(HEALTH_SCOPE);
         if !health_space(&app, &account, space) {
-            return consent_page(&app, &account, &request, "Choisissez un autre espace.", &csrf_token(&headers), language);
+            return consent_page(&app, &account, &request, "Choisissez un autre espace.", &scopes, &csrf_token(&headers), language);
         }
         format!("{HEALTH_SCOPE}:{space}")
     } else if scopes.is_empty() {
-        return consent_page(&app, &account, &request, "Choisissez au moins un droit.", &csrf_token(&headers), language);
+        return consent_page(&app, &account, &request, "Choisissez au moins un droit, ou Refuser.", &scopes, &csrf_token(&headers), language);
     } else {
         scopes.join(" ")
     };
@@ -1136,6 +1247,78 @@ async fn token_inner(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    fn web(host: &str, domain: &str) -> Destination {
+        Destination::Web { host: host.into(), domain: Some(domain.into()), port: None }
+    }
+
+    #[test]
+    fn the_destination_is_the_host_a_browser_would_reach() {
+        for (uri, host, domain) in [
+            ("https://claude.ai/api/mcp/auth_callback", "claude.ai", "claude.ai"),
+            ("https://chatgpt.com/connector/oauth/x", "chatgpt.com", "chatgpt.com"),
+            ("https://callback.mistral.ai/v1/oauth", "callback.mistral.ai", "mistral.ai"),
+            ("https://claude.ai.login.account.example.co.uk/cb", "claude.ai.login.account.example.co.uk", "example.co.uk"),
+            ("https://cl\u{0430}ude.ai/cb", "xn--clude-5ve.ai", "xn--clude-5ve.ai"),
+            ("https://CLAUDE.AI:443/cb", "claude.ai", "claude.ai"),
+            ("https://other.example/claude.ai?next=https://claude.ai", "other.example", "other.example"),
+        ] {
+            assert_eq!(destination(uri), web(host, domain), "{uri}");
+        }
+        // A name placed before "@" is not the host.
+        assert_eq!(
+            destination("https://claude.ai@[2001:db8::1]/cb"),
+            Destination::Web { host: "[2001:db8::1]".into(), domain: None, port: None }
+        );
+        for (uri, detail) in [
+            ("http://127.0.0.1:28417/mcp-auth", "127.0.0.1"),
+            ("http://localhost:3000/cb", "localhost"),
+            ("http://[::1]/cb", "[::1]"),
+            ("org.example.health:/oauth", "org.example.health:"),
+        ] {
+            assert_eq!(destination(uri), Destination::Device(detail.into()), "{uri}");
+        }
+    }
+
+    #[test]
+    fn a_form_cannot_grant_more_than_the_application_asked_for() {
+        let asked = vec!["deposit".to_string()];
+        assert_eq!(
+            kept_scopes(&asked, &["read", "write", "deposit"]),
+            vec!["deposit".to_string()]
+        );
+        assert!(kept_scopes(&asked, &["read", "write"]).is_empty());
+        let asked = vec!["read".to_string(), "write".to_string()];
+        assert_eq!(kept_scopes(&asked, &["read"]), vec!["read".to_string()]);
+        assert_eq!(kept_scopes(&asked, &[]), Vec::<String>::new());
+    }
+
+    #[test]
+    fn the_rights_heading_elides_before_a_vowel() {
+        let heading = |name: &str| {
+            Language::French.format(rights_heading(name), &[("client", name)])
+        };
+        assert_eq!(heading("Alba"), "Ce qu'Alba pourra faire");
+        assert_eq!(heading("App Santé"), "Ce qu'App Santé pourra faire");
+        assert_eq!(heading("Écho"), "Ce qu'Écho pourra faire");
+        assert_eq!(heading("Claude"), "Ce que Claude pourra faire");
+        assert_eq!(heading("2FActeurs"), "Ce que 2FActeurs pourra faire");
+        assert_eq!(heading("Horizon"), "Ce que Horizon pourra faire");
+        assert_eq!(
+            Language::English.format(rights_heading("Alba"), &[("client", "Alba")]),
+            "What Alba will be able to do"
+        );
+    }
+
+    #[test]
+    fn the_destination_card_names_the_address_and_keeps_markup_and_direction_out() {
+        let card = destination_card(Language::French, "https://claude.ai.example.com:8443/cb", "Claude");
+        assert!(card.contains("claude.<wbr>ai.<wbr><strong>example.com</strong>:8443"), "{card}");
+        assert!(!card.contains("class=\"warn\""), "{card}");
+        let card = destination_card(Language::French, "https://xn--clude-5ve.ai/cb", "Claude");
+        assert!(card.contains("class=\"warn\""), "{card}");
+        assert_eq!(shown_name("a\u{202e}b\u{2066}c"), "abc");
+    }
 
     #[test]
     fn loopback_parts_rejects_userinfo_and_lookalike_hosts() {

@@ -1401,9 +1401,25 @@ pub(crate) const OAUTH_CONSENT_ASKS: Label = Label(
     "<strong>{client}</strong> demande l'accès à votre mémoire{who}.",
     "<strong>{client}</strong> asks for access to your memory{who}.",
 );
-pub(crate) const OAUTH_CONSENT_RETURN: Label = Label(
-    "Après votre choix, vous reviendrez dans <strong>{client}</strong>.",
-    "After your choice, you will go back to <strong>{client}</strong>.",
+pub(crate) const OAUTH_DEST_LABEL: Label =
+    Label("L'accès sera envoyé à", "Access will be sent to");
+pub(crate) const OAUTH_DEST_DEVICE: Label =
+    Label("Une application sur cet appareil", "An app on this device");
+pub(crate) const OAUTH_DEST_UNVERIFIED: Label = Label(
+    "Le nom « {client} » est déclaré par l'application. Scribe ne l'a pas vérifié.",
+    "The name “{client}” is given by the application. Scribe has not verified it.",
+);
+pub(crate) const OAUTH_DEST_CHECK: Label = Label(
+    "N'autorisez que si vous venez de lancer cette connexion et reconnaissez la destination.",
+    "Allow only if you just started this connection and recognize the destination.",
+);
+pub(crate) const OAUTH_DEST_LOOKALIKE: Label = Label(
+    "Attention : cette adresse utilise des lettres trompeuses et peut imiter un site connu.",
+    "Careful: this address uses misleading letters and may imitate a known site.",
+);
+pub(crate) const OAUTH_RIGHTS_WHOLE: Label = Label(
+    "Sur toute votre mémoire, tous vos espaces compris.",
+    "Across your whole memory, including all your spaces.",
 );
 /// Dite seulement quand la connexion Loculus est configurée sur ce serveur.
 pub(crate) const OAUTH_LOCULUS_PITCH: Label = Label(
@@ -1411,11 +1427,16 @@ pub(crate) const OAUTH_LOCULUS_PITCH: Label = Label(
     "<strong>Loculus</strong> is your single sign-on: one account for all your services.",
 );
 pub(crate) const OAUTH_SCRIBE_PITCH: Label = Label(
-    "<strong>Loculus Scribe</strong> est votre mémoire personnelle : vos applications et votre IA peuvent y lire ou la compléter, seulement avec votre accord.",
+    "<strong>Loculus Scribe</strong> est votre mémoire personnelle : vos applications et votre IA peuvent y lire ou y ajouter des informations, seulement avec votre accord.",
     "<strong>Loculus Scribe</strong> is your personal memory: your apps and your AI can read it or add to it, only with your consent.",
 );
 pub(crate) const OAUTH_RIGHTS_HEADING: Label = Label(
     "Ce que {client} pourra faire",
+    "What {client} will be able to do",
+);
+/// Même titre quand le nom commence par une voyelle : le français élide « Ce que ».
+pub(crate) const OAUTH_RIGHTS_HEADING_VOWEL: Label = Label(
+    "Ce qu'{client} pourra faire",
     "What {client} will be able to do",
 );
 pub(crate) const OAUTH_SCOPE_READ: Label = Label(
@@ -1434,7 +1455,7 @@ pub(crate) const OAUTH_HEALTH_HEADING: Label =
     Label("Envoi des données de bien-être", "Health data upload");
 pub(crate) const OAUTH_HEALTH_TEXT: Label = Label(
     "L'application pourra ajouter des relevés (sommeil, activité, séances, poids, symptômes) dans l'espace choisi et savoir jusqu'à quelle date ils sont arrivés. Elle ne lit aucune valeur.",
-    "The app will add records (sleep, activity, workouts, weight, symptoms) to the chosen space and know how far they have come. It reads no value.",
+    "The app will add records (sleep, activity, workouts, weight, symptoms) to the chosen space and know the date of the most recent one. It cannot read any values.",
 );
 pub(crate) const OAUTH_HEALTH_SPACE: Label = Label("Espace", "Space");
 pub(crate) const OAUTH_ALLOW: Label = Label("Autoriser", "Allow");
@@ -1490,7 +1511,7 @@ pub(crate) const OAUTH_ERR_CREDENTIALS: Label =
     Label("Identifiant ou mot de passe incorrect.", "Incorrect username or password.");
 pub(crate) const OAUTH_ERR_SPACE: Label = Label("Choisissez un autre espace.", "Choose another space.");
 pub(crate) const OAUTH_ERR_RIGHTS: Label =
-    Label("Choisissez au moins un droit.", "Choose at least one right.");
+    Label("Choisissez au moins un droit, ou Refuser.", "Choose at least one right, or Deny.");
 pub(crate) const OAUTH_ERR_CLIENT_ID: Label =
     Label("Paramètre client_id manquant.", "Missing client_id parameter.");
 pub(crate) const OAUTH_ERR_RESPONSE_TYPE: Label =
