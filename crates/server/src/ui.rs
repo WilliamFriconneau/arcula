@@ -64,6 +64,7 @@ pub fn icon(name: &str) -> String {
         "table" => "<path d=\"M4 5h16v14H4zM4 10h16M10 10v9\"/>",
         "unpin" => "<path d=\"M9 4h6l-1 6 3 3v2H7v-2l3-3z\"/><path d=\"M12 15v5\"/><path d=\"M4 4l16 16\"/>",
         "folder" => "<path d=\"M3 7a2 2 0 0 1 2-2h4l2 2h8a2 2 0 0 1 2 2v8a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2z\"/>",
+        "page" => "<path d=\"M6 3h8l4 4v14H6z\"/><path d=\"M14 3v4h4\"/><path d=\"M9 12h6M9 16h6\"/>",
         _ => return String::new(),
     };
     format!("<svg class=\"ic\" viewBox=\"0 0 24 24\" aria-hidden=\"true\" focusable=\"false\">{inner}</svg>")

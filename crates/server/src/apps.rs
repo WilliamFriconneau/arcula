@@ -356,7 +356,7 @@ const FILE_CSS: &str = r#"<style>
   .fx-view pre { width: 100%; max-height: 70vh; overflow: auto; margin: 0; white-space: pre-wrap; overflow-wrap: anywhere; }
   .fx-view p { margin: 2rem 0; color: var(--muted); text-align: center; }
   .fx-view.fx-report { display: block; padding: 0; overflow: hidden; }
-  .fx-report iframe { display: block; width: 100%; height: min(70vh, 40rem); min-height: 20rem; margin: 0; border: 0; background: var(--surface); }
+  .fx-report iframe { display: block; width: 100%; height: clamp(20rem, 45vh, 30rem); margin: 0; border: 0; background: var(--surface); }
   .fx-acts { display: flex; flex-wrap: wrap; gap: .6rem; align-items: center; }
   .fx-acts .btn, .fx-acts button { min-height: 44px; margin: 0; display: inline-flex; align-items: center; }
   .fx-acts form { margin: 0; }

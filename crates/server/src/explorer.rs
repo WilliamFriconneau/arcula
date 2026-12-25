@@ -241,6 +241,11 @@ fn items(
         let visual = crate::derive::picture(file, &extension)
             .map(|img| img.replace("obj-visual", "xp-visual"))
             .unwrap_or_else(|| {
+                // Une page et un rapport n'ont pas de vignette : leur document vaut mieux
+                // que le mot « HTML » dans une case vide.
+                if matches!(class, "page" | "report") {
+                    return drawing("page");
+                }
                 let short: String = extension.chars().take(5).collect();
                 format!(r#"<span class="xp-visual xp-icon xp-ext" aria-hidden="true">{}</span>"#, escape(&short))
             });
