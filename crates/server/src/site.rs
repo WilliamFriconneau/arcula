@@ -2915,56 +2915,67 @@ pub async fn devices_page(State(app): State<App>, headers: HeaderMap) -> Respons
     if sessions.is_empty() {
         body.push_str(&format!("<p>{}</p>", language.text(i18n::DEVICES_NONE)));
     }
-    // Groupes : l'appareil d'abord, puis le jour de la connexion.
-    let mut order: Vec<String> = Vec::new();
-    let mut by_agent: std::collections::BTreeMap<String, Vec<&arcula_core::SessionInfo>> =
+    // Groupes : l'appareil d'abord, puis le jour de la connexion, sinon cent
+    // cinquante lignes d'un bloc ne se lisent pas.
+    let mut devices: Vec<String> = Vec::new();
+    let mut days: std::collections::BTreeMap<String, Vec<String>> = std::collections::BTreeMap::new();
+    let mut rows: std::collections::BTreeMap<(String, String), Vec<&arcula_core::SessionInfo>> =
         std::collections::BTreeMap::new();
     for info in &sessions {
-        let label = info
+        let device = info
             .agent
             .clone()
             .map(|agent| device_label(&agent))
             .unwrap_or_else(|| language.text(i18n::DEVICES_UNKNOWN).to_string());
-        if !order.contains(&label) {
-            order.push(label.clone());
+        let day = date_fr(info.created_at);
+        if !devices.contains(&device) {
+            devices.push(device.clone());
         }
-        by_agent.entry(label).or_default().push(info);
+        let list = days.entry(device.clone()).or_default();
+        if !list.contains(&day) {
+            list.push(day.clone());
+        }
+        rows.entry((device, day)).or_default().push(info);
     }
-    for label in order {
-        let Some(group) = by_agent.get(&label) else { continue };
-        body.push_str(&format!(
-            "<section class=\"card\"><h2>{}</h2><ul class=\"accesses\">",
-            escape(&label)
-        ));
-        for info in group {
-            let connected = language.format(i18n::DEVICES_CONNECTED, &[("date", &when(info.created_at, language))]);
-            let used = match info.last_used_at {
-                Some(at) => language.format(i18n::DEVICES_LAST_USE, &[("date", &when(at, language))]),
-                None => language.text(i18n::DEVICES_NEVER).to_string(),
-            };
-            let mine = info.id == fingerprint;
-            let here = if mine {
-                format!(" <span class=\"chip\">{}</span>", language.text(i18n::DEVICES_THIS))
-            } else {
-                String::new()
-            };
-            let button = if mine {
-                language.text(i18n::DEVICES_CLOSE_THIS).to_string()
-            } else {
-                language.text(i18n::DEVICES_CLOSE).to_string()
-            };
-            body.push_str(&format!(
-                r#"<li><div><strong>{connected}</strong>{here}<div>{used}</div></div><form method="post" action="/account/devices/close"><input type="hidden" name="id" value="{id}"><input type="hidden" name="csrf" value="{csrf}"><button class="{} small" type="submit">{button}</button></form></li>"#,
-                if mine { "danger" } else { "secondary" },
-                connected = escape(&connected),
-                here = here,
-                used = escape(&used),
-                id = escape(&info.id),
-                csrf = escape(&csrf_token(&headers)),
-                button = escape(&button),
-            ));
+    for device in devices {
+        body.push_str(&format!("<section class=\"card\"><h2>{}</h2>", escape(&device)));
+        for day in days.get(&device).cloned().unwrap_or_default() {
+            let Some(group) = rows.get(&(device.clone(), day.clone())) else { continue };
+            body.push_str(&format!("<h3>{}</h3><ul class=\"accesses\">", escape(&day)));
+            for info in group {
+                let connected = language.format(
+                    i18n::DEVICES_CONNECTED,
+                    &[("date", &when(info.created_at, language))],
+                );
+                let used = match info.last_used_at {
+                    Some(at) => language.format(i18n::DEVICES_LAST_USE, &[("date", &when(at, language))]),
+                    None => language.text(i18n::DEVICES_NEVER).to_string(),
+                };
+                let mine = info.id == fingerprint;
+                let here = if mine {
+                    format!(" <span class=\"chip\">{}</span>", language.text(i18n::DEVICES_THIS))
+                } else {
+                    String::new()
+                };
+                let button = if mine {
+                    language.text(i18n::DEVICES_CLOSE_THIS).to_string()
+                } else {
+                    language.text(i18n::DEVICES_CLOSE).to_string()
+                };
+                body.push_str(&format!(
+                    r#"<li><div><strong>{connected}</strong>{here}<div>{used}</div></div><form method="post" action="/account/devices/close"><input type="hidden" name="id" value="{id}"><input type="hidden" name="csrf" value="{csrf}"><button class="{} small" type="submit">{button}</button></form></li>"#,
+                    if mine { "danger" } else { "secondary" },
+                    connected = escape(&connected),
+                    here = here,
+                    used = escape(&used),
+                    id = escape(&info.id),
+                    csrf = escape(&csrf_token(&headers)),
+                    button = escape(&button),
+                ));
+            }
+            body.push_str("</ul>");
         }
-        body.push_str("</ul></section>");
+        body.push_str("</section>");
     }
     let mut response = memory_page(language, language.text(i18n::ACCOUNT_DEVICES), &body);
     if closed {

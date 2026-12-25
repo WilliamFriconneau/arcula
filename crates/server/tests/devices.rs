@@ -86,6 +86,10 @@ async fn the_page_shows_the_devices_and_their_last_use() {
         "une visite doit compter comme une utilisation : {here}"
     );
     assert_eq!(ids(&page).len(), 2, "les deux sessions du compte doivent être listées : {page}");
+    assert!(
+        page.contains("<h2>Mac · Safari</h2><h3>"),
+        "les sessions doivent être groupées par appareil puis par jour : {page}"
+    );
 }
 
 #[tokio::test]
