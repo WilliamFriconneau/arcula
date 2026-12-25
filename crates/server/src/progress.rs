@@ -578,6 +578,9 @@ fn cards(words: Words, report: &Report, now: i64, stale: Option<i64>) -> String 
                 Some(1) if days_since(v.at, now) <= 2 => {
                     words.t("Au rythme habituel : environ une version par jour.", "At the usual pace: about one version a day.").into()
                 }
+                Some(1) if days_since(v.at, now) > 2 => {
+                    words.t("Plus lent que d’habitude : une version par jour.", "Slower than usual: one version a day.").into()
+                }
                 Some(usual) if days_since(v.at, now) > usual * 2 => format!(
                     "{} {}.",
                     words.t("Plus lent que d’habitude : une version tous les", "Slower than usual: one version every"),
@@ -686,13 +689,13 @@ main:has(.pg){max-width:64rem}
 .verdict .read form{margin:0}.verdict .read .btn,.verdict .read button{margin:0}
 .verdict .read .soon{color:inherit;opacity:.85;margin:.35rem 0 0;flex-basis:100%}
 .verdict.ok button.secondary,.verdict.ko button.secondary{color:inherit;border-color:currentColor}
-.pg-grid{display:grid;grid-template-columns:1fr 1fr;gap:1rem;align-items:start}
+.pg-grid{display:grid;grid-template-columns:1fr 1fr;gap:1rem;align-items:start;margin-bottom:1rem}
 .pg-card{border:1px solid var(--line);border-radius:var(--radius);padding:1rem 1.15rem;background:var(--surface);min-width:0}
 .pg-card h2{margin:0;font-size:1.05rem}
 .pg-card .hint{margin:0 0 .5rem;color:var(--muted);font-size:.9rem}
 .pg-card ul{list-style:none;margin:0;padding:0}
-.pg-card li{display:flex;gap:.75rem;justify-content:space-between;align-items:center;padding:.55rem 0;border-top:1px solid var(--line)}
-.pg-card li div{min-width:0;overflow-wrap:anywhere}.pg-card li b{display:block;font-weight:600}
+.pg-card li{display:flex;flex-wrap:wrap;gap:.35rem .75rem;justify-content:space-between;align-items:center;padding:.55rem 0;border-top:1px solid var(--line)}
+.pg-card li div{flex:1 1 10rem;min-width:0;overflow-wrap:break-word}.pg-card li b{display:block;font-weight:600}
 .pg-card li span{color:var(--muted);font-size:.9rem}
 .pg-card li .tag{flex:none;border:1px solid var(--line);border-radius:999px;padding:0 .6rem}
 .pg-card li .tag.ok{background:#cdeedd;color:#0b3a26;border-color:transparent}
@@ -1012,6 +1015,28 @@ mod tests {
         assert!(page.contains("Aucun changement enregistré") && !page.contains("depuis la dernière version"));
         assert!(!page.contains("<ul></ul>"), "une liste vide sous un résumé");
         assert!(cards(Words(Language::English), &empty, now, None).contains("No change recorded yet"));
+    }
+
+    #[test]
+    fn a_daily_pace_that_slows_down_says_so() {
+        let now = 1_800_000_000;
+        let at = |days_ago: i64| Report {
+            version: Some(Version {
+                name: "v3".into(),
+                at: now - days_ago * DAY,
+                url: String::new(),
+                usual_days: Some(1),
+                waiting: 0,
+                all: String::new(),
+            }),
+            ..Report::default()
+        };
+        let regular = cards(Words(Language::French), &at(1), now, None);
+        assert!(regular.contains("Au rythme habituel : environ une version par jour."), "{regular}");
+        let slower = cards(Words(Language::French), &at(3), now, None);
+        assert!(slower.contains("Plus lent que d’habitude : une version par jour."), "{slower}");
+        assert!(!slower.contains("environ"), "{slower}");
+        assert!(cards(Words(Language::English), &at(3), now, None).contains("Slower than usual: one version a day."));
     }
 
     #[test]

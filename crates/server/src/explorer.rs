@@ -406,7 +406,9 @@ fn render(tree: &TreeData, space: &str, view: &View, mut all: Vec<Item>, switch:
         escape(tree.label(vault)),
     ));
 
-    out.push_str("<div class=\"xp-bar\">");
+    // A la racine d'un coffre, le titre repete le choix du coffre sur petit ecran.
+    let root = chain.is_empty() && space == vault;
+    out.push_str(if root { "<div class=\"xp-bar xp-root\">" } else { "<div class=\"xp-bar\">" });
     if let Some(parent) = chain.last() {
         out.push_str(&format!(
             "<a class=\"xp-up\" href=\"{}\" aria-label=\"{}\">‹</a>",
@@ -548,7 +550,7 @@ const CSS: &str = r#"
   .xp-main { min-width: 0; }
   .xp-bar { display: flex; align-items: center; gap: .5rem; }
   .xp-up { display: grid; place-items: center; min-width: 44px; min-height: 44px; border-radius: 999px; font-size: 1.5rem; }
-  .xp ol.xp-path { display: flex; flex-wrap: wrap; align-items: center; gap: .25rem; flex: 1; min-width: 0; min-height: 44px; padding: 0 .9rem; background: var(--soft); border-radius: 12px; }
+  .xp ol.xp-path { display: flex; flex-wrap: wrap; align-items: center; gap: .25rem; flex: 1; min-width: 0; min-height: 44px; padding: 0 .2rem; }
   .xp-path li + li::before { content: "›"; margin-right: .25rem; color: var(--muted); }
   .xp-path li { display: flex; align-items: center; min-width: 0; overflow-wrap: anywhere; }
   .xp-path h1 { font-size: 1rem; margin: 0; }
@@ -565,7 +567,7 @@ const CSS: &str = r#"
   .xp-sort > span:first-child { margin-right: .3rem; }
   .xp-sort a { display: inline-flex; gap: .25rem; align-items: center; min-height: 36px; padding: 0 .6rem; border-radius: 999px; }
   .xp-total { flex-basis: 100%; }
-  .xp ul.xp-grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(9.5rem, 1fr)); gap: .7rem; }
+  .xp ul.xp-grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(min(100%, 12rem), 1fr)); gap: .7rem; }
   .xp-grid li { min-width: 0; }
   .xp-grid a { display: flex; flex-direction: column; align-items: stretch; text-align: left; gap: .3rem; height: 100%; box-sizing: border-box; padding: .4rem; border: 1px solid var(--line); border-radius: 14px; background: var(--surface); }
   .xp-grid a[aria-current="true"] { border-color: var(--accent); box-shadow: 0 0 0 1px var(--accent); }
@@ -583,6 +585,8 @@ const CSS: &str = r#"
   .xp .obj-row > span { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
   .xp .obj-row.head { font-weight: 700; }
   .xp-name { font-size: .875rem; font-weight: 650; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+  /* Dans une tuile, le nom occupe deux lignes entieres plutot qu'une ligne coupee. */
+  .xp-grid .xp-name { display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; white-space: normal; overflow-wrap: anywhere; }
   .xp-kind { align-self: flex-start; padding: .05rem .45rem; border-radius: 6px; background: var(--soft); color: var(--muted); font-size: .6875rem; font-weight: 700; }
   .xp-grid .xp-when, .xp-grid .xp-size { display: none; }
   .xp-detail { font-size: .75rem; color: var(--muted); }
@@ -618,6 +622,7 @@ const CSS: &str = r#"
     .xp, .xp.xp-selected { grid-template-columns: minmax(0, 1fr); }
     .xp-side { display: none; }
     .xp-vaults { display: block; margin-bottom: .6rem; }
+    .xp .xp-root { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); white-space: nowrap; }
     .xp-vaults summary { display: inline-flex; align-items: center; gap: .4rem; min-height: 44px; padding: 0 .9rem; border-radius: 999px; background: var(--md-secondary-container); color: var(--md-on-primary-container); font-weight: 650; list-style: none; cursor: pointer; }
     .xp-vaults nav { margin-top: .4rem; padding: .3rem; border: 1px solid var(--line); border-radius: 16px; background: var(--surface); }
     .xp ul.xp-grid { grid-template-columns: repeat(2, minmax(0, 1fr)); }
