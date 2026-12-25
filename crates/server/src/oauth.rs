@@ -366,6 +366,21 @@ fn shown_name(name: &str) -> String {
         .collect()
 }
 
+/// A name that starts with a vowel elides the French "Ce que": "Ce qu'Alba pourra faire".
+/// A name that starts with a consonant, a digit or an H keeps the full form: whether an H is
+/// silent cannot be told from a name, and a wrong elision reads worse than none.
+fn rights_heading(name: &str) -> i18n::Label {
+    let vowel = name
+        .chars()
+        .next()
+        .is_some_and(|c| "aàâäeéèêëiîïoôöuùûüœAÀÂÄEÉÈÊËIÎÏOÔÖUÙÛÜŒ".contains(c));
+    if vowel {
+        i18n::OAUTH_RIGHTS_HEADING_VOWEL
+    } else {
+        i18n::OAUTH_RIGHTS_HEADING
+    }
+}
+
 fn destination_card(language: Language, uri: &str, client: &str) -> String {
     let (address, note) = match destination(uri) {
         Destination::Device(detail) => (
@@ -659,7 +674,7 @@ fn consent_page(
         };
         format!(
             "<h2>{}</h2>\n    {whole}{boxes}",
-            language.format(i18n::OAUTH_RIGHTS_HEADING, &[("client", &client)])
+            language.format(rights_heading(&request.client_name), &[("client", &client)])
         )
     };
     let error = if message.is_empty() {
@@ -1249,6 +1264,23 @@ mod tests {
         ] {
             assert_eq!(destination(uri), Destination::Device(detail.into()), "{uri}");
         }
+    }
+
+    #[test]
+    fn the_rights_heading_elides_before_a_vowel() {
+        let heading = |name: &str| {
+            Language::French.format(rights_heading(name), &[("client", name)])
+        };
+        assert_eq!(heading("Alba"), "Ce qu'Alba pourra faire");
+        assert_eq!(heading("App Santé"), "Ce qu'App Santé pourra faire");
+        assert_eq!(heading("Écho"), "Ce qu'Écho pourra faire");
+        assert_eq!(heading("Claude"), "Ce que Claude pourra faire");
+        assert_eq!(heading("2FActeurs"), "Ce que 2FActeurs pourra faire");
+        assert_eq!(heading("Horizon"), "Ce que Horizon pourra faire");
+        assert_eq!(
+            Language::English.format(rights_heading("Alba"), &[("client", "Alba")]),
+            "What Alba will be able to do"
+        );
     }
 
     #[test]
