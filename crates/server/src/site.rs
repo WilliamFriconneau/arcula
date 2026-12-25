@@ -1432,6 +1432,15 @@ pub(crate) fn csrf_ok(headers: &HeaderMap, field: &str) -> bool {
     !cookie.is_empty() && !field.is_empty() && cookie == field
 }
 
+/// CSRF token, and no post from another origin: a neighbouring subdomain can plant the cookie
+/// of the double submit, it cannot change what the browser says about where the form is.
+fn own_form(headers: &HeaderMap, field: &str) -> bool {
+    let elsewhere = headers
+        .get("sec-fetch-site")
+        .is_some_and(|value| value != "same-origin" && value != "none");
+    !elsewhere && csrf_ok(headers, field)
+}
+
 pub(crate) fn attach_session(app: &App, response: Response, token: &str) -> Response {
     attach_session_with_csrf(app, response, token, &uuid::Uuid::new_v4().simple().to_string())
 }
@@ -7176,12 +7185,19 @@ pub async fn voice_page(State(app): State<App>, headers: HeaderMap) -> Response 
     let lang = settings.language.clone().unwrap_or_else(|| "fr".into());
     let vocab = settings.vocabulary.clone().unwrap_or_default();
     let remote_base = settings.remote_base.clone().unwrap_or_default();
-    let keys_section = voice_keys_section(&app, &account, language);
+    // A session without the CSRF cookie yet must not get a form that cannot be sent.
+    let mut csrf = csrf_token(&headers);
+    let new_csrf = csrf.is_empty();
+    if new_csrf {
+        csrf = uuid::Uuid::new_v4().simple().to_string();
+    }
+    let keys_section = voice_keys_section(&app, &account, language, &csrf);
     let body = format!(
         r#"{saved_line}
 <h1>{title}</h1>
 <p>{intro}</p>
 <form method="post" action="/voice/settings/web" class="card">
+  <input type="hidden" name="csrf" value="{csrf}">
   <label>{engine}
     <select name="engine">
       <option value="local"{engine_local}>{engine_local_label}</option>
@@ -7206,6 +7222,7 @@ pub async fn voice_page(State(app): State<App>, headers: HeaderMap) -> Response 
 <h2>{keys_heading}</h2>
 <p>{keys_intro}</p>
 <form method="post" action="/voice/keys/web" class="card">
+  <input type="hidden" name="csrf" value="{csrf}">
   <label>{key_name}
     <input name="name" placeholder="téléphone, tour de voix..." required>
   </label>
@@ -7255,8 +7272,12 @@ pub async fn voice_page(State(app): State<App>, headers: HeaderMap) -> Response 
         with_deposit = language.text(i18n::VOICE_KEY_DEPOSIT),
         with_deposit_hint = language.text(i18n::VOICE_KEY_DEPOSIT_HINT),
         keys_section = keys_section,
+        csrf = escape(&csrf),
     );
     let mut response = memory_page(language, language.text(i18n::TRANSCRIPTION), &body);
+    if new_csrf {
+        response = attach_csrf(&app, response, &csrf);
+    }
     if saved {
         if let Ok(value) = header::HeaderValue::from_str(&format!(
             "{}=; HttpOnly; SameSite=Strict; Path=/voice; Max-Age=0",
@@ -7270,7 +7291,8 @@ pub async fn voice_page(State(app): State<App>, headers: HeaderMap) -> Response 
 
 /// La section des clés de dictée du compte : liste lisible (jamais le hash),
 /// création avec durée au choix, révocation d'un clic.
-fn voice_keys_section(app: &App, account: &str, language: Language) -> String {
+fn voice_keys_section(app: &App, account: &str, language: Language, csrf: &str) -> String {
+    let csrf = escape(csrf);
     let keys = app
         .store
         .lock()
@@ -7298,7 +7320,7 @@ fn voice_keys_section(app: &App, account: &str, language: Language) -> String {
             .unwrap_or_default();
         let action = if active {
             format!(
-                r#"<form method="post" action="/voice/keys/deposit/web"><input type="hidden" name="id" value="{id}"><input type="hidden" name="deposit" value="{value}"><button class="secondary small" type="submit">{change}</button></form><form method="post" action="/voice/keys/revoke/web"><input type="hidden" name="id" value="{id}"><button class="danger small" type="submit">{revoke}</button></form>"#,
+                r#"<form method="post" action="/voice/keys/deposit/web"><input type="hidden" name="csrf" value="{csrf}"><input type="hidden" name="id" value="{id}"><input type="hidden" name="deposit" value="{value}"><button class="secondary small" type="submit">{change}</button></form><form method="post" action="/voice/keys/revoke/web"><input type="hidden" name="csrf" value="{csrf}"><input type="hidden" name="id" value="{id}"><button class="danger small" type="submit">{revoke}</button></form>"#,
                 id = key.id,
                 value = if key.deposit { "" } else { "1" },
                 change = language.text(if key.deposit { i18n::VOICE_KEY_LIMIT } else { i18n::VOICE_KEY_ALLOW }),
@@ -7353,6 +7375,8 @@ mod date_fr_tests {
 #[derive(serde::Deserialize)]
 pub struct VoiceKeyNewForm {
     #[serde(default)]
+    pub csrf: String,
+    #[serde(default)]
     pub name: String,
     #[serde(default)]
     pub days: String,
@@ -7363,11 +7387,15 @@ pub struct VoiceKeyNewForm {
 
 #[derive(serde::Deserialize)]
 pub struct VoiceKeyRevokeForm {
+    #[serde(default)]
+    pub csrf: String,
     pub id: i64,
 }
 
 #[derive(serde::Deserialize)]
 pub struct VoiceKeyDepositForm {
+    #[serde(default)]
+    pub csrf: String,
     pub id: i64,
     #[serde(default)]
     pub deposit: String,
@@ -7380,6 +7408,9 @@ pub async fn voice_key_new_web(
     headers: HeaderMap,
     form: axum::Form<VoiceKeyNewForm>,
 ) -> Response {
+    if !own_form(&headers, &form.csrf) {
+        return localized_expired(Language::negotiate(&headers), true);
+    }
     let Some(account) = current_account(&app, &headers) else {
         return Redirect::to("/").into_response();
     };
@@ -7395,7 +7426,7 @@ pub async fn voice_key_new_web(
         }
     };
     let language = Language::negotiate(&headers);
-    let keys_section = voice_keys_section(&app, &account, language);
+    let keys_section = voice_keys_section(&app, &account, language, &form.csrf);
     let title = language.text(i18n::TRANSCRIPTION);
     let body = format!(
         r#"<h1>{title}</h1>
@@ -7421,6 +7452,9 @@ pub async fn voice_key_revoke_web(
     headers: HeaderMap,
     form: axum::Form<VoiceKeyRevokeForm>,
 ) -> Response {
+    if !own_form(&headers, &form.csrf) {
+        return localized_expired(Language::negotiate(&headers), true);
+    }
     let Some(account) = current_account(&app, &headers) else {
         return Redirect::to("/").into_response();
     };
@@ -7436,6 +7470,9 @@ pub async fn voice_key_deposit_web(
     headers: HeaderMap,
     form: axum::Form<VoiceKeyDepositForm>,
 ) -> Response {
+    if !own_form(&headers, &form.csrf) {
+        return localized_expired(Language::negotiate(&headers), true);
+    }
     let Some(account) = current_account(&app, &headers) else {
         return Redirect::to("/").into_response();
     };
@@ -7447,6 +7484,8 @@ pub async fn voice_key_deposit_web(
 
 #[derive(serde::Deserialize)]
 pub struct VoiceSettingsForm {
+    #[serde(default)]
+    pub csrf: String,
     pub engine: String,
     #[serde(default)]
     pub remote_base: String,
@@ -7467,6 +7506,9 @@ pub async fn voice_save_web(
     headers: HeaderMap,
     form: axum::Form<VoiceSettingsForm>,
 ) -> Response {
+    if !own_form(&headers, &form.csrf) {
+        return localized_expired(Language::negotiate(&headers), true);
+    }
     let Some(account) = current_account(&app, &headers) else {
         return Redirect::to("/").into_response();
     };
