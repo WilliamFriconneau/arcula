@@ -122,6 +122,21 @@ enum Command {
         #[arg(long)]
         dry_run: bool,
     },
+    /// Reprendre les lignes ouvertes d'un fichier de to-do markdown en cartes, dans un
+    /// coffre dédié (le fichier n'est jamais modifié ; `--dry-run` montre sans écrire).
+    TodoImport {
+        file: PathBuf,
+        #[arg(long)]
+        account: String,
+        #[arg(long)]
+        vault: String,
+        /// Montrer le compte et les intitulés sans rien écrire.
+        #[arg(long)]
+        dry_run: bool,
+        /// Base du compte à ouvrir (par défaut `<instance>/accounts/<compte>/arcula.db`) ; sert à essayer sur une copie.
+        #[arg(long)]
+        account_db: Option<std::path::PathBuf>,
+    },
     /// Copy the active rows of one base into another (idempotent, key by columns,
     /// `--dry-run` first). Use with --db of the instance and --account (the account base is opened for you).
     BaseCopy {
@@ -690,6 +705,39 @@ async fn run(cli: Cli) -> Result<(), Box<dyn std::error::Error>> {
                     std::process::exit(1);
                 }
                 None => std::process::exit(1),
+            }
+        }
+        Command::TodoImport { file, account, vault, dry_run, account_db } => {
+            let markdown = std::fs::read_to_string(&file).map_err(|e| format!("fichier illisible : {e}"))?;
+            let source = file.display().to_string();
+            let lines = arcula_server::todo_import::open_lines(&markdown);
+            let titles: Vec<String> = if dry_run {
+                println!("{} lignes ouvertes, rien écrit (--dry-run)", lines.len());
+                lines.iter().map(|line| line.text.clone()).collect()
+            } else {
+                // Comme `base-copy` : la base de l'instance avec `--db`, celle du compte ouverte ici.
+                let account_dir = path.parent().unwrap_or_else(|| std::path::Path::new(".")).join("accounts").join(&account);
+                if arcula_server::keyring::Keyring::path(&account_dir).exists() {
+                    return Err("compte chiffré : l'import en ligne de commande n'est pas pris en charge".into());
+                }
+                let target = account_db.unwrap_or_else(|| account_dir.join("arcula.db"));
+                if !target.exists() {
+                    return Err(format!("base du compte introuvable : {}", target.display()).into());
+                }
+                let mut store = Store::open(&target).map_err(|e| format!("base illisible : {e}"))?;
+                let written = arcula_server::todo_import::write(
+                    &mut store,
+                    &account,
+                    &vault,
+                    &source,
+                    &lines,
+                    arcula_core::now(),
+                )?;
+                println!("{} cartes dans le coffre « {} »", written.titles.len(), written.vault);
+                written.titles
+            };
+            for title in &titles {
+                println!("- {title}");
             }
         }
         Command::BaseCopy { account, from, to, origin_app, key, dry_run, account_db } => {

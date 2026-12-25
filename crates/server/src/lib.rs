@@ -14,7 +14,7 @@ pub mod cli;
 pub mod apps;
 mod dash_web;
 mod home;
-mod todo_import;
+pub mod todo_import;
 mod tutorial;
 pub mod dashboards;
 mod words;

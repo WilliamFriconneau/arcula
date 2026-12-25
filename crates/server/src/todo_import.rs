@@ -7,6 +7,9 @@
 
 use arcula_core::CardState;
 
+/// Longueur qu'une carte accepte pour son intitulé, en octets (la même que le cœur).
+const TITLE_MAX: usize = 300;
+
 /// Une ligne ouverte du fichier, telle qu'elle est écrite.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct OpenLine {
@@ -36,14 +39,36 @@ impl OpenLine {
         }
     }
 
-    /// Le corps de la carte : le détail de la ligne, puis son origine, pour ne rien perdre.
+    /// L'intitulé de la carte : le texte de la ligne, coupé au dernier mot entier quand il
+    /// dépasse la longueur qu'une carte accepte. Le texte entier reste dans le corps.
+    pub fn title(&self) -> String {
+        if self.text.len() <= TITLE_MAX {
+            return self.text.clone();
+        }
+        // La place du « … » de coupe compte dans la limite.
+        let mut cut = TITLE_MAX - '…'.len_utf8();
+        while !self.text.is_char_boundary(cut) {
+            cut -= 1;
+        }
+        let head = &self.text[..cut];
+        let mut title = head[..head.rfind(' ').unwrap_or(cut)].trim_end().to_string();
+        title.push('…');
+        title
+    }
+
+    /// Le corps de la carte : le texte entier s'il a fallu couper l'intitulé, puis le détail
+    /// de la ligne, puis son origine. Rien de la ligne n'est perdu.
     pub fn body(&self, source: &str) -> String {
         let mut body = String::new();
+        if self.text.len() > TITLE_MAX {
+            body.push_str(&self.text);
+            body.push_str("\n\n");
+        }
         for detail in &self.details {
             body.push_str(detail);
             body.push('\n');
         }
-        if !body.is_empty() {
+        if !body.is_empty() && !body.ends_with("\n\n") {
             body.push('\n');
         }
         body.push_str(&format!("Repris de {source}, ligne {}, section « {} ».", self.number, self.section));
@@ -127,32 +152,36 @@ pub fn write(
         store.append(account, vault, arcula_core::EventKind::SpaceCreated, "import", serde_json::json!({ "label": vault }))?;
     }
     let writer = arcula_core::Writer::Person(account);
-    let mut titles = Vec::with_capacity(lines.len());
-    for line in lines {
-        let body = line.body(source);
-        let new = arcula_core::NewCard {
-            space: vault,
-            title: &line.text,
-            body: &body,
-            priority: 0,
-            due: None,
-            repeats: None,
-        };
-        let id = store
-            .card_add_many(account, &[(new, Vec::new())], "import", now)?
-            .into_iter()
-            .next()
-            .expect("une carte ajoutée a un identifiant");
+    // Tout est préparé avant d'écrire : une seule fournée, donc toutes les cartes ou aucune.
+    let prepared: Vec<(String, String)> =
+        lines.iter().map(|line| (line.title(), line.body(source))).collect();
+    let cards: Vec<(arcula_core::NewCard<'_>, Vec<arcula_core::Dependency>)> = prepared
+        .iter()
+        .map(|(title, body)| {
+            (
+                arcula_core::NewCard {
+                    space: vault,
+                    title,
+                    body,
+                    priority: 0,
+                    due: None,
+                    repeats: None,
+                },
+                Vec::new(),
+            )
+        })
+        .collect();
+    let ids = store.card_add_many(account, &cards, "import", now)?;
+    for (line, id) in lines.iter().zip(&ids) {
         let (state, blocked) = line.state();
         if state != arcula_core::CardState::AFaire {
-            store.card_move(account, &id, state, writer, now)?;
+            store.card_move(account, id, state, writer, now)?;
         }
         if let Some(reason) = blocked {
-            store.card_block(account, &id, Some(reason), writer, now)?;
+            store.card_block(account, id, Some(reason), writer, now)?;
         }
-        titles.push(line.text.clone());
     }
-    Ok(Written { vault: vault.to_string(), titles })
+    Ok(Written { vault: vault.to_string(), titles: prepared.into_iter().map(|(title, _)| title).collect() })
 }
 
 #[cfg(test)]
@@ -247,6 +276,29 @@ mod tests {
         // Le fichier n'est pas touché et le corps garde l'origine.
         let card = store.cards("alice", Some("Auricula"), 1_700_000_000).unwrap();
         assert!(card.iter().any(|c| c.title == "Première ligne ouverte" && c.body.contains("ligne 4")));
+    }
+
+    #[test]
+    fn une_ligne_trop_longue_donne_un_intitule_coupe_et_le_texte_entier_dans_le_corps() {
+        // Le fichier réel d'Auricula a des lignes de plusieurs milliers de signes : une carte
+        // n'accepte que 300 octets d'intitulé, et rien de la ligne ne doit être perdu.
+        let longue = format!("Décision du 24/12 : {}", "un motif de plus, ".repeat(60));
+        let markdown = format!("## En cours\n- [ ] {longue}\n");
+        let lines = open_lines(&markdown);
+        let title = lines[0].title();
+        assert!(title.len() <= TITLE_MAX, "intitulé trop long : {} octets", title.len());
+        assert!(title.ends_with('…'), "{title}");
+        assert!(title.starts_with("Décision du 24/12 : un motif de plus"), "{title}");
+        let body = lines[0].body("f.md");
+        assert!(body.starts_with(longue.trim_end()), "le texte entier reste dans le corps");
+        assert!(body.contains("Repris de f.md, ligne 2"), "{body}");
+    }
+
+    #[test]
+    fn une_ligne_courte_garde_son_intitule_entier_et_un_corps_sans_doublon() {
+        let lines = open_lines("- [ ] Court\n");
+        assert_eq!(lines[0].title(), "Court");
+        assert!(!lines[0].body("f.md").starts_with("Court"), "pas de doublon quand rien n'est coupé");
     }
 
     #[test]
