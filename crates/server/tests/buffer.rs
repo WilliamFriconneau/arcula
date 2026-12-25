@@ -236,6 +236,21 @@ async fn writes_during_a_cut_are_queued_then_replayed_once_in_order() {
 }
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn an_anonymous_write_never_keeps_its_body_in_the_buffer() {
+    let mut rig = rig(2).await;
+    // Serveur debout : le refus vient de Scribe, et rien n'attend en file.
+    let refused = http(&rig.front, "POST", "/mcp", None, &[], &rpc(1, "memory_write", json!({"space":"inbox","title":"anonyme","body":"x"}))).await;
+    assert_eq!(refused.status, 401, "{}", refused.head);
+    assert_eq!(rig.buffer.queue.stats().pending, 0);
+    // Serveur coupe : un corps sans jeton n'est jamais lu ni mis en attente.
+    rig.arcula.kill();
+    tokio::time::sleep(Duration::from_millis(200)).await;
+    let down = http(&rig.front, "POST", "/mcp", None, &[], &rpc(2, "memory_write", json!({"space":"inbox","title":"anonyme","body":"x"}))).await;
+    assert_eq!(down.status, 503, "{}", down.head);
+    assert_eq!(rig.buffer.queue.stats().pending, 0, "une requete anonyme ne doit pas entrer en file");
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
 async fn a_frozen_arcula_is_treated_like_a_cut() {
     // Un serveur qui accepte les connexions et ne repond jamais : un processus fige (SIGSTOP).
     let mut rig = rig(1).await;

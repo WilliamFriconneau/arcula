@@ -532,6 +532,13 @@ enum Kind {
     Other,
 }
 
+/// Un appelant qui peut etre reconnu : jeton (`/mcp`) ou session (pages).
+/// Le tampon ne lit un corps en memoire que pour ceux-la : une requete
+/// anonyme de 100 Mo ne doit pas tenir la place avant tout controle d'identite.
+fn carries_credentials(headers: &HeaderMap) -> bool {
+    headers.contains_key(header::AUTHORIZATION) || headers.contains_key(header::COOKIE)
+}
+
 fn is_app_write(path: &str) -> bool {
     path.starts_with("/app/") && (path.ends_with("/api") || path.ends_with("/saisie"))
 }
@@ -572,7 +579,8 @@ pub async fn handle(State(buffer): State<Arc<Buffer>>, request: Request) -> Resp
         return health(&buffer).await;
     }
 
-    let candidate = parts.method == Method::POST && (path == "/mcp" || is_app_write(&path));
+    let candidate =
+        parts.method == Method::POST && (path == "/mcp" || is_app_write(&path)) && carries_credentials(&parts.headers);
     if !candidate {
         let headers = buffer.copy_headers(&header_pairs(&parts.headers), peer, None);
         return match buffer.send(&method, &uri, headers, body, Duration::from_secs(300)).await {
