@@ -681,7 +681,20 @@ fn cards(words: Words, report: &Report, now: i64, stale: Option<i64>) -> String 
         format!("<ul>{rows}</ul>{}", others.unwrap_or_default())
     };
     let changes = card(words.t("Derniers changements", "Latest changes"), hint, &body);
-    format!("<div class=\"pg-grid\">{checks}{version}{work}{changes}</div>")
+
+    // Les tâches déjà ouvertes dans le dépôt : les mêmes éléments que le reste, lus pareil.
+    let rows: String = report.tasks.iter().map(|i| row(&i.title, &words.day(i.at), None, &i.url)).collect();
+    let body = if report.tasks.is_empty() {
+        format!("<p>{}</p>", words.t("Aucune tâche ouverte.", "No open task."))
+    } else {
+        format!("<ul>{rows}</ul>")
+    };
+    let tasks = card(
+        words.t("Tâches ouvertes", "Open tasks"),
+        words.t("Tickets ouverts dans le dépôt", "Issues open in the repository"),
+        &body,
+    );
+    format!("<div class=\"pg-grid\">{checks}{version}{work}{tasks}{changes}</div>")
 }
 
 const CSS: &str = "<style>
@@ -1001,6 +1014,28 @@ mod tests {
             } else {
                 json!({"statuses": []})
             })
+        }
+    }
+
+    #[test]
+    fn the_reader_never_writes_to_a_repository() {
+        // Décision de William, 23/12 : « aucun git, pas de ticket ». Ce module lit GitHub,
+        // il ne crée, ne ferme, ne commente et ne coche rien. Cet essai le tient pour la suite.
+        let source = include_str!("progress.rs");
+        // Assembled so that this test does not find its own list in the file.
+        let verbes = [
+            concat!(".", "post("),
+            concat!(".", "put("),
+            concat!(".", "patch("),
+            concat!(".", "delete("),
+            concat!("Method::", "POST"),
+            concat!("Method::", "PUT"),
+        ];
+        for verbe in verbes {
+            assert!(
+                !source.contains(verbe),
+                "la lecture d'un dépôt ne doit jamais écrire : {verbe} est apparu dans progress.rs"
+            );
         }
     }
 

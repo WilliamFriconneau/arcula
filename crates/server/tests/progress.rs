@@ -39,7 +39,7 @@ async fn post(app: &axum::Router, cookie: &str, path: &str, form: &str) -> Answe
     send(app, request).await
 }
 
-const KEPT: &str = r#"{"read":{"at":NOW,"report":{"checks":[{"name":"Essais","state":"ok","at":NOW,"url":""}],"version":null,"work":[{"title":"Titre-temoin-du-depot","at":NOW,"url":""}],"changes":[]}},"checked":NOW,"failure":null}"#;
+const KEPT: &str = r#"{"read":{"at":NOW,"report":{"checks":[{"name":"Essais","state":"ok","at":NOW,"url":""}],"version":null,"work":[{"title":"Titre-temoin-du-depot","at":NOW,"url":""}],"changes":[],"tasks":[{"title":"Ticket-temoin-ouvert","at":NOW,"url":"https://github.com/quelquun/chose/issues/3"}]}},"checked":NOW,"failure":null}"#;
 
 #[tokio::test]
 async fn progress_is_seen_by_an_account_of_the_project_only() {
@@ -73,6 +73,12 @@ async fn progress_is_seen_by_an_account_of_the_project_only() {
     assert_eq!(post(&app, &alice, link, "csrf=c&name=quelquun%2Fchose").await.status, StatusCode::SEE_OTHER);
     let shown = get(&app, &alice, page).await;
     assert!(shown.body.contains("Titre-temoin-du-depot") && shown.body.contains("Lu sur GitHub"));
+    // Les tickets ouverts du dépôt : la section, le titre, et le lien vers le ticket.
+    assert!(
+        shown.body.contains("Tâches ouvertes") && shown.body.contains("Ticket-temoin-ouvert"),
+        "la page doit montrer les tickets ouverts"
+    );
+    assert!(shown.body.contains("issues/3"), "chaque tâche garde son lien vers le dépôt");
     assert!(!shown.body.contains("<script src"));
 
     let other = get(&app, &bruno, page).await;
@@ -88,5 +94,6 @@ async fn progress_is_seen_by_an_account_of_the_project_only() {
     for file in ["arcula.db", "arcula.db-wal"] {
         let bytes = std::fs::read(dir.join(file)).unwrap_or_default();
         assert!(!bytes.windows(12).any(|w| w == b"Titre-temoin"), "{file}");
+        assert!(!bytes.windows(13).any(|w| w == b"Ticket-temoin"), "{file}");
     }
 }
