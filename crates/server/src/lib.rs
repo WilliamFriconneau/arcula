@@ -31,6 +31,9 @@ pub mod keyring;
 pub mod key_spaces;
 pub mod janitor;
 pub mod loculus;
+pub mod codemap;
+pub mod progress;
+pub mod repo;
 pub mod explorer;
 pub mod files;
 pub mod mcp;
@@ -381,6 +384,14 @@ pub fn router_with_app(app: App) -> Router {
         .route("/app/page/{space}/{id}/api", post(apps::api).layer(axum::extract::DefaultBodyLimit::max(apps::MAX_BODY)))
         .route("/app/explorer", get(explorer::root))
         .route("/app/explorer/{space}", get(explorer::folder))
+        .route("/app/explorer/{space}/fichiers", get(explorer::files))
+        .route("/app/explorer/{space}/carte", get(codemap::page))
+        .route("/app/explorer/{space}/carte/donnees", get(codemap::data))
+        .route("/app/explorer/{space}/carte/relier", post(codemap::link))
+        .route("/codemap/{version}/{*file}", get(codemap::file))
+        .route("/app/explorer/{space}/suivi", get(progress::page))
+        .route("/app/explorer/{space}/suivi/relier", post(progress::link))
+        .route("/app/explorer/{space}/suivi/relire", post(progress::refresh))
         .route("/app/files", get(apps::files_list))
         .route("/app/files/{space}", get(apps::files_page))
         .route("/app/files/{space}/depot", get(apps::files_content))
@@ -586,6 +597,7 @@ async fn security_headers(request: Request, next: Next) -> Response {
     let mut response = next.run(request).await;
     let isolated = response.extensions().get::<apps::Isolated>().is_some();
     let downloads = response.extensions().get::<apps::Downloads>().is_some();
+    let scripts = response.extensions().get::<codemap::Scripts>().copied();
     let headers = response.headers_mut();
     headers.insert(
         header::STRICT_TRANSPORT_SECURITY,
@@ -610,6 +622,21 @@ async fn security_headers(request: Request, next: Next) -> Response {
         header::X_FRAME_OPTIONS,
         header::HeaderValue::from_static("DENY"),
     );
+    // The code map alone loads modules from this server, compiles WebAssembly and starts a worker.
+    if let Some(scripts) = scripts {
+        let policy = if scripts.asset {
+            "default-src 'none'; script-src 'self' 'wasm-unsafe-eval'; connect-src 'self'; frame-ancestors 'none'".to_string()
+        } else {
+            format!(
+                "default-src 'none'; script-src 'nonce-{nonce}' 'self' 'wasm-unsafe-eval'; worker-src 'self'; \
+                 style-src 'self' 'unsafe-inline'; img-src 'self' data:; font-src 'self'; connect-src 'self'; \
+                 form-action 'self'; base-uri 'none'; frame-ancestors 'none'; object-src 'none'"
+            )
+        };
+        if let Ok(value) = header::HeaderValue::from_str(&policy) {
+            headers.insert(header::CONTENT_SECURITY_POLICY, value);
+        }
+    }
     // Contenu d'une page applicative : sa propre politique, plus stricte, et aucun nonce.
     if isolated {
         headers.remove(header::X_FRAME_OPTIONS);

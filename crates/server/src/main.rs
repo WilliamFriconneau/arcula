@@ -31,6 +31,11 @@ enum Command {
         #[command(subcommand)]
         cmd: AccountCmd,
     },
+    /// Manage the read-only code copies of the code map.
+    Code {
+        #[command(subcommand)]
+        cmd: CodeCmd,
+    },
     /// Manage API keys.
     Key {
         #[command(subcommand)]
@@ -250,6 +255,29 @@ enum ServiceCmd {
 }
 
 #[derive(Subcommand)]
+enum CodeCmd {
+    /// Print a filtered, read-only copy of the committed sources of a local git repository.
+    Pack {
+        repository: PathBuf,
+        #[arg(long, default_value = "HEAD")]
+        revision: String,
+        #[arg(long)]
+        name: String,
+    },
+    /// Read one revision of owner/name from the host and store its copy for one account.
+    Fetch {
+        account: String,
+        repository: String,
+        #[arg(long, default_value = "HEAD")]
+        revision: String,
+    },
+    /// Store the copy read on standard input for one account (see the code map of the explorer).
+    Add { account: String, name: String },
+    /// List the copies of one account.
+    List { account: String },
+}
+
+#[derive(Subcommand)]
 enum KeyCmd {
     /// Create a key and print it once.
     Create {
@@ -305,11 +333,18 @@ fn main() -> Result<std::process::ExitCode, Box<dyn std::error::Error>> {
 
 #[tokio::main]
 async fn run(cli: Cli) -> Result<(), Box<dyn std::error::Error>> {
+    if let Command::Code { cmd: CodeCmd::Pack { repository, revision, name } } = &cli.command {
+        let copy = arcula_server::codemap::pack(repository, revision, name)?;
+        eprintln!("{} files, left out: {:?}", copy.files.len(), copy.skipped);
+        serde_json::to_writer(std::io::stdout().lock(), &copy)?;
+        return Ok(());
+    }
     let path = match cli.db.clone() {
         Some(path) => path,
         None => paths::default_database(matches!(
             cli.command,
             Command::Account { .. }
+                | Command::Code { .. }
                 | Command::Key { .. }
                 | Command::Mcp { .. }
                 | Command::Onboarding { .. }
@@ -405,6 +440,30 @@ async fn run(cli: Cli) -> Result<(), Box<dyn std::error::Error>> {
             imported, skipped, liste.len(), apres_actives
         );
     }
+    Command::Code { cmd } => {
+            let data = path.parent().ok_or("the database has no folder")?;
+            match cmd {
+                CodeCmd::Pack { .. } => {}
+                CodeCmd::Fetch { account, repository, revision } => {
+                    let name = arcula_server::repo::name_of(&repository).ok_or("repository: owner/name expected")?;
+                    let fetched = arcula_server::repo::fetch(data, &repository, &revision)?;
+                    let copy = arcula_server::codemap::pack(fetched.path(), "FETCH_HEAD", name)?;
+                    let copy = arcula_server::codemap::add(data, &account, name, copy)?;
+                    println!("{name}: {} files at {}, left out: {:?}", copy.files.len(), copy.revision, copy.skipped);
+                }
+                CodeCmd::Add { account, name } => {
+                    // Raw text takes more room once escaped: twice the source limit is plenty.
+                    let input = std::io::Read::take(std::io::stdin().lock(), 160 * 1024 * 1024);
+                    let copy = arcula_server::codemap::add(data, &account, &name, serde_json::from_reader(input)?)?;
+                    println!("{name}: {} files at {}, left out: {:?}", copy.files.len(), copy.revision, copy.skipped);
+                }
+                CodeCmd::List { account } => {
+                    for name in arcula_server::codemap::copies(data, &account) {
+                        println!("{name}");
+                    }
+                }
+            }
+        }
     Command::Key { cmd } => {
             let mut store = Store::open(&path)?;
             match cmd {

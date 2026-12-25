@@ -553,6 +553,16 @@ const SHELL_CSS: &str = r#"
   .top .bar { display: flex; align-items: center; gap: 1.25rem; max-width: 76rem; margin: 0 auto; padding: 0 1.25rem; height: 3.5rem; }
   .brand { display: inline-flex; align-items: center; gap: .5rem; font-weight: 650; font-size: 1.05rem; letter-spacing: -.01em; text-decoration: none; color: var(--ink); flex: none; }
   .brand .logo { width: 1.8rem; height: 1.8rem; image-rendering: pixelated; }
+  /* Le choix entre les vues d un projet : des pastilles entieres qui passent a la ligne
+     plutot que des mots coupes, sur toutes les pages qui l affichent. */
+  .cm-switch { display: inline-flex; flex-wrap: wrap; max-width: 100%; border: 1px solid var(--line); border-radius: 999px; overflow: hidden; }
+  .cm-switch a { display: inline-flex; align-items: center; min-height: 42px; padding: 0 .8rem; font-size: .95rem; color: var(--ink); text-decoration: none; white-space: nowrap; flex: none; }
+  .cm-switch a[aria-current] { background: var(--md-secondary-container); color: var(--md-on-primary-container); box-shadow: inset 0 0 0 1px var(--line-strong); }
+  /* Au bord du selecteur, l'onglet reprend l'arrondi du cadre : sinon son contour,
+     reste rectangulaire, disparait dans la courbe. */
+  .cm-switch a:first-child { border-top-left-radius: 999px; border-bottom-left-radius: 999px; }
+  .cm-switch a:last-child { border-top-right-radius: 999px; border-bottom-right-radius: 999px; }
+  @media (max-width: 420px) { .cm-switch a { padding: 0 .5rem; font-size: .9rem; } }
   nav.tabs { display: flex; align-items: stretch; gap: .25rem; height: 100%; flex: 1 0 auto; min-width: 0; }
   nav.tabs a { position: relative; display: inline-flex; align-items: center; gap: .45rem; padding: 0 .7rem; text-decoration: none; font-weight: 550; font-size: .94rem; color: var(--muted); white-space: nowrap; }
   nav.tabs a .ic { width: 1.05rem; height: 1.05rem; }
@@ -593,8 +603,9 @@ const SHELL_CSS: &str = r#"
     .brand span { display: none; }
     .find { flex: 1 1 auto; }
     .find input, .acct-menu a, .acct-out { min-height: 2.75rem; }
-    nav.tabs { position: fixed; left: 0; right: 0; bottom: 0; height: auto; z-index: 20; justify-content: space-around; gap: 0; padding: .3rem .25rem calc(.3rem + env(safe-area-inset-bottom)); background: var(--glass); -webkit-backdrop-filter: saturate(180%) blur(16px); backdrop-filter: saturate(180%) blur(16px); border-top: 1px solid var(--line); }
-    nav.tabs a { flex: 1 1 0; flex-direction: column; gap: .15rem; padding: .25rem 0; min-height: 3rem; font-size: .68rem; font-weight: 550; justify-content: center; }
+    nav.tabs { position: fixed; left: 0; right: 0; bottom: 0; height: auto; z-index: 20; justify-content: space-around; gap: 0; padding: .3rem .45rem calc(.3rem + env(safe-area-inset-bottom)); background: var(--glass); -webkit-backdrop-filter: saturate(180%) blur(16px); backdrop-filter: saturate(180%) blur(16px); border-top: 1px solid var(--line); }
+    nav.tabs { flex-wrap: wrap; }
+    nav.tabs a { flex: 1 1 auto; flex-direction: column; gap: .15rem; padding: .25rem .35rem; min-height: 3rem; font-size: .68rem; font-weight: 550; justify-content: center; text-align: center; line-height: 1.15; white-space: nowrap; overflow-wrap: normal; }
     nav.tabs a .ic { width: 1.45rem; height: 1.45rem; stroke-width: 1.9; }
     nav.tabs a[aria-current="page"] { color: var(--accent); }
     nav.tabs a[aria-current="page"]::after { display: none; }
@@ -1923,10 +1934,19 @@ pub async fn logout(State(app): State<App>, headers: HeaderMap) -> Response {
     response
 }
 
-fn when(timestamp: i64) -> String {
-    chrono::DateTime::from_timestamp(timestamp, 0)
-        .map(|at| at.with_timezone(&chrono::Local).format("%d/%m/%Y %H:%M").to_string())
-        .unwrap_or_default()
+/// Le jour et l'heure d'un changement, dans la langue de la page : « 25 déc. 2026 08:47 ».
+fn when(timestamp: i64, language: Language) -> String {
+    use chrono::Datelike as _;
+    let Some(at) = chrono::DateTime::from_timestamp(timestamp, 0).map(|at| at.with_timezone(&chrono::Local)) else {
+        return String::new();
+    };
+    let months = match language {
+        Language::French => {
+            ["janv.", "févr.", "mars", "avr.", "mai", "juin", "juil.", "août", "sept.", "oct.", "nov.", "déc."]
+        }
+        Language::English => ["Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec"],
+    };
+    format!("{} {} {} {}", at.day(), months[(at.month() - 1) as usize], at.year(), at.format("%H:%M"))
 }
 
 fn is_live(note: &arcula_core::Note) -> bool {
@@ -2173,8 +2193,8 @@ fn note_link(note: &arcula_core::Note) -> String {
     )
 }
 
-fn note_item(note: &arcula_core::Note) -> String {
-    let mut line = when(note.updated_at);
+fn note_item(note: &arcula_core::Note, language: Language) -> String {
+    let mut line = when(note.updated_at, language);
     if !note.tags.is_empty() {
         line = format!("{} · {}", line, note.tags.join(" · "));
     }
@@ -4861,7 +4881,7 @@ pub async fn space_page(
     } else {
         content.push_str("<ul class=\"notes\">");
         for note in notes.iter().take(500) {
-            content.push_str(&note_item(note));
+            content.push_str(&note_item(note, language));
         }
         content.push_str("</ul>");
         if notes.len() > 500 {
@@ -4926,7 +4946,7 @@ pub async fn note_page(
         &[
             ("version", &note.version.to_string()),
             ("status", status),
-            ("date", &when(note.updated_at)),
+            ("date", &when(note.updated_at, language)),
         ],
     );
     let title = note_title(note);
@@ -4966,7 +4986,7 @@ pub async fn note_page(
                 i18n::NOTE_HISTORY_LINE,
                 &[
                     ("version", &version.version.to_string()),
-                    ("date", &when(version.at)),
+                    ("date", &when(version.at, language)),
                     ("title", &escape(&version.title)),
                 ],
             );
@@ -5055,7 +5075,7 @@ pub async fn search_page(
                     "<li>{}<span class=\"excerpt\">{} · {}</span><span class=\"excerpt\">{}</span></li>",
                     note_link(note),
                     escape(tree.label(&note.space)),
-                    when(note.updated_at),
+                    when(note.updated_at, language),
                     escape(&note_excerpt(note))
                 ));
             }
@@ -5078,7 +5098,9 @@ pub async fn search_page(
 
 fn french_date(at: i64) -> String {
     let (year, month, day) = crate::civil::civil_from_days(crate::civil::paris_today(at));
-    format!("{day:02}/{month:02}/{year}")
+    const MONTHS: [&str; 12] =
+        ["janv.", "févr.", "mars", "avr.", "mai", "juin", "juil.", "août", "sept.", "oct.", "nov.", "déc."];
+    format!("{day} {} {year}", MONTHS[(month - 1) as usize])
 }
 
 /// La même date, dans la langue de la page : « 15 janv. 2026 » ou « 15 Jan 2026 ».
