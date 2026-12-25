@@ -74,7 +74,7 @@ async fn reglages_enregistres_puis_relus() {
         &f.app,
         &f.cookie,
         "/voice/settings/web",
-        "engine=local&remote_base=&model=&language=en&vocabulary=Reunion,ordre+du+jour&keep_audio=1"
+        "csrf=c&engine=local&remote_base=&model=&language=en&vocabulary=Reunion,ordre+du+jour&keep_audio=1"
             .to_string(),
     )
     .await;
@@ -105,10 +105,10 @@ async fn reglages_enregistres_puis_relus() {
 #[tokio::test]
 async fn droit_des_cles_choisi_affiche_et_change_par_la_page() {
     let f = fixture();
-    let (status, body) = post(&f.app, &f.cookie, "/voice/keys/web", "name=clavier&days=".into()).await;
+    let (status, body) = post(&f.app, &f.cookie, "/voice/keys/web", "csrf=c&name=clavier&days=".into()).await;
     assert_eq!(status, StatusCode::OK);
     assert!(body.contains("elle ne fait rien d'autre"), "{body}");
-    let (_, body) = post(&f.app, &f.cookie, "/voice/keys/web", "name=ordinateur&days=&deposit=1".into()).await;
+    let (_, body) = post(&f.app, &f.cookie, "/voice/keys/web", "csrf=c&name=ordinateur&days=&deposit=1".into()).await;
     assert!(body.contains("peut déposer des notes"), "{body}");
 
     let store = arcula_core::Store::open(&f.path).unwrap();
@@ -137,12 +137,63 @@ async fn droit_des_cles_choisi_affiche_et_change_par_la_page() {
     assert!(body.contains("Allow note deposit") && !body.contains("Dictée seule"), "{body}");
 
     for (id, deposit, expected) in [(first, "1", [true, true]), (second, "", [true, false])] {
-        let form = format!("id={id}&deposit={deposit}");
+        let form = format!("csrf=c&id={id}&deposit={deposit}");
         let (status, _) = post(&f.app, &f.cookie, "/voice/keys/deposit/web", form).await;
         assert!(status.is_redirection());
         assert_eq!(droits().iter().map(|key| key.1).collect::<Vec<_>>(), expected);
     }
     // Sans session, rien ne change.
-    post(&f.app, "arcula_csrf=c", "/voice/keys/deposit/web", format!("id={first}&deposit=")).await;
+    post(&f.app, "arcula_csrf=c", "/voice/keys/deposit/web", format!("csrf=c&id={first}&deposit=")).await;
     assert!(droits()[0].1);
+}
+
+async fn post_from(app: &axum::Router, cookie: &str, uri: &str, body: String, site: &str) -> StatusCode {
+    let request = Request::post(uri)
+        .header("cookie", cookie)
+        .header("sec-fetch-site", site)
+        .header("content-type", "application/x-www-form-urlencoded")
+        .body(Body::from(body))
+        .unwrap();
+    app.clone().oneshot(request).await.unwrap().status()
+}
+
+/// Les quatre formulaires de dictée refusent une demande forgée et acceptent ceux de la page.
+#[tokio::test]
+async fn formulaires_de_dictee_proteges_contre_les_demandes_forgees() {
+    let f = fixture();
+    let settings = "engine=remote&remote_base=https://exemple.test";
+    let (status, _) = post(&f.app, &f.cookie, "/voice/keys/web", "csrf=c&name=clavier&days=".into()).await;
+    assert_eq!(status, StatusCode::OK);
+    let store = arcula_core::Store::open(&f.path).unwrap();
+    let id = store.voice_keys_list("alice").unwrap()[0].id;
+    let forged = [
+        ("/voice/settings/web", settings.to_string()),
+        ("/voice/keys/web", "name=intrus&days=".to_string()),
+        ("/voice/keys/deposit/web", format!("id={id}&deposit=1")),
+        ("/voice/keys/revoke/web", format!("id={id}")),
+    ];
+    for (uri, body) in &forged {
+        // Sans jeton, avec un faux, puis depuis un sous-domaine voisin avec le bon.
+        for form in [body.clone(), format!("csrf=x&{body}")] {
+            let (status, _) = post(&f.app, &f.cookie, uri, form).await;
+            assert_eq!(status, StatusCode::FORBIDDEN, "{uri}");
+        }
+        let status = post_from(&f.app, &f.cookie, uri, format!("csrf=c&{body}"), "same-site").await;
+        assert_eq!(status, StatusCode::FORBIDDEN, "{uri}");
+    }
+    let keys = store.voice_keys_list("alice").unwrap();
+    assert_eq!(keys.len(), 1);
+    assert!(!keys[0].deposit && keys[0].revoked_at.is_none());
+    assert_ne!(store.voice_settings("alice").unwrap().engine, "remote");
+
+    // La page porte le jeton dans chacun de ses formulaires de dictée, et ils passent.
+    let (_, page) = get(&f.app, &f.cookie, "/voice").await;
+    let forms: Vec<&str> = page.split("<form ").skip(1).filter(|form| form.contains("action=\"/voice/")).collect();
+    assert_eq!(forms.len(), 4);
+    for form in forms {
+        assert!(form.split("</form>").next().unwrap().contains("name=\"csrf\" value=\"c\""), "{form}");
+    }
+    let status = post_from(&f.app, &f.cookie, "/voice/settings/web", format!("csrf=c&{settings}"), "same-origin").await;
+    assert!(status.is_redirection());
+    assert_eq!(store.voice_settings("alice").unwrap().engine, "remote");
 }

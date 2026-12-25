@@ -4,7 +4,7 @@ use arcula_core::{
     UpdateConflict,
 };
 use axum::{
-    extract::State,
+    extract::{FromRequest, Request, State},
     http::{header, HeaderMap, StatusCode},
     response::{IntoResponse, Response},
     Json,
@@ -71,8 +71,9 @@ pub async fn get_mcp(State(app): State<App>, headers: HeaderMap) -> Response {
 pub async fn handle(
     State(app): State<App>,
     headers: HeaderMap,
-    body: String,
+    request: Request,
 ) -> Response {
+    // Identity first: a body of up to 100 MB is read only for a caller we know.
     let Some(auth) = auth_blocking(&app, &headers).await else {
         let challenge = crate::oauth::challenge(&app, &headers);
         return (
@@ -90,6 +91,10 @@ pub async fn handle(
             .into_response();
     };
 
+    let body = match String::from_request(request, &()).await {
+        Ok(body) => body,
+        Err(rejection) => return rejection.into_response(),
+    };
     let request: Value = match serde_json::from_str(&body) {
         Ok(value) => value,
         Err(error) => {

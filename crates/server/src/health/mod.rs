@@ -764,13 +764,20 @@ fn anomalies(app: &App, auth: &KeyAuth, args: &Value) -> Result<Value, Fail> {
         .store
         .lock()
         .map_err(|_| ("store_unavailable", "magasin occupé".to_string()))?;
-    let report = store
+    // A restricted key reads its own refusals only: the others name other connections.
+    let own_only = auth.spaces.is_some() || auth.scope == arcula_core::KeyScope::Health;
+    let limit = query.limit.unwrap_or(50) as usize;
+    let mut report = store
         .anomalies(
             &auth.account,
             query.since,
-            query.limit.unwrap_or(50) as usize,
+            if own_only { usize::MAX } else { limit },
         )
         .map_err(|_| ("internal_error", "Internal error".to_string()))?;
+    if own_only {
+        report.items.retain(|item| item.client == auth.name);
+        report.items.truncate(limit);
+    }
     Ok(json!({
         "chain": if report.broken_at.is_some() { "broken" } else { "ok" },
         "kind": report.truncated.then_some("truncated"),

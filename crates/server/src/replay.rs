@@ -120,7 +120,8 @@ pub async fn dedupe(State(app): State<App>, request: Request, next: Next) -> Res
     // L'ecriture va au bout meme si le tampon abandonne la connexion : sinon un rejeu pourrait
     // la refaire alors qu'elle est deja appliquee.
     let key = id.clone();
-    let work = tokio::spawn(async move {
+    // A spawned task is outside the offload layer: apply it again.
+    let work = tokio::spawn(crate::offload::off_executor(async move {
         let response = next.run(request).await;
         let (parts, body) = response.into_parts();
         let bytes = axum::body::to_bytes(body, MAX_RESPONSE).await.ok();
@@ -132,7 +133,7 @@ pub async fn dedupe(State(app): State<App>, request: Request, next: Next) -> Res
             }
         }
         (parts, bytes)
-    });
+    }));
     let outcome = work.await;
     release(&app, &id);
     match outcome {
