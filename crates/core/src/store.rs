@@ -987,6 +987,13 @@ impl Store {
             "deposit",
             "ALTER TABLE voice_keys ADD COLUMN deposit INTEGER NOT NULL DEFAULT 1",
         )?;
+        // Une tâche peut revenir : la colonne dit à quel rythme, rien si elle ne revient pas.
+        ensure_column(
+            &conn,
+            "cards",
+            "repeats",
+            "ALTER TABLE cards ADD COLUMN repeats TEXT",
+        )?;
         // Une session se souvient de sa derniere utilisation et de l appareil qui
         // l a ouverte : la page « Mes appareils » ne peut rien dire sans cela.
         for (column, ddl) in [

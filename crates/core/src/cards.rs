@@ -38,6 +38,7 @@ CREATE TABLE IF NOT EXISTS cards (
     priority INTEGER NOT NULL DEFAULT 0,
     assignee TEXT,
     due TEXT,
+    repeats TEXT,
     version TEXT,
     blocked_reason TEXT,
     waits TEXT CHECK (waits IN ('personne', 'controle')),
@@ -153,6 +154,7 @@ pub struct NewCard<'a> {
     pub body: &'a str,
     pub priority: i64,
     pub due: Option<&'a str>,
+    pub repeats: Option<&'a str>,
 }
 
 /// Qui tient la carte, et jusqu'à quand. Le jeton n'est jamais relu.
@@ -173,6 +175,8 @@ pub struct Card {
     pub priority: i64,
     pub assignee: Option<String>,
     pub due: Option<String>,
+    /// « day », « week » ou « month » : la tâche revient quand elle est finie.
+    pub repeats: Option<String>,
     pub blocked_reason: Option<String>,
     pub result: Option<String>,
     pub delivered_version: Option<String>,
@@ -241,12 +245,12 @@ pub enum Moved {
 }
 
 const CARD_COLUMNS: &str = "c.id, c.space, c.title, c.body, c.state, c.rank, c.priority, c.assignee,
-     c.due, c.blocked_reason, c.result, c.created_at, c.updated_at, k.agent, k.expires_at,
+     c.due, c.repeats, c.blocked_reason, c.result, c.created_at, c.updated_at, k.agent, k.expires_at,
      c.delivered_version, c.delivered_proof";
 
 fn card_row(row: &Row<'_>) -> rusqlite::Result<Card> {
     let state: String = row.get(4)?;
-    let holder = match (row.get::<_, Option<String>>(13)?, row.get::<_, Option<i64>>(14)?) {
+    let holder = match (row.get::<_, Option<String>>(14)?, row.get::<_, Option<i64>>(15)?) {
         (Some(agent), Some(expires_at)) => Some(CardHolder { agent, expires_at }),
         _ => None,
     };
@@ -261,13 +265,14 @@ fn card_row(row: &Row<'_>) -> rusqlite::Result<Card> {
         priority: row.get(6)?,
         assignee: row.get(7)?,
         due: row.get(8)?,
-        blocked_reason: row.get(9)?,
-        result: row.get(10)?,
-        created_at: row.get(11)?,
-        updated_at: row.get(12)?,
+        repeats: row.get(9)?,
+        blocked_reason: row.get(10)?,
+        result: row.get(11)?,
+        created_at: row.get(12)?,
+        updated_at: row.get(13)?,
         holder,
-        delivered_version: row.get(15)?,
-        delivered_proof: row.get(16)?,
+        delivered_version: row.get(16)?,
+        delivered_proof: row.get(17)?,
     })
 }
 
@@ -377,11 +382,11 @@ impl Store {
             let id = uuid::Uuid::new_v4().simple().to_string();
             tx.execute(
                 "INSERT INTO cards
-                 (id, account, space, title, body, rank, priority, due, created_at, updated_at)
+                 (id, account, space, title, body, rank, priority, due, repeats, created_at, updated_at)
                  VALUES (?1, ?2, ?3, ?4, ?5,
                      (SELECT COALESCE(MAX(rank), 0) + 1 FROM cards WHERE account = ?2 AND space = ?3),
-                     ?6, ?7, ?8, ?8)",
-                params![id, account, space, title, new.body, new.priority, new.due, now],
+                     ?6, ?7, ?9, ?8, ?8)",
+                params![id, account, space, title, new.body, new.priority, new.due, now, new.repeats],
             )?;
             for dep in deps {
                 let on = match dep {

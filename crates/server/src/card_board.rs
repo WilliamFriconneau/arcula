@@ -228,6 +228,16 @@ pub(crate) fn meta(state: &State, account: &str, root: &str, card: &Card, langua
     meta
 }
 
+/// Le libellé d'un rythme, ou rien si la valeur est inconnue (vieille donnée, faute de frappe).
+fn every(repeat: &str) -> Option<i18n::Label> {
+    match repeat {
+        "day" => Some(i18n::TASKS_EVERY_DAY),
+        "week" => Some(i18n::TASKS_EVERY_WEEK),
+        "month" => Some(i18n::TASKS_EVERY_MONTH),
+        _ => None,
+    }
+}
+
 pub(crate) fn badges(store: &Store, account: &str, card: &Card, language: Language) -> String {
     let mut badges = String::new();
     if card.priority > 0 {
@@ -240,6 +250,10 @@ pub(crate) fn badges(store: &Store, account: &str, card: &Card, language: Langua
             language.text(i18n::TASKS_BLOCKED),
             escape(reason)
         ));
+    }
+    // Une tâche qui revient le dit, sinon personne ne comprend pourquoi elle réapparaît.
+    if let Some(label) = card.repeats.as_deref().and_then(every) {
+        badges.push_str(&format!("<span class=\"kbadge\">{}</span>", language.text(label)));
     }
     if card.state != CardState::Fait && store.card_waiting_on(account, &card.id).is_ok_and(|ids| !ids.is_empty()) {
         badges.push_str(&format!("<span class=\"kbadge\">{}</span>", language.text(i18n::TASKS_WAITING)));
@@ -409,6 +423,10 @@ pub(crate) async fn move_card(
     };
     if store.card_move(&account, &card.id, to, Writer::Person(&account), now).is_err() {
         return StatusCode::SERVICE_UNAVAILABLE.into_response();
+    }
+    // La tâche revient : la suivante apparaît, avec la même consigne et une échéance avancée.
+    if to == CardState::Fait {
+        crate::card_repeat::after_done(&store, &account, &card.id, now);
     }
     let card_id = enc(&card.id);
     let kept = filter.dossier.map_or_else(String::new, |folder| format!("&dossier={}", enc(&folder)));

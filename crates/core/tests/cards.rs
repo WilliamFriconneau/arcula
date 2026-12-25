@@ -166,3 +166,29 @@ fn encrypted_copy_export_and_replacement_keep_the_cards() {
     other.copy_cards_from(&older).unwrap();
     assert!(other.cards("alice", None, 3).unwrap().is_empty());
 }
+
+/// Une base d'avant la répétition : la colonne manque, l'ouverture l'ajoute et les cartes
+/// restent lisibles. C'est le cas de la base en service, pas un cas d'école.
+#[test]
+fn a_database_without_the_repeat_column_gains_it_and_keeps_its_cards() {
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("arcula.db");
+    {
+        let store = Store::open(&path).unwrap();
+        store.card_add("alice", &card("jardin", "Arroser"), "alice", 1000).unwrap();
+    }
+    // La base telle qu'elle était avant : la colonne retirée à la main.
+    {
+        let conn = rusqlite::Connection::open(&path).unwrap();
+        conn.execute("ALTER TABLE cards DROP COLUMN repeats", []).unwrap();
+    }
+    let store = Store::open(&path).unwrap();
+    let cards = store.cards("alice", None, 1000).unwrap();
+    assert_eq!(cards.len(), 1);
+    assert_eq!(cards[0].title, "Arroser");
+    assert!(cards[0].repeats.is_none());
+    // Et une carte qui revient s'écrit maintenant sans erreur.
+    let new = NewCard { space: "jardin", title: "Sortir les poubelles", repeats: Some("week"), ..Default::default() };
+    let id = store.card_add("alice", &new, "alice", 1000).unwrap();
+    assert_eq!(store.card("alice", &id, 1000).unwrap().unwrap().repeats.as_deref(), Some("week"));
+}

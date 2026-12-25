@@ -60,9 +60,10 @@ pub fn tools() -> Vec<Value> {
     vec![
         tool(
             "card_add",
-            "Create a task (a card) in a space: title, or cards for several at once (all or none). In cards, after lists the positions (from 0) of earlier cards of the same call to finish first; depends_on lists existing card ids.",
+            "Create a task (a card) in a space: title, or cards for several at once (all or none). In cards, after lists the positions (from 0) of earlier cards of the same call to finish first; depends_on lists existing card ids. repeat (day, week, month) creates the next card when this one is done, with its due date moved on.",
             json!({
                 "space": text, "title": text, "body": text, "priority": { "type": "integer" },
+                "repeat": text,
                 "due": { "type": "string", "description": "YYYY-MM-DD" }, "depends_on": deps,
                 "cards": { "type": "array", "items": { "type": "object" }, "description": "{title, body?, priority?, due?, depends_on?, after?}" },
                 "agent": agent
@@ -219,12 +220,18 @@ fn run(app: &App, auth: &KeyAuth, name: &str, args: &Value, now: i64) -> Result<
                     let index = wanted.as_u64().ok_or_else(|| invalid("after : des positions"))?;
                     deps.push(Dependency::Earlier(index as usize));
                 }
+                let repeats = match opt(item, "repeat") {
+                    Some(repeat) if crate::card_repeat::valid(repeat) => Some(repeat),
+                    Some(_) => return Err(invalid("repeat : day, week ou month")),
+                    None => None,
+                };
                 let new = NewCard {
                     space,
                     title: need(item, "title")?,
                     body: opt(item, "body").unwrap_or(""),
                     priority: item.get("priority").and_then(Value::as_i64).unwrap_or(0),
                     due: due(opt(item, "due"))?,
+                    repeats,
                 };
                 batch.push((new, deps));
             }
@@ -305,7 +312,13 @@ fn run(app: &App, auth: &KeyAuth, name: &str, args: &Value, now: i64) -> Result<
                         moved(store.card_result(account, id, result, version, proof, writer, now).map_err(internal)?)?;
                     }
                     moved(store.card_move(account, id, to, writer, now).map_err(internal)?)?;
-                    Ok(json!({ "id": id, "state": to }))
+                    let mut done = json!({ "id": id, "state": to });
+                    if to == CardState::Fait {
+                        if let Some((next, due)) = crate::card_repeat::after_done(&store, account, id, now) {
+                            done["repeats"] = json!({ "id": next, "due": due });
+                        }
+                    }
+                    Ok(done)
                 }
                 "card_block" | "card_unblock" => {
                     let reason = if name == "card_block" { Some(need(args, "reason")?) } else { None };
