@@ -23,6 +23,8 @@ const MAX_UPLOAD: usize = 8_000_000;
 pub const MAX_BODY: usize = 12_000_000;
 const FILE_KINDS: &[&str] = &["pdf", "csv", "tsv", "txt", "ofx", "qif", "png", "jpg", "jpeg", "webp", "heic", "xlsx", "ods", "json"];
 const FILES: &str = include_str!("files.html");
+/// The viewer of one STL part: part of the page, so it calls nothing outside Scribe.
+const STL_SCRIPT: &str = concat!("<script>", include_str!("stl_view.js"), "</script>");
 
 /// Marque une réponse qui garde sa propre politique de sécurité (contenu isolé).
 #[derive(Clone, Copy)]
@@ -342,6 +344,17 @@ const FILE_CSS: &str = r#"<style>
   .fx-acts { display: flex; flex-wrap: wrap; gap: .6rem; align-items: center; }
   .fx-acts .btn, .fx-acts button { min-height: 44px; margin: 0; display: inline-flex; align-items: center; }
   .fx-acts form { margin: 0; }
+  .fx-view.fx-3d { display: block; padding: 0; overflow: hidden; --part: #8c7fc4; }
+  @media (prefers-color-scheme: dark) { .fx-view.fx-3d { --part: #b7a6ee; } }
+  .fx-3d [hidden], .fx-3d [data-state][hidden] { display: none; }
+  .fx-3d canvas { display: block; width: 100%; height: min(56vh, 30rem); min-height: 16rem; touch-action: none; cursor: grab; }
+  .fx-3d canvas:focus-visible { outline: 2px solid var(--accent); outline-offset: -3px; }
+  .fx-3d [data-state], .fx-3d noscript p { display: flex; flex-direction: column; align-items: center; justify-content: center; gap: .6rem; min-height: min(56vh, 30rem); margin: 0; padding: 1.25rem; text-align: center; }
+  .fx-3d [data-state] p { margin: 0; max-width: 28rem; }
+  .fx-3d progress { width: min(14rem, 100%); accent-color: var(--accent); }
+  .fx-tools { display: flex; flex-wrap: wrap; gap: .5rem; align-items: center; padding: .6rem; border-top: 1px solid var(--line); }
+  .fx-tools button { min-width: 44px; min-height: 44px; margin: 0; }
+  .fx-tools span { margin-left: auto; color: var(--muted); font-size: .875rem; }
 </style>"#;
 
 fn file_alone(app: &App, account: &str, file: &FileRecord, confirm: bool, token: &str, language: Language) -> Response {
@@ -353,7 +366,10 @@ fn file_alone(app: &App, account: &str, file: &FileRecord, confirm: bool, token:
     let id = crate::ui::enc(&file.id);
     let extension = extension_of(&file.name);
     let name = escape(&file.name);
-    let preview = if inline_image(&extension).is_some() {
+    let solid = extension == "STL";
+    let preview = if solid {
+        stl_view(&format!("{base}/telecharger?fichier={id}"), file.size, language)
+    } else if inline_image(&extension).is_some() {
         format!("<img src=\"{base}/telecharger?fichier={id}&amp;voir=1\" alt=\"{name}\">")
     } else if let Some(picture) = crate::derive::picture(file, &extension) {
         picture
@@ -390,16 +406,60 @@ fn file_alone(app: &App, account: &str, file: &FileRecord, confirm: bool, token:
         )
     };
     let body = format!(
-        "{FILE_CSS}<div class=\"fx\"><a class=\"fx-back\" href=\"/app/explorer/{}\">‹ {}</a><h1>{name}</h1><p class=\"muted\">{} · {} · {}</p><div class=\"fx-view\">{preview}</div>{actions}</div>",
+        "{FILE_CSS}<div class=\"fx\"><a class=\"fx-back\" href=\"/app/explorer/{}\">‹ {}</a><h1>{name}</h1><p class=\"muted\">{} · {} · {}</p><div class=\"fx-view{}\">{preview}</div>{actions}</div>{}",
         crate::ui::enc(&file.space),
         escape(language.text(i18n::EXPLORER)),
         escape(&crate::words::label(&file.space)),
         crate::explorer::bytes_label(file.size, language),
         crate::site::page_date(file.created_at, language),
+        if solid { " fx-3d" } else { "" },
+        if solid { STL_SCRIPT } else { "" },
     );
     let mut response = crate::site::localized_page(language, &file.name, &body, true);
     response.headers_mut().insert(header::CACHE_CONTROL, header::HeaderValue::from_static("no-store"));
     response
+}
+
+/// The frame of the 3D view: every sentence is written here, the script only chooses which to show.
+fn stl_view(source: &str, size: u64, language: Language) -> String {
+    let say = |french: &'static str, english: &'static str| match language {
+        Language::French => french,
+        Language::English => english,
+    };
+    let weight = crate::explorer::bytes_label(size, language);
+    format!(
+        concat!(
+            "<div data-stl=\"{source}\" data-size=\"{size}\">",
+            "<div data-state=\"loading\" role=\"status\" hidden><p><strong>{opening}</strong></p><progress max=\"1\" value=\"0\" aria-label=\"{opening}\"></progress><p class=\"muted fx-amount\"></p></div>",
+            "<div data-state=\"large\" hidden><p><strong>{large}</strong></p><p>{slow}</p><button type=\"button\" class=\"secondary\" data-anyway>{anyway}</button></div>",
+            "<div data-state=\"unreadable\" role=\"alert\" hidden><p><strong>{cannot}</strong></p><p>{broken}</p></div>",
+            "<div data-state=\"network\" role=\"alert\" hidden><p><strong>{cannot}</strong></p><p>{lost}</p><button type=\"button\" class=\"secondary\" data-again>{again}</button></div>",
+            "<div data-state=\"webgl\" role=\"alert\" hidden><p><strong>{cannot}</strong></p><p>{nowebgl}</p></div>",
+            "<canvas tabindex=\"0\" role=\"img\" aria-label=\"{label}\" hidden></canvas>",
+            "<div class=\"fx-tools\" hidden><button type=\"button\" class=\"secondary\" data-act=\"-\" aria-label=\"{out}\">−</button><button type=\"button\" class=\"secondary\" data-act=\"+\" aria-label=\"{closer}\">+</button><button type=\"button\" class=\"secondary\" data-act=\"reset\">{reset}</button><span>{drag}</span></div>",
+            "<noscript><p>{noscript}</p></noscript></div>",
+        ),
+        source = source,
+        size = size,
+        opening = say("Ouverture de la pièce…", "Opening the part…"),
+        large = match language {
+            Language::French => format!("Grosse pièce\u{a0}: {weight}."),
+            Language::English => format!("Large part: {weight}."),
+        },
+        slow = say("L’afficher peut ralentir cet appareil et consommer des données.", "Showing it may slow this device down and use data."),
+        anyway = say("Afficher quand même", "Show it anyway"),
+        cannot = say("Impossible d’afficher cette pièce.", "This part cannot be shown."),
+        broken = say("Le fichier semble abîmé ou incomplet. Il n’a pas été modifié\u{a0}: vous pouvez le télécharger.", "The file looks damaged or incomplete. It was not changed: you can download it."),
+        lost = say("Le chargement s’est interrompu.", "Loading stopped before the end."),
+        again = say("Réessayer", "Try again"),
+        nowebgl = say("Ce navigateur ne sait pas dessiner en 3D. Téléchargez le fichier.", "This browser cannot draw in 3D. Download the file."),
+        label = say("Pièce en 3D. Flèches pour tourner, plus et moins pour zoomer.", "3D part. Arrow keys to turn, plus and minus to zoom."),
+        out = say("Éloigner", "Zoom out"),
+        closer = say("Rapprocher", "Zoom in"),
+        reset = say("Recentrer", "Reset view"),
+        drag = say("Glisser pour tourner", "Drag to turn"),
+        noscript = say("Pas d’aperçu 3D sans JavaScript\u{a0}: téléchargez le fichier.", "No 3D preview without JavaScript: download the file."),
+    )
 }
 
 /// The file itself: saved as a download, or shown in place for the few image types.

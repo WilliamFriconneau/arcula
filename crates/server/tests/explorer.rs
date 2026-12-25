@@ -138,3 +138,41 @@ async fn a_folder_shows_everything_it_holds_and_nothing_of_others() {
     let (status, _) = page(&app, "", "/app/explorer/chalet").await;
     assert_eq!(status, StatusCode::SEE_OTHER);
 }
+
+#[tokio::test]
+async fn an_stl_part_opens_in_a_viewer_served_by_scribe_and_stays_intact() {
+    let (dir, guard) = scratch::scratch();
+    let path = dir.join("arcula.db");
+    let store = arcula_core::Store::open(&path).unwrap();
+    store.create_account("alice", None).unwrap();
+    store.set_setting("storage", "sqlite").unwrap();
+    let alice = format!("arcula_session={}; arcula_csrf=c", store.create_session("alice", 3600).unwrap());
+    let (key, _) = store.create_key_full("alice", "poste", "admin", None, None).unwrap();
+    let app = scratch::keep(arcula_server::router_at(store, true, path.clone()), guard);
+    ok(&app, &key, "space_create", json!({ "name": "bench", "label": "Bench" })).await;
+    let part = "solid cale\nfacet normal 0 0 1\nouter loop\nvertex 0 0 0\nvertex 1 0 0\nvertex 0 1 0\nendloop\nendfacet\nendsolid cale\n";
+    let code = base64::engine::general_purpose::STANDARD.encode(part);
+    let file = ok(&app, &key, "file_put", json!({ "space": "bench", "name": "cale.STL", "mime": "model/stl", "base64": code })).await;
+    let id = file["id"].as_str().or_else(|| file["ids"][0].as_str()).unwrap_or_else(|| panic!("{file}"));
+
+    let request = Request::get(format!("/app/files/bench?fichier={id}"))
+        .header("cookie", &alice)
+        .header("accept-language", "fr-FR")
+        .body(Body::empty())
+        .unwrap();
+    let response = app.clone().oneshot(request).await.unwrap();
+    let policy = response.headers()["content-security-policy"].to_str().unwrap().to_string();
+    let body = String::from_utf8(response.into_body().collect().await.unwrap().to_bytes().to_vec()).unwrap();
+    let source = format!("data-stl=\"/app/files/bench/telecharger?fichier={id}\"");
+    assert_eq!(body.matches(&source).count(), 1, "one file per view: {body}");
+    assert_eq!(body.matches("data-stl=").count(), 1, "{body}");
+    // The viewer carries the nonce of the page, and the page may only call Scribe.
+    let nonce = policy.split("'nonce-").nth(1).unwrap().split('\'').next().unwrap();
+    assert!(body.contains(&format!("<script nonce=\"{nonce}\">// Visionneuse STL")), "{body}");
+    assert!(policy.contains("default-src 'none'") && policy.contains("connect-src 'self'"), "{policy}");
+    let script = body.split("// Visionneuse STL").nth(1).unwrap().split("</script>").next().unwrap();
+    assert!(!script.contains("//cdn") && !script.contains("http") && !script.contains("import"), "no other site");
+    assert!(body.contains("Télécharger") && !body.contains("Pas d’aperçu pour ce type"), "{body}");
+    let (status, got) = page(&app, &alice, &format!("/app/files/bench/telecharger?fichier={id}")).await;
+    assert_eq!((status, got.as_str()), (StatusCode::OK, part), "the original is unchanged");
+}
