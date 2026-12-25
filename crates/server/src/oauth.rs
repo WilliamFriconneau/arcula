@@ -126,7 +126,7 @@ fn translate(message: &str, language: Language) -> String {
         }
         "Identifiant ou mot de passe incorrect." => language.text(i18n::OAUTH_ERR_CREDENTIALS),
         "Choisissez un autre espace." => language.text(i18n::OAUTH_ERR_SPACE),
-        "Choisissez au moins un droit." => language.text(i18n::OAUTH_ERR_RIGHTS),
+        "Choisissez au moins un droit, ou Refuser." => language.text(i18n::OAUTH_ERR_RIGHTS),
         _ => return message.to_string(),
     };
     english.to_string()
@@ -364,6 +364,18 @@ fn shown_name(name: &str) -> String {
     name.chars()
         .filter(|c| !matches!(c, '\u{061c}' | '\u{200e}' | '\u{200f}' | '\u{202a}'..='\u{202e}' | '\u{2066}'..='\u{2069}'))
         .collect()
+}
+
+/// The rights actually granted: only those the application asked for, and only those the person
+/// kept ticked. A changed form never grants more than the request.
+fn kept_scopes(asked: &[String], ticked: &[&str]) -> Vec<String> {
+    let mut kept = Vec::new();
+    for scope in SCOPES {
+        if asked.iter().any(|wanted| wanted.as_str() == scope) && ticked.contains(&scope) {
+            kept.push(scope.to_string());
+        }
+    }
+    kept
 }
 
 /// A name that starts with a vowel elides the French "Ce que": "Ce qu'Alba pourra faire".
@@ -641,6 +653,7 @@ fn consent_page(
     account: &str,
     request: &Request,
     message: &str,
+    kept: &[String],
     csrf: &str,
     language: Language,
 ) -> Response {
@@ -652,12 +665,12 @@ fn consent_page(
         ("write", i18n::OAUTH_SCOPE_WRITE),
         ("deposit", i18n::OAUTH_SCOPE_DEPOSIT),
     ] {
-        let wanted = request.scopes.iter().any(|granted| granted == scope);
-        // The deposit-only right is shown only to an application that asks for it.
-        if scope == "deposit" && !wanted {
+        // Only the rights the application asked for are shown: a card that listed the others
+        // would promise what the access does not give. The person unticks what they refuse.
+        if !request.scopes.iter().any(|asked| asked == scope) {
             continue;
         }
-        let checked = if wanted { "checked" } else { "" };
+        let checked = if kept.iter().any(|kept| kept == scope) { "checked" } else { "" };
         boxes.push_str(&format!(
             r#"<p><label style="font-weight:400"><input type="checkbox" name="scope_{scope}" value="yes" {checked}> {}</label></p>"#,
             language.text(label)
@@ -689,7 +702,8 @@ fn consent_page(
         .ok()
         .and_then(|store| store.account_email(account).ok().flatten())
         .filter(|email| !email.trim().is_empty())
-        .map(|email| format!(" (<strong>{}</strong>)", escape(&email)))
+        // A no-break space keeps the address on the line of the words it belongs to.
+        .map(|email| format!("\u{a0}(<strong>{}</strong>)", escape(&email)))
         .unwrap_or_default();
     // The single sign-on sentence is true only where the Loculus connection is
     // really configured; a personal install says only what it offers.
@@ -747,7 +761,7 @@ pub async fn authorize(
         Err(message) => return page_error(language, &message),
     };
     match current_account(&app, &headers) {
-        Some(account) => consent_page(&app, &account, &request, "", &csrf_token(&headers), language),
+        Some(account) => consent_page(&app, &account, &request, "", &request.scopes, &csrf_token(&headers), language),
         // Single sign-on: without a session the request goes straight to Loculus and comes back to this
         // same request (`next`). The local password form stays reachable only on purpose (`idp=password`)
         // or when Loculus is not configured on this instance.
@@ -783,7 +797,7 @@ pub async fn authorize_submit(
         Err(message) => return page_error(language, &message),
     };
     if let Some(account) = current_account(&app, &headers) {
-        return consent_page(&app, &account, &request, "", &csrf_token(&headers), language);
+        return consent_page(&app, &account, &request, "", &request.scopes, &csrf_token(&headers), language);
     }
     if !csrf_ok(&headers, form.get("_csrf").map(String::as_str).unwrap_or("")) {
         return (StatusCode::FORBIDDEN, page_error(language, "Session expirée. Recommencez l'ajout du serveur."))
@@ -831,7 +845,7 @@ pub async fn authorize_submit(
     };
     site::clear_failures(&app, &account);
     let csrf = uuid::Uuid::new_v4().simple().to_string();
-    let response = consent_page(&app, &account, &request, "", &csrf, language);
+    let response = consent_page(&app, &account, &request, "", &request.scopes, &csrf, language);
     site::attach_session_with_csrf(&app, response, &token, &csrf)
 }
 
@@ -864,20 +878,20 @@ pub async fn consent(
         }
         return back_to_client(&redirect, &request.client_name, false, language);
     }
-    let mut scopes: Vec<String> = Vec::new();
-    for scope in SCOPES {
-        if form.get(&format!("scope_{scope}")).is_some() {
-            scopes.push(scope.to_string());
-        }
-    }
+    let ticked: Vec<&str> = SCOPES
+        .iter()
+        .copied()
+        .filter(|scope| form.get(&format!("scope_{scope}")).is_some())
+        .collect();
+    let scopes = kept_scopes(&request.scopes, &ticked);
     let scopes = if request.scopes == [HEALTH_SCOPE] {
         let space = form.get("space").map(String::as_str).unwrap_or(HEALTH_SCOPE);
         if !health_space(&app, &account, space) {
-            return consent_page(&app, &account, &request, "Choisissez un autre espace.", &csrf_token(&headers), language);
+            return consent_page(&app, &account, &request, "Choisissez un autre espace.", &scopes, &csrf_token(&headers), language);
         }
         format!("{HEALTH_SCOPE}:{space}")
     } else if scopes.is_empty() {
-        return consent_page(&app, &account, &request, "Choisissez au moins un droit.", &csrf_token(&headers), language);
+        return consent_page(&app, &account, &request, "Choisissez au moins un droit, ou Refuser.", &scopes, &csrf_token(&headers), language);
     } else {
         scopes.join(" ")
     };
@@ -1264,6 +1278,19 @@ mod tests {
         ] {
             assert_eq!(destination(uri), Destination::Device(detail.into()), "{uri}");
         }
+    }
+
+    #[test]
+    fn a_form_cannot_grant_more_than_the_application_asked_for() {
+        let asked = vec!["deposit".to_string()];
+        assert_eq!(
+            kept_scopes(&asked, &["read", "write", "deposit"]),
+            vec!["deposit".to_string()]
+        );
+        assert!(kept_scopes(&asked, &["read", "write"]).is_empty());
+        let asked = vec!["read".to_string(), "write".to_string()];
+        assert_eq!(kept_scopes(&asked, &["read"]), vec!["read".to_string()]);
+        assert_eq!(kept_scopes(&asked, &[]), Vec::<String>::new());
     }
 
     #[test]

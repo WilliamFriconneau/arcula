@@ -1511,7 +1511,7 @@ pub(crate) const OAUTH_ERR_CREDENTIALS: Label =
     Label("Identifiant ou mot de passe incorrect.", "Incorrect username or password.");
 pub(crate) const OAUTH_ERR_SPACE: Label = Label("Choisissez un autre espace.", "Choose another space.");
 pub(crate) const OAUTH_ERR_RIGHTS: Label =
-    Label("Choisissez au moins un droit.", "Choose at least one right.");
+    Label("Choisissez au moins un droit, ou Refuser.", "Choose at least one right, or Deny.");
 pub(crate) const OAUTH_ERR_CLIENT_ID: Label =
     Label("Paramètre client_id manquant.", "Missing client_id parameter.");
 pub(crate) const OAUTH_ERR_RESPONSE_TYPE: Label =

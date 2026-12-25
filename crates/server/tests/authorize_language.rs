@@ -62,7 +62,7 @@ fn form(pairs: &[(&str, &str)]) -> String {
         .join("&")
 }
 
-fn authorize_query(client_id: &str) -> String {
+fn authorize_query(client_id: &str, scope: &str) -> String {
     form(&[
         ("response_type", "code"),
         ("client_id", client_id),
@@ -70,7 +70,7 @@ fn authorize_query(client_id: &str) -> String {
         ("code_challenge", CHALLENGE),
         ("code_challenge_method", "S256"),
         ("state", "state-1"),
-        ("scope", "read write"),
+        ("scope", scope),
     ])
 }
 
@@ -98,7 +98,20 @@ async fn signed_in_consent(
     client_id: &str,
     language: Option<&str>,
 ) -> (axum::http::HeaderMap, String) {
-    let query = authorize_query(client_id);
+    let (headers, body, _cookies, _csrf) =
+        signed_in_consent_scoped(app, client_id, language, "read write").await;
+    (headers, body)
+}
+
+/// Same, for an application that asks for other rights; also hands back the session cookies so
+/// that the following form can be sent as the browser would.
+async fn signed_in_consent_scoped(
+    app: &axum::Router,
+    client_id: &str,
+    language: Option<&str>,
+    scope: &str,
+) -> (axum::http::HeaderMap, String, String, String) {
+    let query = authorize_query(client_id, scope);
     let mut login = Request::get(format!("/authorize?{query}"));
     if let Some(language) = language {
         login = login.header("accept-language", language);
@@ -130,7 +143,7 @@ async fn signed_in_consent(
                 ("code_challenge", CHALLENGE),
                 ("code_challenge_method", "S256"),
                 ("state", "state-1"),
-                ("scope", "read write"),
+                ("scope", scope),
                 ("_csrf", csrf.as_str()),
                 ("account", "alice"),
                 ("password", "correct-horse"),
@@ -142,7 +155,29 @@ async fn signed_in_consent(
         .unwrap();
     let (status, headers, body) = read(response).await;
     assert_eq!(status, StatusCode::OK, "{body}");
-    (headers, body)
+    // One value per cookie name, the last set, as a browser keeps them.
+    let mut kept: Vec<(String, String)> = Vec::new();
+    for header in headers.get_all("set-cookie") {
+        let Some(pair) = header.to_str().ok().and_then(|value| value.split(';').next()) else {
+            continue;
+        };
+        let Some((name, value)) = pair.split_once('=') else {
+            continue;
+        };
+        kept.retain(|(seen, _)| seen != name);
+        kept.push((name.to_string(), value.to_string()));
+    }
+    let csrf = kept
+        .iter()
+        .find(|(name, _)| name == "arcula_csrf")
+        .map(|(_, value)| value.clone())
+        .unwrap_or_default();
+    let cookies = kept
+        .iter()
+        .map(|(name, value)| format!("{name}={value}"))
+        .collect::<Vec<_>>()
+        .join("; ");
+    (headers, body, cookies, csrf)
 }
 
 #[tokio::test]
@@ -154,7 +189,7 @@ async fn authorize_screens_follow_the_browser_language() {
     let response = app
         .clone()
         .oneshot(
-            Request::get(format!("/authorize?{}", authorize_query(&client_id)))
+            Request::get(format!("/authorize?{}", authorize_query(&client_id, "read write")))
                 .body(Body::empty())
                 .unwrap(),
         )
@@ -170,7 +205,7 @@ async fn authorize_screens_follow_the_browser_language() {
     let response = app
         .clone()
         .oneshot(
-            Request::get(format!("/authorize?{}", authorize_query(&client_id)))
+            Request::get(format!("/authorize?{}", authorize_query(&client_id, "read write")))
                 .header("accept-language", "en-GB")
                 .body(Body::empty())
                 .unwrap(),
@@ -242,6 +277,74 @@ async fn authorize_screens_follow_the_browser_language() {
 }
 
 #[tokio::test]
+async fn an_application_only_gets_the_rights_it_asked_for() {
+    let (app, _session, _key_id, _dir) = fixture();
+    let client_id = register_client(&app).await;
+
+    // An application that asks only to add notes: the card says that, and nothing else.
+    let (_, html, _cookies, _csrf) =
+        signed_in_consent_scoped(&app, &client_id, Some("fr"), "deposit").await;
+    assert!(
+        html.contains("Ajouter de nouvelles notes, sans pouvoir lire les vôtres"),
+        "{html}"
+    );
+    assert!(!html.contains("Lire vos notes et vos tableaux"), "{html}");
+    assert!(!html.contains("Écrire, modifier et ranger"), "{html}");
+    assert!(!html.contains("Sur toute votre mémoire"), "{html}");
+
+    // Ticking a right the application did not ask for grants nothing, and the form says so.
+    let (_, _, cookies, csrf) =
+        signed_in_consent_scoped(&app, &client_id, Some("fr"), "deposit").await;
+    let ticked = |right: &str| {
+        form(&[
+            ("response_type", "code"),
+            ("client_id", client_id.as_str()),
+            ("redirect_uri", REDIRECT),
+            ("code_challenge", CHALLENGE),
+            ("code_challenge_method", "S256"),
+            ("state", "state-1"),
+            ("scope", "deposit"),
+            (right, "yes"),
+            ("decision", "allow"),
+            ("_csrf", csrf.as_str()),
+        ])
+    };
+    let response = app
+        .clone()
+        .oneshot(
+            Request::post("/authorize/consent")
+                .header("content-type", "application/x-www-form-urlencoded")
+                .header("cookie", cookies.as_str())
+                .header("accept-language", "fr")
+                .body(Body::from(ticked("scope_write")))
+                .unwrap(),
+        )
+        .await
+        .unwrap();
+    let (status, _, html) = read(response).await;
+    assert_eq!(status, StatusCode::OK, "{html}");
+    assert!(html.contains("Choisissez au moins un droit, ou Refuser."), "{html}");
+
+    // The right it did ask for goes through.
+    let response = app
+        .clone()
+        .oneshot(
+            Request::post("/authorize/consent")
+                .header("content-type", "application/x-www-form-urlencoded")
+                .header("cookie", cookies.as_str())
+                .header("accept-language", "fr")
+                .body(Body::from(ticked("scope_deposit")))
+                .unwrap(),
+        )
+        .await
+        .unwrap();
+    let (status, _, html) = read(response).await;
+    assert_eq!(status, StatusCode::OK, "{html}");
+    assert!(html.contains("code="), "{html}");
+    assert!(html.contains("state=state-1"), "{html}");
+}
+
+#[tokio::test]
 async fn the_single_sign_on_pitch_needs_a_configured_connection() {
     let (app, _session, _key_id, _dir) = fixture();
     let client_id = register_client(&app).await;
@@ -280,7 +383,7 @@ async fn the_authorize_flow_says_the_current_name() {
     let response = app
         .clone()
         .oneshot(
-            Request::get(format!("/authorize?{}", authorize_query(&client_id)))
+            Request::get(format!("/authorize?{}", authorize_query(&client_id, "read write")))
                 .body(Body::empty())
                 .unwrap(),
         )

@@ -131,9 +131,25 @@ fn un_non_est_un_non() {
 
 #[test]
 fn un_acces_sans_le_droit_de_deposer_n_est_pas_garde() {
-    let (_dir, _app, base, _) = serveur();
+    let (_dir, app, base, _) = serveur();
     let demande = connexion::start(&base, RETOUR).unwrap();
-    let retour = navigateur(&demande.url, &[("decision", "allow"), ("scope_read", "yes")]);
+    // The consent page only hands back the rights the application asked for, so the narrow code
+    // is made here instead: an older server, or one that goes wrong, can still answer with a
+    // grant that does not carry the one right this app lives on.
+    let page = url::Url::parse(&demande.url).unwrap();
+    let param = |name: &str| {
+        page.query_pairs()
+            .find(|(key, _)| key == name)
+            .map(|(_, value)| value.into_owned())
+            .unwrap()
+    };
+    let code = app
+        .store
+        .lock()
+        .unwrap()
+        .oauth_create_code(&param("client_id"), "alice", RETOUR, "read", &param("code_challenge"), 60)
+        .unwrap();
+    let retour = format!("{RETOUR}?code={code}&state={}", param("state"));
     assert_eq!(connexion::finish(&demande, &retour, NOW), Err(Failure::NoDeposit));
 }
 
