@@ -374,6 +374,10 @@ fn note_use(kind: UseKind, hash: &str) {
 /// the access token that was lost with it.
 pub const REFRESH_RETRY_SECONDS: i64 = 3600;
 
+/// How long a recovery code stays usable: one year after the page that printed it. An older code
+/// is refused like a wrong one, and only a fresh batch printed from the account page helps.
+pub const RECOVERY_CODE_TTL: i64 = 365 * 24 * 3600;
+
 /// The two tokens of a renewal, in clear, returned once.
 pub struct OAuthPair {
     pub access: String,
@@ -1124,10 +1128,18 @@ impl Store {
     }
 
     pub fn recovery_code_hashes(&self, account: &str) -> Result<Vec<String>> {
+        self.recovery_code_hashes_younger_than(account, RECOVERY_CODE_TTL)
+    }
+
+    /// Codes encore utilisables : non consommés et créés depuis moins de `ttl` secondes.
+    /// Un code plus vieux n'ouvre plus rien, il ne le fait pas savoir : même refus qu'un
+    /// mauvais code.
+    pub fn recovery_code_hashes_younger_than(&self, account: &str, ttl: i64) -> Result<Vec<String>> {
         let mut statement = self.conn.prepare(
-            "SELECT code_hash FROM recovery_codes WHERE account = ?1 AND used_at IS NULL",
+            "SELECT code_hash FROM recovery_codes
+             WHERE account = ?1 AND used_at IS NULL AND created_at >= ?2",
         )?;
-        let rows = statement.query_map(params![account], |row| row.get::<_, String>(0))?;
+        let rows = statement.query_map(params![account, now() - ttl], |row| row.get::<_, String>(0))?;
         rows.collect::<rusqlite::Result<Vec<_>>>().map_err(Error::from)
     }
 

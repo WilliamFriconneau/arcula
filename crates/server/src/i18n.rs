@@ -130,6 +130,14 @@ pub(crate) const TABLE_SAVE_FAILED: Label = Label(
     "Rien n'a été enregistré. Vérifiez les valeurs, puis réessayez.",
     "Nothing was saved. Check the values and try again.",
 );
+pub(crate) const FILE_TOO_BIG: Label = Label(
+    "Fichier trop gros : 8 Mo au maximum. Rien n'a été déposé.",
+    "File too big: 8 MB at most. Nothing was deposited.",
+);
+pub(crate) const FILE_KIND_REFUSED: Label = Label(
+    "Ce type de fichier n'est pas accepté. Rien n'a été déposé.",
+    "This kind of file is not accepted. Nothing was deposited.",
+);
 pub(crate) const EXPLORER: Label = Label("Explorateur", "Explorer");
 pub(crate) const XP_VAULTS: Label = Label("Coffres", "Vaults");
 pub(crate) const XP_FOLDER: Label = Label("Dossier", "Folder");

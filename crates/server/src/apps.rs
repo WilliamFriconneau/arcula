@@ -21,6 +21,9 @@ const MAX_BYTES: u64 = 1024 * 1024;
 const MAX_UPLOAD: usize = 8_000_000;
 /// Corps d'une requête de page : un fichier de 8 Mo en base64, et son enveloppe.
 pub const MAX_BODY: usize = 12_000_000;
+/// Refus d'un dépôt, traduits pour la personne ; le nom du fichier reste au journal.
+const REFUSED_TOO_BIG: &str = "refus:depot-trop-gros";
+const REFUSED_KIND: &str = "refus:genre-refuse";
 const FILE_KINDS: &[&str] = &["pdf", "csv", "tsv", "txt", "ofx", "qif", "png", "jpg", "jpeg", "webp", "heic", "xlsx", "ods", "json"];
 const FILES: &str = include_str!("files.html");
 /// The viewer of one STL part: part of the page, so it calls nothing outside Scribe.
@@ -208,7 +211,15 @@ fn answer(language: Language, done: Result<Value, String>) -> Response {
         Ok(done) => Json(done).into_response(),
         Err(detail) => {
             eprintln!("arcula: page, opération refusée : {detail}");
-            let error = language.text(i18n::TABLE_SAVE_FAILED);
+            // Un dépôt refusé dit pourquoi : le fichier est trop gros, ou son genre n'est pas
+            // accepté. Le détail technique (le nom du fichier) reste au journal.
+            let error = if detail.starts_with(REFUSED_TOO_BIG) {
+                language.text(i18n::FILE_TOO_BIG)
+            } else if detail.starts_with(REFUSED_KIND) {
+                language.text(i18n::FILE_KIND_REFUSED)
+            } else {
+                language.text(i18n::TABLE_SAVE_FAILED)
+            };
             (StatusCode::BAD_REQUEST, Json(json!({ "error": error }))).into_response()
         }
     }
@@ -817,10 +828,10 @@ fn operate(app: &App, auth: &KeyAuth, space: &str, op: &str, args: &Value) -> Re
             let kind = name.rsplit_once('.').map(|(_, ext)| ext.to_ascii_lowercase()).unwrap_or_default();
             // Une page applicative (.html) ne se dépose jamais par ici : elle s'exécuterait.
             if !FILE_KINDS.contains(&kind.as_str()) {
-                return Err("Ce type de fichier n'est pas accepté.".to_string());
+                return Err(format!("{REFUSED_KIND} ({name})"));
             }
             if text("base64").len() > MAX_UPLOAD / 3 * 4 + 4 {
-                return Err("Fichier trop gros (8 Mo au maximum).".to_string());
+                return Err(format!("{REFUSED_TOO_BIG} ({name})"));
             }
             run("file_put", json!({ "space": space, "name": name, "mime": text("mime"), "base64": text("base64"), "if_absent": true }))
         }

@@ -1646,7 +1646,17 @@ pub async fn login_recovery(
             Ok(store) => store,
             Err(_) => return localized_unavailable(language),
         };
-        let hashes = store.recovery_code_hashes(&account).unwrap_or_default();
+        // Un code plus vieux que la durée de vie n'ouvre plus rien : le réglage
+        // `recovery_code_ttl` (secondes) la raccourcit pour les essais, sans toucher au défaut.
+        let ttl = store
+            .setting("recovery_code_ttl")
+            .ok()
+            .flatten()
+            .and_then(|value| value.trim().parse::<i64>().ok())
+            .unwrap_or(arcula_core::RECOVERY_CODE_TTL);
+        let hashes = store
+            .recovery_code_hashes_younger_than(&account, ttl)
+            .unwrap_or_default();
         let mut matched = None;
         for hash in hashes {
             if verify_password(&code, &hash)
