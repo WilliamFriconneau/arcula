@@ -81,6 +81,12 @@ async fn progress_is_seen_by_an_account_of_the_project_only() {
     assert!(shown.body.contains("issues/3"), "chaque tâche garde son lien vers le dépôt");
     assert!(!shown.body.contains("<script src"));
 
+    // Pour la recette : la page telle qu'elle est servie, styles compris, afin d'en faire
+    // une capture sans monter une instance. Rien n'est écrit quand la variable est absente.
+    if let Ok(chemin) = std::env::var("ESSAI_CAPTURE_SUIVI") {
+        std::fs::write(chemin, &shown.body).unwrap();
+    }
+
     let other = get(&app, &bruno, page).await;
     assert_eq!(other.status, StatusCode::NOT_FOUND);
     assert!(!other.body.contains("Titre-temoin") && !other.body.contains("quelquun/chose"));
