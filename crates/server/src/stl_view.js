@@ -148,11 +148,20 @@
       "+": () => move(0, 0, 1.25), "-": () => move(0, 0, 0.8),
       reset: () => { home(); draw(); },
     };
+    // Plein écran par la mise en page : marche aussi là où le navigateur n'a pas de mode plein écran (iPhone).
+    const full = tools.querySelector("[data-full]");
+    const enlarge = (on) => {
+      root.parentElement.classList.toggle("fx-full", on);
+      document.documentElement.style.overflow = on ? "hidden" : "";
+      full.textContent = on ? full.dataset.leave : full.dataset.full;
+    };
+    full.addEventListener("click", () => enlarge(!root.parentElement.classList.contains("fx-full")));
+    document.addEventListener("keydown", (event) => { if (event.key === "Escape") enlarge(false); });
     canvas.addEventListener("keydown", (event) => {
       const action = actions[event.key];
       if (action) { event.preventDefault(); action(); }
     });
-    for (const button of tools.querySelectorAll("button")) button.addEventListener("click", () => actions[button.dataset.act]());
+    for (const button of tools.querySelectorAll("[data-act]")) button.addEventListener("click", () => actions[button.dataset.act]());
     new ResizeObserver(draw).observe(canvas);
     matchMedia("(prefers-color-scheme: dark)").addEventListener("change", draw);
     canvas.addEventListener("webglcontextlost", (event) => event.preventDefault());

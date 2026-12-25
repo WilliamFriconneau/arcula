@@ -355,6 +355,9 @@ const FILE_CSS: &str = r#"<style>
   .fx-tools { display: flex; flex-wrap: wrap; gap: .5rem; align-items: center; padding: .6rem; border-top: 1px solid var(--line); }
   .fx-tools button { min-width: 44px; min-height: 44px; margin: 0; }
   .fx-tools span { margin-left: auto; color: var(--muted); font-size: .875rem; }
+  .fx-view.fx-3d.fx-full { position: fixed; inset: 0; z-index: 1000; max-width: none; margin: 0; border: 0; border-radius: 0; }
+  .fx-full [data-stl] { display: flex; flex-direction: column; height: 100%; padding-bottom: env(safe-area-inset-bottom); box-sizing: border-box; }
+  .fx-full canvas { flex: 1; height: auto; min-height: 0; }
 </style>"#;
 
 fn file_alone(app: &App, account: &str, file: &FileRecord, confirm: bool, token: &str, language: Language) -> Response {
@@ -436,7 +439,7 @@ fn stl_view(source: &str, size: u64, language: Language) -> String {
             "<div data-state=\"network\" role=\"alert\" hidden><p><strong>{cannot}</strong></p><p>{lost}</p><button type=\"button\" class=\"secondary\" data-again>{again}</button></div>",
             "<div data-state=\"webgl\" role=\"alert\" hidden><p><strong>{cannot}</strong></p><p>{nowebgl}</p></div>",
             "<canvas tabindex=\"0\" role=\"img\" aria-label=\"{label}\" hidden></canvas>",
-            "<div class=\"fx-tools\" hidden><button type=\"button\" class=\"secondary\" data-act=\"-\" aria-label=\"{out}\">−</button><button type=\"button\" class=\"secondary\" data-act=\"+\" aria-label=\"{closer}\">+</button><button type=\"button\" class=\"secondary\" data-act=\"reset\">{reset}</button><span>{drag}</span></div>",
+            "<div class=\"fx-tools\" hidden><button type=\"button\" class=\"secondary\" data-act=\"-\" aria-label=\"{out}\">−</button><button type=\"button\" class=\"secondary\" data-act=\"+\" aria-label=\"{closer}\">+</button><button type=\"button\" class=\"secondary\" data-act=\"reset\">{reset}</button><button type=\"button\" class=\"secondary\" data-full=\"{full}\" data-leave=\"{leave}\">{full}</button><span>{drag}</span></div>",
             "<noscript><p>{noscript}</p></noscript></div>",
         ),
         source = source,
@@ -458,6 +461,8 @@ fn stl_view(source: &str, size: u64, language: Language) -> String {
         closer = say("Rapprocher", "Zoom in"),
         reset = say("Recentrer", "Reset view"),
         drag = say("Glisser pour tourner", "Drag to turn"),
+        full = say("Plein écran", "Full screen"),
+        leave = say("Quitter le plein écran", "Exit full screen"),
         noscript = say("Pas d’aperçu 3D sans JavaScript\u{a0}: téléchargez le fichier.", "No 3D preview without JavaScript: download the file."),
     )
 }
