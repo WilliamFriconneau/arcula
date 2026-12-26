@@ -234,7 +234,7 @@ async fn every_block_type_is_drawn_and_an_unknown_one_says_so() {
 #[tokio::test]
 async fn the_server_and_the_web_page_know_the_same_block_types() {
     // Inventaire : tout type que le serveur calcule a un rendu web (voir `render_card`).
-    assert_eq!(arcula_server::dashboards::KINDS_V2, ["kpi", "line", "bar", "table", "timeline", "entry", "vega"]);
+    assert_eq!(arcula_server::dashboards::KINDS_V2, ["kpi", "line", "bar", "table", "timeline", "entry", "vega", "kanban"]);
     assert_eq!(arcula_server::dashboards::KINDS_V1, ["table", "timeline", "metric"]);
     let f = fixture();
     let base = training_base(&f).await;
@@ -545,4 +545,82 @@ async fn a_dashboard_with_a_bad_list_fold_or_width_is_refused() {
     let id = put_manifest(&f, "meteo", "bad-generated.dashboard.json", &json!({"version": 2, "title": "Météo", "cards": [card]})).await;
     let (_, html) = get(&f, &format!("/app/dashboard/meteo/{id}")).await;
     assert!(html.contains("Ce bloc ne peut pas être affiché"), "{html}");
+}
+
+// ---------------------------------------------------------------------------
+// Le bloc `kanban` : les tâches du coffre, sans base à déclarer
+// ---------------------------------------------------------------------------
+
+fn kanban_manifest() -> Value {
+    json!({"version": 2, "title": "Studio", "cards": [
+        {"type": "kanban", "title": "Tâches du studio", "width": "w12"}
+    ]})
+}
+
+async fn get_lang(f: &Fixture, route: &str, language: &str) -> (StatusCode, String) {
+    let (status, html, _) = send(
+        f,
+        Request::get(route)
+            .header("cookie", &f.cookie)
+            .header("accept-language", language)
+            .body(Body::empty())
+            .unwrap(),
+    )
+    .await;
+    (status, html)
+}
+
+#[tokio::test]
+async fn the_kanban_block_shows_the_tasks_of_its_vault_without_a_base() {
+    let f = fixture();
+    tool(&f, "space_create", json!({"name": "studio", "label": "Studio"})).await;
+    tool(&f, "space_create", json!({"name": "copeaux", "label": "Copeaux", "parent": "studio"})).await;
+    tool(&f, "space_create", json!({"name": "ailleurs", "label": "Ailleurs"})).await;
+    tool(&f, "card_add", json!({"space": "copeaux", "title": "Raboter la <planche>"})).await;
+    let done = tool(&f, "card_add", json!({"space": "studio", "title": "Vernir le banc"})).await;
+    let done = done["ids"][0].as_str().expect("une carte neuve a un identifiant").to_owned();
+    tool(&f, "card_move", json!({"id": done, "to": "fait", "result": "Verni"})).await;
+    tool(&f, "card_add", json!({"space": "ailleurs", "title": "Une carte d'un autre coffre"})).await;
+    let id = put_manifest(&f, "studio", "studio.dashboard.json", &kanban_manifest()).await;
+
+    let (status, html) = get(&f, &format!("/app/dashboard/studio/{id}")).await;
+    assert_eq!(status, StatusCode::OK);
+    for label in ["À faire", "En cours", "À contrôler", "Fait"] {
+        assert!(html.contains(label), "colonne {label} : {html}");
+    }
+    assert!(html.contains("À faire <span class=\"muted\">1</span>"), "compte de la colonne : {html}");
+    assert!(html.contains("Vernir le banc") && html.contains("<span class=\"muted\">1</span>"), "{html}");
+    // Une carte d'un dossier du coffre compte : le tableau « Tâches » d'un coffre couvre ses dossiers.
+    assert!(html.contains("Raboter la &lt;planche&gt;"), "la carte du dossier : {html}");
+    // Une carte d'un autre coffre ne doit jamais apparaître.
+    assert!(!html.contains("Une carte d'un autre coffre"), "autre coffre : {html}");
+    // Chaque carte ouvre sa fiche, et le bloc renvoie vers le tableau.
+    assert!(html.contains("/app/dashboard/studio/taches/carte/"), "lien vers la fiche : {html}");
+    assert!(html.contains("Voir le tableau"), "lien vers le tableau : {html}");
+    assert!(!html.contains("Bloc non pris en charge") && !html.contains("banner err"), "bloc rendu : {html}");
+
+    // La même page en anglais : les colonnes suivent la langue de la personne.
+    let (status, english) = get_lang(&f, &format!("/app/dashboard/studio/{id}"), "en").await;
+    assert_eq!(status, StatusCode::OK);
+    assert!(english.contains("To do") && english.contains("Done"), "{english}");
+    assert!(!english.contains("À faire"), "pas de français dans la page anglaise : {english}");
+
+    // Et le tableau « Tâches » du coffre est toujours là, avec ses deux cartes.
+    let (status, board) = get(&f, "/app/dashboard/studio/taches").await;
+    assert_eq!(status, StatusCode::OK);
+    assert!(board.contains("Raboter la &lt;planche&gt;") && board.contains("Vernir le banc"), "{board}");
+}
+
+#[tokio::test]
+async fn a_kanban_block_refuses_a_width_it_cannot_draw() {
+    let f = fixture();
+    tool(&f, "space_create", json!({"name": "studio", "label": "Studio"})).await;
+    let manifest = json!({"version": 2, "title": "Studio", "cards": [
+        {"type": "kanban", "title": "Tâches", "width": "w5"}
+    ]});
+    let id = put_manifest(&f, "studio", "studio.dashboard.json", &manifest).await;
+    let (status, html) = get(&f, &format!("/app/dashboard/studio/{id}")).await;
+    assert_eq!(status, StatusCode::OK);
+    assert!(html.contains("banner err"), "un bloc refusé le dit, il ne casse pas la page : {html}");
+    assert!(!html.contains("Bloc non pris en charge"), "le type existe : {html}");
 }

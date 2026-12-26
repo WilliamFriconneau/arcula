@@ -31,6 +31,11 @@ enum Command {
         #[command(subcommand)]
         cmd: AccountCmd,
     },
+    /// Manage the read-only code copies of the code map.
+    Code {
+        #[command(subcommand)]
+        cmd: CodeCmd,
+    },
     /// Manage API keys.
     Key {
         #[command(subcommand)]
@@ -116,6 +121,21 @@ enum Command {
         /// Report what would be appended without writing.
         #[arg(long)]
         dry_run: bool,
+    },
+    /// Reprendre les lignes ouvertes d'un fichier de to-do markdown en cartes, dans un
+    /// coffre dédié (le fichier n'est jamais modifié ; `--dry-run` montre sans écrire).
+    TodoImport {
+        file: PathBuf,
+        #[arg(long)]
+        account: String,
+        #[arg(long)]
+        vault: String,
+        /// Montrer le compte et les intitulés sans rien écrire.
+        #[arg(long)]
+        dry_run: bool,
+        /// Base du compte à ouvrir (par défaut `<instance>/accounts/<compte>/arcula.db`) ; sert à essayer sur une copie.
+        #[arg(long)]
+        account_db: Option<std::path::PathBuf>,
     },
     /// Copy the active rows of one base into another (idempotent, key by columns,
     /// `--dry-run` first). Use with --db of the instance and --account (the account base is opened for you).
@@ -250,6 +270,29 @@ enum ServiceCmd {
 }
 
 #[derive(Subcommand)]
+enum CodeCmd {
+    /// Print a filtered, read-only copy of the committed sources of a local git repository.
+    Pack {
+        repository: PathBuf,
+        #[arg(long, default_value = "HEAD")]
+        revision: String,
+        #[arg(long)]
+        name: String,
+    },
+    /// Read one revision of owner/name from the host and store its copy for one account.
+    Fetch {
+        account: String,
+        repository: String,
+        #[arg(long, default_value = "HEAD")]
+        revision: String,
+    },
+    /// Store the copy read on standard input for one account (see the code map of the explorer).
+    Add { account: String, name: String },
+    /// List the copies of one account.
+    List { account: String },
+}
+
+#[derive(Subcommand)]
 enum KeyCmd {
     /// Create a key and print it once.
     Create {
@@ -305,11 +348,18 @@ fn main() -> Result<std::process::ExitCode, Box<dyn std::error::Error>> {
 
 #[tokio::main]
 async fn run(cli: Cli) -> Result<(), Box<dyn std::error::Error>> {
+    if let Command::Code { cmd: CodeCmd::Pack { repository, revision, name } } = &cli.command {
+        let copy = arcula_server::codemap::pack(repository, revision, name)?;
+        eprintln!("{} files, left out: {:?}", copy.files.len(), copy.skipped);
+        serde_json::to_writer(std::io::stdout().lock(), &copy)?;
+        return Ok(());
+    }
     let path = match cli.db.clone() {
         Some(path) => path,
         None => paths::default_database(matches!(
             cli.command,
             Command::Account { .. }
+                | Command::Code { .. }
                 | Command::Key { .. }
                 | Command::Mcp { .. }
                 | Command::Onboarding { .. }
@@ -405,6 +455,30 @@ async fn run(cli: Cli) -> Result<(), Box<dyn std::error::Error>> {
             imported, skipped, liste.len(), apres_actives
         );
     }
+    Command::Code { cmd } => {
+            let data = path.parent().ok_or("the database has no folder")?;
+            match cmd {
+                CodeCmd::Pack { .. } => {}
+                CodeCmd::Fetch { account, repository, revision } => {
+                    let name = arcula_server::repo::name_of(&repository).ok_or("repository: owner/name expected")?;
+                    let fetched = arcula_server::repo::fetch(data, &repository, &revision)?;
+                    let copy = arcula_server::codemap::pack(fetched.path(), "FETCH_HEAD", name)?;
+                    let copy = arcula_server::codemap::add(data, &account, name, copy)?;
+                    println!("{name}: {} files at {}, left out: {:?}", copy.files.len(), copy.revision, copy.skipped);
+                }
+                CodeCmd::Add { account, name } => {
+                    // Raw text takes more room once escaped: twice the source limit is plenty.
+                    let input = std::io::Read::take(std::io::stdin().lock(), 160 * 1024 * 1024);
+                    let copy = arcula_server::codemap::add(data, &account, &name, serde_json::from_reader(input)?)?;
+                    println!("{name}: {} files at {}, left out: {:?}", copy.files.len(), copy.revision, copy.skipped);
+                }
+                CodeCmd::List { account } => {
+                    for name in arcula_server::codemap::copies(data, &account) {
+                        println!("{name}");
+                    }
+                }
+            }
+        }
     Command::Key { cmd } => {
             let mut store = Store::open(&path)?;
             match cmd {
@@ -631,6 +705,39 @@ async fn run(cli: Cli) -> Result<(), Box<dyn std::error::Error>> {
                     std::process::exit(1);
                 }
                 None => std::process::exit(1),
+            }
+        }
+        Command::TodoImport { file, account, vault, dry_run, account_db } => {
+            let markdown = std::fs::read_to_string(&file).map_err(|e| format!("fichier illisible : {e}"))?;
+            let source = file.display().to_string();
+            let lines = arcula_server::todo_import::open_lines(&markdown);
+            let titles: Vec<String> = if dry_run {
+                println!("{} lignes ouvertes, rien écrit (--dry-run)", lines.len());
+                lines.iter().map(|line| line.text.clone()).collect()
+            } else {
+                // Comme `base-copy` : la base de l'instance avec `--db`, celle du compte ouverte ici.
+                let account_dir = path.parent().unwrap_or_else(|| std::path::Path::new(".")).join("accounts").join(&account);
+                if arcula_server::keyring::Keyring::path(&account_dir).exists() {
+                    return Err("compte chiffré : l'import en ligne de commande n'est pas pris en charge".into());
+                }
+                let target = account_db.unwrap_or_else(|| account_dir.join("arcula.db"));
+                if !target.exists() {
+                    return Err(format!("base du compte introuvable : {}", target.display()).into());
+                }
+                let mut store = Store::open(&target).map_err(|e| format!("base illisible : {e}"))?;
+                let written = arcula_server::todo_import::write(
+                    &mut store,
+                    &account,
+                    &vault,
+                    &source,
+                    &lines,
+                    arcula_core::now(),
+                )?;
+                println!("{} cartes dans le coffre « {} »", written.titles.len(), written.vault);
+                written.titles
+            };
+            for title in &titles {
+                println!("- {title}");
             }
         }
         Command::BaseCopy { account, from, to, origin_app, key, dry_run, account_db } => {
@@ -876,10 +983,13 @@ async fn serve(
         let mut interval = tokio::time::interval(std::time::Duration::from_secs(60));
         loop {
             interval.tick().await;
-            arcula_server::markdown::tick(&ticker);
-            // The janitor replays the journal: keep it off the async workers.
-            let janitor = ticker.clone();
-            let _ = tokio::task::spawn_blocking(move || janitor.janitor_tick()).await;
+            // Both wait for the store: keep them off the async workers.
+            let worker = ticker.clone();
+            let _ = tokio::task::spawn_blocking(move || {
+                arcula_server::markdown::tick(&worker);
+                worker.janitor_tick();
+            })
+            .await;
         }
     });
     let mut handles = Vec::new();

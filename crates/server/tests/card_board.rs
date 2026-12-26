@@ -258,3 +258,56 @@ async fn folder_chips_filter_the_board_and_stay_after_a_gesture() {
         assert!(location.contains(kept), "{location}");
     }
 }
+
+/// Une tâche qui revient : cochée sur le tableau, la suivante apparaît le même jour, avec la
+/// même consigne, une échéance avancée et la pastille qui explique pourquoi elle revient.
+#[tokio::test]
+async fn a_weekly_card_done_on_the_board_comes_back_next_week() {
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("arcula.db");
+    let store = arcula_core::Store::open(&path).unwrap();
+    store.create_account("alice", None).unwrap();
+    store.set_setting("storage", "sqlite").unwrap();
+    let cookie = format!("arcula_session={}; arcula_csrf=c", store.create_session("alice", 3600).unwrap());
+    let key = store.create_key("alice", None).unwrap();
+    let app = arcula_server::router_with_app(arcula_server::app_at(store, true, path));
+    let tool = |name: &'static str, arguments: Value| {
+        let request = Request::post("/mcp")
+            .header("authorization", format!("Bearer {key}"))
+            .header("content-type", "application/json")
+            .body(Body::from(json!({"jsonrpc":"2.0","id":1,"method":"tools/call","params":{"name":name,"arguments":arguments}}).to_string()))
+            .unwrap();
+        let app = app.clone();
+        async move {
+            let (_, body) = send(&app, request).await;
+            let value: Value = serde_json::from_str(&body).unwrap();
+            assert_eq!(value["result"]["isError"], false, "{name}: {value}");
+        }
+    };
+    let get = |route: &'static str| {
+        let request = Request::get(route).header("cookie", &cookie).body(Body::empty()).unwrap();
+        let app = app.clone();
+        async move { send(&app, request).await.1 }
+    };
+    let post = |route: &'static str, body: String| {
+        let request = Request::post(route)
+            .header("cookie", &cookie)
+            .header("content-type", "application/x-www-form-urlencoded")
+            .body(Body::from(body))
+            .unwrap();
+        let app = app.clone();
+        async move { send(&app, request).await.0 }
+    };
+
+    tool("space_create", json!({"name": "chalet", "label": "Chalet"})).await;
+    tool("card_add", json!({"space": "chalet", "title": "Sortir les poubelles", "due": "2026-12-28", "repeat": "week"})).await;
+    let board = get("/app/dashboard/chalet/taches").await;
+    assert!(board.contains("Chaque semaine"), "la pastille : {board}");
+    let card = board.split("name=\"card\" value=\"").nth(1).unwrap().split('"').next().unwrap().to_string();
+    assert_eq!(post("/app/dashboard/chalet/taches/deplacer", format!("csrf=c&card={card}&to=fait")).await, StatusCode::SEE_OTHER);
+    let board = get("/app/dashboard/chalet/taches").await;
+    // Deux cartes sur le tableau : celle qui vient d'être faite, et la suivante qui attend.
+    assert_eq!(board.matches("class=\"kcard\"").count(), 2, "deux cartes");
+    assert_eq!(board.matches("Chaque semaine").count(), 2, "une pastille par carte");
+    assert!(board.contains("data-state=\"a_faire\""), "la suivante attend : {board}");
+}

@@ -4,7 +4,7 @@ use arcula_core::{
     UpdateConflict,
 };
 use axum::{
-    extract::State,
+    extract::{FromRequest, Request, State},
     http::{header, HeaderMap, StatusCode},
     response::{IntoResponse, Response},
     Json,
@@ -71,8 +71,9 @@ pub async fn get_mcp(State(app): State<App>, headers: HeaderMap) -> Response {
 pub async fn handle(
     State(app): State<App>,
     headers: HeaderMap,
-    body: String,
+    request: Request,
 ) -> Response {
+    // Identity first: a body of up to 100 MB is read only for a caller we know.
     let Some(auth) = auth_blocking(&app, &headers).await else {
         let challenge = crate::oauth::challenge(&app, &headers);
         return (
@@ -90,6 +91,10 @@ pub async fn handle(
             .into_response();
     };
 
+    let body = match String::from_request(request, &()).await {
+        Ok(body) => body,
+        Err(rejection) => return rejection.into_response(),
+    };
     let request: Value = match serde_json::from_str(&body) {
         Ok(value) => value,
         Err(error) => {
@@ -843,7 +848,7 @@ fn todo(app: &App, auth: &KeyAuth, args: &Value) -> Result<Value, Failure> {
         .memory(&auth.account)
         .ok_or_else(|| Failure::new("store_unavailable", "magasin occupé"))?;
     let state = store.state().map_err(Failure::internal)?;
-    let notes: Vec<Value> = state
+    let mut notes: Vec<Value> = state
         .notes
         .values()
         .filter(|note| note.account == auth.account && note.space == space)
@@ -857,10 +862,23 @@ fn todo(app: &App, auth: &KeyAuth, args: &Value) -> Result<Value, Failure> {
                 "body": note.body,
                 "tags": note.tags,
                 "updated_at": note.updated_at,
+                "kind": "note",
             })
         })
         .collect();
-    Ok(json!({ "space": space, "todo": notes, "count": notes.len() }))
+    let notes_count = notes.len();
+    // Les taches (cartes) du meme espace, dans la meme liste : un assistant qui lit `todo`
+    // voit les cartes, et la carte garde son identifiant pour la cocher.
+    let taches = crate::cards::open_tasks(&store, auth, space, arcula_core::now());
+    let taches_count = taches.len();
+    notes.extend(taches);
+    Ok(json!({
+        "space": space,
+        "todo": notes,
+        "count": notes_count + taches_count,
+        "notes": notes_count,
+        "taches": taches_count,
+    }))
 }
 
 fn memory_retract(app: &App, auth: &KeyAuth, args: &Value) -> Result<Value, Failure> {

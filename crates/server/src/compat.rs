@@ -66,7 +66,7 @@ pub fn tools() -> Vec<Value> {
         tool("access", "What this connection may do: account, scope, spaces it can see or write. Call it when a write is forbidden.", json!({}), &[]),
         tool(
             "start",
-            "Call once at the start of a conversation: rights, todo, standing instructions, journal, notes for the agent, state notes to verify.",
+            "Call once at the start of a conversation: rights, todo, tasks (cards), standing instructions, journal, notes for the agent, state notes to verify.",
             json!({ "agent": { "type": "string" } }),
             &[],
         ),
@@ -870,6 +870,12 @@ fn run(app: &App, auth: &KeyAuth, name: &str, args: &Value) -> Result<Value, Fai
                     for_agent.push(fact(note));
                 }
             }
+            // Les taches (cartes) de l'espace, a cote du todo : un assistant qui demarre les
+            // voit, et la carte garde son identifiant pour la cocher.
+            let tasks: Vec<Value> = match &space {
+                Some(space) => crate::cards::open_tasks(&store, auth, space, now),
+                None => Vec::new(),
+            };
             let build =
                 |todo: &Value, instructions: &[Value], journal: &[Value], for_agent: &[Value]| {
                     json!({
@@ -877,6 +883,7 @@ fn run(app: &App, auth: &KeyAuth, name: &str, args: &Value) -> Result<Value, Fai
                         "space": space,
                         "rights": rights,
                         "todo": todo,
+                        "tasks": tasks,
                         "instructions": instructions,
                         "journal": journal,
                         "for_agent": for_agent,

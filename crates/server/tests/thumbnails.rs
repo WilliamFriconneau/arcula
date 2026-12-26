@@ -91,6 +91,33 @@ async fn thumb(f: &Fixture, id: &str) -> (StatusCode, HeaderMap, Vec<u8>) {
     get(f, &format!("/app/thumb/{id}"), Some(&f.cookie), None).await
 }
 
+/// Ces essais passent par ffmpeg et, pour le PDF, par pdftoppm. Le serveur les appelle avec
+/// un PATH reduit a /usr/bin:/bin (voir `confined`), donc on regarde la, et pas dans le PATH
+/// de la session : un ffmpeg ailleurs ne sert a rien au serveur. Outil absent = essai declare
+/// ignore, au lieu d'un rouge permanent qui finit par cacher les vrais.
+fn sans_outil_image(manquants: &[&str]) -> bool {
+    let absents: Vec<&str> = manquants
+        .iter()
+        .copied()
+        .filter(|outil| {
+            Command::new(outil)
+                .arg("-version")
+                .env_clear()
+                .env("PATH", "/usr/bin:/bin")
+                .output()
+                .is_err()
+        })
+        .collect();
+    if absents.is_empty() {
+        return false;
+    }
+    eprintln!(
+        "essai ignore : pas d'outil d'image dans /usr/bin:/bin dans cette session ({})",
+        absents.join(", ")
+    );
+    true
+}
+
 fn picture(colour: &str, size: &str) -> Vec<u8> {
     let out = Command::new("ffmpeg")
         .args(["-nostdin", "-loglevel", "error", "-f", "lavfi", "-i", &format!("color=c={colour}:s={size}"), "-frames:v", "1", "-c:v", "png", "-f", "image2pipe", "-"])
@@ -133,6 +160,9 @@ fn is_webp(body: &[u8]) -> bool {
 
 #[tokio::test]
 async fn images_and_pdfs_get_a_thumbnail_on_the_home_page() {
+    if sans_outil_image(&["ffmpeg", "pdftoppm"]) {
+        return;
+    }
     let f = fixture().await;
     let image = put(&f, "cellier", "rendu.png", &picture("red", "1200x800"), json!({})).await;
     let doc = put(&f, "cellier", "plan.pdf", &pdf(), json!({})).await;
@@ -166,6 +196,9 @@ async fn images_and_pdfs_get_a_thumbnail_on_the_home_page() {
 
 #[tokio::test]
 async fn the_owner_sees_the_recent_files_of_every_space() {
+    if sans_outil_image(&["ffmpeg"]) {
+        return;
+    }
     let f = fixture().await;
     let png = picture("blue", "64x64");
     let files = [
@@ -185,6 +218,9 @@ async fn the_owner_sees_the_recent_files_of_every_space() {
 
 #[tokio::test]
 async fn a_retired_or_replaced_file_leaves_the_derived_database() {
+    if sans_outil_image(&["ffmpeg"]) {
+        return;
+    }
     let f = fixture().await;
     let old = put(&f, "cellier", "rendu.png", &picture("red", "64x64"), json!({})).await;
     assert!(is_webp(&thumb(&f, &old).await.2));
@@ -207,6 +243,9 @@ async fn a_retired_or_replaced_file_leaves_the_derived_database() {
 
 #[tokio::test]
 async fn a_preview_given_at_deposit_is_the_thumbnail() {
+    if sans_outil_image(&["ffmpeg"]) {
+        return;
+    }
     let f = fixture().await;
     let preview = b64(&picture("yellow", "640x400"));
     let model = put(&f, "cellier", "piece.glb", b"invented model", json!({ "preview": preview })).await;

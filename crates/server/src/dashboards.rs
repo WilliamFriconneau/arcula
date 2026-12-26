@@ -23,6 +23,8 @@ pub const NAMES: &[&str] = &["dashboards", "dashboard_snapshot"];
 /// Files whose name ends like this are dashboard manifests.
 pub const MANIFEST_SUFFIX: &str = ".dashboard.json";
 const MANIFEST_BYTES: u64 = 32_768;
+/// Cartes montrées par colonne dans un bloc `kanban` ; au-delà, le bloc renvoie vers le tableau.
+const KANBAN_SHOWN: usize = 12;
 const SNAPSHOT_BYTES: usize = 1_000_000;
 const MAX_CARDS: usize = 12;
 const MAX_COLUMNS: usize = 16;
@@ -216,7 +218,7 @@ fn load_bytes(app: &App, auth: &KeyAuth, entry: &Listed<'_>) -> Result<Vec<u8>> 
 
 /// Types of block the server computes: version 1 (`kind`) and version 2 (`type`).
 pub const KINDS_V1: [&str; 3] = ["table", "timeline", "metric"];
-pub const KINDS_V2: [&str; 7] = ["kpi", "line", "bar", "table", "timeline", "entry", "vega"];
+pub const KINDS_V2: [&str; 8] = ["kpi", "line", "bar", "table", "timeline", "entry", "vega", "kanban"];
 
 /// The dashboards of the account as (id, space, title), for the web pages.
 pub fn listing(app: &App, account: &str) -> Vec<(String, String)> {
@@ -529,6 +531,7 @@ enum Kind {
     Timeline,
     Entry,
     Vega,
+    Kanban,
 }
 
 impl Kind {
@@ -541,6 +544,7 @@ impl Kind {
             Self::Timeline => "timeline",
             Self::Entry => "entry",
             Self::Vega => "vega",
+            Self::Kanban => "kanban",
         }
     }
 }
@@ -578,6 +582,8 @@ pub(crate) struct CardV2 {
     #[serde(rename = "type")]
     kind: Kind,
     title: String,
+    /// La base que lit le bloc ; vide pour un bloc `kanban`, qui lit les cartes de son espace.
+    #[serde(default)]
     base: String,
     #[serde(default)]
     columns: Vec<String>,
@@ -775,6 +781,60 @@ impl<'a> Snap<'a> {
         Ok(snapshot)
     }
 
+    /// Le bloc `kanban` : les cartes de l'espace et de ses dossiers, colonne par colonne, en
+    /// lecture seule. Il ne déclare aucune base et n'écrit rien : il montre ce que la page du
+    /// tableau « Tâches » et les outils `card_*` ont déjà.
+    fn kanban_card(&self, card: &CardV2) -> Result<Value> {
+        if card.fold.as_deref().is_some_and(|fold| !matches!(fold, "open" | "closed")) {
+            return Err(invalid("fold must be \"open\" or \"closed\""));
+        }
+        if card.width.as_deref().is_some_and(|width| !matches!(width, "w3" | "w6" | "w8" | "w12")) {
+            return Err(invalid("width must be \"w3\", \"w6\", \"w8\" or \"w12\""));
+        }
+        let account = self.access.auth.account.clone();
+        let Some(store) = self.access.app.memory(&account) else {
+            return Err(internal());
+        };
+        let spaces = crate::card_board::tree(self.access.state, &account, &self.space);
+        let all = store.cards(&account, None, self.now).map_err(|_| internal())?;
+        let all: Vec<_> = all.into_iter().filter(|one| spaces.contains(&one.space)).collect();
+        let mut counts = Map::new();
+        let mut rows = Vec::new();
+        let mut truncated = false;
+        for state in crate::card_board::COLUMNS {
+            let column: Vec<_> = all.iter().filter(|one| one.state == state).collect();
+            counts.insert(state.as_str().to_string(), json!(column.len()));
+            if column.len() > KANBAN_SHOWN {
+                truncated = true;
+            }
+            for one in column.into_iter().take(KANBAN_SHOWN) {
+                rows.push(json!({
+                    "id": one.id,
+                    "title": one.title,
+                    "space": one.space,
+                    "state": one.state.as_str(),
+                    "blocked": one.blocked_reason,
+                    "assignee": one.assignee,
+                    "due": one.due,
+                }));
+            }
+        }
+        Ok(json!({
+            "base": "",
+            "type": "kanban",
+            "kind": "kanban",
+            "title": card.title,
+            "columns": [],
+            "schema": [],
+            "writable": false,
+            "space": self.space,
+            "states": crate::card_board::COLUMNS.iter().map(|state| state.as_str()).collect::<Vec<_>>(),
+            "counts": counts,
+            "rows": rows,
+            "truncated": truncated,
+        }))
+    }
+
     /// The active rows of a base, newest first, at most `SCAN_ROWS` of them.
     fn scan(&self, base: &str, filters: &Map<String, Value>, exclude: &Map<String, Value>) -> Result<(Vec<BaseRow>, bool)> {
         let base = self.base_of_card(base, &self.space)?;
@@ -791,6 +851,9 @@ impl<'a> Snap<'a> {
 
     fn card_v2(&self, card: &CardV2, space: &str, writable: bool, today: i64) -> Result<Value> {
         validate_title(&card.title)?;
+        if card.kind == Kind::Kanban {
+            return self.kanban_card(card);
+        }
         let limit = card.limit.unwrap_or(DEFAULT_LIMIT);
         if !(1..=MAX_LIMIT).contains(&limit) {
             return Err(invalid(format!(
@@ -1089,6 +1152,9 @@ impl<'a> Snap<'a> {
                 }
                 columns = card.entry.iter().flat_map(|e| e.columns.clone()).collect();
             }
+            // Un bloc kanban ne lit aucune base : ses colonnes de cartes sont calculées à part,
+            // avant ce contrôle.
+            Kind::Kanban => return Ok(Vec::new()),
         }
         if card.kind != Kind::Entry && !(1..=MAX_COLUMNS).contains(&columns.len()) {
             return Err(invalid(format!(

@@ -113,3 +113,88 @@ async fn dependencies_claims_and_the_retirement_of_a_space() {
     ok(&app, &admin, "card_retire", json!({ "id": second, "reason": "doublon" })).await;
     ok(&app, &admin, "space_retire", json!({ "space": "jardin" })).await;
 }
+
+// ---------------------------------------------------------------------------
+// Les tâches qui reviennent
+// ---------------------------------------------------------------------------
+
+/// Deux dates d'essai relatives : l'échéance posée, et celle d'une semaine plus tard.
+fn week_apart(first: i64) -> (String, String) {
+    let today = arcula_server::civil::paris_today(arcula_core::now());
+    (
+        arcula_server::civil::format_date(today + first),
+        arcula_server::civil::format_date(today + first + 7),
+    )
+}
+
+#[tokio::test]
+async fn a_weekly_task_comes_back_with_its_date_moved_on() {
+    let (app, _path, admin) = setup().await;
+    let (due, expected) = week_apart(3);
+    let added = ok(
+        &app,
+        &admin,
+        "card_add",
+        json!({ "space": "jardin", "title": "Arroser les semis", "due": due, "repeat": "week" }),
+    )
+    .await;
+    let id = added["ids"][0].as_str().unwrap().to_string();
+    let done = ok(&app, &admin, "card_move", json!({ "id": id, "to": "fait", "result": "Arrosé" })).await;
+    assert_eq!(done["repeats"]["due"], expected, "la suivante est à une semaine : {done}");
+    let next = done["repeats"]["id"].as_str().unwrap().to_string();
+    assert_ne!(next, id);
+    let read = ok(&app, &admin, "card_read", json!({ "id": next })).await;
+    assert_eq!(read["state"], "a_faire");
+    assert_eq!(read["due"], expected);
+    assert_eq!(read["repeats"], "week");
+    assert_eq!(read["title"], "Arroser les semis");
+    // Le coffre porte les deux : celle qui est faite et celle qui revient.
+    let list = ok(&app, &admin, "card_list", json!({ "space": "jardin" })).await;
+    assert_eq!(list["cards"].as_array().map(Vec::len), Some(2), "{list}");
+}
+
+#[tokio::test]
+async fn a_task_without_a_rhythm_comes_back_never() {
+    let (app, _path, admin) = setup().await;
+    let added = ok(&app, &admin, "card_add", json!({ "space": "jardin", "title": "Tailler la haie" })).await;
+    let id = added["ids"][0].as_str().unwrap().to_string();
+    let done = ok(&app, &admin, "card_move", json!({ "id": id, "to": "fait", "result": "Taillée" })).await;
+    assert!(done.get("repeats").is_none(), "rien ne doit revenir : {done}");
+    let list = ok(&app, &admin, "card_list", json!({ "space": "jardin" })).await;
+    assert_eq!(list["cards"].as_array().map(Vec::len), Some(1), "{list}");
+}
+
+#[tokio::test]
+async fn a_rhythm_the_server_does_not_know_is_refused() {
+    let (app, _path, admin) = setup().await;
+    refused(
+        &app,
+        &admin,
+        "card_add",
+        json!({ "space": "jardin", "title": "Chaque heure", "repeat": "hour" }),
+        "repeat",
+    )
+    .await;
+}
+
+#[tokio::test]
+async fn a_monthly_task_comes_back_on_the_same_day_next_month() {
+    let (app, _path, admin) = setup().await;
+    let today = arcula_server::civil::paris_today(arcula_core::now());
+    // Le 15 du mois prochain, pour ne pas dépendre de la longueur du mois en cours.
+    let (year, month, _) = arcula_server::civil::civil_from_days(today);
+    let (year, month) = if month == 12 { (year + 1, 1) } else { (year, month + 1) };
+    let due = arcula_server::civil::format_date(arcula_server::civil::days_from_civil(year, month, 15));
+    let added = ok(
+        &app,
+        &admin,
+        "card_add",
+        json!({ "space": "atelier", "title": "Ranger l'établi", "due": due, "repeat": "month" }),
+    )
+    .await;
+    let id = added["ids"][0].as_str().unwrap().to_string();
+    let done = ok(&app, &admin, "card_move", json!({ "id": id, "to": "fait", "result": "Rangé" })).await;
+    let (next_year, next_month) = if month == 12 { (year + 1, 1) } else { (year, month + 1) };
+    let expected = arcula_server::civil::format_date(arcula_server::civil::days_from_civil(next_year, next_month, 15));
+    assert_eq!(done["repeats"]["due"], expected, "{done}");
+}

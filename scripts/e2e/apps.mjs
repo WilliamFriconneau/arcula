@@ -484,7 +484,7 @@ try {
   await app.getByRole("button", { name: "Télécharger : releve-demo.csv" }).click();
   assert.equal((await download).suggestedFilename(), "releve-demo.csv");
   await app.locator("#pick").setInputFiles({ name: "piege.app.html", mimeType: "text/html", buffer: Buffer.from("<script></script>") });
-  await app.getByRole("status").filter({ hasText: "Rien n'a été enregistré" }).waitFor();
+  await app.getByRole("status").filter({ hasText: "Ce type de fichier n'est pas accepté" }).waitFor();
   await page.goto(`${url}/app/bases`);
   await page.getByRole("link", { name: /^Objectifs\b/ }).click();
   await app.getByRole("combobox", { name: "Importer un fichier déposé" }).selectOption({ label: "releve-demo.csv" });

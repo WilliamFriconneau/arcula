@@ -21,8 +21,13 @@ const MAX_BYTES: u64 = 1024 * 1024;
 const MAX_UPLOAD: usize = 8_000_000;
 /// Corps d'une requête de page : un fichier de 8 Mo en base64, et son enveloppe.
 pub const MAX_BODY: usize = 12_000_000;
+/// Refus d'un dépôt, traduits pour la personne ; le nom du fichier reste au journal.
+const REFUSED_TOO_BIG: &str = "refus:depot-trop-gros";
+const REFUSED_KIND: &str = "refus:genre-refuse";
 const FILE_KINDS: &[&str] = &["pdf", "csv", "tsv", "txt", "ofx", "qif", "png", "jpg", "jpeg", "webp", "heic", "xlsx", "ods", "json"];
 const FILES: &str = include_str!("files.html");
+/// The viewer of one STL part: part of the page, so it calls nothing outside Scribe.
+const STL_SCRIPT: &str = concat!("<script>", include_str!("stl_view.js"), "</script>");
 
 /// Marque une réponse qui garde sa propre politique de sécurité (contenu isolé).
 #[derive(Clone, Copy)]
@@ -206,7 +211,15 @@ fn answer(language: Language, done: Result<Value, String>) -> Response {
         Ok(done) => Json(done).into_response(),
         Err(detail) => {
             eprintln!("arcula: page, opération refusée : {detail}");
-            let error = language.text(i18n::TABLE_SAVE_FAILED);
+            // Un dépôt refusé dit pourquoi : le fichier est trop gros, ou son genre n'est pas
+            // accepté. Le détail technique (le nom du fichier) reste au journal.
+            let error = if detail.starts_with(REFUSED_TOO_BIG) {
+                language.text(i18n::FILE_TOO_BIG)
+            } else if detail.starts_with(REFUSED_KIND) {
+                language.text(i18n::FILE_KIND_REFUSED)
+            } else {
+                language.text(i18n::TABLE_SAVE_FAILED)
+            };
             (StatusCode::BAD_REQUEST, Json(json!({ "error": error }))).into_response()
         }
     }
@@ -332,6 +345,20 @@ fn inline_image(extension: &str) -> Option<&'static str> {
 const TEXT_PREVIEW: u64 = 200_000;
 const TEXT_LINES: usize = 200;
 
+/// Largest report opened in place: above it the original stays whole and downloadable.
+pub const REPORT_MAX: u64 = 20 * 1024 * 1024;
+
+/// An HTML file by its name, whether or not it is an application page.
+fn is_html_name(name: &str) -> bool {
+    let lower = name.to_ascii_lowercase();
+    lower.ends_with(".html") || lower.ends_with(".htm")
+}
+
+/// A report: an HTML file that is not an application page, under the limit.
+pub fn is_report(name: &str, size: u64) -> bool {
+    is_html_name(name) && !name.to_ascii_lowercase().ends_with(SUFFIX) && size <= REPORT_MAX
+}
+
 const FILE_CSS: &str = r#"<style>
   .fx-back { display: inline-flex; align-items: center; min-height: 44px; }
   .fx h1 { overflow-wrap: anywhere; margin: .2rem 0; }
@@ -339,9 +366,28 @@ const FILE_CSS: &str = r#"<style>
   .fx-view img { display: block; max-width: 100%; max-height: 70vh; height: auto; width: auto; }
   .fx-view pre { width: 100%; max-height: 70vh; overflow: auto; margin: 0; white-space: pre-wrap; overflow-wrap: anywhere; }
   .fx-view p { margin: 2rem 0; color: var(--muted); text-align: center; }
+  .fx-view.fx-report { display: block; padding: 0; overflow: hidden; }
+  .fx-report iframe { display: block; width: 100%; height: clamp(20rem, 45vh, 30rem); margin: 0; border: 0; background: var(--surface); }
   .fx-acts { display: flex; flex-wrap: wrap; gap: .6rem; align-items: center; }
   .fx-acts .btn, .fx-acts button { min-height: 44px; margin: 0; display: inline-flex; align-items: center; }
   .fx-acts form { margin: 0; }
+  .fx-view.fx-3d { display: block; padding: 0; overflow: hidden; --part: #8c7fc4; }
+  @media (prefers-color-scheme: dark) { .fx-view.fx-3d { --part: #b7a6ee; } }
+  .fx-3d [hidden], .fx-3d [data-state][hidden] { display: none; }
+  .fx-3d canvas { display: block; width: 100%; height: min(56vh, 30rem); min-height: 16rem; touch-action: none; cursor: grab; }
+  .fx-3d canvas:focus-visible { outline: 2px solid var(--accent); outline-offset: -3px; }
+  .fx-3d [data-state], .fx-3d noscript p { display: flex; flex-direction: column; align-items: center; justify-content: center; gap: .6rem; min-height: min(56vh, 30rem); margin: 0; padding: 1.25rem; text-align: center; }
+  .fx-3d [data-state] p { margin: 0; max-width: 28rem; }
+  .fx-3d progress { appearance: none; -webkit-appearance: none; width: min(14rem, 100%); height: .5rem; border: 0; border-radius: 999px; overflow: hidden; background: color-mix(in srgb, var(--accent) 22%, transparent); }
+  .fx-3d progress::-webkit-progress-bar { background: transparent; }
+  .fx-3d progress::-webkit-progress-value { background: var(--accent); }
+  .fx-3d progress::-moz-progress-bar { background: var(--accent); }
+  .fx-tools { display: flex; flex-wrap: wrap; gap: .5rem; align-items: center; padding: .6rem; border-top: 1px solid var(--line); }
+  .fx-tools button { min-width: 44px; min-height: 44px; margin: 0; }
+  .fx-tools span { margin-left: auto; color: var(--muted); font-size: .875rem; }
+  .fx-view.fx-3d.fx-full { position: fixed; inset: 0; z-index: 1000; max-width: none; margin: 0; border: 0; border-radius: 0; }
+  .fx-full [data-stl] { display: flex; flex-direction: column; height: 100%; padding-bottom: env(safe-area-inset-bottom); box-sizing: border-box; }
+  .fx-full canvas { flex: 1; height: auto; min-height: 0; }
 </style>"#;
 
 fn file_alone(app: &App, account: &str, file: &FileRecord, confirm: bool, token: &str, language: Language) -> Response {
@@ -353,7 +399,16 @@ fn file_alone(app: &App, account: &str, file: &FileRecord, confirm: bool, token:
     let id = crate::ui::enc(&file.id);
     let extension = extension_of(&file.name);
     let name = escape(&file.name);
-    let preview = if inline_image(&extension).is_some() {
+    let solid = extension == "STL";
+    let report = is_report(&file.name, file.size);
+    let preview = if solid {
+        stl_view(&format!("{base}/telecharger?fichier={id}"), file.size, language)
+    } else if report {
+        // Cadre isolé, sans pont : ni cookie, ni donnée de Scribe, ni réseau.
+        format!(
+            "<iframe class=\"fx-report\" title=\"{name}\" sandbox=\"allow-scripts\" referrerpolicy=\"no-referrer\" loading=\"lazy\" src=\"{base}/rapport?fichier={id}\"></iframe>"
+        )
+    } else if inline_image(&extension).is_some() {
         format!("<img src=\"{base}/telecharger?fichier={id}&amp;voir=1\" alt=\"{name}\">")
     } else if let Some(picture) = crate::derive::picture(file, &extension) {
         picture
@@ -366,6 +421,14 @@ fn file_alone(app: &App, account: &str, file: &FileRecord, confirm: bool, token:
         let text = String::from_utf8_lossy(&text);
         let lines: Vec<&str> = text.lines().take(TEXT_LINES).collect();
         format!("<pre>{}</pre>", escape(&lines.join("\n")))
+    } else if is_html_name(&file.name) {
+        format!(
+            "<p>{}</p>",
+            say(
+                "Rapport trop lourd pour l’aperçu (20 Mo au plus)\u{a0}: téléchargez-le.",
+                "Report too large for the preview (20 MB at most): download it.",
+            )
+        )
     } else {
         format!("<p>{}</p>", say("Pas d’aperçu pour ce type\u{a0}: téléchargez-le.", "No preview for this type: download it."))
     };
@@ -390,16 +453,63 @@ fn file_alone(app: &App, account: &str, file: &FileRecord, confirm: bool, token:
         )
     };
     let body = format!(
-        "{FILE_CSS}<div class=\"fx\"><a class=\"fx-back\" href=\"/app/explorer/{}\">‹ {}</a><h1>{name}</h1><p class=\"muted\">{} · {} · {}</p><div class=\"fx-view\">{preview}</div>{actions}</div>",
+        "{FILE_CSS}<div class=\"fx\"><a class=\"fx-back\" href=\"/app/explorer/{}\">‹ {}</a><h1>{name}</h1><p class=\"muted\">{} · {} · {}</p><div class=\"fx-view{}\">{preview}</div>{actions}</div>{}",
         crate::ui::enc(&file.space),
         escape(language.text(i18n::EXPLORER)),
         escape(&crate::words::label(&file.space)),
         crate::explorer::bytes_label(file.size, language),
         crate::site::page_date(file.created_at, language),
+        if solid { " fx-3d" } else if report { " fx-report" } else { "" },
+        if solid { STL_SCRIPT } else { "" },
     );
     let mut response = crate::site::localized_page(language, &file.name, &body, true);
     response.headers_mut().insert(header::CACHE_CONTROL, header::HeaderValue::from_static("no-store"));
     response
+}
+
+/// The frame of the 3D view: every sentence is written here, the script only chooses which to show.
+fn stl_view(source: &str, size: u64, language: Language) -> String {
+    let say = |french: &'static str, english: &'static str| match language {
+        Language::French => french,
+        Language::English => english,
+    };
+    // Le nombre et son unité restent sur la même ligne.
+    let weight = crate::explorer::bytes_label(size, language).replace(' ', "\u{a0}");
+    format!(
+        concat!(
+            "<div data-stl=\"{source}\" data-size=\"{size}\">",
+            "<div data-state=\"loading\" role=\"status\" hidden><p><strong>{opening}</strong></p><progress max=\"1\" value=\"0\" aria-label=\"{opening}\"></progress><p class=\"muted fx-amount\"></p></div>",
+            "<div data-state=\"large\" hidden><p><strong>{large}</strong></p><p>{slow}</p><button type=\"button\" class=\"secondary\" data-anyway>{anyway}</button></div>",
+            "<div data-state=\"unreadable\" role=\"alert\" hidden><p><strong>{cannot}</strong></p><p>{broken}</p></div>",
+            "<div data-state=\"network\" role=\"alert\" hidden><p><strong>{cannot}</strong></p><p>{lost}</p><button type=\"button\" class=\"secondary\" data-again>{again}</button></div>",
+            "<div data-state=\"webgl\" role=\"alert\" hidden><p><strong>{cannot}</strong></p><p>{nowebgl}</p></div>",
+            "<canvas tabindex=\"0\" role=\"img\" aria-label=\"{label}\" hidden></canvas>",
+            "<div class=\"fx-tools\" hidden><button type=\"button\" class=\"secondary\" data-act=\"-\" aria-label=\"{out}\">−</button><button type=\"button\" class=\"secondary\" data-act=\"+\" aria-label=\"{closer}\">+</button><button type=\"button\" class=\"secondary\" data-act=\"reset\">{reset}</button><button type=\"button\" class=\"secondary\" data-full=\"{full}\" data-leave=\"{leave}\">{full}</button><span>{drag}</span></div>",
+            "<noscript><p>{noscript}</p></noscript></div>",
+        ),
+        source = source,
+        size = size,
+        opening = say("Ouverture de la pièce…", "Opening the part…"),
+        large = match language {
+            Language::French => format!("Grosse pièce\u{a0}: {weight}."),
+            Language::English => format!("Large part: {weight}."),
+        },
+        slow = say("L’afficher peut ralentir cet appareil et consommer des données.", "Showing it may slow this device down and use data."),
+        anyway = say("Afficher quand même", "Show it anyway"),
+        cannot = say("Impossible d’afficher cette pièce.", "This part cannot be shown."),
+        broken = say("Le fichier semble abîmé ou incomplet. Il n’a pas été modifié\u{a0}: vous pouvez le télécharger.", "The file looks damaged or incomplete. It was not changed: you can download it."),
+        lost = say("Le chargement s’est interrompu.", "Loading stopped before the end."),
+        again = say("Réessayer", "Try again"),
+        nowebgl = say("Ce navigateur ne sait pas dessiner en 3D. Téléchargez le fichier.", "This browser cannot draw in 3D. Download the file."),
+        label = say("Pièce en 3D. Flèches pour tourner, plus et moins pour zoomer.", "3D part. Arrow keys to turn, plus and minus to zoom."),
+        out = say("Éloigner", "Zoom out"),
+        closer = say("Rapprocher", "Zoom in"),
+        reset = say("Recentrer", "Reset view"),
+        drag = say("Glisser pour tourner", "Drag to turn"),
+        full = say("Plein écran", "Full screen"),
+        leave = say("Quitter le plein écran", "Exit full screen"),
+        noscript = say("Pas d’aperçu 3D sans JavaScript\u{a0}: téléchargez le fichier.", "No 3D preview without JavaScript: download the file."),
+    )
 }
 
 /// The file itself: saved as a download, or shown in place for the few image types.
@@ -436,6 +546,30 @@ pub async fn files_download(
 }
 
 /// Removal asked from the page of one file, after its confirmation.
+/// Le rapport lui-même : les octets d'origine, servis isolés (ni réseau, ni pont, ni cookie).
+pub async fn files_report(
+    State(app): State<App>,
+    headers: HeaderMap,
+    Path(space): Path<String>,
+    axum::extract::Query(wanted): axum::extract::Query<std::collections::HashMap<String, String>>,
+) -> Response {
+    let Some(account) = current_account(&app, &headers) else {
+        return Redirect::to("/").into_response();
+    };
+    let Some(file) = wanted.get("fichier").and_then(|id| one_file(&app, &account, &space, id)) else {
+        return not_found();
+    };
+    if !is_report(&file.name, file.size) {
+        return not_found();
+    }
+    let Ok(bytes) = crate::files::read_blob(&app, &account, &file.sha256) else { return not_found() };
+    let Ok(html) = String::from_utf8(bytes) else { return not_found() };
+    let mut response = isolated(html);
+    response.headers_mut().insert(header::X_CONTENT_TYPE_OPTIONS, header::HeaderValue::from_static("nosniff"));
+    response.headers_mut().insert(header::CONTENT_DISPOSITION, header::HeaderValue::from_static("inline"));
+    response
+}
+
 pub async fn files_remove(
     State(app): State<App>,
     headers: HeaderMap,
@@ -694,10 +828,10 @@ fn operate(app: &App, auth: &KeyAuth, space: &str, op: &str, args: &Value) -> Re
             let kind = name.rsplit_once('.').map(|(_, ext)| ext.to_ascii_lowercase()).unwrap_or_default();
             // Une page applicative (.html) ne se dépose jamais par ici : elle s'exécuterait.
             if !FILE_KINDS.contains(&kind.as_str()) {
-                return Err("Ce type de fichier n'est pas accepté.".to_string());
+                return Err(format!("{REFUSED_KIND} ({name})"));
             }
             if text("base64").len() > MAX_UPLOAD / 3 * 4 + 4 {
-                return Err("Fichier trop gros (8 Mo au maximum).".to_string());
+                return Err(format!("{REFUSED_TOO_BIG} ({name})"));
             }
             run("file_put", json!({ "space": space, "name": name, "mime": text("mime"), "base64": text("base64"), "if_absent": true }))
         }

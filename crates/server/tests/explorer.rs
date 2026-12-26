@@ -138,3 +138,108 @@ async fn a_folder_shows_everything_it_holds_and_nothing_of_others() {
     let (status, _) = page(&app, "", "/app/explorer/chalet").await;
     assert_eq!(status, StatusCode::SEE_OTHER);
 }
+
+#[tokio::test]
+async fn an_stl_part_opens_in_a_viewer_served_by_scribe_and_stays_intact() {
+    let (dir, guard) = scratch::scratch();
+    let path = dir.join("arcula.db");
+    let store = arcula_core::Store::open(&path).unwrap();
+    store.create_account("alice", None).unwrap();
+    store.set_setting("storage", "sqlite").unwrap();
+    let alice = format!("arcula_session={}; arcula_csrf=c", store.create_session("alice", 3600).unwrap());
+    let (key, _) = store.create_key_full("alice", "poste", "admin", None, None).unwrap();
+    let app = scratch::keep(arcula_server::router_at(store, true, path.clone()), guard);
+    ok(&app, &key, "space_create", json!({ "name": "bench", "label": "Bench" })).await;
+    let part = "solid cale\nfacet normal 0 0 1\nouter loop\nvertex 0 0 0\nvertex 1 0 0\nvertex 0 1 0\nendloop\nendfacet\nendsolid cale\n";
+    let code = base64::engine::general_purpose::STANDARD.encode(part);
+    let file = ok(&app, &key, "file_put", json!({ "space": "bench", "name": "cale.STL", "mime": "model/stl", "base64": code })).await;
+    let id = file["id"].as_str().or_else(|| file["ids"][0].as_str()).unwrap_or_else(|| panic!("{file}"));
+
+    let request = Request::get(format!("/app/files/bench?fichier={id}"))
+        .header("cookie", &alice)
+        .header("accept-language", "fr-FR")
+        .body(Body::empty())
+        .unwrap();
+    let response = app.clone().oneshot(request).await.unwrap();
+    let policy = response.headers()["content-security-policy"].to_str().unwrap().to_string();
+    let body = String::from_utf8(response.into_body().collect().await.unwrap().to_bytes().to_vec()).unwrap();
+    let source = format!("data-stl=\"/app/files/bench/telecharger?fichier={id}\"");
+    assert_eq!(body.matches(&source).count(), 1, "one file per view: {body}");
+    assert_eq!(body.matches("data-stl=").count(), 1, "{body}");
+    // The viewer carries the nonce of the page, and the page may only call Scribe.
+    let nonce = policy.split("'nonce-").nth(1).unwrap().split('\'').next().unwrap();
+    assert!(body.contains(&format!("<script nonce=\"{nonce}\">// Visionneuse STL")), "{body}");
+    assert!(policy.contains("default-src 'none'") && policy.contains("connect-src 'self'"), "{policy}");
+    let script = body.split("// Visionneuse STL").nth(1).unwrap().split("</script>").next().unwrap();
+    assert!(!script.contains("//cdn") && !script.contains("http") && !script.contains("import"), "no other site");
+    assert!(body.contains("Télécharger") && !body.contains("Pas d’aperçu pour ce type"), "{body}");
+    let (status, got) = page(&app, &alice, &format!("/app/files/bench/telecharger?fichier={id}")).await;
+    assert_eq!((status, got.as_str()), (StatusCode::OK, part), "the original is unchanged");
+}
+
+#[tokio::test]
+async fn an_html_report_opens_alone_without_reaching_scribe_or_the_network() {
+    let (dir, guard) = scratch::scratch();
+    let path = dir.join("arcula.db");
+    let store = arcula_core::Store::open(&path).unwrap();
+    store.create_account("alice", None).unwrap();
+    store.create_account("bruno", None).unwrap();
+    store.set_setting("storage", "sqlite").unwrap();
+    let alice = format!("arcula_session={}; arcula_csrf=c", store.create_session("alice", 3600).unwrap());
+    let bruno = format!("arcula_session={}; arcula_csrf=c", store.create_session("bruno", 3600).unwrap());
+    let (key, _) = store.create_key_full("alice", "poste", "admin", None, None).unwrap();
+    let app = scratch::keep(arcula_server::router_at(store, true, path.clone()), guard);
+    ok(&app, &key, "space_create", json!({ "name": "plans", "label": "Plans" })).await;
+    let report = "<!doctype html><title>Compte rendu</title><p>Total 42</p><script>fetch('/mcp')</script>";
+    let code = base64::engine::general_purpose::STANDARD.encode(report);
+    let file = ok(&app, &key, "file_put", json!({ "space": "plans", "name": "Compte rendu du mois.html", "mime": "text/html", "base64": code })).await;
+    let id = file["id"].as_str().or_else(|| file["ids"][0].as_str()).unwrap_or_else(|| panic!("{file}")).to_string();
+
+    // Dans le dossier, un rapport se nomme et renvoie à sa page de fichier seul.
+    let (_, folder) = page(&app, &alice, "/app/explorer/plans").await;
+    assert!(folder.contains("Rapport") && folder.contains("Compte rendu du mois.html"), "{folder}");
+    let (_, shown) = page(&app, &alice, &format!("/app/explorer/plans?sel=f:{id}")).await;
+    assert!(shown.contains("class=\"xp-panel\"") && shown.contains(&format!("href=\"/app/files/plans?fichier={id}\"")), "{shown}");
+
+    // Le fichier s'ouvre seul, dans un cadre isolé : aucun pont vers Scribe.
+    let (status, body) = page(&app, &alice, &format!("/app/files/plans?fichier={id}")).await;
+    assert_eq!(status, StatusCode::OK);
+    assert!(body.contains(&format!("src=\"/app/files/plans/rapport?fichier={id}\"")), "{body}");
+    assert!(body.contains("sandbox=\"allow-scripts\"") && body.contains("referrerpolicy=\"no-referrer\""), "{body}");
+    assert!(!body.contains("data-api=") && !body.contains("arcula.call"), "aucun pont : {body}");
+
+    // Le rapport sort tel quel, sous une règle qui ne laisse sortir aucun appel.
+    let request = Request::get(format!("/app/files/plans/rapport?fichier={id}"))
+        .header("cookie", &alice)
+        .body(Body::empty())
+        .unwrap();
+    let response = app.clone().oneshot(request).await.unwrap();
+    assert_eq!(response.status(), StatusCode::OK);
+    let policy = response.headers()["content-security-policy"].to_str().unwrap().to_string();
+    assert!(policy.contains("default-src 'none'") && policy.contains("form-action 'none'"), "{policy}");
+    assert!(!policy.contains("connect-src") && !policy.contains("allow-same-origin"), "rien à joindre : {policy}");
+    assert_eq!(response.headers()["content-disposition"], "inline");
+    assert_eq!(response.headers()["x-content-type-options"], "nosniff");
+    let got = String::from_utf8(response.into_body().collect().await.unwrap().to_bytes().to_vec()).unwrap();
+    assert_eq!(got, report, "l'original n'est pas retouché");
+
+    // Un autre compte ne lit ni le rapport ni sa page.
+    let (status, _) = page(&app, &bruno, &format!("/app/files/plans/rapport?fichier={id}")).await;
+    assert_eq!(status, StatusCode::NOT_FOUND);
+    let (status, _) = page(&app, &bruno, &format!("/app/files/plans?fichier={id}")).await;
+    assert_ne!(status, StatusCode::OK);
+
+    // L'original reste téléchargeable, octet pour octet.
+    let (status, download) = page(&app, &alice, &format!("/app/files/plans/telecharger?fichier={id}")).await;
+    assert_eq!((status, download.as_str()), (StatusCode::OK, report));
+}
+
+#[test]
+fn a_report_is_html_under_the_limit_and_never_an_application_page() {
+    use arcula_server::apps::{is_report, REPORT_MAX};
+    assert!(is_report("Compte rendu du mois.html", 1));
+    assert!(is_report("BILAN.HTM", REPORT_MAX));
+    assert!(!is_report("seance.app.html", 1_000), "an application page keeps its bridge");
+    assert!(!is_report("Compte rendu du mois.html", REPORT_MAX + 1), "too large to open in place");
+    assert!(!is_report("notes.txt", 100));
+}

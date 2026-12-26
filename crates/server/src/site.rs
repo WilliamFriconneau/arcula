@@ -89,8 +89,17 @@ pub(crate) fn session_token(headers: &HeaderMap) -> Option<String> {
 
 pub(crate) fn current_account(app: &App, headers: &HeaderMap) -> Option<String> {
     let token = session_token(headers)?;
-    let store = app.store.read();
-    store.account_for_session(&token).ok().flatten()
+    let account = {
+        let store = app.store.read();
+        store.account_for_session(&token).ok().flatten()?
+    };
+    // Une visite dit que cette session sert encore, et quel appareil l'a ouverte.
+    // Si l'écrivain est occupé, la visite suivante suffira : jamais d'attente ici.
+    if let Ok(store) = app.store.try_lock() {
+        let agent = headers.get(header::USER_AGENT).and_then(|value| value.to_str().ok());
+        let _ = store.touch_session(&token, arcula_core::now(), agent);
+    }
+    Some(account)
 }
 
 /// A page opened without a session answers with a plain redirect to the sign-in
@@ -553,6 +562,16 @@ const SHELL_CSS: &str = r#"
   .top .bar { display: flex; align-items: center; gap: 1.25rem; max-width: 76rem; margin: 0 auto; padding: 0 1.25rem; height: 3.5rem; }
   .brand { display: inline-flex; align-items: center; gap: .5rem; font-weight: 650; font-size: 1.05rem; letter-spacing: -.01em; text-decoration: none; color: var(--ink); flex: none; }
   .brand .logo { width: 1.8rem; height: 1.8rem; image-rendering: pixelated; }
+  /* Le choix entre les vues d un projet : des pastilles entieres qui passent a la ligne
+     plutot que des mots coupes, sur toutes les pages qui l affichent. */
+  .cm-switch { display: inline-flex; flex-wrap: wrap; max-width: 100%; border: 1px solid var(--line); border-radius: 999px; overflow: hidden; }
+  .cm-switch a { display: inline-flex; align-items: center; min-height: 42px; padding: 0 .8rem; font-size: .95rem; color: var(--ink); text-decoration: none; white-space: nowrap; flex: none; }
+  .cm-switch a[aria-current] { background: var(--md-secondary-container); color: var(--md-on-primary-container); box-shadow: inset 0 0 0 1px var(--line-strong); }
+  /* Au bord du selecteur, l'onglet reprend l'arrondi du cadre : sinon son contour,
+     reste rectangulaire, disparait dans la courbe. */
+  .cm-switch a:first-child { border-top-left-radius: 999px; border-bottom-left-radius: 999px; }
+  .cm-switch a:last-child { border-top-right-radius: 999px; border-bottom-right-radius: 999px; }
+  @media (max-width: 420px) { .cm-switch a { padding: 0 .5rem; font-size: .9rem; } }
   nav.tabs { display: flex; align-items: stretch; gap: .25rem; height: 100%; flex: 1 0 auto; min-width: 0; }
   nav.tabs a { position: relative; display: inline-flex; align-items: center; gap: .45rem; padding: 0 .7rem; text-decoration: none; font-weight: 550; font-size: .94rem; color: var(--muted); white-space: nowrap; }
   nav.tabs a .ic { width: 1.05rem; height: 1.05rem; }
@@ -593,8 +612,9 @@ const SHELL_CSS: &str = r#"
     .brand span { display: none; }
     .find { flex: 1 1 auto; }
     .find input, .acct-menu a, .acct-out { min-height: 2.75rem; }
-    nav.tabs { position: fixed; left: 0; right: 0; bottom: 0; height: auto; z-index: 20; justify-content: space-around; gap: 0; padding: .3rem .25rem calc(.3rem + env(safe-area-inset-bottom)); background: var(--glass); -webkit-backdrop-filter: saturate(180%) blur(16px); backdrop-filter: saturate(180%) blur(16px); border-top: 1px solid var(--line); }
-    nav.tabs a { flex: 1 1 0; flex-direction: column; gap: .15rem; padding: .25rem 0; min-height: 3rem; font-size: .68rem; font-weight: 550; justify-content: center; }
+    nav.tabs { position: fixed; left: 0; right: 0; bottom: 0; height: auto; z-index: 20; justify-content: space-around; gap: 0; padding: .3rem .45rem calc(.3rem + env(safe-area-inset-bottom)); background: var(--glass); -webkit-backdrop-filter: saturate(180%) blur(16px); backdrop-filter: saturate(180%) blur(16px); border-top: 1px solid var(--line); }
+    nav.tabs { flex-wrap: wrap; }
+    nav.tabs a { flex: 1 1 auto; flex-direction: column; gap: .15rem; padding: .25rem .35rem; min-height: 3rem; font-size: .68rem; font-weight: 550; justify-content: center; text-align: center; line-height: 1.15; white-space: nowrap; overflow-wrap: normal; }
     nav.tabs a .ic { width: 1.45rem; height: 1.45rem; stroke-width: 1.9; }
     nav.tabs a[aria-current="page"] { color: var(--accent); }
     nav.tabs a[aria-current="page"]::after { display: none; }
@@ -1432,6 +1452,15 @@ pub(crate) fn csrf_ok(headers: &HeaderMap, field: &str) -> bool {
     !cookie.is_empty() && !field.is_empty() && cookie == field
 }
 
+/// CSRF token, and no post from another origin: a neighbouring subdomain can plant the cookie
+/// of the double submit, it cannot change what the browser says about where the form is.
+fn own_form(headers: &HeaderMap, field: &str) -> bool {
+    let elsewhere = headers
+        .get("sec-fetch-site")
+        .is_some_and(|value| value != "same-origin" && value != "none");
+    !elsewhere && csrf_ok(headers, field)
+}
+
 pub(crate) fn attach_session(app: &App, response: Response, token: &str) -> Response {
     attach_session_with_csrf(app, response, token, &uuid::Uuid::new_v4().simple().to_string())
 }
@@ -1617,7 +1646,17 @@ pub async fn login_recovery(
             Ok(store) => store,
             Err(_) => return localized_unavailable(language),
         };
-        let hashes = store.recovery_code_hashes(&account).unwrap_or_default();
+        // Un code plus vieux que la durée de vie n'ouvre plus rien : le réglage
+        // `recovery_code_ttl` (secondes) la raccourcit pour les essais, sans toucher au défaut.
+        let ttl = store
+            .setting("recovery_code_ttl")
+            .ok()
+            .flatten()
+            .and_then(|value| value.trim().parse::<i64>().ok())
+            .unwrap_or(arcula_core::RECOVERY_CODE_TTL);
+        let hashes = store
+            .recovery_code_hashes_younger_than(&account, ttl)
+            .unwrap_or_default();
         let mut matched = None;
         for hash in hashes {
             if verify_password(&code, &hash)
@@ -1923,10 +1962,19 @@ pub async fn logout(State(app): State<App>, headers: HeaderMap) -> Response {
     response
 }
 
-fn when(timestamp: i64) -> String {
-    chrono::DateTime::from_timestamp(timestamp, 0)
-        .map(|at| at.with_timezone(&chrono::Local).format("%d/%m/%Y %H:%M").to_string())
-        .unwrap_or_default()
+/// Le jour et l'heure d'un changement, dans la langue de la page : « 25 déc. 2026 08:47 ».
+fn when(timestamp: i64, language: Language) -> String {
+    use chrono::Datelike as _;
+    let Some(at) = chrono::DateTime::from_timestamp(timestamp, 0).map(|at| at.with_timezone(&chrono::Local)) else {
+        return String::new();
+    };
+    let months = match language {
+        Language::French => {
+            ["janv.", "févr.", "mars", "avr.", "mai", "juin", "juil.", "août", "sept.", "oct.", "nov.", "déc."]
+        }
+        Language::English => ["Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec"],
+    };
+    format!("{} {} {} {}", at.day(), months[(at.month() - 1) as usize], at.year(), at.format("%H:%M"))
 }
 
 fn is_live(note: &arcula_core::Note) -> bool {
@@ -2173,8 +2221,8 @@ fn note_link(note: &arcula_core::Note) -> String {
     )
 }
 
-fn note_item(note: &arcula_core::Note) -> String {
-    let mut line = when(note.updated_at);
+fn note_item(note: &arcula_core::Note, language: Language) -> String {
+    let mut line = when(note.updated_at, language);
     if !note.tags.is_empty() {
         line = format!("{} · {}", line, note.tags.join(" · "));
     }
@@ -2841,6 +2889,208 @@ pub async fn new_note_save(
     .into_response()
 }
 
+/// « Mes appareils » : les sessions ouvertes du compte, groupées par appareil puis
+/// par jour de connexion. Chaque ligne peut être fermée, la sienne comprise.
+pub async fn devices_page(State(app): State<App>, headers: HeaderMap) -> Response {
+    let Some(account) = current_account(&app, &headers) else {
+        return Redirect::to("/").into_response();
+    };
+    let language = Language::negotiate(&headers);
+    let session = session_token(&headers).unwrap_or_default();
+    let fingerprint = {
+        // La même empreinte que la page emploie pour désigner une session.
+        use sha2::Digest;
+        let digest = sha2::Sha256::digest(session.as_bytes());
+        let mut text = String::new();
+        for byte in &digest[..8] {
+            text.push_str(&format!("{byte:02x}"));
+        }
+        text
+    };
+    let sessions = app
+        .store
+        .read()
+        .sessions_of(&account, arcula_core::now())
+        .unwrap_or_default();
+    let closed = headers
+        .get(header::COOKIE)
+        .and_then(|value| value.to_str().ok())
+        .map(|cookies| cookies.split(';').any(|part| part.trim() == format!("{FLASH_COOKIE}=device-closed")))
+        .unwrap_or(false);
+    let mut body = format!("<h1>{}</h1>", language.text(i18n::ACCOUNT_DEVICES));
+    if closed {
+        body.push_str(&format!("<p class=\"ok\">{}</p>", language.text(i18n::DEVICES_CLOSED)));
+    }
+    body.push_str(&format!("<p class=\"lead\">{}</p>", language.text(i18n::DEVICES_INTRO)));
+    if sessions.is_empty() {
+        body.push_str(&format!("<p>{}</p>", language.text(i18n::DEVICES_NONE)));
+    }
+    // Groupes : l'appareil d'abord, puis le jour de la connexion, sinon cent
+    // cinquante lignes d'un bloc ne se lisent pas.
+    let mut devices: Vec<String> = Vec::new();
+    let mut days: std::collections::BTreeMap<String, Vec<String>> = std::collections::BTreeMap::new();
+    let mut rows: std::collections::BTreeMap<(String, String), Vec<&arcula_core::SessionInfo>> =
+        std::collections::BTreeMap::new();
+    for info in &sessions {
+        let device = info
+            .agent
+            .clone()
+            .map(|agent| device_label(&agent))
+            .unwrap_or_else(|| language.text(i18n::DEVICES_UNKNOWN).to_string());
+        let day = date_fr(info.created_at);
+        if !devices.contains(&device) {
+            devices.push(device.clone());
+        }
+        let list = days.entry(device.clone()).or_default();
+        if !list.contains(&day) {
+            list.push(day.clone());
+        }
+        rows.entry((device, day)).or_default().push(info);
+    }
+    for device in devices {
+        body.push_str(&format!("<section class=\"card\"><h2>{}</h2>", escape(&device)));
+        for day in days.get(&device).cloned().unwrap_or_default() {
+            let Some(group) = rows.get(&(device.clone(), day.clone())) else { continue };
+            body.push_str(&format!("<h3>{}</h3><ul class=\"accesses\">", escape(&day)));
+            for info in group {
+                let connected = language.format(
+                    i18n::DEVICES_CONNECTED,
+                    &[("date", &when(info.created_at, language))],
+                );
+                let used = match info.last_used_at {
+                    Some(at) => language.format(i18n::DEVICES_LAST_USE, &[("date", &when(at, language))]),
+                    None => language.text(i18n::DEVICES_NEVER).to_string(),
+                };
+                let mine = info.id == fingerprint;
+                let here = if mine {
+                    format!(" <span class=\"chip\">{}</span>", language.text(i18n::DEVICES_THIS))
+                } else {
+                    String::new()
+                };
+                let button = if mine {
+                    language.text(i18n::DEVICES_CLOSE_THIS).to_string()
+                } else {
+                    language.text(i18n::DEVICES_CLOSE).to_string()
+                };
+                body.push_str(&format!(
+                    r#"<li><div><strong>{connected}</strong>{here}<div>{used}</div></div><form method="post" action="/account/devices/close"><input type="hidden" name="id" value="{id}"><input type="hidden" name="csrf" value="{csrf}"><button class="{} small" type="submit">{button}</button></form></li>"#,
+                    if mine { "danger" } else { "secondary" },
+                    connected = escape(&connected),
+                    here = here,
+                    used = escape(&used),
+                    id = escape(&info.id),
+                    csrf = escape(&csrf_token(&headers)),
+                    button = escape(&button),
+                ));
+            }
+            body.push_str("</ul>");
+        }
+        body.push_str("</section>");
+    }
+    let mut response = memory_page(language, language.text(i18n::ACCOUNT_DEVICES), &body);
+    if closed {
+        if let Ok(value) = header::HeaderValue::from_str(&format!(
+            "{FLASH_COOKIE}=; HttpOnly; SameSite=Strict; Path=/account/devices; Max-Age=0"
+        )) {
+            response.headers_mut().append(header::SET_COOKIE, value);
+        }
+    }
+    response
+}
+
+/// Un libellé court et lisible à partir de l'en-tête d'un navigateur.
+fn device_label(agent: &str) -> String {
+    let agent = agent.to_ascii_lowercase();
+    let system = if agent.contains("iphone") {
+        "iPhone"
+    } else if agent.contains("ipad") {
+        "iPad"
+    } else if agent.contains("android") {
+        "Android"
+    } else if agent.contains("mac os") || agent.contains("macintosh") {
+        "Mac"
+    } else if agent.contains("windows") {
+        "Windows"
+    } else if agent.contains("linux") {
+        "Linux"
+    } else {
+        return agent[..agent.len().min(60)].to_string();
+    };
+    let browser = if agent.contains("edg/") {
+        "Edge"
+    } else if agent.contains("firefox") {
+        "Firefox"
+    } else if agent.contains("chrome") || agent.contains("crios") {
+        "Chrome"
+    } else if agent.contains("safari") {
+        "Safari"
+    } else {
+        ""
+    };
+    if browser.is_empty() {
+        system.to_string()
+    } else {
+        format!("{system} · {browser}")
+    }
+}
+
+#[derive(serde::Deserialize)]
+pub struct DeviceCloseForm {
+    pub id: String,
+    #[serde(default)]
+    pub csrf: String,
+}
+
+/// Ferme une session du compte : la sienne, ou une autre. Aucun mot de passe n'est
+/// demandé, et la fermeture prend effet tout de suite.
+pub async fn devices_close(
+    State(app): State<App>,
+    headers: HeaderMap,
+    Form(form): Form<DeviceCloseForm>,
+) -> Response {
+    let Some(account) = current_account(&app, &headers) else {
+        return Redirect::to("/").into_response();
+    };
+    if !csrf_ok(&headers, &form.csrf) {
+        return bad_request("Votre page a expiré : rechargez « Mes appareils » et recommencez.");
+    }
+    let mine = session_token(&headers)
+        .map(|token| {
+            if token.is_empty() {
+                return false;
+            }
+            {
+                let store = match app.store.lock() {
+                    Ok(store) => store,
+                    Err(_) => return false,
+                };
+                store.account_for_session(&token).ok().flatten().as_deref() == Some(account.as_str())
+            }
+        })
+        .unwrap_or(false);
+    let closed = match app.store.lock() {
+        Ok(store) => store.close_session(&account, &form.id).unwrap_or(false),
+        Err(_) => false,
+    };
+    if closed && mine {
+        // Sa propre session vient de tomber : on le dit sur la page d'accueil.
+        let mut response = Redirect::to("/").into_response();
+        for cookie in [
+            format!("{SESSION_COOKIE}=; HttpOnly; SameSite=Lax; Path=/; Max-Age=0"),
+            format!("{CSRF_COOKIE}=; SameSite=Lax; Path=/; Max-Age=0"),
+        ] {
+            if let Ok(value) = header::HeaderValue::from_str(&cookie) {
+                response.headers_mut().append(header::SET_COOKIE, value);
+            }
+        }
+        return response;
+    }
+    if closed {
+        return flash_to(&app, "device-closed", "/account/devices");
+    }
+    bad_request("Cette session n'existe plus.")
+}
+
 pub async fn account_page(
     State(app): State<App>,
     headers: HeaderMap,
@@ -2941,6 +3191,13 @@ pub async fn account_page(
         .ok()
         .and_then(|store| store.account_identity(&account).ok().flatten())
         .is_some();
+    // « Mes appareils » : une carte, et la page qui va avec.
+    let devices_card = format!(
+        "<div class=\"card\" id=\"appareils\"><h2>{title}</h2><p>{help}</p><a class=\"btn\" href=\"/account/devices\">{link}</a></div>",
+        title = language.text(i18n::ACCOUNT_DEVICES),
+        help = language.text(i18n::DEVICES_INTRO),
+        link = language.text(i18n::DEVICES_LINK),
+    );
     let identity_card = if linked {
         let manage = crate::loculus::account_url()
             .map(|url| {
@@ -3020,6 +3277,8 @@ pub async fn account_page(
 
 {identity_card}
 
+{devices_card}
+
 {passkey_card}
 
 <div class="card" id="connexions-lien">
@@ -3082,6 +3341,7 @@ pub async fn account_page(
 }})();
 </script>"#,
         identity_card = identity_card,
+        devices_card = devices_card,
         passkey_card = passkey_card,
         recovery_card = recovery_card,
     );
@@ -4861,7 +5121,7 @@ pub async fn space_page(
     } else {
         content.push_str("<ul class=\"notes\">");
         for note in notes.iter().take(500) {
-            content.push_str(&note_item(note));
+            content.push_str(&note_item(note, language));
         }
         content.push_str("</ul>");
         if notes.len() > 500 {
@@ -4926,7 +5186,7 @@ pub async fn note_page(
         &[
             ("version", &note.version.to_string()),
             ("status", status),
-            ("date", &when(note.updated_at)),
+            ("date", &when(note.updated_at, language)),
         ],
     );
     let title = note_title(note);
@@ -4966,7 +5226,7 @@ pub async fn note_page(
                 i18n::NOTE_HISTORY_LINE,
                 &[
                     ("version", &version.version.to_string()),
-                    ("date", &when(version.at)),
+                    ("date", &when(version.at, language)),
                     ("title", &escape(&version.title)),
                 ],
             );
@@ -5055,7 +5315,7 @@ pub async fn search_page(
                     "<li>{}<span class=\"excerpt\">{} · {}</span><span class=\"excerpt\">{}</span></li>",
                     note_link(note),
                     escape(tree.label(&note.space)),
-                    when(note.updated_at),
+                    when(note.updated_at, language),
                     escape(&note_excerpt(note))
                 ));
             }
@@ -5078,7 +5338,9 @@ pub async fn search_page(
 
 fn french_date(at: i64) -> String {
     let (year, month, day) = crate::civil::civil_from_days(crate::civil::paris_today(at));
-    format!("{day:02}/{month:02}/{year}")
+    const MONTHS: [&str; 12] =
+        ["janv.", "févr.", "mars", "avr.", "mai", "juin", "juil.", "août", "sept.", "oct.", "nov.", "déc."];
+    format!("{day} {} {year}", MONTHS[(month - 1) as usize])
 }
 
 /// La même date, dans la langue de la page : « 15 janv. 2026 » ou « 15 Jan 2026 ».
@@ -5678,21 +5940,45 @@ pub struct JoinForm {
     pub account: String,
     pub password: String,
     pub confirm: String,
+    #[serde(default)]
+    pub csrf: String,
+}
+
+/// Clé du compteur d'échecs d'un lien d'invitation : le jeton lui-même n'est
+/// jamais gardé en mémoire en clair.
+fn invite_attempt_key(token: &str) -> String {
+    use sha2::Digest;
+    let digest = sha2::Sha256::digest(token.as_bytes());
+    let mut text = String::with_capacity(digest.len() * 2);
+    for byte in digest {
+        text.push_str(&format!("{byte:02x}"));
+    }
+    format!("invite:{text}")
 }
 
 pub async fn join_page(
     State(app): State<App>,
+    headers: HeaderMap,
     axum::extract::Query(params): axum::extract::Query<std::collections::HashMap<String, String>>,
 ) -> Response {
     let token = params.get("token").cloned().unwrap_or_default();
     if token.is_empty() {
         return bad_request("Lien d'invitation incomplet.");
     }
+    // Le formulaire porte son propre jeton : une page d'un autre site ne peut pas
+    // ouvrir un compte avec le lien d'invitation de quelqu'un d'autre. La première
+    // visite n'a pas encore de cookie, on en pose un et on écrit la même valeur.
+    let mut csrf = csrf_token(&headers);
+    let fresh = csrf.is_empty();
+    if fresh {
+        csrf = uuid::Uuid::new_v4().simple().to_string();
+    }
     let body = format!(
         r#"<h1>Rejoindre cette mémoire</h1>
 <p>Choisissez votre identifiant et votre mot de passe. Vos notes resteront séparées de celles des autres comptes.</p>
 <form method="post" action="/join">
   <input type="hidden" name="token" value="{token}">
+  <input type="hidden" name="csrf" value="{csrf}">
   <div class="card">
     <label for="account">Identifiant</label>
     <input type="text" id="account" name="account" required pattern="[a-z0-9][a-z0-9._&#92;-]{{1,40}}">
@@ -5703,15 +5989,24 @@ pub async fn join_page(
     <button type="submit">Créer mon compte</button>
   </div>
 </form>"#,
-        token = escape(&token)
+        token = escape(&token),
+        csrf = escape(&csrf)
     );
-    page_public("Invitation", &body).into_response()
+    let mut response = page_public("Invitation", &body).into_response();
+    if fresh {
+        response = attach_csrf(&app, response, &csrf);
+    }
+    response
 }
 
 pub async fn join_submit(
     State(app): State<App>,
+    headers: HeaderMap,
     Form(form): Form<JoinForm>,
 ) -> Response {
+    if !csrf_ok(&headers, &form.csrf) {
+        return bad_request("Votre page a expiré : rouvrez le lien d'invitation et recommencez.");
+    }
     let account = form.account.trim().to_lowercase();
     if !valid_account(&account) {
         return bad_request("Identifiant invalide.");
@@ -5719,25 +6014,41 @@ pub async fn join_submit(
     if form.password.len() < 10 || form.password != form.confirm {
         return bad_request("Mot de passe trop court ou différent de la confirmation.");
     }
+    // Un lien se devine mal, mais il ne doit pas non plus se réessayer sans fin.
+    let attempt = invite_attempt_key(form.token.trim());
+    if too_many_attempts(&app, &attempt) {
+        return too_many("Trop d'essais sur ce lien d'invitation. Réessayez dans une minute.");
+    }
     let Some(hash) = hash_password(&form.password) else {
         return unavailable();
     };
-    {
+    let refused = {
         let store = match app.store.lock() {
             Ok(store) => store,
             Err(_) => return unavailable(),
         };
-        if !store.consume_invite(&form.token, &account).unwrap_or(false) {
-            return bad_request("Invitation inconnue, déjà utilisée ou expirée.");
-        }
-        if store.create_account(&account, None).is_err() {
-            return bad_request("Cet identifiant est déjà pris.");
-        }
-        if store.set_password(&account, &hash).is_err() {
+        if !store.consume_invite(form.token.trim(), &account).unwrap_or(false) {
+            Some(bad_request("Invitation inconnue, déjà utilisée ou expirée."))
+        } else if store.create_account(&account, None).is_err() {
+            Some(bad_request("Cet identifiant est déjà pris."))
+        } else if store.set_password(&account, &hash).is_err() {
             return unavailable();
+        } else {
+            None
+        }
+    };
+    match refused {
+        Some(response) => {
+            if response.status() == StatusCode::BAD_REQUEST {
+                record_failure(&app, &attempt);
+            }
+            response
+        }
+        None => {
+            clear_failures(&app, &attempt);
+            Redirect::to("/").into_response()
         }
     }
-    Redirect::to("/").into_response()
 }
 
 pub async fn providers_page(State(app): State<App>, headers: HeaderMap) -> Response {
@@ -6858,6 +7169,25 @@ pub(crate) fn bad_request(message: &str) -> Response {
         .into_response()
 }
 
+/// Trop d'essais en peu de temps : on le dit franchement, avec le délai à attendre.
+pub(crate) fn too_many(message: &str) -> Response {
+    (
+        StatusCode::TOO_MANY_REQUESTS,
+        [(
+            header::RETRY_AFTER,
+            header::HeaderValue::from_static("60"),
+        )],
+        page(
+            "Trop d'essais",
+            &format!(
+                "<h1>Patientez un instant</h1><p>{}</p><p><a href=\"/\">Retour</a></p>",
+                escape(message)
+            ),
+        ),
+    )
+        .into_response()
+}
+
 fn localized_bad_request(language: Language, message: i18n::Label, nav: bool) -> Response {
     let body = format!(
         "<h1>{}</h1><p>{}</p><p><a href=\"/\">{}</a></p>",
@@ -7176,12 +7506,19 @@ pub async fn voice_page(State(app): State<App>, headers: HeaderMap) -> Response 
     let lang = settings.language.clone().unwrap_or_else(|| "fr".into());
     let vocab = settings.vocabulary.clone().unwrap_or_default();
     let remote_base = settings.remote_base.clone().unwrap_or_default();
-    let keys_section = voice_keys_section(&app, &account, language);
+    // A session without the CSRF cookie yet must not get a form that cannot be sent.
+    let mut csrf = csrf_token(&headers);
+    let new_csrf = csrf.is_empty();
+    if new_csrf {
+        csrf = uuid::Uuid::new_v4().simple().to_string();
+    }
+    let keys_section = voice_keys_section(&app, &account, language, &csrf);
     let body = format!(
         r#"{saved_line}
 <h1>{title}</h1>
 <p>{intro}</p>
 <form method="post" action="/voice/settings/web" class="card">
+  <input type="hidden" name="csrf" value="{csrf}">
   <label>{engine}
     <select name="engine">
       <option value="local"{engine_local}>{engine_local_label}</option>
@@ -7206,6 +7543,7 @@ pub async fn voice_page(State(app): State<App>, headers: HeaderMap) -> Response 
 <h2>{keys_heading}</h2>
 <p>{keys_intro}</p>
 <form method="post" action="/voice/keys/web" class="card">
+  <input type="hidden" name="csrf" value="{csrf}">
   <label>{key_name}
     <input name="name" placeholder="téléphone, tour de voix..." required>
   </label>
@@ -7255,8 +7593,12 @@ pub async fn voice_page(State(app): State<App>, headers: HeaderMap) -> Response 
         with_deposit = language.text(i18n::VOICE_KEY_DEPOSIT),
         with_deposit_hint = language.text(i18n::VOICE_KEY_DEPOSIT_HINT),
         keys_section = keys_section,
+        csrf = escape(&csrf),
     );
     let mut response = memory_page(language, language.text(i18n::TRANSCRIPTION), &body);
+    if new_csrf {
+        response = attach_csrf(&app, response, &csrf);
+    }
     if saved {
         if let Ok(value) = header::HeaderValue::from_str(&format!(
             "{}=; HttpOnly; SameSite=Strict; Path=/voice; Max-Age=0",
@@ -7270,7 +7612,8 @@ pub async fn voice_page(State(app): State<App>, headers: HeaderMap) -> Response 
 
 /// La section des clés de dictée du compte : liste lisible (jamais le hash),
 /// création avec durée au choix, révocation d'un clic.
-fn voice_keys_section(app: &App, account: &str, language: Language) -> String {
+fn voice_keys_section(app: &App, account: &str, language: Language, csrf: &str) -> String {
+    let csrf = escape(csrf);
     let keys = app
         .store
         .lock()
@@ -7298,7 +7641,7 @@ fn voice_keys_section(app: &App, account: &str, language: Language) -> String {
             .unwrap_or_default();
         let action = if active {
             format!(
-                r#"<form method="post" action="/voice/keys/deposit/web"><input type="hidden" name="id" value="{id}"><input type="hidden" name="deposit" value="{value}"><button class="secondary small" type="submit">{change}</button></form><form method="post" action="/voice/keys/revoke/web"><input type="hidden" name="id" value="{id}"><button class="danger small" type="submit">{revoke}</button></form>"#,
+                r#"<form method="post" action="/voice/keys/deposit/web"><input type="hidden" name="csrf" value="{csrf}"><input type="hidden" name="id" value="{id}"><input type="hidden" name="deposit" value="{value}"><button class="secondary small" type="submit">{change}</button></form><form method="post" action="/voice/keys/revoke/web"><input type="hidden" name="csrf" value="{csrf}"><input type="hidden" name="id" value="{id}"><button class="danger small" type="submit">{revoke}</button></form>"#,
                 id = key.id,
                 value = if key.deposit { "" } else { "1" },
                 change = language.text(if key.deposit { i18n::VOICE_KEY_LIMIT } else { i18n::VOICE_KEY_ALLOW }),
@@ -7353,6 +7696,8 @@ mod date_fr_tests {
 #[derive(serde::Deserialize)]
 pub struct VoiceKeyNewForm {
     #[serde(default)]
+    pub csrf: String,
+    #[serde(default)]
     pub name: String,
     #[serde(default)]
     pub days: String,
@@ -7363,11 +7708,15 @@ pub struct VoiceKeyNewForm {
 
 #[derive(serde::Deserialize)]
 pub struct VoiceKeyRevokeForm {
+    #[serde(default)]
+    pub csrf: String,
     pub id: i64,
 }
 
 #[derive(serde::Deserialize)]
 pub struct VoiceKeyDepositForm {
+    #[serde(default)]
+    pub csrf: String,
     pub id: i64,
     #[serde(default)]
     pub deposit: String,
@@ -7380,6 +7729,9 @@ pub async fn voice_key_new_web(
     headers: HeaderMap,
     form: axum::Form<VoiceKeyNewForm>,
 ) -> Response {
+    if !own_form(&headers, &form.csrf) {
+        return localized_expired(Language::negotiate(&headers), true);
+    }
     let Some(account) = current_account(&app, &headers) else {
         return Redirect::to("/").into_response();
     };
@@ -7395,7 +7747,7 @@ pub async fn voice_key_new_web(
         }
     };
     let language = Language::negotiate(&headers);
-    let keys_section = voice_keys_section(&app, &account, language);
+    let keys_section = voice_keys_section(&app, &account, language, &form.csrf);
     let title = language.text(i18n::TRANSCRIPTION);
     let body = format!(
         r#"<h1>{title}</h1>
@@ -7421,6 +7773,9 @@ pub async fn voice_key_revoke_web(
     headers: HeaderMap,
     form: axum::Form<VoiceKeyRevokeForm>,
 ) -> Response {
+    if !own_form(&headers, &form.csrf) {
+        return localized_expired(Language::negotiate(&headers), true);
+    }
     let Some(account) = current_account(&app, &headers) else {
         return Redirect::to("/").into_response();
     };
@@ -7436,6 +7791,9 @@ pub async fn voice_key_deposit_web(
     headers: HeaderMap,
     form: axum::Form<VoiceKeyDepositForm>,
 ) -> Response {
+    if !own_form(&headers, &form.csrf) {
+        return localized_expired(Language::negotiate(&headers), true);
+    }
     let Some(account) = current_account(&app, &headers) else {
         return Redirect::to("/").into_response();
     };
@@ -7447,6 +7805,8 @@ pub async fn voice_key_deposit_web(
 
 #[derive(serde::Deserialize)]
 pub struct VoiceSettingsForm {
+    #[serde(default)]
+    pub csrf: String,
     pub engine: String,
     #[serde(default)]
     pub remote_base: String,
@@ -7467,6 +7827,9 @@ pub async fn voice_save_web(
     headers: HeaderMap,
     form: axum::Form<VoiceSettingsForm>,
 ) -> Response {
+    if !own_form(&headers, &form.csrf) {
+        return localized_expired(Language::negotiate(&headers), true);
+    }
     let Some(account) = current_account(&app, &headers) else {
         return Redirect::to("/").into_response();
     };
