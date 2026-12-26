@@ -714,7 +714,7 @@ main:has(.pg){max-width:64rem}
 .verdict .read form{margin:0}.verdict .read .btn,.verdict .read button{margin:0}
 .verdict .read .soon{color:inherit;opacity:.85;margin:.35rem 0 0;flex-basis:100%}
 .verdict.ok button.secondary,.verdict.ko button.secondary{color:inherit;border-color:currentColor}
-.pg-grid{display:grid;grid-template-columns:1fr 1fr;gap:1rem;align-items:start;margin-bottom:1rem}
+.pg-grid{display:grid;grid-template-columns:1fr 1fr;gap:1rem;margin-bottom:1rem}
 .pg-card{border:1px solid var(--line);border-radius:var(--radius);padding:1rem 1.15rem;background:var(--surface);min-width:0}
 .pg-card h2{margin:0;font-size:1.05rem}
 .pg-card .hint{margin:0 0 .5rem;color:var(--muted);font-size:.9rem}
