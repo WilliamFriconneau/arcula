@@ -20,10 +20,10 @@ fn rig() -> Rig {
     let dir = tempfile::tempdir().unwrap();
     let path = dir.path().join("arcula.db");
     let store = arcula_core::Store::open(&path).unwrap();
-    store.create_account("william", None).unwrap();
-    let token = store.create_invite("william", 3600).unwrap();
+    store.create_account("alice", None).unwrap();
+    let invite = store.create_invite("alice", 3600).unwrap();
     let app = common::router(&path, store);
-    Rig { _dir: dir, app, token }
+    Rig { _dir: dir, app, token: invite }
 }
 
 fn form(pairs: &[(&str, &str)]) -> String {

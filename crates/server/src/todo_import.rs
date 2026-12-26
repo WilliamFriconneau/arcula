@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 //! Reprise d'un fichier de to-do markdown en cartes : **les lignes ouvertes seulement**.
-//! Décidé par le Chef le 25/12 : coffre neuf dédié, 21 lignes ouvertes d'Auricula en cartes,
+//! Un coffre neuf et dédié reçoit les lignes ouvertes en cartes ;
 //! les lignes déjà cochées restent dans le fichier (un tableau qui démarre avec 57 cartes
 //! « Fait » montre l'archive, pas le travail). Un fichier n'est jamais modifié : il reste la
 //! source, et l'import peut être effacé d'un bloc puisque le coffre est dédié.
@@ -30,8 +30,8 @@ impl OpenLine {
         let section = self.section.to_lowercase();
         if section.contains("attente mac") {
             (CardState::AFaire, Some("Mac"))
-        } else if section.contains("attend william") {
-            (CardState::AFaire, Some("Attend William"))
+        } else if section.contains("attend ") {
+            (CardState::AFaire, Some("Attend un accord"))
         } else if section.contains("en cours") {
             (CardState::EnCours, None)
         } else {
@@ -203,10 +203,10 @@ mod tests {
 ## En cours
 - [ ] En cours, reprise du 24/12
 
-## Attend William, ne pas y toucher
+## Attend un accord, ne pas y toucher
 - [ ] Attend un accord
 
-## ÉTAT, 25/12 (Chef)
+## État du jour
 - [ ] Une ligne dans une section inconnue
 
 > Une citation ne devient rien
@@ -238,7 +238,7 @@ mod tests {
         assert_eq!(lines[0].state(), (CardState::AFaire, None));
         assert_eq!(lines[1].state(), (CardState::AFaire, Some("Mac")));
         assert_eq!(lines[2].state(), (CardState::EnCours, None));
-        assert_eq!(lines[3].state(), (CardState::AFaire, Some("Attend William")));
+        assert_eq!(lines[3].state(), (CardState::AFaire, Some("Attend un accord")));
         assert_eq!(lines[4].state(), (CardState::AFaire, None), "section inconnue : à faire, rien de perdu");
     }
 
@@ -272,7 +272,7 @@ mod tests {
             .collect();
         assert!(shown.contains(&("Compiler sur la machine".to_string(), "a_faire", Some("Mac".to_string()))));
         assert!(shown.contains(&("En cours, reprise du 24/12".to_string(), "en_cours", None)));
-        assert!(shown.contains(&("Attend un accord".to_string(), "a_faire", Some("Attend William".to_string()))));
+        assert!(shown.contains(&("Attend un accord".to_string(), "a_faire", Some("Attend un accord".to_string()))));
         // Le fichier n'est pas touché et le corps garde l'origine.
         let card = store.cards("alice", Some("Auricula"), 1_700_000_000).unwrap();
         assert!(card.iter().any(|c| c.title == "Première ligne ouverte" && c.body.contains("ligne 4")));
@@ -280,15 +280,15 @@ mod tests {
 
     #[test]
     fn une_ligne_trop_longue_donne_un_intitule_coupe_et_le_texte_entier_dans_le_corps() {
-        // Le fichier réel d'Auricula a des lignes de plusieurs milliers de signes : une carte
+        // Un fichier réel a des lignes de plusieurs milliers de signes : une carte
         // n'accepte que 300 octets d'intitulé, et rien de la ligne ne doit être perdu.
-        let longue = format!("Décision du 24/12 : {}", "un motif de plus, ".repeat(60));
+        let longue = format!("Note de test : {}", "un motif de plus, ".repeat(60));
         let markdown = format!("## En cours\n- [ ] {longue}\n");
         let lines = open_lines(&markdown);
         let title = lines[0].title();
         assert!(title.len() <= TITLE_MAX, "intitulé trop long : {} octets", title.len());
         assert!(title.ends_with('…'), "{title}");
-        assert!(title.starts_with("Décision du 24/12 : un motif de plus"), "{title}");
+        assert!(title.starts_with("Note de test : un motif de plus"), "{title}");
         let body = lines[0].body("f.md");
         assert!(body.starts_with(longue.trim_end()), "le texte entier reste dans le corps");
         assert!(body.contains("Repris de f.md, ligne 2"), "{body}");

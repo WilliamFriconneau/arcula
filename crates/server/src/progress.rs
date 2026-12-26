@@ -1019,7 +1019,7 @@ mod tests {
 
     #[test]
     fn the_reader_never_writes_to_a_repository() {
-        // Décision de William, 23/12 : « aucun git, pas de ticket ». Ce module lit GitHub,
+        // Règle de ce module : aucune écriture vers le dépôt, aucun ticket. Il lit GitHub,
         // il ne crée, ne ferme, ne commente et ne coche rien. Cet essai le tient pour la suite.
         let source = include_str!("progress.rs");
         // Assembled so that this test does not find its own list in the file.

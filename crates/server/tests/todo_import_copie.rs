@@ -46,7 +46,7 @@ fn importer(instance: &Path, compte: &Path, fichier: &Path, dry_run: bool) -> Ou
         .arg("todo-import")
         .arg(fichier)
         .arg("--account")
-        .arg("william")
+        .arg("alice")
         .arg("--vault")
         .arg("Auricula")
         .arg("--account-db")
@@ -61,12 +61,12 @@ fn importer(instance: &Path, compte: &Path, fichier: &Path, dry_run: bool) -> Ou
 fn base_de_depart(dir: &Path) -> std::path::PathBuf {
     let base = dir.join("source-arcula.db");
     let instance = dir.join("instance-arcula.db");
-    Store::open(&instance).unwrap().create_account("william", None).unwrap();
+    Store::open(&instance).unwrap().create_account("alice", None).unwrap();
     let store = Store::open(&base).unwrap();
     for titre in ["Une carte deja la", "Une autre carte deja la"] {
         store
             .card_add_many(
-                "william",
+                "alice",
                 &[(
                     arcula_core::NewCard {
                         space: "Notes",
@@ -128,7 +128,7 @@ fn la_commande_importe_dans_une_copie_et_rend_le_compte_et_les_intitules() {
 
     // La copie a reçu les cartes, à côté de celles qui étaient déjà là.
     let state = Store::open(&copie).unwrap();
-    let auricula = state.cards("william", Some("Auricula"), 1_700_000_001).unwrap();
+    let auricula = state.cards("alice", Some("Auricula"), 1_700_000_001).unwrap();
     let titres: Vec<&str> = auricula.iter().map(|card| card.title.as_str()).collect();
     assert_eq!(&titres[..4], &INTITULES[..], "une carte par ligne ouverte, dans l'ordre du fichier");
     assert!(titres[4].starts_with(LONGUE), "intitulé coupé : {}", titres[4]);
@@ -136,7 +136,7 @@ fn la_commande_importe_dans_une_copie_et_rend_le_compte_et_les_intitules() {
     let longue = auricula.iter().find(|card| card.title.starts_with(LONGUE)).unwrap();
     assert!(longue.body.starts_with(LONGUE), "le texte entier est dans le corps");
     assert!(longue.body.len() > 700, "rien de la ligne n'est perdu : {} octets", longue.body.len());
-    assert_eq!(state.cards("william", Some("Notes"), 1_700_000_001).unwrap().len(), 2);
+    assert_eq!(state.cards("alice", Some("Notes"), 1_700_000_001).unwrap().len(), 2);
     drop(state);
 
     // La base d'origine n'a pas bougé d'un octet, et le fichier non plus.
@@ -158,5 +158,5 @@ fn dry_run_rend_le_compte_sans_rien_ecrire() {
     assert!(dit.contains("5 lignes ouvertes"), "{dit}");
     assert_eq!(std::fs::read(&source).unwrap(), avant, "rien écrit : base identique");
     let state = Store::open(&source).unwrap();
-    assert!(state.cards("william", Some("Auricula"), 1_700_000_001).unwrap().is_empty());
+    assert!(state.cards("alice", Some("Auricula"), 1_700_000_001).unwrap().is_empty());
 }

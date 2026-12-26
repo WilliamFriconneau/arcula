@@ -1036,7 +1036,7 @@ async fn join_creates_an_account_with_a_password() {
                 .header("content-type", "application/x-www-form-urlencoded")
                 .header("cookie", format!("arcula_csrf={csrf}"))
                 .body(Body::from(format!(
-                    "token={token}&account=alice&password=correct-horse&confirm=correct-horse&csrf={csrf}"
+                    "token={token}&account=alice&password=example-passphrase&confirm=example-passphrase&csrf={csrf}"
                 )))
                 .unwrap(),
         )
